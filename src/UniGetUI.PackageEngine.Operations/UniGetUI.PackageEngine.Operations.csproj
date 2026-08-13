@@ -14,6 +14,7 @@
         <ProjectReference Include="..\UniGetUI.PackageEngine.Enums\UniGetUI.PackageEngine.Structs.csproj" />
         <ProjectReference Include="..\UniGetUI.PackageEngine.PackageLoader\UniGetUI.PackageEngine.PackageLoaders.csproj" />
         <ProjectReference Include="..\UniGetUI.PackageEngine.PackageManagerClasses\UniGetUI.PackageEngine.Classes.csproj" />
+        <ProjectReference Include="..\UniGetUI.PackageEngine.RemoteHosts\UniGetUI.PackageEngine.RemoteHosts.csproj" />
     </ItemGroup>
 
     <ItemGroup Condition="'$(TargetFramework)' == '$(WindowsTargetFramework)'">

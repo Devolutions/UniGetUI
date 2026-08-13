@@ -402,7 +402,18 @@ public class InstalledPackagesPage : AbstractPackagesPage
         var list = ExcludeNonUninstallable(packages);
         if (list.Count == 0) return;
 
-        foreach (var pkg in list)
+        var remotePackages = list.Where(pkg => pkg.RemoteHostId is not null).ToList();
+        if (remotePackages.Count > 0)
+        {
+            await RemotePackageActionHelper.LaunchAsync(
+                remotePackages,
+                OperationType.Uninstall,
+                elevated: elevated,
+                interactive: interactive,
+                remove_data: remove_data);
+        }
+
+        foreach (var pkg in list.Where(pkg => pkg.RemoteHostId is null))
         {
             var opts = await InstallOptionsFactory.LoadApplicableAsync(
                 pkg, elevated: elevated, interactive: interactive, remove_data: remove_data);
@@ -432,7 +443,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
 
     private static async Task LaunchReinstall(IPackage? package)
     {
-        if (package is null || package.Source.IsVirtualManager) return;
+        if (package is null || package.Source.IsVirtualManager || package.RemoteHostId is not null) return;
         var opts = await InstallOptionsFactory.LoadApplicableAsync(package);
         if (PackageOperation.HasPendingOperation(package, OperationType.Install)) return;
         var op = new InstallPackageOperation(package, opts);
@@ -444,7 +455,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
 
     private static async Task LaunchUninstallThenReinstall(IPackage? package)
     {
-        if (package is null || package.Source.IsVirtualManager) return;
+        if (package is null || package.Source.IsVirtualManager || package.RemoteHostId is not null) return;
         var uninstallOpts = await InstallOptionsFactory.LoadApplicableAsync(package);
         var reinstallOpts = await InstallOptionsFactory.LoadApplicableAsync(package);
         if (PackageOperation.HasPendingOperation(package, OperationType.Install)) return;
@@ -462,7 +473,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
 
     private static async Task ToggleIgnoreUpdatesAsync(IPackage? package)
     {
-        if (package is null || package.Source.IsVirtualManager) return;
+        if (package is null || package.Source.IsVirtualManager || package.RemoteHostId is not null) return;
         if (await package.HasUpdatesIgnoredAsync())
         {
             await package.RemoveFromIgnoredUpdatesAsync();

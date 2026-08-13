@@ -26,6 +26,7 @@ using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
+using UniGetUI.PackageEngine.RemoteHosts;
 
 namespace UniGetUI.Avalonia.ViewModels.Pages;
 
@@ -176,6 +177,8 @@ public partial class PackagesPageViewModel : ViewModelBase
     private DateTime _lastLoadTime = DateTime.Now;
 
     protected AbstractPackageLoader Loader;
+    private readonly OperationType _pageRole;
+    private bool _suppressHostPicker;
 
     // ─── Observable properties ────────────────────────────────────────────────
     [ObservableProperty] private string _pageTitle = "";
@@ -279,11 +282,19 @@ public partial class PackagesPageViewModel : ViewModelBase
     [ObservableProperty] private string _downloadSizeHeaderText = "";
     [ObservableProperty] private string _releaseDateHeaderText = "";
     [ObservableProperty] private string _priceHeaderText = "";
+    [ObservableProperty] private bool _hostPickerVisible;
+    [ObservableProperty] private RemoteHostPickerItem? _selectedHostItem;
+    [ObservableProperty] private bool _remoteBannerVisible;
+    [ObservableProperty] private string _remoteBannerText = "";
+    [ObservableProperty] private bool _remoteBannerIsError;
+    [ObservableProperty] private bool _isMainActionEnabled = true;
+    [ObservableProperty] private bool _isRemoteHostSelected;
 
     // ─── Collections ──────────────────────────────────────────────────────────
     public ObservablePackageCollection FilteredPackages { get; } = new();
     public AvaloniaList<SourceTreeNode> SourceNodes { get; } = new();
     public List<ToolbarEntry> ToolbarEntries { get; } = new();
+    public ObservableCollection<RemoteHostPickerItem> HostPickerItems { get; } = [];
 
     // Labels of toolbar buttons that can be hidden to collapse the menu bar to icon-only
     // on narrow windows (buttons created with showLabel: false are never tracked here).
@@ -349,6 +360,7 @@ public partial class PackagesPageViewModel : ViewModelBase
             InstallOptionsFactory.OptionsSaved += InstallOptions_Saved;
         LoadColumnLayout();
         ColumnLayoutChanged += LoadColumnLayout;
+        _pageRole = data.PageRole;
         ReloadButtonVisible = !DisableReload;
         SearchBoxPlaceholder = CoreTools.Translate("Search for packages");
 
@@ -401,6 +413,12 @@ public partial class PackagesPageViewModel : ViewModelBase
         Loader_PackagesChanged(this, new(false, [], []));
 
         UpdateHeaderTexts();
+
+        RefreshHostPicker();
+        RemoteHostService.Instance.HostsChanged += (_, _) =>
+            Dispatcher.UIThread.Post(RefreshHostPicker);
+        RemoteHostService.Instance.SelectedHostChanged += (_, _) =>
+            Dispatcher.UIThread.Post(OnSelectedHostChanged);
 
         if (MegaQueryBoxEnabled)
         {
@@ -564,6 +582,9 @@ public partial class PackagesPageViewModel : ViewModelBase
             return;
         }
 
+        if (IsRemoteHostSelected)
+            return;
+
         if (e.ProceduralChange)
         {
             var added = new List<PackageWrapper>();
@@ -652,6 +673,8 @@ public partial class PackagesPageViewModel : ViewModelBase
             Dispatcher.UIThread.Post(() => OnLoaderFinished(listingOnly));
             return;
         }
+        if (IsRemoteHostSelected)
+            return;
         LastLoadWasListingOnly = listingOnly;
         IsLoading = Loader.IsLoading;
         _lastLoadTime = DateTime.Now;
@@ -757,6 +780,8 @@ public partial class PackagesPageViewModel : ViewModelBase
             Dispatcher.UIThread.Post(() => Loader_StartedLoading(sender, e));
             return;
         }
+        if (IsRemoteHostSelected)
+            return;
         IsLoading = true;
         _iconPreloadCts?.Cancel();
         _rowValuePreloadCts?.Cancel();
@@ -812,6 +837,11 @@ public partial class PackagesPageViewModel : ViewModelBase
 
         if (Loader is DiscoverablePackagesLoader discoverLoader)
         {
+            if (IsRemoteHostSelected)
+            {
+                _ = LoadPackages(ReloadReason.Manual);
+                return;
+            }
             Loader.ClearPackages(emitFinishSignal: false);
             _ = discoverLoader.ReloadPackages(query);
         }
@@ -876,7 +906,8 @@ public partial class PackagesPageViewModel : ViewModelBase
         UpdateSubtitle();
         PackageCountUpdated?.Invoke();
 
-        bool loadingOrPending = Loader.IsLoading || (LoadsOnStart && Loader.HasPendingInitialLoad);
+        bool loadingOrPending = IsLoading
+            || (!IsRemoteHostSelected && (Loader.IsLoading || (LoadsOnStart && Loader.HasPendingInitialLoad)));
 
         if (loadingOrPending && FilteredPackages.Count == 0)
         {
@@ -910,11 +941,158 @@ public partial class PackagesPageViewModel : ViewModelBase
     // ─── Package loading ──────────────────────────────────────────────────────
     public async Task LoadPackages(ReloadReason reason = ReloadReason.External)
     {
+        if (RemoteHostService.Instance.SelectedHost is { } host)
+        {
+            await LoadRemotePackagesAsync(host, reason);
+            return;
+        }
+
+        IsRemoteHostSelected = false;
+        IsMainActionEnabled = true;
+        RemoteBannerVisible = false;
+
         if (!Loader.IsLoading && (!Loader.IsLoaded
-            || reason is ReloadReason.External or ReloadReason.Manual or ReloadReason.Automated))
+            || reason is ReloadReason.Manual or ReloadReason.Automated))
         {
             await Loader.ReloadPackages();
         }
+        else
+        {
+            Loader_PackagesChanged(this, new(false, [], []));
+        }
+    }
+
+    private async Task LoadRemotePackagesAsync(RemoteHost host, ReloadReason reason)
+    {
+        IsRemoteHostSelected = true;
+        IsMainActionEnabled = _pageRole is not OperationType.Install;
+        RemoteBannerVisible = false;
+        IsLoading = true;
+        UpdateSubtitle();
+
+        RemoteHostSession session = RemoteHostService.Instance.GetSession(host);
+        try
+        {
+            if (MegaQueryBoxEnabled)
+            {
+                string query = string.IsNullOrWhiteSpace(_searchQuery) ? MegaQueryText.Trim() : _searchQuery;
+                if (string.IsNullOrWhiteSpace(query))
+                {
+                    MegaQueryVisible = true;
+                    ApplyRemotePackages([]);
+                    ShowRemoteBanner(
+                        CoreTools.Translate("Search requires UniGetUI on this host. Installing packages from Discover is not supported yet."),
+                        isError: false
+                    );
+                    return;
+                }
+
+                MegaQueryVisible = false;
+                await session.SearchAsync(query);
+                ApplyRemotePackages(session.Discover);
+            }
+            else
+            {
+                await session.RefreshAsync();
+                ApplyRemotePackages(RoleIsUpdateLike ? session.Updates : session.Installed);
+            }
+
+            ApplyRemoteSessionState(session);
+            _lastLoadTime = DateTime.Now;
+            ReloadButtonTooltip = CoreTools.Translate("Last checked: {0}", _lastLoadTime.ToString(CultureInfo.CurrentCulture));
+            PackagesLoaded?.Invoke(reason);
+        }
+        catch (Exception ex)
+        {
+            ApplyRemotePackages([]);
+            ShowRemoteBanner(ex.Message, isError: true);
+        }
+        finally
+        {
+            IsLoading = false;
+            FilterPackages();
+        }
+    }
+
+    private void ApplyRemoteSessionState(RemoteHostSession session)
+    {
+        if (!string.IsNullOrEmpty(session.Error))
+        {
+            ShowRemoteBanner(session.Error, isError: true);
+            return;
+        }
+
+        if (session.CanElevate == false)
+        {
+            ShowRemoteBanner(
+                CoreTools.Translate("This host cannot elevate without a password. System packages are visible but read-only until passwordless sudo or an elevated SSH session is available."),
+                isError: false
+            );
+        }
+    }
+
+    private void ShowRemoteBanner(string message, bool isError)
+    {
+        RemoteBannerText = message;
+        RemoteBannerIsError = isError;
+        RemoteBannerVisible = true;
+    }
+
+    private void ApplyRemotePackages(IReadOnlyList<IPackage> packages)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => ApplyRemotePackages(packages));
+            return;
+        }
+
+        foreach (PackageWrapper wrapper in _wrappedPackages)
+            wrapper.Dispose();
+        _wrappedPackages.Clear();
+        ClearSourcesList();
+        foreach (IPackage pkg in packages)
+        {
+            _wrappedPackages.Add(new PackageWrapper(pkg, this));
+            AddPackageToSourcesList(pkg);
+        }
+        FilterPackages();
+    }
+
+    private void RefreshHostPicker()
+    {
+        _suppressHostPicker = true;
+        try
+        {
+            HostPickerItems.Clear();
+            foreach (RemoteHostPickerItem item in RemoteHostService.Instance.GetPickerItems(CoreTools.Translate("This PC")))
+                HostPickerItems.Add(item);
+
+            HostPickerVisible = HostPickerItems.Count > 1;
+            Guid? selectedId = RemoteHostService.Instance.SelectedHost?.Id;
+            SelectedHostItem = HostPickerItems.FirstOrDefault(item => item.HostId == selectedId)
+                ?? HostPickerItems.FirstOrDefault();
+            IsRemoteHostSelected = selectedId is not null;
+            IsMainActionEnabled = !IsRemoteHostSelected || _pageRole is not OperationType.Install;
+            if (!IsRemoteHostSelected)
+                RemoteBannerVisible = false;
+        }
+        finally
+        {
+            _suppressHostPicker = false;
+        }
+    }
+
+    private void OnSelectedHostChanged()
+    {
+        RefreshHostPicker();
+        _ = LoadPackages(ReloadReason.External);
+    }
+
+    partial void OnSelectedHostItemChanged(RemoteHostPickerItem? value)
+    {
+        if (_suppressHostPicker)
+            return;
+        RemoteHostService.Instance.SelectHost(value?.HostId);
     }
 
     // ─── Sorting ──────────────────────────────────────────────────────────────
@@ -1403,7 +1581,7 @@ public partial class PackagesPageViewModel : ViewModelBase
 
     public void UpdateSubtitle()
     {
-        if (Loader.IsLoading || (LoadsOnStart && Loader.HasPendingInitialLoad))
+        if (IsLoading || (!IsRemoteHostSelected && (Loader.IsLoading || (LoadsOnStart && Loader.HasPendingInitialLoad))))
         {
             SetSubtitle(_stillLoadingSubtitle);
             SubtitleDetail = "";
@@ -1415,7 +1593,7 @@ public partial class PackagesPageViewModel : ViewModelBase
             ? " " + CoreTools.Translate("(Last checked: {0})", _lastLoadTime.ToString(CultureInfo.CurrentCulture))
             : "") + SubtitleSuffix;
 
-        if (Loader.Any())
+        if (IsRemoteHostSelected ? _wrappedPackages.Count > 0 : Loader.Any())
         {
             // {0} is everything the managers returned, {1} what the filters keep, as the sentence reads
             int selected = FilteredPackages.GetCheckedPackages().Count;
@@ -1441,6 +1619,7 @@ public partial class PackagesPageViewModel : ViewModelBase
 
     // ─── Commands ─────────────────────────────────────────────────────────────
     [RelayCommand] private async Task Reload() => await LoadPackages(ReloadReason.Manual);
+    [RelayCommand] private async Task RetryRemote() => await LoadPackages(ReloadReason.Manual);
     [RelayCommand] private void SelectAllSources_Cmd() { SelectAllSources(); FilterPackages(); }
     [RelayCommand] private void ClearSourceSelection_Cmd() { ClearSourceSelection(); FilterPackages(); }
     [RelayCommand] private void RequestHelp() => HelpRequested?.Invoke();
@@ -1547,6 +1726,7 @@ public partial class PackagesPageViewModel : ViewModelBase
     {
         foreach (var pkg in packages)
         {
+            if (pkg.RemoteHostId is not null) continue;
             var opts = await InstallOptionsFactory.LoadApplicableAsync(
                 pkg, elevated: elevated, interactive: interactive, no_integrity: no_integrity);
             if (!string.IsNullOrEmpty(version)) opts.Version = version;

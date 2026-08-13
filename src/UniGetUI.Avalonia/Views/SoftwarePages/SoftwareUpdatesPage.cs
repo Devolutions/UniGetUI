@@ -413,8 +413,20 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         bool keepUpdatesPaused = false,
         Action<UpdatePackageOperation>? beforeStart = null)
     {
+        var allPackages = packages.ToList();
+        var remotePackages = allPackages.Where(pkg => pkg.RemoteHostId is not null).ToList();
+        if (remotePackages.Count > 0)
+        {
+            await RemotePackageActionHelper.LaunchAsync(
+                remotePackages,
+                OperationType.Update,
+                elevated: elevated,
+                interactive: interactive,
+                no_integrity: no_integrity);
+        }
+
         List<(IPackage Package, InstallOptions Options)> candidates = [];
-        foreach (var listed in packages)
+        foreach (var listed in allPackages.Where(pkg => pkg.RemoteHostId is null))
         {
             var pkg = keepUpdatesPaused
                 ? listed
@@ -467,7 +479,13 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         if (list.Count == 0 || MainWindow.Instance is not { } window) return;
         if (!await UninstallConfirmationDialog.ConfirmAsync(window, list)) return;
 
-        foreach (var pkg in list)
+        var remotePackages = list.Where(pkg => pkg.RemoteHostId is not null).ToList();
+        if (remotePackages.Count > 0)
+        {
+            await RemotePackageActionHelper.LaunchAsync(remotePackages, OperationType.Uninstall);
+        }
+
+        foreach (var pkg in list.Where(pkg => pkg.RemoteHostId is null))
         {
             var opts = await InstallOptionsFactory.LoadApplicableAsync(pkg);
             if (PackageOperation.HasPendingOperation(pkg, OperationType.Uninstall)) continue;
@@ -481,7 +499,7 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
 
     private static async Task LaunchUninstallThenUpdate(IPackage? package)
     {
-        if (package is null || package.Source.IsVirtualManager) return;
+        if (package is null || package.Source.IsVirtualManager || package.RemoteHostId is not null) return;
         var uninstallOpts = await InstallOptionsFactory.LoadApplicableAsync(package);
         var updateOpts = await InstallOptionsFactory.LoadApplicableAsync(package);
         if (PackageOperation.HasPendingOperation(package, OperationType.Update)) return;

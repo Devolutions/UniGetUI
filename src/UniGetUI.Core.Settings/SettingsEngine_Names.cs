@@ -187,6 +187,7 @@ public static partial class Settings
         SkillsNotionCliVersion,
         SkillsShDiscoveryEnabled,
         DisableLinuxDesktopEntry,
+        RemoteHosts,
 
         Test1,
         Test2,
@@ -383,6 +384,7 @@ public static partial class Settings
             K.SkillsNotionCliVersion => "SkillsNotionCliVersion",
             K.SkillsShDiscoveryEnabled => "SkillsShDiscoveryEnabled",
             K.DisableLinuxDesktopEntry => "DisableLinuxDesktopEntry",
+            K.RemoteHosts => "RemoteHosts",
 
             K.Test1 => "TestSetting1",
             K.Test2 => "TestSetting2",

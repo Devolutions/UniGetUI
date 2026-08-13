@@ -188,6 +188,7 @@ public static partial class Settings
         SkillsShDiscoveryEnabled,
         DisableLinuxDesktopEntry,
         RemoteHosts,
+        DisabledWslDistros,
 
         Test1,
         Test2,
@@ -385,6 +386,7 @@ public static partial class Settings
             K.SkillsShDiscoveryEnabled => "SkillsShDiscoveryEnabled",
             K.DisableLinuxDesktopEntry => "DisableLinuxDesktopEntry",
             K.RemoteHosts => "RemoteHosts",
+            K.DisabledWslDistros => "DisabledWslDistros",
 
             K.Test1 => "TestSetting1",
             K.Test2 => "TestSetting2",

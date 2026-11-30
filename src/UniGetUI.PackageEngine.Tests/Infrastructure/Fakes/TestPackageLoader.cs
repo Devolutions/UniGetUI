@@ -16,7 +16,8 @@ internal sealed class TestPackageLoader : AbstractPackageLoader
         bool checkedByDefault = false,
         Func<IPackageManager, IReadOnlyList<IPackage>>? loadPackages = null,
         Func<IPackage, Task<bool>>? isPackageValid = null,
-        Func<IPackage, Task>? whenAddingPackage = null
+        Func<IPackage, Task>? whenAddingPackage = null,
+        bool requiresInternet = false
     )
         : base(
             managers,
@@ -24,7 +25,7 @@ internal sealed class TestPackageLoader : AbstractPackageLoader
             AllowMultiplePackageVersions: allowMultiplePackageVersions,
             DisableReload: disableReload,
             CheckedBydefault: checkedByDefault,
-            RequiresInternet: false
+            RequiresInternet: requiresInternet
         )
     {
         _loadPackages = loadPackages ?? (manager => manager.GetInstalledPackages());

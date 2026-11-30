@@ -1,4 +1,5 @@
 using UniGetUI.Core.SettingsEngine;
+using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
@@ -299,6 +300,37 @@ public sealed class PackageLoaderWaitTests
 
         release.Set();
         await queued;
+    }
+
+    private sealed class BlockedThreadContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { }
+    }
+
+    [Fact]
+    public async Task ReloadPackages_CompletesWhileTheThreadThatStartedItIsBlocked()
+    {
+        using var connectivity = new ManualResetEventSlim(false);
+        CoreTools.InternetConnectionWaitOverride.Value = () => connectivity.Wait(WaitBudget);
+        var manager = new PackageManagerBuilder().Build();
+        var loader = new TestPackageLoader([manager], requiresInternet: true);
+
+        SynchronizationContext? previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new BlockedThreadContext());
+        Task load;
+        try
+        {
+            load = loader.ReloadPackages();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        Assert.False(load.IsCompleted);
+        connectivity.Set();
+        await AssertCompletesAsync(load);
+        Assert.True(loader.IsLoaded);
     }
 
     private static async Task AssertCompletesAsync(Task wait)

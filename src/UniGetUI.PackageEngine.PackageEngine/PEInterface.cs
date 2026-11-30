@@ -163,6 +163,11 @@ namespace UniGetUI.PackageEngine
         /// <summary>Raised once, from a background thread, when <see cref="AreManagersLoaded"/> becomes true.</summary>
         public static event EventHandler? ManagersLoaded;
 
+        private static readonly TaskCompletionSource _managersLoadedCompletion =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public static Task WhenManagersLoaded => _managersLoadedCompletion.Task;
+
         public static void LoadManagers()
         {
             try
@@ -199,6 +204,7 @@ namespace UniGetUI.PackageEngine
             finally
             {
                 _managersLoaded = true;
+                _managersLoadedCompletion.TrySetResult();
                 ManagersLoaded?.Invoke(null, EventArgs.Empty);
             }
         }

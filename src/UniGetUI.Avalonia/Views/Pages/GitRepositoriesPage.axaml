@@ -172,7 +172,7 @@
         <Border Grid.Row="4" Classes="git-card">
             <Grid RowDefinitions="Auto,*">
                 <!-- Headers and rows use the same outer gutter and inner padding. -->
-                <Border Classes="git-list-header" IsVisible="{Binding HasRepositories}">
+                <Border Name="RepositoryHeaderBorder" Classes="git-list-header" IsVisible="{Binding HasRepositories}">
                     <Grid Name="RepositoryHeader" ColumnSpacing="12" Margin="12,6">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="2*"/>
@@ -441,7 +441,7 @@
                         </ItemsControl>
                     </ScrollViewer>
                     <Grid IsVisible="{Binding ShowWorktrees}" RowDefinitions="Auto,*">
-                        <Border Classes="git-list-header" IsVisible="{Binding HasSelection}">
+                        <Border Name="WorktreeHeaderBorder" Classes="git-list-header" IsVisible="{Binding HasSelection}">
                             <Grid Name="WorktreeHeader" ColumnSpacing="12" Margin="12,6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="2*"/>

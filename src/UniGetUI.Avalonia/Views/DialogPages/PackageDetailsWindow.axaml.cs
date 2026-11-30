@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -48,6 +49,8 @@ public partial class PackageDetailsWindow : UniGetUI.Avalonia.Views.DialogPages.
     private enum LayoutMode { Unset, Normal, Wide }
     private enum GestureAxis { Undecided, Horizontal, Vertical }
     private LayoutMode _layoutMode = LayoutMode.Unset;
+    private readonly double _wideColumnSpacing;
+    private readonly Thickness _contentMargin;
 
     /// <summary>True when the user confirmed the main action (install/update/uninstall) without extras.</summary>
     public bool ShouldProceedWithOperation { get; private set; }
@@ -94,11 +97,15 @@ public partial class PackageDetailsWindow : UniGetUI.Avalonia.Views.DialogPages.
         _vm = new PackageDetailsViewModel(package, operation);
         DataContext = _vm;
         InitializeComponent();
+        _wideColumnSpacing = MainGrid.ColumnSpacing;
 
         if (embedded)
             ApplyEmbeddedLayout();
         else
             Bind(BackgroundProperty, this.GetResourceObservable("AppDialogBackground"));
+
+        _contentMargin = MainGrid.Margin;
+        ContentScrollViewer.TemplateApplied += OnContentScrollViewerTemplateApplied;
 
         ScreenshotStrip.RenderTransform = _screenshotStripTranslate;
         _screenshotGestureTimer = new DispatcherTimer
@@ -783,6 +790,7 @@ public partial class PackageDetailsWindow : UniGetUI.Avalonia.Views.DialogPages.
                 EnsureChild(RightPanel, DetailsPanel, 1);
                 RightPanel.IsVisible = true;
                 MainGrid.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+                MainGrid.ColumnSpacing = _wideColumnSpacing;
             }
             else
             {
@@ -791,10 +799,36 @@ public partial class PackageDetailsWindow : UniGetUI.Avalonia.Views.DialogPages.
                 EnsureChild(LeftPanel, DetailsPanel, LeftPanel.Children.Count);
                 RightPanel.IsVisible = false;
                 MainGrid.ColumnDefinitions[1].Width = new GridLength(0);
+                MainGrid.ColumnSpacing = 0;
             }
         }
 
         UpdateScreenshotHeight();
+    }
+
+    private void OnContentScrollViewerTemplateApplied(object? sender, TemplateAppliedEventArgs e)
+    {
+        if (e.NameScope.Find<ScrollBar>("PART_VerticalScrollBar") is not { } scrollBar)
+            return;
+
+        scrollBar.PropertyChanged += (_, args) =>
+        {
+            if (args.Property == IsVisibleProperty || args.Property == BoundsProperty)
+                UpdateContentRightMargin(scrollBar);
+        };
+        UpdateContentRightMargin(scrollBar);
+    }
+
+    private void UpdateContentRightMargin(ScrollBar scrollBar)
+    {
+        double scrollBarWidth = scrollBar.IsVisible && !ContentScrollViewer.AllowAutoHide
+            ? scrollBar.Bounds.Width
+            : 0;
+        MainGrid.Margin = new Thickness(
+            _contentMargin.Left,
+            _contentMargin.Top,
+            Math.Max(0, _contentMargin.Right - scrollBarWidth),
+            _contentMargin.Bottom);
     }
 
     private void UpdateScreenshotHeight()

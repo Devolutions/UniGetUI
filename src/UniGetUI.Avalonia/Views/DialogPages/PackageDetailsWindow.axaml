@@ -163,7 +163,8 @@
                      Height="3"/>
 
         <!-- ── Scrollable content area ── -->
-        <ScrollViewer VerticalScrollBarVisibility="Auto"
+        <ScrollViewer x:Name="ContentScrollViewer"
+                      VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
             <Grid x:Name="MainGrid"
                   Margin="24,20,24,24"

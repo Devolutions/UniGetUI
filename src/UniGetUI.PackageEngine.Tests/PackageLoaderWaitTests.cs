@@ -1,4 +1,5 @@
 using UniGetUI.Core.SettingsEngine;
+using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
@@ -309,7 +310,8 @@ public sealed class PackageLoaderWaitTests
     [Fact]
     public async Task ReloadPackages_CompletesWhileTheThreadThatStartedItIsBlocked()
     {
-        Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+        using var connectivity = new ManualResetEventSlim(false);
+        CoreTools.InternetConnectionWaitOverride.Value = () => connectivity.Wait(WaitBudget);
         var manager = new PackageManagerBuilder().Build();
         var loader = new TestPackageLoader([manager], requiresInternet: true);
 
@@ -325,6 +327,8 @@ public sealed class PackageLoaderWaitTests
             SynchronizationContext.SetSynchronizationContext(previous);
         }
 
+        Assert.False(load.IsCompleted);
+        connectivity.Set();
         await AssertCompletesAsync(load);
         Assert.True(loader.IsLoaded);
     }

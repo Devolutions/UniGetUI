@@ -13,7 +13,9 @@
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="8"/>
             <Setter Property="Padding" Value="16,12"/>
-            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <Style Selector="ItemsControl#HealthList > ContentPresenter" x:DataType="vm:ManagerHealthRowViewModel">
+            <Setter Property="IsVisible" Value="{Binding IsShown}"/>
         </Style>
         <Style Selector="Border.state">
             <Setter Property="CornerRadius" Value="10"/>
@@ -46,7 +48,7 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid Margin="8,6,8,8" RowDefinitions="Auto,Auto,*">
+    <Grid Margin="8,6,8,-2" RowDefinitions="Auto,Auto,*">
         <Grid Grid.Row="0" ColumnDefinitions="80,*" ColumnSpacing="8" Margin="0,0,0,8">
             <controls:SvgIcon Width="40" Height="40" Margin="0,0,4,0"
                               automation:AutomationProperties.AccessibilityView="Raw"
@@ -75,11 +77,16 @@
                    IsVisible="{Binding HasNoMatches}" Opacity="0.6"
                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"/>
 
-        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl ItemsSource="{Binding Managers}">
+        <ScrollViewer Grid.Row="2" Margin="0,0,-8,0" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl Name="HealthList" ItemsSource="{Binding Managers}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Spacing="8"/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:ManagerHealthRowViewModel">
-                        <Border Classes="health-card" IsVisible="{Binding IsShown}">
+                        <Border Classes="health-card">
                             <StackPanel Spacing="8">
                                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                                     <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontSize="16"

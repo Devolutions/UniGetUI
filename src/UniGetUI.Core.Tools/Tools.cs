@@ -1536,7 +1536,11 @@ namespace UniGetUI.Core.Tools
         /// <see cref="InternetWaitTimeout"/> so that a wrong answer from the system never blocks loading forever
         /// </summary>
         public static async Task WaitForInternetConnection() =>
-            await TaskRecycler<int>.RunOrAttachAsync_VOID(_waitForInternetConnection);
+            await TaskRecycler<int>.RunOrAttachAsync_VOID(
+                InternetConnectionWaitOverride.Value ?? _waitForInternetConnection
+            ).ConfigureAwait(false);
+
+        internal static readonly AsyncLocal<Action?> InternetConnectionWaitOverride = new();
 
         private static readonly TimeSpan InternetWaitTimeout = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan HttpCheckTimeout = TimeSpan.FromSeconds(5);

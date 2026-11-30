@@ -230,7 +230,11 @@ internal static class AvaloniaBootstrapper
             _ipcApi.QuitAppHandler = () =>
                 Dispatcher.UIThread.InvokeAsync(QuitApp).GetAwaiter().GetResult();
             _ipcApi.ShowPackageHandler = request =>
-                Dispatcher.UIThread.InvokeAsync(() => ShowPackage(request)).GetAwaiter().GetResult();
+            {
+                PEInterface.WhenManagersLoaded.GetAwaiter().GetResult();
+                IPackage package = IpcPackageApi.ResolvePackage(request);
+                return Dispatcher.UIThread.InvokeAsync(() => ShowPackage(package)).GetAwaiter().GetResult();
+            };
 
             _ipcApi.UpdateAllHandler = managerName =>
                 Dispatcher.UIThread.InvokeAsync(() => managerName is null
@@ -387,11 +391,10 @@ internal static class AvaloniaBootstrapper
         return IpcCommandResult.Success("navigate-app");
     }
 
-    private static IpcCommandResult ShowPackage(IpcPackageActionRequest request)
+    private static IpcCommandResult ShowPackage(IPackage package)
     {
         MainWindow window = MainWindow.Instance
             ?? throw new InvalidOperationException("The application window is not available.");
-        IPackage package = IpcPackageApi.ResolvePackage(request);
         window.ShowFromTray();
         _ = new PackageDetailsWindow(
             package, OperationType.Install, TEL_InstallReferral.DIRECT_SEARCH).ShowDialog(window);

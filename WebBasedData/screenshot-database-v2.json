@@ -50098,6 +50098,10 @@
       "icon": "https://community.chocolatey.org/content/packageimages/x64dbg.portable.20230115.1529.png",
       "images": []
     },
+    "xAI.GrokBot": {
+      "icon": "https://grok.com/images/android-chrome-512x512.png",
+      "images": []
+    },
     "xairedit": {
       "icon": "",
       "images": []

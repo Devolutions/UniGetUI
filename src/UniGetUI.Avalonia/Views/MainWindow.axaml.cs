@@ -11,6 +11,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -71,6 +72,10 @@ public partial class MainWindow : Window
     private const double MAC_SEARCH_MAX_WIDTH = 358;
     private const double MAC_SEARCH_MIN_WIDTH = 140;
     private const double MAC_SEARCH_TRAILING_INSET = 12;
+
+    private const double TITLE_BAR_SEARCH_MIN_WIDTH = 200;
+    private double _titleBarTextWidth = -1;
+    private string? _titleBarTextMeasured;
 
     // Round close button on the leading edge of macOS sheets (in-window dialogs).
     private const double MAC_SHEET_CLOSE_SIZE = 28;
@@ -812,6 +817,7 @@ public partial class MainWindow : Window
             HamburgerPanel.Margin = new Thickness(10, 0, 8, 0);
             WindowButtons.IsVisible = true;
             MainContentRoot.Margin = new Thickness(0, 50, 0, 0);
+            SetupTitleBarSearchLayout();
             this.GetObservable(WindowStateProperty).SubscribeValue(state =>
             {
                 UpdateMaximizeButtonState(state == WindowState.Maximized);
@@ -829,6 +835,7 @@ public partial class MainWindow : Window
             HamburgerPanel.Margin = new Thickness(10, 0, 8, 0);
             WindowButtons.IsVisible = !useNativeDecorations;
             MainContentRoot.Margin = new Thickness(0, 44, 0, 0);
+            SetupTitleBarSearchLayout();
             // Keep maximize icon in sync with window state
             this.GetObservable(WindowStateProperty).SubscribeValue(state =>
             {
@@ -903,6 +910,73 @@ public partial class MainWindow : Window
             GeometryCombineMode.Exclude,
             new RectangleGeometry(new Rect(target.Bounds.Size)),
             new RectangleGeometry(new Rect(origin, panel.Bounds.Size), radius, radius));
+    }
+
+    private void SetupTitleBarSearchLayout()
+    {
+        double naturalTextWidth = GlobalSearchGrid.ColumnDefinitions[0].Width.Value;
+        double searchChrome = GlobalSearchGrid.ColumnDefinitions[1].Width.Value
+                              + GlobalSearchContainer.BorderThickness.Left
+                              + GlobalSearchContainer.BorderThickness.Right;
+        double naturalWidth = naturalTextWidth + searchChrome;
+        double centreOffset = GlobalSearchContainer.Margin.Right;
+
+        Grid.SetColumn(GlobalSearchContainer, 0);
+        Grid.SetColumnSpan(GlobalSearchContainer, 3);
+        GlobalSearchContainer.HorizontalAlignment = HorizontalAlignment.Left;
+
+        void Apply()
+        {
+            double width = TitleBarGrid.Bounds.Width;
+            if (width <= 0)
+                return;
+
+            double spacing = HamburgerPanel.Spacing;
+            double gap = HamburgerPanel.Margin.Right;
+            double leadingControls = HamburgerPanel.Margin.Left + SidebarToggleButton.Width + spacing
+                                     + (BackButton.IsVisible ? BackButton.Width + spacing : 0);
+            double trailingEdge = width - (WindowButtons.IsVisible ? WindowButtons.Bounds.Width : 0) - gap;
+            double titleWidth = TitleBarTextBlock.IsVisible ? GetTitleBarTextWidth() : 0;
+
+            if (!GlobalSearchContainer.IsVisible)
+            {
+                TitleBarTextBlock.MaxWidth = Math.Max(0, trailingEdge - leadingControls);
+                return;
+            }
+
+            double left = Math.Max((width - centreOffset - naturalWidth) / 2, leadingControls + titleWidth + gap);
+            double searchWidth = Math.Clamp(trailingEdge - left, TITLE_BAR_SEARCH_MIN_WIDTH, naturalWidth);
+            left = Math.Max(0, Math.Min(left, trailingEdge - searchWidth));
+
+            TitleBarTextBlock.MaxWidth = Math.Max(0, left - gap - leadingControls);
+            GlobalSearchContainer.Margin = new Thickness(left, 0, 0, 0);
+            GlobalSearchContainer.Width = searchWidth;
+            GlobalSearchGrid.ColumnDefinitions[0].Width = new GridLength(searchWidth - searchChrome);
+        }
+
+        TitleBarGrid.GetObservable(BoundsProperty).SubscribeValue(_ => Apply());
+        WindowButtons.GetObservable(BoundsProperty).SubscribeValue(_ => Apply());
+        BackButton.GetObservable(IsVisibleProperty).SubscribeValue(_ => Apply());
+        GlobalSearchContainer.GetObservable(IsVisibleProperty).SubscribeValue(_ => Apply());
+        TitleBarTextBlock.GetObservable(TextBlock.TextProperty).SubscribeValue(_ => Apply());
+    }
+
+    private double GetTitleBarTextWidth()
+    {
+        string text = TitleBarTextBlock.Text ?? "";
+        if (_titleBarTextWidth < 0 || _titleBarTextMeasured != text)
+        {
+            var typeface = new Typeface(
+                TitleBarTextBlock.FontFamily,
+                TitleBarTextBlock.FontStyle,
+                TitleBarTextBlock.FontWeight,
+                TitleBarTextBlock.FontStretch);
+            using var layout = new TextLayout(text, typeface, TitleBarTextBlock.FontSize, null);
+            _titleBarTextWidth = Math.Ceiling(layout.WidthIncludingTrailingWhitespace) + 1;
+            _titleBarTextMeasured = text;
+        }
+
+        return _titleBarTextWidth;
     }
 
     // macOS title-bar idioms: the sidebar.left toggle and a back chevron instead of the hamburger and

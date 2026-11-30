@@ -730,6 +730,7 @@
                            Text="{Binding TitleBarText}"
                            FontSize="13"
                            FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"
                            VerticalAlignment="Center"/>
             </StackPanel>
 

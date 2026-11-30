@@ -18,25 +18,28 @@ public partial class GitRepositoriesPage : UserControl
         PageGrid.RowDefinitions[DetailsRow].Height = new GridLength(GitRepositoryList.DetailsHeight);
         DetailsSplitter.DragCompleted += (_, _) => SaveDetailsHeight();
 
-        RepositoryList.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == ListBox.ScrollProperty && RepositoryList.Scroll is ScrollViewer viewer)
-                KeepHeaderAboveViewport(RepositoryHeaderBorder, viewer);
-        };
-        KeepHeaderAboveViewport(WorktreeHeaderBorder, WorktreeScroll);
+        LayoutUpdated += (_, _) => ShareScrollBarGutter();
     }
 
-    private static void KeepHeaderAboveViewport(Border header, ScrollViewer viewer)
+    private void ShareScrollBarGutter()
     {
-        void Update() =>
-            header.Margin = new Thickness(0, 0, Math.Max(0, viewer.Bounds.Width - viewer.Viewport.Width), 0);
+        double repositoryGutter = ScrollBarGutter(RepositoryList.Scroll as ScrollViewer);
+        double worktreeGutter = ScrollBarGutter(WorktreeScroll);
+        double shared = Math.Max(repositoryGutter, worktreeGutter);
+        SetRightMargin(RepositoryHeaderBorder, shared);
+        SetRightMargin(WorktreeHeaderBorder, shared);
+        SetRightMargin(RepositoryList, shared - repositoryGutter);
+        SetRightMargin(WorktreeScroll, shared - worktreeGutter);
+    }
 
-        viewer.PropertyChanged += (_, e) =>
-        {
-            if (e.Property == ScrollViewer.ViewportProperty || e.Property == BoundsProperty)
-                Update();
-        };
-        Update();
+    private static double ScrollBarGutter(ScrollViewer? viewer) =>
+        viewer is { IsEffectivelyVisible: true } ? Math.Max(0, viewer.Bounds.Width - viewer.Viewport.Width) : 0;
+
+    private static void SetRightMargin(Control control, double right)
+    {
+        Thickness margin = control.Margin;
+        if (margin.Right != right)
+            control.Margin = new Thickness(margin.Left, margin.Top, right, margin.Bottom);
     }
 
     /// <summary>

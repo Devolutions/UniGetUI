@@ -345,7 +345,7 @@ namespace UniGetUI.PackageEngine.PackageLoader
 
                 if (REQUIRES_INTERNET && WillQueryAnyManager())
                 {
-                    await CoreTools.WaitForInternetConnection();
+                    await CoreTools.WaitForInternetConnection().ConfigureAwait(false);
                 }
 
                 List<Task<(IReadOnlyList<IPackage> Packages, bool Failed)>> tasks = [];

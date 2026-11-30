@@ -301,6 +301,34 @@ public sealed class PackageLoaderWaitTests
         await queued;
     }
 
+    private sealed class BlockedThreadContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { }
+    }
+
+    [Fact]
+    public async Task ReloadPackages_CompletesWhileTheThreadThatStartedItIsBlocked()
+    {
+        Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+        var manager = new PackageManagerBuilder().Build();
+        var loader = new TestPackageLoader([manager], requiresInternet: true);
+
+        SynchronizationContext? previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new BlockedThreadContext());
+        Task load;
+        try
+        {
+            load = loader.ReloadPackages();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        await AssertCompletesAsync(load);
+        Assert.True(loader.IsLoaded);
+    }
+
     private static async Task AssertCompletesAsync(Task wait)
     {
         Task finished = await Task.WhenAny(wait, Task.Delay(WaitBudget));

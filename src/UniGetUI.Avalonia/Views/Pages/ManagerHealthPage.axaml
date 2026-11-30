@@ -77,7 +77,7 @@
                    IsVisible="{Binding HasNoMatches}" Opacity="0.6"
                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"/>
 
-        <ScrollViewer Grid.Row="2" Margin="0,0,-8,0" HorizontalScrollBarVisibility="Disabled">
+        <ScrollViewer Grid.Row="2" Margin="0,0,-8,0" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Visible">
             <ItemsControl Name="HealthList" ItemsSource="{Binding Managers}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>

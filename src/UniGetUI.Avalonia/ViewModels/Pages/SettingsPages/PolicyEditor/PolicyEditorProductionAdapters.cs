@@ -43,6 +43,8 @@ public sealed class BrokerPolicyEditorValidationClient : IPolicyValidationClient
                 new PolicyEditorValidationOutcome(null, ErrorCode.Forbidden),
             BrokerPolicyValidationStatus.Unsupported =>
                 new PolicyEditorValidationOutcome(null, ErrorCode.UnsupportedEndpoint),
+            BrokerPolicyValidationStatus.Busy =>
+                new PolicyEditorValidationOutcome(null, ErrorCode.BrokerBusy),
             _ => new PolicyEditorValidationOutcome(null, ErrorCode.InternalError),
         };
     }

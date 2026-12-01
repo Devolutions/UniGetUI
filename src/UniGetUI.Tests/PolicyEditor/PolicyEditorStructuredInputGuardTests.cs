@@ -1257,6 +1257,17 @@ public class PolicyEditorStructuredInputGuardTests
         Assert.Contains("Refresh policy management state", message);
     }
 
+    [Theory]
+    [InlineData(PolicyWriteFailureKind.BrokerRejected)]
+    [InlineData(PolicyWriteFailureKind.None)]
+    public void BusyRejection_SaysNothingWasSavedAndToRetry(PolicyWriteFailureKind kind)
+    {
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(kind, ErrorCode.BrokerBusy);
+
+        Assert.Contains("too many requests", message);
+        Assert.Contains("No changes were saved", message);
+    }
+
     [Fact]
     public async Task CompletedSaveSuccess_IsAnnouncedPolitely()
     {

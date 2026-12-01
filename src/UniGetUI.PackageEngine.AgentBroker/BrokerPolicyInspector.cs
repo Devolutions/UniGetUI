@@ -17,6 +17,8 @@ public enum BrokerPolicyInspectionStatus
     PolicyUnavailable,
     InvalidResponse,
     UnsupportedPlatform,
+    /// <summary>The broker was over its connection limit and started nothing; retrying later may succeed.</summary>
+    Busy,
 }
 
 public sealed record BrokerPolicyInspectionResult(
@@ -167,6 +169,11 @@ public sealed partial class BrokerPolicyInspector : IBrokerPolicyInspector
         if (BrokerPolicyFailure.IsAccessDenied(ex))
         {
             return BrokerPolicyInspectionStatus.AccessDenied;
+        }
+
+        if (BrokerPolicyFailure.IsBusy(ex))
+        {
+            return BrokerPolicyInspectionStatus.Busy;
         }
 
         return ex.Kind switch

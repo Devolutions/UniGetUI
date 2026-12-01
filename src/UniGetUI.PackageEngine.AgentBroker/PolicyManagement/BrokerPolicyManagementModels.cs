@@ -26,6 +26,8 @@ public enum BrokerPolicyManagementStatus
     /// <summary>The Agent reported the filesystem hosting the policy path as unsupported. Distinct from UnsafePolicyPath/UnsupportedPolicyFormat.</summary>
     UnsupportedPolicyFilesystem,
     PolicyUnavailable,
+    /// <summary>The broker was over its connection limit and started nothing; retrying later may succeed.</summary>
+    Busy,
 }
 
 /// <summary>
@@ -46,6 +48,8 @@ public enum BrokerPolicyValidationStatus
     InvalidResponse,
     UnsupportedPlatform,
     ValidationUnavailable,
+    /// <summary>The broker was over its connection limit and started nothing; retrying later may succeed.</summary>
+    Busy,
 }
 
 /// <summary>

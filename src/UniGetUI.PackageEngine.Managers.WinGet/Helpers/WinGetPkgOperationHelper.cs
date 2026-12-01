@@ -44,8 +44,52 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         || (package.RequiresReinstallToUpdate && operation is not OperationType.Uninstall)
         || (operation is not OperationType.Install && GetSelectedLocalIdentifier(package) is not null);
 
-    private static bool OperationIsBrokered(IPackage package) =>
-        Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager;
+    internal static bool OperationIsBrokered(
+        IPackage package,
+        OperationType operation,
+        InstallOptions? options = null
+    )
+    {
+        if (package.Source.IsVirtualManager)
+            return false;
+
+        if (Settings.Get(Settings.K.UseAgentBroker))
+            return true;
+
+        if (
+            !Settings.Get(Settings.K.UseAgentBrokerForUpdates)
+            || operation is not OperationType.Update
+            || Settings.Get(Settings.K.ProhibitElevation)
+            || package.Manager.Capabilities.MustNotRunElevated
+        )
+            return false;
+
+        if (options is null)
+        {
+            return package.OverridenOptions.RunAsAdministrator is true
+                || string.Equals(
+                    package.OverridenOptions.Scope,
+                    PackageScope.Machine,
+                    StringComparison.OrdinalIgnoreCase
+                )
+                || string.Equals(
+                    package.OverridenOptions.Scope,
+                    PackageScope.Global,
+                    StringComparison.OrdinalIgnoreCase
+                );
+        }
+
+        bool requestsElevation =
+            package.OverridenOptions.RunAsAdministrator is true || options.RunAsAdministrator;
+        string? effectiveScope = package.OverridenOptions.WinGet_DropArchAndScope
+            ? null
+            : (package.OverridenOptions.Scope ?? options.InstallationScope);
+        bool isMachineScope =
+            string.Equals(effectiveScope, PackageScope.Machine, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(effectiveScope, PackageScope.Global, StringComparison.OrdinalIgnoreCase);
+
+        return requestsElevation || isMachineScope;
+    }
 
     private static string? GetFallbackIdentifier(IPackage package)
     {
@@ -263,7 +307,7 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
 
         ApplyInstallerElevationRequirements(package, options, operation);
         if (!standalone)
-            ApplyPortableLinkElevation(package, operation, portableEntry);
+            ApplyPortableLinkElevation(package, operation, portableEntry, options);
 
         if (!usePinget)
         {
@@ -499,22 +543,24 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         ApplyPortableLinkElevation(
             package,
             operation,
-            operation is OperationType.Uninstall || OperationIsBrokered(package)
+            operation is OperationType.Uninstall || OperationIsBrokered(package, operation, options)
                 ? null
-                : ReadPortableArpEntry(package)
+                : ReadPortableArpEntry(package),
+            options
         );
     }
 
     internal static void ApplyPortableLinkElevation(
         IPackage package,
         OperationType operation,
-        PortableArpEntry? portableEntry
+        PortableArpEntry? portableEntry,
+        InstallOptions? options = null
     )
     {
         if (
             operation is OperationType.Uninstall
             || package.OverridenOptions.RunAsAdministrator is not null
-            || OperationIsBrokered(package)
+            || OperationIsBrokered(package, operation, options)
         )
             return;
 
@@ -650,6 +696,14 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         OperationType operation,
         IReadOnlyList<string> processOutput,
         int returnCode
+    ) => _getOperationResult(package, operation, processOutput, returnCode, operationOptions: null);
+
+    protected override OperationVeredict _getOperationResult(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? operationOptions
     )
     {
         // See https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md for reference
@@ -813,7 +867,7 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
             uintCode is 0x8A150014
             && operation is OperationType.Update or OperationType.Uninstall
             && !package.OverridenOptions.WinGet_UseLocalIdentifier
-            && !OperationIsBrokered(package)
+            && !OperationIsBrokered(package, operation, operationOptions)
             && GetFallbackIdentifier(package) is { } localIdentifier
         )
         {

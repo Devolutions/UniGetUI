@@ -567,14 +567,14 @@ public partial class InstallOptionsViewModel : ObservableObject
 
     private async Task RefreshBrokerNoticesAsync(int generation)
     {
-        if (!IsBrokered(_package))
+        var op = CurrentOp();
+        if (!BrokerRequestBuilder.CanRouteToBroker(_package, op))
         {
             BrokerIssuesText = "";
             BrokerCustomArgumentsWarning = "";
             return;
         }
 
-        var op = CurrentOp();
         string issuesText;
         string customArgumentsWarning;
         try
@@ -582,19 +582,29 @@ public partial class InstallOptionsViewModel : ObservableObject
             var applied = await InstallOptionsFactory.LoadApplicableAsync(_package, overridePackageOptions: SnapshotOptions());
             // Resolve the location exactly as the brokered operation will (for WinGet updates
             // this may be the registry-detected location rather than the configured one).
-            var issues = await Task.Run(() =>
+            (bool isBrokered, IReadOnlyList<string> issues) = await Task.Run(() =>
             {
                 // Apply the manager's own elevation requirements first, as the brokered
                 // operation does (e.g. a WinGet installer that must run elevated).
                 _package.Manager.OperationHelper.ApplyElevationRequirements(_package, applied, op);
-                return BrokerRequestBuilder.FindProblems(
-                    _package,
-                    applied,
-                    op,
-                    PackageOperation.GetBrokerInstallLocation(_package, applied, op));
+                if (!IsBrokered(_package, applied, op))
+                {
+                    return (false, (IReadOnlyList<string>)[]);
+                }
+
+                return (
+                    true,
+                    BrokerRequestBuilder.FindProblems(
+                        _package,
+                        applied,
+                        op,
+                        PackageOperation.GetBrokerInstallLocation(_package, applied, op))
+                );
             });
-            issuesText = string.Join(Environment.NewLine, issues.Select(issue => "• " + issue));
-            customArgumentsWarning = DescribeBrokerCustomArgumentsRisk(applied, op);
+            issuesText = isBrokered
+                ? string.Join(Environment.NewLine, issues.Select(issue => "• " + issue))
+                : "";
+            customArgumentsWarning = isBrokered ? DescribeBrokerCustomArgumentsRisk(applied, op) : "";
         }
         catch (Exception ex)
         {
@@ -636,8 +646,13 @@ public partial class InstallOptionsViewModel : ObservableObject
         };
 
         // Same elevation predicate as the brokered operation: the package's own requirement
-        // (e.g. a WinGet installer that needs elevation) counts as well as the checkbox.
-        bool runsElevated = BrokerRequestValidator.RequestsElevation(_package, applied);
+        // (e.g. a WinGet installer that needs elevation) or machine-scope updates-only routing
+        // counts as well as the checkbox.
+        bool runsElevated =
+            BrokerRequestValidator.RequestsElevation(_package, applied)
+            || (!Settings.Get(Settings.K.UseAgentBroker)
+                && Settings.Get(Settings.K.UseAgentBrokerForUpdates)
+                && op is OperationType.Update);
 
         return parameters.Any(parameter => !string.IsNullOrWhiteSpace(parameter)) && runsElevated
             ? CoreTools.Translate(
@@ -645,10 +660,19 @@ public partial class InstallOptionsViewModel : ObservableObject
             : "";
     }
 
-    private static bool IsBrokered(IPackage package) =>
-        Settings.Get(Settings.K.UseAgentBroker)
-        && BrokerRequestBuilder.SupportsManager(package.Manager.Name)
-        && !package.Source.IsVirtualManager;
+    internal static bool IsBrokered(IPackage package, InstallOptions options, OperationType operation)
+    {
+        if (BrokerRequestBuilder.IsStrictlyBrokered(package))
+            return true;
+
+        bool reinstallsOnUpdate =
+            operation is OperationType.Update
+            && (options.UninstallBeforeUpdate || package.RequiresReinstallToUpdate)
+            && package.IsUpgradable
+            && PackageOperation.SupportsUninstallBeforeUpdate(package);
+        OperationType effectiveRole = reinstallsOnUpdate ? OperationType.Install : operation;
+        return BrokerRequestBuilder.IsBrokerEligible(package, options, effectiveRole);
+    }
 
     /// <summary>Builds the CLI command for the currently selected operation and options,
     /// identical to the live preview. Used by the Copy / Open-in-terminal actions.</summary>

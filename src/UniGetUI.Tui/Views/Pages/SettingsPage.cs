@@ -283,7 +283,11 @@ internal sealed class SettingsPage : UserControl, ITuiPage
                 + "\n" + CoreTools.Translate("This action cannot be undone."), CoreTools.Translate("Reset"), CoreTools.Translate("Cancel")))
             return;
         Settings.ResetSettings();
-        if (TuiEngine.IsFakeData) Settings.Set(Settings.K.UseAgentBroker, false);
+        if (TuiEngine.IsFakeData)
+        {
+            Settings.Set(Settings.K.UseAgentBroker, false);
+            Settings.Set(Settings.K.UseAgentBrokerForUpdates, false);
+        }
         TuiNotifications.Success(CoreTools.Translate("Reset UniGetUI"), CoreTools.Translate("Restart UniGetUI to fully apply changes"));
     }
 

@@ -44,6 +44,7 @@ public sealed class WinGetManagerTests : IDisposable
         Settings.SetValue(Settings.K.WinGetCliToolPreference, "");
         Settings.SetValue(Settings.K.WinGetComApiPolicy, "");
         Settings.Set(Settings.K.UseAgentBroker, false);
+        Settings.Set(Settings.K.UseAgentBrokerForUpdates, false);
     }
 
     public void Dispose()

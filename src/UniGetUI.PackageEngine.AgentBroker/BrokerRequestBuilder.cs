@@ -1,5 +1,6 @@
 using Devolutions.Now.Policy.Api;
 using Devolutions.Now.Policy.Client;
+using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
@@ -144,6 +145,91 @@ public static class BrokerRequestBuilder
         TryMapManagerName(managerName, out _);
 
     /// <summary>
+    /// Whether strict full-broker delegation (<see cref="Settings.K.UseAgentBroker"/>) applies to
+    /// this package (all supported non-virtual managers across Install, Update, and Uninstall).
+    /// </summary>
+    public static bool IsStrictlyBrokered(IPackage package) =>
+        Settings.Get(Settings.K.UseAgentBroker)
+        && SupportsManager(package.Manager.Name)
+        && !package.Source.IsVirtualManager;
+
+    /// <summary>
+    /// Whether the package operation should route through the Devolutions Agent broker based on
+    /// current settings, operation role, manager support, and (for updates-only mode) elevation.
+    /// Callers in updates-only mode should invoke
+    /// <c>IPackageOperationHelper.ApplyElevationRequirements</c> beforehand so manager-detected
+    /// elevation requirements are reflected.
+    /// </summary>
+    public static bool IsBrokerEligible(
+        IPackage package,
+        InstallOptions options,
+        OperationType role,
+        bool isReinstallStep = false)
+    {
+        if (package.Source.IsVirtualManager
+            || !TryMapManagerName(package.Manager.Name, out ManagerName manager))
+        {
+            return false;
+        }
+
+        if (Settings.Get(Settings.K.UseAgentBroker))
+        {
+            return true;
+        }
+
+        if (!Settings.Get(Settings.K.UseAgentBrokerForUpdates)
+            || isReinstallStep
+            || role is not OperationType.Update
+            || BrokerRequestValidator.ManagerRejectsElevation(manager))
+        {
+            return false;
+        }
+
+        return RequestsBrokerElevation(manager, package, options);
+    }
+
+    /// <summary>
+    /// Fast pre-check for updates-only or full broker routing before manager elevation detection
+    /// runs. Returns false when the operation cannot possibly be routed through the broker.
+    /// </summary>
+    public static bool CanRouteToBroker(
+        IPackage package,
+        OperationType role,
+        bool isReinstallStep = false)
+    {
+        if (package.Source.IsVirtualManager
+            || !TryMapManagerName(package.Manager.Name, out ManagerName manager))
+        {
+            return false;
+        }
+
+        if (Settings.Get(Settings.K.UseAgentBroker))
+        {
+            return true;
+        }
+
+        return Settings.Get(Settings.K.UseAgentBrokerForUpdates)
+            && !isReinstallStep
+            && role is OperationType.Update
+            && !BrokerRequestValidator.ManagerRejectsElevation(manager);
+    }
+
+    /// <summary>
+    /// Whether an operation requires elevation for updates-only broker routing: either explicit or
+    /// manager-detected elevation, or a machine-wide scope when elevation is allowed and the
+    /// manager supports machine scope in the broker.
+    /// </summary>
+    public static bool RequestsBrokerElevation(
+        ManagerName manager,
+        IPackage package,
+        InstallOptions options) =>
+        BrokerRequestValidator.RequestsElevation(package, options)
+        || (!Settings.Get(Settings.K.ProhibitElevation)
+            && !package.Manager.Capabilities.MustNotRunElevated
+            && !BrokerRequestValidator.ManagerRejectsMachineScope(manager)
+            && ResolveScope(manager, package, options) is Scope.Machine);
+
+    /// <summary>
     /// Maps UniGetUI manager names to the broker protocol canonical managers.
     /// PowerShell 5 and PowerShell 7 are modeled as separate managers.
     /// </summary>
@@ -198,7 +284,7 @@ public static class BrokerRequestBuilder
         return candidate;
     }
 
-    internal static bool TryMapManagerName(string managerName, out ManagerName mapped)
+    public static bool TryMapManagerName(string managerName, out ManagerName mapped)
     {
         ManagerName? result = managerName.ToLowerInvariant() switch
         {
@@ -250,7 +336,7 @@ public static class BrokerRequestBuilder
         && (manager is not ManagerName.Scoop || role is OperationType.Install);
 
     /// <summary>The scope sent to the broker for these options, or null to let it decide.</summary>
-    internal static Scope? ResolveScope(ManagerName manager, IPackage package, InstallOptions options) =>
+    public static Scope? ResolveScope(ManagerName manager, IPackage package, InstallOptions options) =>
         package.OverridenOptions.WinGet_DropArchAndScope
             ? null
             : MapScope(manager, package.OverridenOptions.Scope ?? options.InstallationScope);

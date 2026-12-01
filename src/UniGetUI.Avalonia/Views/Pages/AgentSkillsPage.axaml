@@ -40,12 +40,12 @@
                             <DataTemplate x:DataType="vm:AgentLibraryToolOption"><TextBlock Text="{Binding Name}"/></DataTemplate>
                         </ComboBox.ItemTemplate>
                     </ComboBox>
-                    <TextBox x:Name="LibrarySearch" Text="{Binding Query, Mode=TwoWay}" PlaceholderText="{t:Translate Search skills and plugins}"
-                             Width="260" automation:AutomationProperties.Name="{t:Translate Search skills and plugins}"/>
+                    <TextBox x:Name="LibrarySearch" Classes="search-field-standalone" Text="{Binding Query, Mode=TwoWay}"
+                             PlaceholderText="{t:Translate Search skills and plugins}" Width="260" automation:AutomationProperties.Name="{t:Translate Search skills and plugins}"/>
                     <Button Content="{Binding RefreshLabel}" Command="{Binding ReloadLibraryCommand}" IsEnabled="{Binding CanChangeLibrary}"/>
-                    <Button Content="{t:Translate Add skill source}" Command="{Binding ToggleAddSourceCommand}"
+                    <Button Content="{t:Translate Add skill source}" Classes="secondary-action" Command="{Binding ToggleAddSourceCommand}"
                             IsVisible="{Binding CanAddSkillSource}" IsEnabled="{Binding CanNavigate}"/>
-                    <Button Content="{t:Translate Add marketplace}" Command="{Binding AgentPlugins.ShowAddMarketplaceCommand}"
+                    <Button Content="{t:Translate Add marketplace}" Classes="secondary-action" Command="{Binding AgentPlugins.ShowAddMarketplaceCommand}"
                             IsVisible="{Binding CanAddPluginMarketplace}" IsEnabled="{Binding CanChangeLibrary}"/>
                     <ComboBox x:Name="MarketplaceFilter" ItemsSource="{Binding AgentPlugins.Marketplaces}"
                               SelectedItem="{Binding AgentPlugins.SelectedMarketplace, Mode=TwoWay}"
@@ -74,7 +74,7 @@
                         <StackPanel Spacing="6">
                             <TextBlock Text="{t:Translate Add a skill source}" FontWeight="SemiBold"/>
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                <TextBox x:Name="SourceInput" Text="{Binding SourceInput, Mode=TwoWay}" KeyDown="SourceInputKeyDown"
+                                <TextBox x:Name="SourceInput" Classes="search-field-standalone" Text="{Binding SourceInput, Mode=TwoWay}" KeyDown="SourceInputKeyDown"
                                          PlaceholderText="{t:Translate Repository or website}" IsEnabled="{Binding CanNavigate}"
                                          automation:AutomationProperties.Name="{t:Translate Skill source to add}"/>
                                 <Button Grid.Column="1" Content="{t:Translate Add and browse}" Classes="accent"
@@ -90,7 +90,7 @@
                         <StackPanel Spacing="6">
                             <TextBlock Text="{t:Translate Add a marketplace for the selected agent}" FontWeight="SemiBold"/>
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                <TextBox x:Name="MarketplaceInput" Text="{Binding AgentPlugins.MarketplaceInput, Mode=TwoWay}"
+                                <TextBox x:Name="MarketplaceInput" Classes="search-field-standalone" Text="{Binding AgentPlugins.MarketplaceInput, Mode=TwoWay}"
                                          PlaceholderText="{t:Translate Repository or Git URL}" KeyDown="MarketplaceKeyDown"
                                          automation:AutomationProperties.Name="{t:Translate Plugin marketplace source}"/>
                                 <Button Grid.Column="1" Content="{t:Translate Add and browse}" Classes="accent"
@@ -102,7 +102,7 @@
                     </Border>
                     <Border Classes="library-surface" Padding="12" IsVisible="{Binding AgentPlugins.AddingPlugin}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <TextBox x:Name="PluginInput" Text="{Binding AgentPlugins.PluginInput, Mode=TwoWay}"
+                            <TextBox x:Name="PluginInput" Classes="search-field-standalone" Text="{Binding AgentPlugins.PluginInput, Mode=TwoWay}"
                                      PlaceholderText="{t:Translate name@marketplace or /plugin install command}" KeyDown="IdentifierKeyDown"
                                      automation:AutomationProperties.Name="{t:Translate Plugin to install}"/>
                             <Button Grid.Column="1" Content="{Binding AgentPlugins.InstallActionLabel}"
@@ -113,7 +113,7 @@
                         <CheckBox Content="{t:Translate Search the public skills.sh catalog}"
                                   IsChecked="{Binding SearchPublicCatalog, Mode=TwoWay}" IsEnabled="{Binding CanNavigate}"/>
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding SearchPublicCatalog}">
-                            <TextBox Text="{Binding CatalogQuery, Mode=TwoWay}" MinWidth="180" MaxWidth="300"
+                            <TextBox x:Name="CatalogSearch" Classes="search-field-standalone" Text="{Binding CatalogQuery, Mode=TwoWay}" MinWidth="180" MaxWidth="300"
                                      PlaceholderText="{t:Translate Search skills.sh}" KeyDown="CatalogKeyDown"
                                      automation:AutomationProperties.Name="{t:Translate Search skills.sh}"/>
                             <Button Grid.Column="1" Content="{t:Translate Search skills.sh}" Command="{Binding SearchCatalogCommand}"
@@ -283,9 +283,10 @@
             </Grid>
             <Grid x:Name="PluginMarketplacesPane" Grid.Column="1" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto"
                   RowSpacing="8" IsVisible="{Binding ShowPluginMarketplaces}">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBlock Text="{t:Translate Plugin marketplaces}" FontSize="20" FontWeight="SemiBold"/>
-                    <ComboBox Grid.Column="1" ItemsSource="{Binding ToolOptions}" SelectedItem="{Binding SelectedTool, Mode=TwoWay}"
+                <Grid x:Name="MarketplacesHeader" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8">
+                    <TextBlock x:Name="MarketplacesHeading" Text="{t:Translate Plugin marketplaces}" FontSize="20" FontWeight="SemiBold"
+                               TextWrapping="Wrap"/>
+                    <ComboBox x:Name="MarketplacesToolFilter" Grid.Column="1" ItemsSource="{Binding ToolOptions}" SelectedItem="{Binding SelectedTool, Mode=TwoWay}"
                               MinWidth="190" SelectionChanged="ToolFilterChanged"
                               automation:AutomationProperties.Name="{t:Translate Filter by tool}">
                         <ComboBox.ItemTemplate>
@@ -295,13 +296,13 @@
                 </Grid>
                 <TextBlock Grid.Row="1" Text="{t:Translate Choose a tool to manage its plugin marketplaces.}" Classes="secondary"
                            IsVisible="{Binding IsAllTools}" TextWrapping="Wrap"/>
-                <Button Grid.Row="2" Content="{t:Translate Add marketplace}" Command="{Binding AgentPlugins.ShowAddMarketplaceCommand}"
+                <Button Grid.Row="2" x:Name="SourceAddMarketplaceButton" Content="{t:Translate Add marketplace}" Classes="secondary-action" Command="{Binding AgentPlugins.ShowAddMarketplaceCommand}"
                         IsVisible="{Binding HasSelectedPluginProvider}" IsEnabled="{Binding AgentPlugins.CanChange}"
                         HorizontalAlignment="Left"/>
                 <Border Grid.Row="3" Classes="library-surface" Padding="12" IsVisible="{Binding AgentPlugins.AddingMarketplace}">
                     <StackPanel Spacing="6">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <TextBox x:Name="SourceMarketplaceInput" Text="{Binding AgentPlugins.MarketplaceInput, Mode=TwoWay}"
+                            <TextBox x:Name="SourceMarketplaceInput" Classes="search-field-standalone" Text="{Binding AgentPlugins.MarketplaceInput, Mode=TwoWay}"
                                      PlaceholderText="{t:Translate Repository or Git URL}" KeyDown="MarketplaceKeyDown"
                                      automation:AutomationProperties.Name="{t:Translate Plugin marketplace source}"/>
                             <Button Grid.Column="1" Content="{t:Translate Add and browse}" Classes="accent"
@@ -323,9 +324,9 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
                 <WrapPanel Grid.Row="5" ItemSpacing="8">
-                    <Button Content="{t:Translate Refresh marketplace}" Command="{Binding AgentPlugins.RefreshMarketplaceCommand}"
+                    <Button Content="{t:Translate Refresh marketplace}" Classes="secondary-action" Command="{Binding AgentPlugins.RefreshMarketplaceCommand}"
                             IsEnabled="{Binding AgentPlugins.CanRefreshMarketplace}"/>
-                    <Button Content="{t:Translate Remove marketplace}" Command="{Binding AgentPlugins.RemoveMarketplaceCommand}"
+                    <Button Content="{t:Translate Remove marketplace}" Classes="secondary-action" Command="{Binding AgentPlugins.RemoveMarketplaceCommand}"
                             IsEnabled="{Binding AgentPlugins.CanRemoveMarketplace}"/>
                 </WrapPanel>
             </Grid>

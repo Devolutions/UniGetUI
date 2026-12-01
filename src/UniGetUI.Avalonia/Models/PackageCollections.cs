@@ -316,14 +316,23 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
             return _iconLoadTask ??= LoadIconAsync();
     }
 
-    private int _installerHostLoadStarted;
+    private readonly object _installerHostLoadLock = new();
+    private Task? _installerHostLoadTask;
 
-    public void EnsureInstallerHostLoaded()
+    public void EnsureInstallerHostLoaded() => _ = EnsureInstallerHostLoadedAsync();
+
+    public Task EnsureInstallerHostLoadedAsync()
     {
-        if (!_page.InstallerHostColumnVisible) return;
-        if (Interlocked.Exchange(ref _installerHostLoadStarted, 1) != 0) return;
-        _ = LoadInstallerHostAsync();
+        if (!_page.InstallerHostColumnVisible) return Task.CompletedTask;
+
+        lock (_installerHostLoadLock)
+        {
+            if (_installerHostLoadTask is { IsCompleted: false }) return _installerHostLoadTask;
+            return _installerHostLoadTask = LoadInstallerHostAsync();
+        }
     }
+
+    public bool HasInstallerHost => InstallerHostText.Length > 0 && InstallerHostText != UnknownInstallerHost;
 
     private string TargetInstallerVersion =>
         Package.IsUpgradable ? Package.NewVersionString : Package.VersionString;
@@ -400,10 +409,6 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
         {
             Logger.Warn($"Could not resolve the installer host for {Package.Id}: {ex.Message}");
         }
-        finally
-        {
-            Interlocked.Exchange(ref _installerHostLoadStarted, 0);
-        }
     }
 
     private async Task<IReadOnlyList<string>?> ResolveInstallerUrlsAsync(CancellationToken token)
@@ -425,6 +430,12 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
 
     private void ApplyInstallerHost(string host, string urls)
     {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => ApplyInstallerHost(host, urls));
+            return;
+        }
+
         InstallerHostText = host.Length > 0 ? host : UnknownInstallerHost;
         InstallerHostTooltip = urls.Length > 0 ? urls : null;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(InstallerHostText)));
@@ -1060,6 +1071,7 @@ public sealed class ObservablePackageCollection : AvaloniaList<PackageWrapper>
         Source,
         DownloadSize,
         ReleaseDate,
+        InstallerHost,
     }
 
     public Sorter CurrentSorter { get; private set; } = Sorter.Name;
@@ -1161,19 +1173,19 @@ public sealed class ObservablePackageCollection : AvaloniaList<PackageWrapper>
 
         return Comparer<PackageWrapper>.Create((a, b) =>
         {
-            if (sorter is Sorter.DownloadSize)
-            {
-                int resolved = (a.DownloadSizeBytes > 0 ? 0 : 1).CompareTo(b.DownloadSizeBytes > 0 ? 0 : 1);
-                if (resolved != 0) return resolved;
-            }
-            else if (sorter is Sorter.ReleaseDate)
-            {
-                int resolved = (a.ReleaseDate != default ? 0 : 1).CompareTo(b.ReleaseDate != default ? 0 : 1);
-                if (resolved != 0) return resolved;
-            }
+            int resolved = CompareResolved(a, b, sorter);
+            if (resolved != 0) return resolved;
             return ascending ? Compare(a, b, sorter) : Compare(b, a, sorter);
         });
     }
+
+    private static int CompareResolved(PackageWrapper a, PackageWrapper b, Sorter sorter) => sorter switch
+    {
+        Sorter.DownloadSize => (a.DownloadSizeBytes > 0 ? 0 : 1).CompareTo(b.DownloadSizeBytes > 0 ? 0 : 1),
+        Sorter.ReleaseDate => (a.ReleaseDate != default ? 0 : 1).CompareTo(b.ReleaseDate != default ? 0 : 1),
+        Sorter.InstallerHost => (a.HasInstallerHost ? 0 : 1).CompareTo(b.HasInstallerHost ? 0 : 1),
+        _ => 0,
+    };
 
     // Shared by the "Order by" menu (ApplyToList) and the DataGrid's native column sorting
     // (GetColumnComparer) so both order identically. Versions compare semantically via
@@ -1200,11 +1212,17 @@ public sealed class ObservablePackageCollection : AvaloniaList<PackageWrapper>
         Sorter.Name => w.Package.Name,
         Sorter.Id => w.Package.Id,
         Sorter.Source => w.Package.Source.AsString_DisplayName,
+        Sorter.InstallerHost => w.HasInstallerHost ? w.InstallerHostText : "",
         _ => w.Package.Name,
     };
 
     // Comparer for the DataGrid's native column sorting. Reflection-free (unlike SortMemberPath),
     // so it keeps working under full-trim NativeAOT release builds — see issue #5103.
-    public static IComparer GetColumnComparer(Sorter sorter) =>
-        Comparer<PackageWrapper>.Create((a, b) => Compare(a, b, sorter));
+    public static IComparer GetColumnComparer(Sorter sorter, bool ascending) =>
+        Comparer<PackageWrapper>.Create((a, b) =>
+        {
+            int resolved = CompareResolved(a, b, sorter);
+            if (resolved != 0) return ascending ? resolved : -resolved;
+            return Compare(a, b, sorter);
+        });
 }

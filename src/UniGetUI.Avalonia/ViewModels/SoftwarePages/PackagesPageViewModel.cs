@@ -366,10 +366,11 @@ public partial class PackagesPageViewModel : ViewModelBase
 
         // Restore per-page sort preferences (default: Name, ascending).
         int savedSortField = Settings.GetDictionaryItem<string, int>(Settings.K.PackageListSortFieldIndex, PageName);
-        if (savedSortField is < 0 or > 6
+        if (savedSortField is < 0 or > 7
             || (savedSortField is 3 && !RoleIsUpdateLike)
             || (savedSortField is 5 && !DownloadSizeColumnVisible)
-            || (savedSortField is 6 && !ReleaseDateColumnVisible))
+            || (savedSortField is 6 && !ReleaseDateColumnVisible)
+            || (savedSortField is 7 && !InstallerHostColumnVisible))
             savedSortField = 0;
         SortFieldIndex = savedSortField;
         SortAscending = !Settings.GetDictionaryItem<string, bool>(Settings.K.PackageListSortDescending, PageName);
@@ -629,6 +630,8 @@ public partial class PackagesPageViewModel : ViewModelBase
                 => wrapper => wrapper.EnsureDownloadSizeLoadedAsync(),
             ObservablePackageCollection.Sorter.ReleaseDate when ReleaseDateColumnVisible
                 => wrapper => wrapper.EnsureReleaseDateLoadedAsync(),
+            ObservablePackageCollection.Sorter.InstallerHost when InstallerHostColumnVisible
+                => wrapper => wrapper.EnsureInstallerHostLoadedAsync(),
             _ => null,
         };
         if (load is null) return;
@@ -869,21 +872,50 @@ public partial class PackagesPageViewModel : ViewModelBase
         4 => "Source",
         5 => "Download size",
         6 => "Release date",
+        7 => "Installer host",
         _ => "Name",
     });
 
+    public static ObservablePackageCollection.Sorter SorterForIndex(int index) => index switch
+    {
+        1 => ObservablePackageCollection.Sorter.Id,
+        2 => ObservablePackageCollection.Sorter.Version,
+        3 => ObservablePackageCollection.Sorter.NewVersion,
+        4 => ObservablePackageCollection.Sorter.Source,
+        5 => ObservablePackageCollection.Sorter.DownloadSize,
+        6 => ObservablePackageCollection.Sorter.ReleaseDate,
+        7 => ObservablePackageCollection.Sorter.InstallerHost,
+        _ => ObservablePackageCollection.Sorter.Name,
+    };
+
+    public static int? SortIndexForColumn(string? column) => column switch
+    {
+        NameColumn => 0,
+        IdColumn => 1,
+        VersionColumn => 2,
+        NewVersionColumn => 3,
+        SourceColumn => 4,
+        DownloadSizeColumn => 5,
+        ReleaseDateColumn => 6,
+        InstallerHostColumn => 7,
+        _ => null,
+    };
+
+    public void ToggleSort(int index)
+    {
+        if (SortFieldIndex == index)
+        {
+            SortAscending = !SortAscending;
+            return;
+        }
+
+        SortAscending = true;
+        SortFieldIndex = index;
+    }
+
     partial void OnSortFieldIndexChanged(int value)
     {
-        FilteredPackages.SortBy(value switch
-        {
-            1 => ObservablePackageCollection.Sorter.Id,
-            2 => ObservablePackageCollection.Sorter.Version,
-            3 => ObservablePackageCollection.Sorter.NewVersion,
-            4 => ObservablePackageCollection.Sorter.Source,
-            5 => ObservablePackageCollection.Sorter.DownloadSize,
-            6 => ObservablePackageCollection.Sorter.ReleaseDate,
-            _ => ObservablePackageCollection.Sorter.Name,
-        });
+        FilteredPackages.SortBy(SorterForIndex(value));
         OnPropertyChanged(nameof(SortFieldName));
         FilterPackages();
         StartRowValuePreload();
@@ -955,6 +987,11 @@ public partial class PackagesPageViewModel : ViewModelBase
     partial void OnReleaseDateColumnVisibleChanged(bool value)
     {
         if (!value && SortFieldIndex == 6) SortFieldIndex = 0;
+    }
+
+    partial void OnInstallerHostColumnVisibleChanged(bool value)
+    {
+        if (!value && SortFieldIndex == 7) SortFieldIndex = 0;
     }
 
     partial void OnSortAscendingChanged(bool value)
@@ -1360,6 +1397,7 @@ public partial class PackagesPageViewModel : ViewModelBase
     [RelayCommand] private void SortBySource() => SortFieldIndex = 4;
     [RelayCommand] private void SortByDownloadSize() => SortFieldIndex = 5;
     [RelayCommand] private void SortByReleaseDate() => SortFieldIndex = 6;
+    [RelayCommand] private void SortByInstallerHost() => SortFieldIndex = 7;
     [RelayCommand] private void SetSortAscending() => SortAscending = true;
     [RelayCommand] private void SetSortDescending() => SortAscending = false;
 

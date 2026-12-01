@@ -143,7 +143,17 @@ internal static partial class NpmBlockedInstallScripts
                 if (entry.ValueKind is not JsonValueKind.Object)
                     continue;
 
-                string folder = path[(path.LastIndexOf("node_modules/", StringComparison.Ordinal) + 13)..];
+                if (entry.TryGetProperty("link", out JsonElement link) && link.ValueKind is JsonValueKind.True)
+                {
+                    string target = StringProperty(entry, "resolved").Replace('\\', '/');
+                    if (target.Length == 0 || !entries.TryGetProperty(target, out _))
+                        return null;
+                    pending.Enqueue(target);
+                    continue;
+                }
+
+                int modules = path.LastIndexOf("node_modules/", StringComparison.Ordinal);
+                string folder = modules >= 0 ? path[(modules + 13)..] : path[(path.LastIndexOf('/') + 1)..];
                 string name = StringProperty(entry, "name") is { Length: > 0 } declared ? declared : folder;
                 closure.Add(new(name, StringProperty(entry, "version")));
 
@@ -171,18 +181,19 @@ internal static partial class NpmBlockedInstallScripts
 
     private static string? ResolveDependency(JsonElement entries, string fromPath, string dependency)
     {
-        string? basePath = fromPath;
-        while (true)
+        string[] segments = fromPath.Split('/');
+        for (int length = segments.Length; length >= 0; length--)
         {
-            string candidate = (basePath is null ? "" : basePath + "/") + "node_modules/" + dependency;
+            if (length > 0 && segments[length - 1] == "node_modules")
+                continue;
+
+            string directory = string.Join('/', segments, 0, length);
+            string candidate = (directory.Length == 0 ? "" : directory + "/") + "node_modules/" + dependency;
             if (entries.TryGetProperty(candidate, out _))
                 return candidate;
-            if (basePath is null)
-                return null;
-
-            int parent = basePath.LastIndexOf("/node_modules/", StringComparison.Ordinal);
-            basePath = parent < 0 ? null : basePath[..parent];
         }
+
+        return null;
     }
 
     private static string StringProperty(JsonElement element, string property) =>

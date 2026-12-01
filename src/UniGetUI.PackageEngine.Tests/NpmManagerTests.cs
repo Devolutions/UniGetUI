@@ -330,6 +330,17 @@ public sealed class NpmManagerTests
             var dependent = new PackageBuilder().WithManager(manager).WithId("rea-agents").Build();
             var blocked = new PackageBuilder().WithManager(manager).WithId("frida").Build();
             var missing = new PackageBuilder().WithManager(manager).WithId("not-in-lockfile").Build();
+            var linked = new PackageBuilder().WithManager(manager).WithId("subpkg").Build();
+            var brokenLink = new PackageBuilder().WithManager(manager).WithId("dangling").Build();
+
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(linked, OperationType.Install, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(brokenLink, OperationType.Install, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
 
             Assert.Equal(
                 OperationVeredict.Success,
@@ -422,7 +433,10 @@ public sealed class NpmManagerTests
                   "dependencies": { "bindings": "^1.5.0" }
                 },
                 "node_modules/bindings": { "version": "1.5.0" },
-                "node_modules/is-number": { "version": "7.0.0" }
+                "node_modules/is-number": { "version": "7.0.0" },
+                "node_modules/subpkg": { "resolved": "sub", "link": true },
+                "sub": { "name": "subpkg", "version": "2.0.0", "dependencies": { "frida": "17.30.0" } },
+                "node_modules/dangling": { "resolved": "gone", "link": true }
               }
             }
             """

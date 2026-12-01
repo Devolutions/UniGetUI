@@ -1022,6 +1022,43 @@ public sealed class PackageOperationsTests
         );
     }
 
+    [Fact]
+    public async Task AReinstallWhoseFailedInstallStillInstalledThePackageDoesNotSayItIsGone()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var executed = new List<string>();
+        var manager = CreateRecordingProcessManager(
+            executed,
+            operation => operation is not OperationType.Install
+        );
+        var helper = manager.TestOperationHelper;
+        helper.FailureExplanationFactory = (_, operation, _, _) =>
+            operation is OperationType.Install ? "Installed, but its install scripts were blocked." : null;
+        helper.FailureChangedPackageFactory = (_, operation, _, _) => operation is OperationType.Install;
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithName("Contoso Tool")
+            .WithId("Contoso.Tool")
+            .WithVersion("1.0.0")
+            .WithNewVersion("3.0.0")
+            .Build();
+        InitializeLoaders();
+        await UpgradablePackagesLoader.Instance.AddForeign(package);
+        using var operation = new UpdatePackageOperation(
+            package,
+            new InstallOptions { UninstallBeforeUpdate = true },
+            IgnoreParallelInstalls: true
+        );
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+        await WaitForConditionAsync(() => !UpgradablePackagesLoader.Instance.Contains(package));
+
+        Assert.Equal(OperationStatus.Failed, operation.Status);
+        Assert.Equal("Installed, but its install scripts were blocked.", operation.Metadata.FailureMessage);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

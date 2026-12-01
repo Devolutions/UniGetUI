@@ -1338,7 +1338,8 @@ namespace UniGetUI.PackageEngine.Operations
                 ExplainInstallerHashMismatch(ReturnCode);
                 ExplainApplicationCurrentlyRunning(Output, ReturnCode);
                 ExplainFileInUse(Output);
-                ExplainUninstalledByTheReinstall();
+                if (!FailureChangedPackage)
+                    ExplainUninstalledByTheReinstall();
             }
 
             return Task.FromResult(veredict);

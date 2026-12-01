@@ -1003,6 +1003,26 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         InstallOptions? options = null
     )
     {
+        if (ReportedElevatedPerUserOperation(returnCode))
+        {
+            var placeholders = new Dictionary<string, object?> { { "package", package.Name } };
+            if (ProcessIsElevated())
+                return CoreTools.Translate(
+                    "WinGet refuses to change {package} from an elevated process because it is a per-user package. Run UniGetUI as a regular user, then try again",
+                    placeholders
+                );
+
+            return options?.RunAsAdministrator is true
+                ? CoreTools.Translate(
+                    "WinGet refuses to change {package} with administrator rights because it is a per-user package. Turn off \"Run as admin\" in its installation options, then try again",
+                    placeholders
+                )
+                : CoreTools.Translate(
+                    "WinGet refuses to change {package} with administrator rights because it is a per-user package",
+                    placeholders
+                );
+        }
+
         if (ReportedWindowsInstallerBusy(processOutput, returnCode))
             return CoreTools.Translate(
                 "Another installation was still in progress, so {package} could not be changed. Wait for it to finish, then try again",
@@ -1052,6 +1072,11 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         ReadOnlySpan<char> before = trimmed[..^4].TrimEnd();
         return before.Length > 0 && before[^1] is ':' or '：';
     }
+
+    internal static bool ReportedElevatedPerUserOperation(int returnCode) =>
+        (uint)returnCode is 0x8A15007D;
+
+    internal static Func<bool> ProcessIsElevated { get; set; } = CoreTools.IsAdministrator;
 
     internal bool ReportedUpdateNotApplicable(
         IReadOnlyList<string> processOutput,

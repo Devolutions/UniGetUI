@@ -5367,6 +5367,75 @@ public sealed class WinGetManagerTests : IDisposable
     }
 
     [Fact]
+    public void WinGetExplainsAnElevatedChangeToAPerUserPackage()
+    {
+        var manager = new WinGet();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("bootandy.dust")
+            .WithName("dust")
+            .WithVersion("1.2.7")
+            .WithNewVersion("1.2.8")
+            .Build();
+        int refused = unchecked((int)0x8A15007D);
+        Func<bool> previous = WinGetPkgOperationHelper.ProcessIsElevated;
+        try
+        {
+            WinGetPkgOperationHelper.ProcessIsElevated = () => false;
+
+            OperationAssert.HasVeredict(
+                manager.OperationHelper.GetResult(package, OperationType.Update, [], refused),
+                OperationVeredict.Failure
+            );
+            string? fromOption = manager.OperationHelper.GetFailureExplanation(
+                package,
+                OperationType.Update,
+                [],
+                refused,
+                new InstallOptions { RunAsAdministrator = true }
+            );
+            Assert.NotNull(fromOption);
+            Assert.Contains("dust", fromOption);
+            Assert.Contains("\"Run as admin\"", fromOption);
+
+            string? forced = manager.OperationHelper.GetFailureExplanation(
+                package,
+                OperationType.Update,
+                [],
+                refused,
+                new InstallOptions()
+            );
+            Assert.NotNull(forced);
+            Assert.DoesNotContain("\"Run as admin\"", forced);
+
+            WinGetPkgOperationHelper.ProcessIsElevated = () => true;
+            string? elevatedApp = manager.OperationHelper.GetFailureExplanation(
+                package,
+                OperationType.Update,
+                [],
+                refused,
+                new InstallOptions { RunAsAdministrator = true }
+            );
+            Assert.NotNull(elevatedApp);
+            Assert.Contains("regular user", elevatedApp);
+
+            Assert.Null(
+                manager.OperationHelper.GetFailureExplanation(
+                    package,
+                    OperationType.Update,
+                    [],
+                    unchecked((int)0x8A150056),
+                    new InstallOptions { RunAsAdministrator = true }
+                )
+            );
+        }
+        finally
+        {
+            WinGetPkgOperationHelper.ProcessIsElevated = previous;
+        }
+    }
+
+    [Fact]
     public void WinGetDoesNotOfferTheIntegritySkipRetryWhenTheOperationRunsElevated()
     {
         var manager = new WinGet();

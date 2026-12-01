@@ -120,22 +120,24 @@ public class PolicyReplacementExecutorTests
     }
 
     [Theory]
-    [InlineData("BrokerBusy", PolicyElevationDisposition.Rejected)]
-    [InlineData("BrokerPaused", PolicyElevationDisposition.Rejected)]
-    public async Task BusyBrokerReply_IsRejectedBecauseNothingStarted(
+    [InlineData("BrokerBusy", "too many connections", "BrokerBusy")]
+    [InlineData("BrokerPaused", "package broker is busy; retry later", "BrokerBusy")]
+    [InlineData("BrokerPaused", "active policy is unavailable", "BrokerPaused")]
+    public async Task BusyOrPausedBrokerReply_IsRejectedAndForwardsTheBusyCode(
         string code,
-        PolicyElevationDisposition expected)
+        string message,
+        string expectedCode)
     {
         var transport = new ServiceUnavailableTransport(
-            $$"""{"ResponseKind":"ErrorResponse","ResponseVersion":"1.0","Server":{"ServerVersion":"1","Transport":"HttpNamedPipe"},"Code":"{{code}}","Message":"package broker is busy; retry later"}""");
+            $$"""{"ResponseKind":"ErrorResponse","ResponseVersion":"1.0","Server":{"ServerVersion":"1","Transport":"HttpNamedPipe"},"Code":"{{code}}","Message":"{{message}}"}""");
         using var client = new BrokerClient(
             PolicyReplacementExecutor.CreateClientOptions(@"CONTOSO\tester", transport));
 
         BrokerClientException exception = await Assert.ThrowsAsync<BrokerClientException>(
             () => client.GetPolicy(CancellationToken.None));
 
-        Assert.Equal(expected, PolicyReplacementExecutor.GetFailureDisposition(exception));
-        Assert.Equal(code, exception.BrokerError?.Code.ToString());
+        Assert.Equal(PolicyElevationDisposition.Rejected, PolicyReplacementExecutor.GetFailureDisposition(exception));
+        Assert.Equal(expectedCode, PolicyReplacementExecutor.GetBrokerErrorCode(exception));
     }
 
     private sealed class ServiceUnavailableTransport(string body) : IBrokerTransport

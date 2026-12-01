@@ -3,7 +3,7 @@ using Devolutions.Now.Policy.Client;
 
 namespace UniGetUI.PackageEngine.AgentBroker;
 
-internal static class BrokerPolicyFailure
+public static class BrokerPolicyFailure
 {
     public static bool IsTransportUnavailable(BrokerClientException exception) =>
         exception.Kind is BrokerClientErrorKind.BrokerUnavailable or BrokerClientErrorKind.Timeout

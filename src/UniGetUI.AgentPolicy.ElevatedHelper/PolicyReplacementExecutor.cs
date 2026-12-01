@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Devolutions.Now.Policy.Api;
 using Devolutions.Now.Policy.Client;
+using UniGetUI.PackageEngine.AgentBroker;
 using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation;
 using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation.Interop;
 
@@ -44,7 +45,7 @@ internal static class PolicyReplacementExecutor
             response.Disposition = GetFailureDisposition(ex);
             response.BrokerStatusCode = ex.StatusCode;
             response.BrokerErrorCode = Truncate(
-                ex.BrokerError?.Code.ToString() ?? ex.Kind.ToString(),
+                GetBrokerErrorCode(ex),
                 PolicyElevationProtocol.MaxBrokerErrorCodeCharacters);
             if (response.Disposition == PolicyElevationDisposition.Rejected
                 && ex.BrokerError is
@@ -78,6 +79,18 @@ internal static class PolicyReplacementExecutor
             return response;
         }
     }
+
+    /// <summary>
+    /// The code the unelevated editor receives. Only the code crosses the elevation channel, so an
+    /// older broker's busy reply, which reuses BrokerPaused, is reported as BrokerBusy here while
+    /// its message is still available.
+    /// </summary>
+    internal static string GetBrokerErrorCode(BrokerClientException exception) =>
+        exception.BrokerError is null
+            ? exception.Kind.ToString()
+            : BrokerPolicyFailure.IsBusy(exception)
+                ? nameof(ErrorCode.BrokerBusy)
+                : exception.BrokerError.Code.ToString();
 
     internal static PolicyElevationDisposition GetFailureDisposition(BrokerClientException exception)
     {

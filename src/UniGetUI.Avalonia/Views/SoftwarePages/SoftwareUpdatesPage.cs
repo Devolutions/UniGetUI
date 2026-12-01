@@ -17,6 +17,7 @@ using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
+using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.Avalonia.Views.Pages;
 
@@ -411,7 +412,7 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         bool keepUpdatesPaused = false,
         Action<UpdatePackageOperation>? beforeStart = null)
     {
-        List<UpdatePackageOperation> started = [];
+        List<(IPackage Package, InstallOptions Options)> candidates = [];
         foreach (var listed in packages)
         {
             var pkg = keepUpdatesPaused
@@ -422,7 +423,23 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
                 pkg, elevated: elevated, interactive: interactive, no_integrity: no_integrity);
             if (PackageOperation.HasPendingOperation(pkg, OperationType.Update)) continue;
             if (background && PackageOperation.IsLeftOutOfBulkUpdates(pkg, opts)) continue;
-            var op = new UpdatePackageOperation(pkg, opts)
+            candidates.Add((pkg, opts));
+        }
+
+        IReadOnlySet<IPackage> batched = AvaloniaPackageOperationHelper.RegisterHomebrewUpdateBatches(
+            candidates,
+            background
+        );
+        List<(IPackage Package, InstallOptions Options, UpdatePackageOperation Operation)> updates = [];
+        foreach (var candidate in candidates)
+        {
+            var pkg = candidate.Package;
+            var opts = candidate.Options;
+            var op = new UpdatePackageOperation(
+                pkg,
+                opts,
+                IgnoreParallelInstalls: batched.Contains(pkg)
+            )
             {
                 IsBackgroundOperation = background,
                 KeepUpdatesPaused = keepUpdatesPaused,
@@ -430,11 +447,15 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
             op.OperationSucceeded += (_, _) => TelemetryHandler.UpdatePackage(pkg, TEL_OP_RESULT.SUCCESS);
             op.OperationFailed += (_, _) => TelemetryHandler.UpdatePackage(pkg, TEL_OP_RESULT.FAILED);
             AvaloniaOperationRegistry.Add(op);
-            beforeStart?.Invoke(op);
-            _ = op.MainThread();
-            started.Add(op);
+            updates.Add((pkg, opts, op));
+        }
+        foreach (var update in updates)
+        {
+            beforeStart?.Invoke(update.Operation);
+            _ = update.Operation.MainThread();
         }
 
+        List<UpdatePackageOperation> started = [.. updates.Select(update => update.Operation)];
         return started;
     }
 

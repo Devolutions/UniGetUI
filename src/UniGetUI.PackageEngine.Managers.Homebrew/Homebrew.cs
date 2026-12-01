@@ -11,6 +11,7 @@ using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.ManagerClasses.Manager;
 using UniGetUI.PackageEngine.PackageClasses;
+using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Structs;
 
 namespace UniGetUI.PackageEngine.Managers.HomebrewManager;
@@ -118,6 +119,26 @@ public partial class Homebrew : PackageManager
         OperationHelper = new HomebrewPkgOperationHelper(this);
     }
 
+    public override void PrepareProcessEnvironment(IDictionary<string, string?> environment) =>
+        HomebrewAskpass.Apply(environment, Name);
+
+    public override void PrepareProcessEnvironment(
+        IDictionary<string, string?> environment,
+        bool isBackgroundOperation,
+        string packageName
+    ) => HomebrewAskpass.Apply(environment, packageName, isBackgroundOperation);
+
+    /// <summary>
+    /// Groups compatible macOS bulk updates into one Homebrew invocation so sudo can reuse its
+    /// ordinary authorization ticket between packages in the group.
+    /// </summary>
+    public IReadOnlySet<IPackage> RegisterUpdateBatches(
+        IReadOnlyList<(IPackage Package, InstallOptions Options)> updates
+    ) =>
+        OperationHelper is HomebrewPkgOperationHelper helper
+            ? helper.RegisterUpdateBatches(updates)
+            : new HashSet<IPackage>(ReferenceEqualityComparer.Instance);
+
     /// <summary>
     /// The sources Homebrew serves from its API without a tap: formulae everywhere, casks on macOS
     /// only (Homebrew on Linux has no casks).
@@ -179,6 +200,18 @@ public partial class Homebrew : PackageManager
         CreateNoWindow = true,
     };
 
+    internal ProcessStartInfo MakeBrewStartInfo(IReadOnlyList<string> arguments)
+    {
+        ProcessStartInfo startInfo = MakeBrewStartInfo("");
+        startInfo.Arguments = "";
+        startInfo.ArgumentList.Clear();
+        foreach (string argument in Status.ExecutableCallArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            startInfo.ArgumentList.Add(argument);
+        foreach (string argument in arguments)
+            startInfo.ArgumentList.Add(argument);
+        return startInfo;
+    }
+
     protected override void _loadManagerVersion(out string version)
     {
         using var p = new Process { StartInfo = MakeBrewStartInfo("--version") };
@@ -200,30 +233,32 @@ public partial class Homebrew : PackageManager
     protected override IReadOnlyList<Package> FindPackages_UnSafe(string query)
     {
         var packages = new List<Package>();
+        packages.AddRange(FindPackagesByType(query, "--formula", "Homebrew"));
+        if (OperatingSystem.IsMacOS())
+            packages.AddRange(FindPackagesByType(query, "--cask", "Homebrew Cask"));
+        return packages;
+    }
 
-        IManagerSource formulaeSource = SourcesHelper.Factory.GetSourceOrDefault("Homebrew");
-        IManagerSource caskSource = SourcesHelper.Factory.GetSourceOrDefault("Homebrew Cask");
-        IManagerSource currentSection = formulaeSource;
-
-        foreach (var line in RunBrewListing($"search {query}", LoggableTaskType.FindPackages).StdOut)
+    private IEnumerable<Package> FindPackagesByType(string query, string typeFlag, string sourceName)
+    {
+        IManagerSource source = SourcesHelper.Factory.GetSourceOrDefault(sourceName);
+        // Redirected `brew search` output has no Formulae/Casks headings.
+        foreach (var line in RunBrewListing($"search {typeFlag} {query}", LoggableTaskType.FindPackages).StdOut)
         {
-            if (line.StartsWith("==> Formulae")) { currentSection = formulaeSource; continue; }
-            if (line.StartsWith("==> Casks")) { currentSection = caskSource; continue; }
+            if (line.StartsWith("==>")) continue;
 
             foreach (var token in line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 var id = token.Trim();
                 if (id.Length == 0) continue;
-                packages.Add(new Package(
+                yield return new Package(
                     CoreTools.FormatAsName(id),
                     id,
                     CoreTools.Translate("Latest"),
-                    currentSection,
-                    this));
+                    source,
+                    this);
             }
         }
-
-        return packages;
     }
 
     protected override IReadOnlyList<Package> GetInstalledPackages_UnSafe()
@@ -412,7 +447,7 @@ public partial class Homebrew : PackageManager
     //   Formula: "name (old_version) < new_version"  (versions are comparable)
     //   Cask:    "name (old_version) != new_version" (versions are opaque strings)
     // Both operators must be accepted, otherwise cask updates are silently dropped.
-    [GeneratedRegex(@"^(\S+)\s+\(([^)]+)\)\s+(?:<|!=)\s+(.+)$")]
+    [GeneratedRegex(@"^(\S+)\s+\(([^)]+)\)\s+(<|!=)\s+(.+)$")]
     private static partial Regex OutdatedLineRegex();
 
     protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()
@@ -438,10 +473,10 @@ public partial class Homebrew : PackageManager
         IEnumerable<string> lines,
         IEnumerable<IPackage> installedPackages)
     {
-        // Build a lookup of installed packages to retrieve their sources (Formula vs Cask)
-        Dictionary<string, IPackage> installed = [];
+        // A formula and cask may share an ID, so retain both identities.
+        Dictionary<(bool IsCask, string Id), IPackage> installed = [];
         foreach (var pkg in installedPackages)
-            installed.TryAdd(pkg.Id, pkg);
+            installed.TryAdd((pkg.Source.Name == "Homebrew Cask", pkg.Id), pkg);
 
         var packages = new List<Package>();
         foreach (var line in lines)
@@ -451,11 +486,17 @@ public partial class Homebrew : PackageManager
 
             var id = m.Groups[1].Value.Trim();
             var oldVersion = m.Groups[2].Value.Trim();
-            var newVersion = m.Groups[3].Value.Trim();
+            bool isCask = m.Groups[3].Value == "!=";
+            var newVersion = m.Groups[4].Value.Trim();
 
-            installed.TryGetValue(id, out var installedPkg);
+            installed.TryGetValue((isCask, id), out var installedPkg);
+            // `outdated` qualifies tapped names (owner/tap/name), while `list --versions` does not.
+            if (installedPkg is null && id.Contains('/'))
+                installed.TryGetValue((isCask, id[(id.LastIndexOf('/') + 1)..]), out installedPkg);
+
             var source = installedPkg?.Source
-                ?? SourcesHelper.Factory.GetSourceOrDefault("Homebrew");
+                ?? SourcesHelper.Factory.GetSourceOrDefault(isCask ? "Homebrew Cask" : "Homebrew");
+            id = installedPkg?.Id ?? id;
 
             packages.Add(new Package(
                 CoreTools.FormatAsName(id),
@@ -467,5 +508,18 @@ public partial class Homebrew : PackageManager
         }
 
         return packages;
+    }
+
+    internal IReadOnlySet<(string Source, string Id)> GetCurrentlyOutdatedPackages()
+    {
+        IReadOnlyList<IPackage> installed = GetInstalledPackages(out bool installedFailed);
+        if (installedFailed)
+            throw new InvalidOperationException($"{Name} could not list installed packages after an update.");
+
+        BrewOutput result = RunBrewListing("outdated --verbose", LoggableTaskType.ListUpdates);
+        ThrowIfListingFailed(result.ExitCode, result.StdErr);
+        return ParseAvailableUpdates(result.StdOut, installed)
+            .Select(package => (package.Source.Name, package.Id))
+            .ToHashSet();
     }
 }

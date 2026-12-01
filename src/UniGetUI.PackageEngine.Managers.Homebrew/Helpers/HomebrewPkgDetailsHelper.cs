@@ -19,7 +19,8 @@ internal sealed class HomebrewPkgDetailsHelper : BasePkgDetailsHelper
     {
         using var p = new Process
         {
-            StartInfo = _brew.MakeBrewStartInfo($"info --json=v2 {details.Package.Id}"),
+            StartInfo = _brew.MakeBrewStartInfo(
+                $"info --json=v2 {(details.Package.Source.Name == "Homebrew Cask" ? "--cask" : "--formula")} {details.Package.Id}"),
         };
 
         IProcessTaskLogger logger = Manager.TaskLogger.CreateNew(

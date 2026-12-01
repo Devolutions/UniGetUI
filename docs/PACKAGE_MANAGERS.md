@@ -268,6 +268,33 @@ Install it from <https://brew.sh>:
 UniGetUI finds `brew` on `PATH`, and also in `/opt/homebrew/bin`, `/usr/local/bin` and
 `/home/linuxbrew/.linuxbrew/bin`. UniGetUI offers casks on macOS only.
 
+Searches, package details and operations explicitly distinguish formulae from casks, including
+when both have the same name. Updates reported with a tap-qualified name (`owner/tap/name`) are
+matched to the short name Homebrew uses in its installed-package list.
+If macOS denies a cask operation with a permission error, allow UniGetUI under **System Settings >
+Privacy & Security > App Management**, then retry. UniGetUI points this out in the operation error.
+
+Some casks run `sudo` to change or remove apps and files Homebrew cannot write. On macOS, UniGetUI
+gives foreground operations a package-named password dialog for this (through `SUDO_ASKPASS`,
+unless one is already set), so enter the password you sign in with when it appears; it gives up
+after five minutes. The dialog passes the password straight to `sudo`, and UniGetUI does not keep
+it. Background updates do not open a password dialog. When **Prohibit any kind of elevation** is
+on, no dialog is offered and those operations fail. The operation error says why `sudo` failed:
+no password entered, a wrong password, an account that is not an administrator, or elevation
+prohibited.
+
+When you update several Homebrew packages together, UniGetUI passes compatible packages to one
+`brew upgrade` invocation, so `sudo` can normally reuse its short-lived authorization between
+packages. Only updates without package-specific pre/post commands, process-kill hooks, or
+reinstall requirements are batched; formulae, casks and packages with different custom update
+arguments use separate invocations. Packages join only after their pre-operation checks pass.
+If a batch command partially fails, UniGetUI checks which packages remain outdated before
+reporting per-package results. A cancellation before the shared command starts excludes that
+package, and canceling one active package does not stop the others. If Homebrew has already begun
+the shared command, it may still update a package whose individual operation was canceled; the
+shared command is stopped only if every participating operation is canceled. System `sudo` policy
+can still require another password prompt.
+
 Check: `brew --version`
 
 ## Linux distributions

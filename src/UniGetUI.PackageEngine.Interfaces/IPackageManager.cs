@@ -40,6 +40,11 @@ namespace UniGetUI.PackageEngine.Interfaces
         public bool IdentifiersAreQuotedOnCommandLine { get; }
 
         public void PrepareProcessEnvironment(IDictionary<string, string?> environment) { }
+        public void PrepareProcessEnvironment(
+            IDictionary<string, string?> environment,
+            bool isBackgroundOperation,
+            string packageName
+        ) => PrepareProcessEnvironment(environment);
 
         /// <summary>
         /// Compares two version strings using this manager's ecosystem semantics, returning a

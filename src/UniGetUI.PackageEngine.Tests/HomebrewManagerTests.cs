@@ -1,9 +1,12 @@
 using UniGetUI.Core.Data;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.PackageEngine.Classes.Manager;
+using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Managers.HomebrewManager;
 using UniGetUI.PackageEngine.PackageClasses;
+using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Assertions;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Helpers;
 
@@ -102,6 +105,480 @@ public sealed class HomebrewManagerTests : IDisposable
                 PackageAssert.BelongsTo(package, manager, caskSource);
             }
         );
+    }
+
+    [Fact]
+    public void ParseAvailableUpdatesDisambiguatesFormulaAndCaskWithTheSameId()
+    {
+        var manager = new Homebrew();
+        IManagerSource formulaSource = manager.SourcesHelper.Factory.GetSourceOrDefault("Homebrew");
+        IManagerSource caskSource = manager.SourcesHelper.Factory.GetSourceOrDefault("Homebrew Cask");
+        IPackage formula = new Package("Docker", "docker", "27.0.1", formulaSource, manager);
+        IPackage cask = new Package("Docker", "docker", "4.33.0", caskSource, manager);
+
+        IReadOnlyList<Package> updates = manager.ParseAvailableUpdates(
+            ["docker (27.0.1) < 27.1.0", "docker (4.33.0) != 4.34.0"],
+            [formula, cask]
+        );
+
+        Assert.Collection(
+            updates,
+            update =>
+            {
+                Assert.Equal("Homebrew", update.Source.Name);
+                Assert.Equal("27.1.0", update.NewVersionString);
+            },
+            update =>
+            {
+                Assert.Equal("Homebrew Cask", update.Source.Name);
+                Assert.Equal("4.34.0", update.NewVersionString);
+            }
+        );
+    }
+
+    [Fact]
+    public void HeaderlessSearchResultsKeepTheirPackageType()
+    {
+        var manager = new ListingHomebrew(FakeTypedBrew());
+
+        IReadOnlyList<Package> packages = manager.Search("shared");
+
+        Assert.Equal(
+            OperatingSystem.IsMacOS() ? ["Homebrew", "Homebrew Cask"] : new[] { "Homebrew" },
+            packages.Select(p => p.Source.Name)
+        );
+        Assert.All(packages, p => Assert.Equal("shared", p.Id));
+    }
+
+    [Fact]
+    public void BatchUpgradeArgumentsKeepAllPackagesInOneTypedBrewInvocation()
+    {
+        var manager = new Homebrew();
+        IManagerSource caskSource = manager.SourcesHelper.Factory.GetSourceOrDefault("Homebrew Cask");
+        var options = new InstallOptions();
+        options.CustomParameters_Update.Add("--greedy");
+        IPackage first = new Package("Slack", "slack", "4.0", caskSource, manager);
+        IPackage second = new Package("Firefox", "firefox", "5.0", caskSource, manager);
+
+        IReadOnlyList<string> arguments = HomebrewPkgOperationHelper.BuildBatchUpdateArguments(
+            [(first, options), (second, options)]
+        );
+
+        Assert.Equal(["upgrade", "--cask", "slack", "firefox", "--greedy"], arguments);
+    }
+
+    [Fact]
+    public void UpdatesWithPackageHooksAreNotBatched()
+    {
+        var manager = new Homebrew();
+        IManagerSource caskSource = manager.SourcesHelper.Factory.GetSourceOrDefault("Homebrew Cask");
+        var options = new InstallOptions { PreUpdateCommand = "echo check" };
+        IPackage first = new Package("Slack", "slack", "4.0", caskSource, manager);
+        IPackage second = new Package("Firefox", "firefox", "5.0", caskSource, manager);
+
+        IReadOnlySet<IPackage> registered = manager.RegisterUpdateBatches(
+            [(first, options), (second, options)]
+        );
+
+        Assert.Empty(registered);
+    }
+
+    [Fact]
+    public async Task CompatibleMacOSUpdatesShareOneBrewProcess()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+
+        string script = Path.Combine(_testRoot, $"brew-{Guid.NewGuid():N}.sh");
+        File.WriteAllLines(script, ["#!/bin/sh", "printf '%s\\n' \"$@\""]);
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var manager = new Homebrew
+        {
+            Status = new()
+            {
+                Found = true,
+                ExecutablePath = script,
+                ExecutableCallArgs = "",
+            },
+        };
+        IManagerSource caskSource = manager.SourcesHelper.Factory.GetSourceOrDefault("Homebrew Cask");
+        var options = new InstallOptions();
+        IPackage first = new Package("Slack", "slack", "4.0", caskSource, manager);
+        IPackage second = new Package("Firefox", "firefox", "5.0", caskSource, manager);
+        manager.RegisterUpdateBatches([(first, options), (second, options)]);
+
+        var helper = Assert.IsAssignableFrom<IManagedPackageOperationHelper>(manager.OperationHelper);
+        List<string> output = [];
+        Task<OperationVeredict?> firstOperation = helper.TryPerformAsync(
+            first,
+            options,
+            OperationType.Update,
+            output.Add,
+            _ => { },
+            CancellationToken.None
+        );
+        Task<OperationVeredict?> secondOperation = helper.TryPerformAsync(
+            second,
+            options,
+            OperationType.Update,
+            _ => { },
+            _ => { },
+            CancellationToken.None
+        );
+        OperationVeredict?[] results = await Task.WhenAll(firstOperation, secondOperation);
+
+        Assert.All(results, result => Assert.Equal(OperationVeredict.Success, result));
+        Assert.Equal(["upgrade", "--cask", "slack", "firefox"], output);
+    }
+
+    [Fact]
+    public async Task CanceledPackageIsExcludedBeforeBatchStarts()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+
+        var (manager, first, second, options) = CreateBatchPackages(
+            ["#!/bin/sh", "printf '%s\\n' \"$@\""]
+        );
+        manager.RegisterUpdateBatches([(first, options), (second, options)]);
+
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        var helper = Assert.IsAssignableFrom<IManagedPackageOperationHelper>(manager.OperationHelper);
+        OperationVeredict? canceled = await helper.TryPerformAsync(
+            first,
+            options,
+            OperationType.Update,
+            _ => { },
+            _ => { },
+            cancellation.Token
+        );
+        List<string> output = [];
+        OperationVeredict? remaining = await helper.TryPerformAsync(
+            second,
+            options,
+            OperationType.Update,
+            output.Add,
+            _ => { },
+            CancellationToken.None
+        );
+
+        Assert.Equal(OperationVeredict.Canceled, canceled);
+        Assert.Equal(OperationVeredict.Success, remaining);
+        Assert.Equal(["upgrade", "--cask", "firefox"], output);
+    }
+
+    [Fact]
+    public async Task CancelingOneMemberDoesNotCancelTheOtherMembers()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+
+        var (manager, first, second, options) = CreateBatchPackages(
+            ["#!/bin/sh", "printf '%s\\n' \"$@\"", "sleep 1"]
+        );
+        manager.RegisterUpdateBatches([(first, options), (second, options)]);
+
+        var helper = Assert.IsAssignableFrom<IManagedPackageOperationHelper>(manager.OperationHelper);
+        using var firstCancellation = new CancellationTokenSource();
+        Task<OperationVeredict?> firstOperation = helper.TryPerformAsync(
+            first,
+            options,
+            OperationType.Update,
+            _ => { },
+            _ => { },
+            firstCancellation.Token
+        );
+        Task<OperationVeredict?> secondOperation = helper.TryPerformAsync(
+            second,
+            options,
+            OperationType.Update,
+            _ => { },
+            _ => { },
+            CancellationToken.None
+        );
+        await Task.Delay(100);
+        firstCancellation.Cancel();
+
+        OperationVeredict?[] results = await Task.WhenAll(firstOperation, secondOperation);
+
+        Assert.Equal(OperationVeredict.Canceled, results[0]);
+        Assert.Equal(OperationVeredict.Success, results[1]);
+    }
+
+    [Fact]
+    public async Task FailedBatchReportsOnlyPackagesStillOutdatedAsFailures()
+    {
+        if (!OperatingSystem.IsMacOS())
+            return;
+
+        var (manager, first, second, options) = CreateBatchPackages(
+            [
+                "#!/bin/sh",
+                "case \"$*\" in",
+                "  'upgrade --cask slack firefox') echo 'one cask failed'; exit 1 ;;",
+                "  'list --formula --versions'|'list --cask --versions') exit 0 ;;",
+                "  'outdated --verbose') echo 'slack (4.0) != 4.1'; exit 0 ;;",
+                "esac",
+                "exit 0",
+            ]
+        );
+        Assert.Contains(("Homebrew Cask", "slack"), manager.GetCurrentlyOutdatedPackages());
+        manager.RegisterUpdateBatches([(first, options), (second, options)]);
+
+        var helper = Assert.IsAssignableFrom<IManagedPackageOperationHelper>(manager.OperationHelper);
+        Task<OperationVeredict?> firstOperation = helper.TryPerformAsync(
+            first,
+            options,
+            OperationType.Update,
+            _ => { },
+            _ => { },
+            CancellationToken.None
+        );
+        Task<OperationVeredict?> secondOperation = helper.TryPerformAsync(
+            second,
+            options,
+            OperationType.Update,
+            _ => { },
+            _ => { },
+            CancellationToken.None
+        );
+
+        OperationVeredict?[] results = await Task.WhenAll(firstOperation, secondOperation);
+
+        Assert.Equal(OperationVeredict.Failure, results[0]);
+        Assert.Equal(OperationVeredict.Success, results[1]);
+    }
+
+    private (ListingHomebrew Manager, IPackage First, IPackage Second, InstallOptions Options) CreateBatchPackages(
+        IReadOnlyList<string> scriptLines
+    )
+    {
+        string script = Path.Combine(_testRoot, $"brew-{Guid.NewGuid():N}.sh");
+        File.WriteAllLines(script, scriptLines);
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var manager = new ListingHomebrew(script);
+        manager.Initialize();
+        IManagerSource caskSource = manager.SourcesHelper.Factory.GetSourceOrDefault("Homebrew Cask");
+        var options = new InstallOptions();
+        IPackage first = new Package("Slack", "slack", "4.0", caskSource, manager);
+        IPackage second = new Package("Firefox", "firefox", "5.0", caskSource, manager);
+        return (manager, first, second, options);
+    }
+
+    [Theory]
+    [InlineData("Homebrew", "--formula")]
+    [InlineData("Homebrew Cask", "--cask")]
+    public void DetailsDisambiguateFormulaeAndCasksWithTheSameName(string sourceName, string typeFlag)
+    {
+        var manager = new ListingHomebrew(FakeTypedBrew());
+        manager.Initialize();
+        Assert.True(manager.IsReady());
+        var source = new ManagerSource(manager, sourceName, new Uri("https://brew.sh"));
+        var details = new PackageDetails(new Package("Shared", "shared", "1.0", source, manager));
+
+        manager.DetailsHelper.GetDetails(details);
+
+        Assert.Equal(typeFlag, details.Description);
+    }
+
+    [Theory]
+    [InlineData(OperationType.Install)]
+    [InlineData(OperationType.Update)]
+    [InlineData(OperationType.Uninstall)]
+    public void OperationsDisambiguateFormulaeAndCasksWithTheSameName(OperationType operation)
+    {
+        var manager = new Homebrew();
+        foreach (var (sourceName, typeFlag) in new[] { ("Homebrew", "--formula"), ("Homebrew Cask", "--cask") })
+        {
+            var source = new ManagerSource(manager, sourceName, new Uri("https://brew.sh"));
+            var package = new Package("Shared", "shared", "1.0", source, manager);
+
+            var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), operation);
+
+            Assert.Equal(typeFlag, parameters[1]);
+            Assert.Equal("shared", parameters[2]);
+        }
+    }
+
+    [Theory]
+    [InlineData("Operation not permitted")]
+    [InlineData("Permission denied")]
+    public void CaskPermissionFailuresExplainTheAppManagementSetting(string error)
+    {
+        var manager = new Homebrew();
+        var source = new ManagerSource(manager, "Homebrew Cask", new Uri("https://brew.sh"));
+        var package = new Package("Shared", "shared", "1.0", source, manager);
+
+        string? explanation = manager.OperationHelper.GetFailureExplanation(
+            package,
+            OperationType.Update,
+            [$"Error: {error}"],
+            1
+        );
+
+        Assert.NotNull(explanation);
+        Assert.Contains("Privacy & Security > App Management", explanation);
+        Assert.Contains("allow UniGetUI", explanation);
+    }
+
+    [Theory]
+    [InlineData("Homebrew", "Operation not permitted")]
+    [InlineData("Homebrew Cask", "No such file or directory")]
+    public void UnrelatedFailuresDoNotSuggestAppManagement(string sourceName, string error)
+    {
+        var manager = new Homebrew();
+        var source = new ManagerSource(manager, sourceName, new Uri("https://brew.sh"));
+        var package = new Package("Shared", "shared", "1.0", source, manager);
+
+        Assert.Null(
+            manager.OperationHelper.GetFailureExplanation(
+                package,
+                OperationType.Install,
+                [$"Error: {error}"],
+                1
+            )
+        );
+    }
+
+    private static readonly string[] SlackWriteTestOutput =
+    [
+        "Error: slack: Failure while executing; `/usr/bin/sudo -E -- touch /Applications/Slack.app/.homebrew-write-test` exited with 1. Here's the output:",
+        "sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper",
+        "sudo: a password is required",
+    ];
+
+    [Theory]
+    [InlineData("Homebrew Cask", 0, "none was entered")]
+    [InlineData("Homebrew", 1, "none was entered")]
+    [InlineData("Homebrew Cask", 2, "macOS did not accept the password")]
+    [InlineData("Homebrew Cask", 3, "this macOS account is not an administrator")]
+    public void SudoFailuresExplainWhatHappenedToThePassword(string sourceName, int outputIndex, string expected)
+    {
+        string[][] outputs =
+        [
+            SlackWriteTestOutput,
+            ["==> Uninstalling packages with sudo (which may request your password)...", "sudo: no password was provided", "sudo: a password is required"],
+            ["Sorry, try again.", "Sorry, try again.", "sudo: 3 incorrect password attempts"],
+            ["user is not in the sudoers file."],
+        ];
+        var manager = new Homebrew();
+        var source = new ManagerSource(manager, sourceName, new Uri("https://brew.sh"));
+        var package = new Package("Shared", "shared", "1.0", source, manager);
+
+        string? explanation = manager.OperationHelper.GetFailureExplanation(
+            package,
+            OperationType.Update,
+            outputs[outputIndex],
+            1
+        );
+
+        Assert.NotNull(explanation);
+        Assert.Contains(expected, explanation);
+        Assert.DoesNotContain("App Management", explanation);
+    }
+
+    [Fact]
+    public void SudoFailuresWhileElevationIsProhibitedPointToTheSetting()
+    {
+        Settings.Set(Settings.K.ProhibitElevation, true);
+        var manager = new Homebrew();
+        var source = new ManagerSource(manager, "Homebrew Cask", new Uri("https://brew.sh"));
+        var package = new Package("Slack", "slack", "1.0", source, manager);
+
+        string? explanation = manager.OperationHelper.GetFailureExplanation(
+            package,
+            OperationType.Update,
+            SlackWriteTestOutput,
+            1
+        );
+
+        Assert.Equal(
+            "Homebrew asks for administrator rights on its own to finish this operation, and elevation is prohibited in UniGetUI's settings.",
+            explanation
+        );
+    }
+
+    [Fact]
+    public void OperationsGetAPasswordPromptForSudoOnMacOS()
+    {
+        var manager = new Homebrew();
+        var environment = new Dictionary<string, string?>();
+
+        manager.PrepareProcessEnvironment(environment);
+
+        if (!OperatingSystem.IsMacOS())
+        {
+            Assert.False(environment.ContainsKey("SUDO_ASKPASS"));
+            return;
+        }
+
+        string script = Path.Combine(CoreData.UniGetUIDataDirectory, "homebrew-askpass.sh");
+        Assert.Equal(script, environment["SUDO_ASKPASS"]);
+        Assert.Equal(
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute,
+            File.GetUnixFileMode(script)
+        );
+        Assert.Contains("Homebrew needs your administrator password", File.ReadAllText(script));
+
+        using var syntaxCheck = System.Diagnostics.Process.Start("/bin/sh", ["-n", script])!;
+        syntaxCheck.WaitForExit();
+        Assert.Equal(0, syntaxCheck.ExitCode);
+
+        // A second operation reuses the helper rather than leaving temporary copies behind.
+        manager.PrepareProcessEnvironment(new Dictionary<string, string?>());
+        Assert.Equal([script], Directory.GetFiles(CoreData.UniGetUIDataDirectory, "homebrew-askpass*"));
+    }
+
+    [Fact]
+    public void AnExistingAskpassHelperIsKept()
+    {
+        var environment = new Dictionary<string, string?> { ["SUDO_ASKPASS"] = "/usr/local/bin/my-askpass" };
+
+        new Homebrew().PrepareProcessEnvironment(environment);
+
+        Assert.Equal("/usr/local/bin/my-askpass", environment["SUDO_ASKPASS"]);
+    }
+
+    [Fact]
+    public void NoPasswordPromptIsOfferedWhileElevationIsProhibited()
+    {
+        Settings.Set(Settings.K.ProhibitElevation, true);
+        var environment = new Dictionary<string, string?>();
+
+        new Homebrew().PrepareProcessEnvironment(environment);
+
+        Assert.False(environment.ContainsKey("SUDO_ASKPASS"));
+    }
+
+    [Fact]
+    public void TapQualifiedUpdatesKeepTheInstalledPackageIdentityAndSource()
+    {
+        var manager = new Homebrew();
+        IManagerSource source = manager.SourcesHelper.Factory.GetSourceOrDefault("Homebrew");
+        IManagerSource caskSource = new ManagerSource(manager, "Homebrew Cask", new Uri("https://brew.sh"));
+        var installed = new List<IPackage>
+        {
+            new Package("Acli", "acli", "1.3.40-stable", source, manager),
+            new Package("Shared", "shared", "1.0", caskSource, manager),
+            new Package("Other", "owner/tap/other", "1.0", source, manager),
+        };
+
+        var updates = manager.ParseAvailableUpdates(
+            [
+                "atlassian/acli/acli (1.3.40-stable) < 1.3.41-stable",
+                "owner/tap/shared (1.0) != 2.0",
+                "owner/tap/other (1.0) < 2.0",
+                "owner/tap/unknown (1.0) < 2.0",
+            ],
+            installed
+        );
+
+        Assert.Equal(["acli", "shared", "owner/tap/other", "owner/tap/unknown"], updates.Select(p => p.Id));
+        Assert.Equal("1.3.41-stable", updates[0].NewVersionString);
+        Assert.Same(caskSource, updates[1].Source);
     }
 
     // Issue #5219: on Homebrew 4 and later `brew tap` prints nothing for homebrew/core, so the
@@ -267,8 +744,11 @@ public sealed class HomebrewManagerTests : IDisposable
 
     private sealed class ListingHomebrew : Homebrew
     {
+        private readonly string _executable;
+
         public ListingHomebrew(string executable)
         {
+            _executable = executable;
             Status = new UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers.ManagerStatus
             {
                 Found = true,
@@ -277,9 +757,57 @@ public sealed class HomebrewManagerTests : IDisposable
             };
         }
 
+        protected override void _loadManagerExecutableFile(out bool found, out string path, out string callArguments)
+        {
+            found = true;
+            path = _executable;
+            callArguments = "";
+        }
+
+        protected override void _loadManagerVersion(out string version) => version = "7.0.18";
+
         public IReadOnlyList<Package> ListInstalled() => GetInstalledPackages_UnSafe();
 
+        public IReadOnlyList<Package> Search(string query) => FindPackages_UnSafe(query);
+
         public IEnumerable<ManagerMaintenanceAction> ExtraActions() => GetExtraMaintenanceActions();
+    }
+
+    private string FakeTypedBrew()
+    {
+        const string formulaJson = """{"formulae":[{"desc":"--formula"}],"casks":[]}""";
+        const string caskJson = """{"formulae":[],"casks":[{"desc":"--cask"}]}""";
+        if (OperatingSystem.IsWindows())
+        {
+            string path = Path.Combine(_testRoot, $"brew-{Guid.NewGuid():N}.cmd");
+            File.WriteAllLines(path,
+            [
+                "@echo off",
+                "if \"%1\"==\"info\" goto info",
+                "if \"%1 %2\"==\"search --formula\" echo shared",
+                "if \"%1 %2\"==\"search --cask\" echo shared",
+                "exit /b 0",
+                ":info",
+                $"if \"%3\"==\"--formula\" echo {formulaJson}",
+                $"if \"%3\"==\"--cask\" echo {caskJson}",
+                "exit /b 0",
+            ]);
+            return path;
+        }
+
+        string script = Path.Combine(_testRoot, $"brew-{Guid.NewGuid():N}.sh");
+        File.WriteAllLines(script,
+        [
+            "#!/bin/sh",
+            "if [ \"$1\" = search ]; then",
+            "  if [ \"$2\" = --formula ] || [ \"$2\" = --cask ]; then echo shared; fi",
+            "elif [ \"$1\" = info ]; then",
+            $"  if [ \"$3\" = --formula ]; then echo '{formulaJson}'; fi",
+            $"  if [ \"$3\" = --cask ]; then echo '{caskJson}'; fi",
+            "fi",
+        ]);
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return script;
     }
 
     private static void CreateCask(string caskroom, string token, string version, string timestamp, string ext)

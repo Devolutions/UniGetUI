@@ -1322,6 +1322,8 @@
   "Another installation was still in progress, so {package} could not be changed. Wait for it to finish, then try again": "Another installation was still in progress, so {package} could not be changed. Wait for it to finish, then try again",
   "Another installation is in progress. Waiting for it to finish before trying again...": "Another installation is in progress. Waiting for it to finish before trying again...",
   "WinGet cannot update {package}. Its publisher requires updating it another way, for example from within the app itself": "WinGet cannot update {package}. Its publisher requires updating it another way, for example from within the app itself",
+  "{package} could not be updated because WinGet had to uninstall the installed version first, and its uninstaller could not be found. That version may already have been removed, leaving an outdated entry in Apps & Features": "{package} could not be updated because WinGet had to uninstall the installed version first, and its uninstaller could not be found. That version may already have been removed, leaving an outdated entry in Apps & Features",
+  "{package} could not be uninstalled because its uninstaller could not be found. It may already have been removed, leaving an outdated entry in Apps & Features": "{package} could not be uninstalled because its uninstaller could not be found. It may already have been removed, leaving an outdated entry in Apps & Features",
   "{package} Uninstall": "{package} Uninstall",
   "{0} is being uninstalled": "{0} is being uninstalled",
   "Uninstall succeeded": "Uninstall succeeded",

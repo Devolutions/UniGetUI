@@ -5321,6 +5321,51 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.False(manager.OperationHelper.UpdateWasRefusedByPublisher([], unchecked((int)0x8A150014)));
     }
 
+    [Theory]
+    [InlineData(OperationType.Update, "could not be updated")]
+    [InlineData(OperationType.Uninstall, "could not be uninstalled")]
+    public void WinGetExplainsAMissingUninstaller(OperationType operation, string expected)
+    {
+        var manager = new WinGet();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("GanttProject.GanttProject")
+            .WithName("GanttProject")
+            .WithVersion("3.3.3323")
+            .WithNewVersion("3.3.3330")
+            .Build();
+        string[] output =
+        [
+            "Successfully verified installer hash",
+            "Starting package uninstall...",
+            "An unexpected error occurred while executing the command: ",
+            "0x800401f5 : Application not found",
+        ];
+
+        var explanation = manager.OperationHelper.GetFailureExplanation(
+            package,
+            operation,
+            output,
+            unchecked((int)0x800401F5)
+        );
+
+        Assert.NotNull(explanation);
+        Assert.Contains("GanttProject", explanation);
+        Assert.Contains(expected, explanation);
+        Assert.Contains("uninstaller could not be found", explanation);
+    }
+
+    [Fact]
+    public void WinGetDoesNotExplainAMissingUninstallerForAnInstall()
+    {
+        var manager = new WinGet();
+        var package = new PackageBuilder().WithManager(manager).WithId("GanttProject.GanttProject").Build();
+
+        Assert.Null(
+            manager.OperationHelper.GetFailureExplanation(package, OperationType.Install, [], unchecked((int)0x800401F5))
+        );
+    }
+
     [Fact]
     public void WinGetDoesNotOfferTheIntegritySkipRetryWhenTheOperationRunsElevated()
     {

@@ -134,6 +134,24 @@ public static class NativePackageHandler
         return localIdentifier;
     }
 
+    internal static string? GetInstalledScope(IPackage package)
+    {
+        if (NativeWinGetHelper.ExternalFactory is null)
+            return null;
+
+        try
+        {
+            return GetPackage(package)?.InstalledVersion?.GetMetadata(PackageVersionMetadataField.InstalledScope);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn(
+                $"Could not read the installed scope of package {package.Id}: {ex.GetType().Name}: {ex.Message}"
+            );
+            return null;
+        }
+    }
+
     /// <summary>
     /// Get (cached or load) the native package details for the given package, if any;
     /// </summary>

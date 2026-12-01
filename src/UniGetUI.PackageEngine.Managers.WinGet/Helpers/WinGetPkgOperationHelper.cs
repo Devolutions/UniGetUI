@@ -1009,6 +1009,20 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
                 new Dictionary<string, object?> { { "package", package.Name } }
             );
 
+        if (ReportedUninstallerNotFound(returnCode))
+        {
+            if (operation is OperationType.Update)
+                return CoreTools.Translate(
+                    "{package} could not be updated because WinGet had to uninstall the installed version first, and its uninstaller could not be found. That version may already have been removed, leaving an outdated entry in Apps & Features",
+                    new Dictionary<string, object?> { { "package", package.Name } }
+                );
+            if (operation is OperationType.Uninstall)
+                return CoreTools.Translate(
+                    "{package} could not be uninstalled because its uninstaller could not be found. It may already have been removed, leaving an outdated entry in Apps & Features",
+                    new Dictionary<string, object?> { { "package", package.Name } }
+                );
+        }
+
         return operation is OperationType.Update && ReportedUpdateNotSupported(returnCode)
             ? CoreTools.Translate(
                 "WinGet cannot update {package}. Its publisher requires updating it another way, for example from within the app itself",
@@ -1016,6 +1030,9 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
             )
             : null;
     }
+
+    internal static bool ReportedUninstallerNotFound(int returnCode) =>
+        (uint)returnCode is 0x800401F5;
 
     internal static bool ReportedApplicationCurrentlyRunning(int returnCode) =>
         (uint)returnCode is 0x8A150101 or 0x8A150103 or 0x8A150111;

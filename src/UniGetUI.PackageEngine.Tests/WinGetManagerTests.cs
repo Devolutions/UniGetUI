@@ -142,6 +142,68 @@ public sealed class WinGetManagerTests : IDisposable
         PackageAssert.Matches(Assert.Single(packages), "Contoso Tool", "Contoso.Tool", "1.2.3");
     }
 
+    [Theory]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevatesSelf, Microsoft.Management.Deployment.PackageInstallerScope.User)]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevatesSelf, Microsoft.Management.Deployment.PackageInstallerScope.System)]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.Unknown, Microsoft.Management.Deployment.PackageInstallerScope.System)]
+    public void PerUserTargetIsNotPreElevatedWhenTheInstallerCanElevateItself(
+        Microsoft.Management.Deployment.ElevationRequirement requirement,
+        Microsoft.Management.Deployment.PackageInstallerScope installerScope
+    )
+    {
+        Assert.False(WinGetPkgOperationHelper.PreElevatesInstaller(requirement, installerScope, PackageScope.User));
+    }
+
+    [Theory]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevatesSelf, Microsoft.Management.Deployment.PackageInstallerScope.User, null)]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevatesSelf, Microsoft.Management.Deployment.PackageInstallerScope.Unknown, PackageScope.Machine)]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.Unknown, Microsoft.Management.Deployment.PackageInstallerScope.System, null)]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevationRequired, Microsoft.Management.Deployment.PackageInstallerScope.User, PackageScope.User)]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevationRequired, Microsoft.Management.Deployment.PackageInstallerScope.Unknown, null)]
+    public void InstallerIsPreElevatedWhenItRequiresElevationOrTargetsTheMachine(
+        Microsoft.Management.Deployment.ElevationRequirement requirement,
+        Microsoft.Management.Deployment.PackageInstallerScope installerScope,
+        string? targetScope
+    )
+    {
+        Assert.True(WinGetPkgOperationHelper.PreElevatesInstaller(requirement, installerScope, targetScope));
+    }
+
+    [Theory]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevationProhibited, Microsoft.Management.Deployment.PackageInstallerScope.System, null)]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.Unknown, Microsoft.Management.Deployment.PackageInstallerScope.User, null)]
+    [InlineData(Microsoft.Management.Deployment.ElevationRequirement.Unknown, Microsoft.Management.Deployment.PackageInstallerScope.Unknown, PackageScope.Machine)]
+    public void InstallerIsNotPreElevatedWithoutAnElevationOrMachineScopeRequirement(
+        Microsoft.Management.Deployment.ElevationRequirement requirement,
+        Microsoft.Management.Deployment.PackageInstallerScope installerScope,
+        string? targetScope
+    )
+    {
+        Assert.False(WinGetPkgOperationHelper.PreElevatesInstaller(requirement, installerScope, targetScope));
+    }
+
+    [Theory]
+    [InlineData(null, OperationType.Update, "User", PackageScope.User)]
+    [InlineData(null, OperationType.Uninstall, "user", PackageScope.User)]
+    [InlineData(null, OperationType.Update, "System", PackageScope.Machine)]
+    [InlineData(null, OperationType.Update, "", null)]
+    [InlineData(null, OperationType.Update, null, null)]
+    [InlineData(PackageScope.Machine, OperationType.Update, "User", PackageScope.Machine)]
+    [InlineData(PackageScope.User, OperationType.Update, "System", PackageScope.User)]
+    [InlineData(null, OperationType.Install, "User", null)]
+    public void PreElevationTargetsTheChosenScopeElseTheInstalledOne(
+        string? effectiveScope,
+        OperationType operation,
+        string? installedScope,
+        string? expected
+    )
+    {
+        Assert.Equal(
+            expected,
+            WinGetPkgOperationHelper.GetPreElevationTargetScope(effectiveScope, operation, () => installedScope)
+        );
+    }
+
     [Fact]
     public void NativeWinGetHelperPrefersSystemComBeforeBundledActivation()
     {

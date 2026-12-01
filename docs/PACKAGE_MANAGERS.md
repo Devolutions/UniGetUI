@@ -59,6 +59,7 @@ macOS, the first terminal emulator UniGetUI finds on Linux).
 | [Cargo](#cargo) | Yes | Yes | Yes |
 | [vcpkg](#vcpkg) | Yes | Yes | Yes |
 | [Homebrew](#homebrew) | | Yes | Yes |
+| [Mac App Store](#mac-app-store) | | Yes | |
 | [Apt](#apt), [Dnf](#dnf), [Pacman](#pacman), [AUR](#aur), [Snap](#snap), [Flatpak](#flatpak) | | | [Depends on the distribution](#linux-distributions) |
 
 Installer packages published by your organization (`.msi`, `.exe`, `.pkg`, `.dmg`) need no package
@@ -269,6 +270,78 @@ UniGetUI finds `brew` on `PATH`, and also in `/opt/homebrew/bin`, `/usr/local/bi
 `/home/linuxbrew/.linuxbrew/bin`. UniGetUI offers casks on macOS only.
 
 Check: `brew --version`
+
+## Mac App Store
+
+Mac App Store support is built directly into UniGetUI on macOS and requires **no third-party CLI tools**.
+Installed apps are discovered through Spotlight (`NSMetadataQuery` and App Store bundle receipts, including
+external App Store install volumes configured in macOS), catalog search and metadata come from Apple's
+iTunes Search and Lookup API (`itunes.apple.com`), and downloads, updates, and uninstalls run through
+UniGetUI's bundled `UniGetUIMasHelper` using macOS frameworks (`CommerceKit`, `StoreFoundation`,
+`/usr/sbin/installer`, and macOS Trash).
+
+- **Search and package IDs.** Search by app name or its numeric App Store ID. Exact IDs are resolved
+  through Apple's lookup service in the account's storefront (including compatible iPhone and iPad apps
+  offered on the Mac App Store for Apple Silicon Macs), so package links and
+  `package install --manager mas --id <id>` find apps without a prior name search.
+- **Apple Account.** UniGetUI uses the Apple Account signed in to the macOS App Store app and reads its
+  active storefront automatically (with territory normalization for regions that share another country's
+  storefront). Searching and listing installed apps and updates work without signing in; installing and
+  updating apps require an Apple Account signed in to the App Store app.
+- **OS compatibility checks.** Updates whose minimum macOS requirement exceeds the running macOS version
+  are automatically filtered out rather than offered as broken updates.
+- **Free, paid and reinstalled apps.** Free apps are acquired and installed automatically (`STDQ`), whether
+  or not the account already owns them. Paid apps must first be purchased in the App Store app and are then
+  redownloaded (`STDRDL`). Reinstalling an already-installed app is supported directly.
+- **Administrator and Touch ID authorization.** Installing, updating, and uninstalling App Store apps
+  in `/Applications` require administrator rights. UniGetUI bundles an on-demand `MachServices`
+  LaunchDaemon (`com.devolutions.unigetui.mashelper`) installed into `/Library/PrivilegedHelperTools/`.
+  You can enable it ahead of time under **Settings > Package managers > Mac App Store > Touch ID
+  authorization > Set up Touch ID**, or let the first password-authorized operation install it when
+  Touch ID is available on the Mac. Once installed, Mac App Store operations present macOS's native
+  Touch ID sheet (with **Use Password…** built into the same sheet) and stream live byte/percentage
+  download progress without modifying `sudo` or PAM. **Remove helper** boots out and deletes the daemon
+  and remembers your preference not to reinstall it automatically.
+  If Apple's Touch ID module is enabled for `sudo`, UniGetUI can also use it; otherwise it uses
+  the native macOS administrator-password dialog. UniGetUI never receives your password and does
+  not change the system's `sudo` or Touch ID settings.
+  The App Store always uses the Apple Account of the user running UniGetUI, even if another administrator
+  authorizes the operation. When **Prohibit any kind of
+  Elevation via UniGetUI Elevator or GSudo** is turned on, under **Settings > Administrator rights
+  and other dangerous settings**, those operations fail instead. Uninstalling moves the app to the
+  requesting user's Trash.
+- **Native helper safety.** Both XPC ends validate the message's audit identity against the helper's
+  code-signing requirement, verify that the requesting user is the active console administrator,
+  and perform authentication in a per-operation worker inside the user's login session. The helper
+  accepts only a supported verb and a numeric App Store ID — never an external executable path, shell
+  command, or custom CLI switch. Before authentication, the helper snapshots itself into
+  `/private/var/run/com.devolutions.unigetui.mashelper` and validates its signature and system-only
+  Mach-O imports. No passwords, biometric data, or reusable authorization tokens are collected or saved.
+  The helper is hardened independently of the desktop app.
+- **Enabling Touch ID for sudo (optional, system-wide).** On macOS Sonoma and later, an administrator
+  can create `/etc/pam.d/sudo_local` from Apple's `/etc/pam.d/sudo_local.template` and uncomment
+  `auth sufficient pam_tid.so`. Preserve any existing local rules rather than overwriting the file;
+  `/etc/pam.d/sudo` must include `sudo_local`. This changes authentication for **all sudo commands**,
+  not just UniGetUI, and retains the standard password fallback. UniGetUI avoids `sudo -A`, because
+  Apple's Touch ID module explicitly disables its UI in askpass mode.
+- **Progress, cache reset, and cancellation.** The native helper and `sudo` paths stream live download
+  progress (`OperationProgress`) and phase messages; AppleScript's password path buffers output until
+  completion. Canceling the Touch ID prompt cancels the operation without opening another prompt.
+  Once a store operation has started, failures never trigger automatic retries. UniGetUI waits for a
+  submitted privileged operation to finish rather than leave an installer running untracked. Use
+  **Reset App Store cache** in the manager maintenance menu to restart stuck user store agents and clear
+  cached partial downloads.
+- **No downloads initiated / Redownload unavailable.** This is a store-side failure after
+  authorization, not a rejection of your macOS password. Mac administrator authorization and Apple
+  Account sign-in are separate. Open the app in the App Store, try there, and complete any account
+  prompts directly in Apple's app. A successful administrator-password prompt does not resolve an
+  Apple Account sign-in or password-change requirement.
+  Check which Apple Account acquired it and whether it is still available in your region.
+  UniGetUI does not automatically uninstall, buy, or reacquire apps to bypass this error.
+- **Versions.** The App Store only offers the latest version of an app, so UniGetUI cannot install
+  a specific version.
+- **Details.** Descriptions, icons and screenshots come from Apple's public lookup service
+  (`itunes.apple.com`), for the storefront of the account signed in to the App Store.
 
 ## Linux distributions
 

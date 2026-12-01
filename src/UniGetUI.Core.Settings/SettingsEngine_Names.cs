@@ -185,6 +185,7 @@ public static partial class Settings
         SkillsNotionCliVersion,
         SkillsShDiscoveryEnabled,
         DisableLinuxDesktopEntry,
+        DisableMasTouchIdHelper,
 
         Test1,
         Test2,
@@ -379,6 +380,7 @@ public static partial class Settings
             K.SkillsNotionCliVersion => "SkillsNotionCliVersion",
             K.SkillsShDiscoveryEnabled => "SkillsShDiscoveryEnabled",
             K.DisableLinuxDesktopEntry => "DisableLinuxDesktopEntry",
+            K.DisableMasTouchIdHelper => "DisableMasTouchIdHelper",
 
             K.Test1 => "TestSetting1",
             K.Test2 => "TestSetting2",

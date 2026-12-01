@@ -147,6 +147,7 @@ internal static class ManagerIconResolver
             "pacman" => "pacman",
             "aur" => "pacman",
             "skills" => "skills",
+            "mas" or "macappstore" => "macappstore",
             _ => "ms_store",
         };
         return $"avares://UniGetUI/Assets/Symbols/{name}.svg";

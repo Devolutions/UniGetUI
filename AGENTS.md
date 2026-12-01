@@ -206,6 +206,47 @@ Its format-agnostic parts live in the shared feed project described in the next 
 - The Catalog Editor's **Package feed** dialog (`PkgFeedEditor`, `PkgFeedEditorViewModel`) edits
   `pkgFeed`/`allowUnsignedPackages` and previews a feed through `PkgFeedInspector`.
 
+## Mac App Store (mas)
+
+`UniGetUI.PackageEngine.Managers.MacAppStore` (id `mas`, macOS only) is built directly into UniGetUI
+with **no third-party CLI dependency** (portions adapted from MIT-licensed `mas-cli/mas`; see
+`src/UniGetUI.PackageEngine.Managers.MacAppStore/THIRD_PARTY_NOTICES.md`); packages are App Store
+ids (adam ids).
+
+- Installed apps come from `UniGetUIMasHelper list`, which queries Spotlight (`NSMetadataQuery` over
+  `/Applications` and any `com.apple.appstored` `PreferredVolume`, canonicalizing paths, skipping
+  TestFlight `adamID == 0` entries and missing bundles, and auto-indexing bundles with
+  `_MASReceipt/receipt` or `Wrapper/iTunesMetadata.plist`).
+- Storefront resolution reads `ISAccountService.storeFrontWithReplyBlock:` (`UniGetUIMasHelper storefront`)
+  and normalizes numeric StoreFront IDs and ISO territories (`AppStoreRegion`) to Apple's two-letter
+  catalog country code.
+- Search, update detection, details, icons and screenshots use `AppStoreCatalog` (`itunes.apple.com/search`
+  and batched `itunes.apple.com/lookup`, up to 100 IDs per request, with misses and failures cached;
+  `Peek` never goes to the network). Apple Silicon Macs also surface `kind == "software"` apps whose
+  `supportedDevices` include `MacDesktop-MacDesktop`. Update detection skips `mac-software` releases
+  whose `minimumOsVersion` exceeds `CurrentMacOSVersion`.
+- A free app is acquired and installed with `get` (`STDQ`), paid owned apps redownload with `install`
+  (`STDRDL`), updates run `update`, and uninstalls move verified App Store bundles into the requesting
+  user's Trash. `GetExtraMaintenanceActions` provides `reset-cache` (`UniGetUIMasHelper reset`).
+- Downloads and installs run in `UniGetUIMasHelper` (`CommerceKit`/`StoreFoundation` `CKPurchaseController`
+  + `CKDownloadQueueObserver`), streaming structured `@@UNIGETUI_PROGRESS@@` updates into
+  `OperationProgress`, hard-linking `.pkg` and `receipt` artifacts from `CKDownloadDirectory` to handle
+  macOS's `PKInstallErrorDomain` 201 restriction via root `/usr/sbin/installer -dumplog -pkg`, and
+  registering the installed bundle with `mdimport` and `LSRegisterURL`.
+- `NativeMas` drives the on-demand `MachServices` LaunchDaemon at
+  `/Library/PrivilegedHelperTools/com.devolutions.unigetui.mashelper` and
+  `/Library/LaunchDaemons/com.devolutions.unigetui.mashelper.plist` (never `SMAppService`), using
+  authenticated XPC (`SecCodeCreateWithXPCMessage`), root staging in
+  `/private/var/run/com.devolutions.unigetui.mashelper`, and `LAContext`
+  (`LAPolicyDeviceOwnerAuthentication`, offering Touch ID, Apple Watch, and in-sheet password fallback).
+  It never accepts an external executable path or shell command. Fallback uses configured `pam_tid.so`
+  `sudo -S` or `osascript` (`launchctl asuser <uid> UniGetUIMasHelper perform-root ...`), bootstrapping
+  the helper on the first password-authorized operation unless `DisableMasTouchIdHelper` is set.
+- Tests swap `NativeMas.HelperPath`, `NativeMas.CanBootstrapWithHelper`,
+  `NativeMas.HasInstalledDaemonFiles`, `ElevatedMas.RunProcess`, `ElevatedMas.UserIds`,
+  `ElevatedMas.TouchIdSudoEnabled`, `MacAppStorePkgOperationHelper.IsRoot` and
+  `AppStoreCatalog.Download`, plus `scripts/macos/MasHelperTests.m` on macOS.
+
 ## Installer feeds shared by macOS and Windows
 
 `UniGetUI.PackageEngine.Managers.Generic.InstallerFeeds` holds what does not depend on the file
@@ -269,7 +310,7 @@ So the comparison is per-manager, not global. `IPackageManager.CompareVersions(a
 usual negative/zero/positive, or `null` when two versions cannot be meaningfully compared:
 
 - **Default** (`PackageManager.CompareVersions`) - the numeric comparison above. Used by WinGet,
-  Apt, Dnf, Homebrew, vcpkg, Snap and Flatpak.
+  Apt, Dnf, Homebrew, Mac App Store, vcpkg, Snap and Flatpak.
 - **`ScoopVersion`** in the Scoop manager project - a port of Scoop's own `Compare-Version`
   (`lib/versions.ps1`), which is what `scoop status` uses to call an app outdated. A dash
   revision stays newer (`7.1.2-35` > `7.1.2`), while a part matching `alpha|beta|rc|pre` ranks

@@ -378,7 +378,7 @@
                 </Border.MaxHeight>
                 <Grid ColumnDefinitions="332,*">
                     <Grid Name="VersionBrowserContent" RowDefinitions="Auto,Auto,*" Margin="10">
-                        <TextBox Text="{Binding SearchText, Mode=TwoWay}"
+                        <TextBox Classes="search-field-standalone" Text="{Binding SearchText, Mode=TwoWay}"
                                  PlaceholderText="{t:Translate Search versions}"
                                  automation:AutomationProperties.Name="{t:Translate Search versions}"/>
                         <Border Grid.Row="1" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1"
@@ -679,7 +679,7 @@
                     <Border Grid.Row="2" BorderBrush="{DynamicResource AppBorderBrush}" BorderThickness="0,0,0,1"
                             Padding="0,0,0,8">
                         <StackPanel Spacing="6">
-                            <TextBox Name="SimulatorRuntimeSearch" Text="{Binding SearchText, Mode=TwoWay}"
+                            <TextBox Name="SimulatorRuntimeSearch" Classes="search-field-standalone" Text="{Binding SearchText, Mode=TwoWay}"
                                      PlaceholderText="{t:Translate Search runtimes}"
                                      automation:AutomationProperties.Name="{t:Translate Search runtimes}"/>
                             <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">

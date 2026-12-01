@@ -24,7 +24,8 @@ public sealed class XcodeSettingsTests
         Assert.Contains("settings-card", frame.Classes);
         Assert.Equal(header, card.Header);
         Assert.Contains(card.GetLogicalDescendants().OfType<TextBlock>(), text => text.Text == header);
-        Assert.Contains(frame.GetLogicalDescendants().OfType<TextBox>(), box => box.Parent is StackPanel);
+        TextBox editor = Assert.Single(frame.GetLogicalDescendants().OfType<TextBox>(), box => box.Parent is StackPanel);
+        Assert.Contains("search-field-standalone", editor.Classes);
     }, CancellationToken.None);
 }
 #endif

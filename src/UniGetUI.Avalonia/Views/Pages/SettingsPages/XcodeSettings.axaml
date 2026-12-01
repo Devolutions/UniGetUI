@@ -96,7 +96,7 @@
                                    CornerRadius="0">
                 <settings:SettingsCard.Content>
                     <StackPanel Width="260" Spacing="6">
-                        <TextBox Text="{Binding InstallDirectoryDraft}" PlaceholderText="{t:Translate Default}"
+                        <TextBox Classes="search-field-standalone" Text="{Binding InstallDirectoryDraft}" PlaceholderText="{t:Translate Default}"
                                  automation:AutomationProperties.Name="{t:Translate Installation directory}"/>
                         <Button Content="{t:Translate Apply}" Command="{Binding ApplyInstallDirectoryCommand}"
                                 IsEnabled="{Binding !Account.IsBusy}" HorizontalAlignment="Left"/>
@@ -114,7 +114,7 @@
                                    CornerRadius="0">
                 <settings:SettingsCard.Content>
                     <StackPanel Width="260" Spacing="6">
-                        <TextBox Text="{Binding ArchiveDirectoryDraft}" PlaceholderText="{t:Translate Default}"
+                        <TextBox Classes="search-field-standalone" Text="{Binding ArchiveDirectoryDraft}" PlaceholderText="{t:Translate Default}"
                                  automation:AutomationProperties.Name="{t:Translate Archive directory}"/>
                         <Button Content="{t:Translate Apply}" Command="{Binding ApplyArchiveDirectoryCommand}"
                                 IsEnabled="{Binding !Account.IsBusy}" HorizontalAlignment="Left"/>

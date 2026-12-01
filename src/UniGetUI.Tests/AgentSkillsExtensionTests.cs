@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -292,6 +293,88 @@ public sealed class AgentSkillsExtensionTests
         Assert.True(vm.NeedsSetup);
         Assert.Empty(vm.Skills);
         Assert.Equal(1, backend.AvailableReads);
+        return true;
+    }, CancellationToken.None);
+
+    [Theory]
+    [InlineData(720)]
+    [InlineData(1200)]
+    public Task LibraryAndSourcesInputsShareStandaloneStyleAndFitTheSourcesPane(int width) => _session.Dispatch<bool>(async () =>
+    {
+        using var fixture = new AgentSkillsSettingsTestFixture();
+        var vm = new AgentSkillsViewModel(new AgentSkillsService(new RecordingBackend()) { SkillsShDiscoveryEnabled = true });
+        vm.AgentPlugins.Stop();
+        var page = new AgentSkillsPage(vm);
+        AgentLibraryTestEvidence.AddApplicationResources(page);
+        using var host = new AgentSkillsSettingsTestWindow(page, width);
+
+        var search = page.FindControl<TextBox>("LibrarySearch")!;
+        Assert.True(search.IsEffectivelyVisible);
+        Assert.Contains(search.GetVisualDescendants().OfType<Border>(), child => child.Name == "SearchFieldStandaloneUnderline");
+        foreach (var name in new[] { "SourceInput", "MarketplaceInput", "PluginInput", "CatalogSearch", "SourceMarketplaceInput" })
+        {
+            var box = page.FindControl<TextBox>(name)!;
+            Assert.Contains("search-field-standalone", box.Classes);
+            Assert.Same(search.Template, box.Template);
+        }
+        Assert.Contains("secondary-action", page.FindControl<Button>("SourceAddMarketplaceButton")!.Classes);
+        var library = page.FindControl<Grid>("LibraryWorkspace")!;
+        foreach (var label in new[] { "Add skill source", "Add marketplace" })
+            Assert.Contains("secondary-action", Assert.Single(library.GetLogicalDescendants().OfType<Button>(),
+                button => Equals(button.Content, label)).Classes);
+        var marketplaces = page.FindControl<Grid>("PluginMarketplacesPane")!;
+        foreach (var label in new[] { "Refresh marketplace", "Remove marketplace" })
+            Assert.Contains("secondary-action", Assert.Single(marketplaces.GetLogicalDescendants().OfType<Button>(),
+                button => Equals(button.Content, label)).Classes);
+
+        await SelectLibraryViewAsync(page, host, vm, (int)AgentLibraryView.Sources);
+        Assert.True(vm.ShowSkillSources);
+        Assert.True(vm.ShowPluginMarketplaces);
+        vm.AgentPlugins.ShowAddMarketplaceCommand.Execute(null);
+        host.Pump();
+        var input = page.FindControl<TextBox>("SourceMarketplaceInput")!;
+        Assert.True(input.IsEffectivelyVisible);
+        Assert.NotNull(input.GetVisualDescendants().OfType<Border>().SingleOrDefault(b => b.Name == "SearchFieldStandaloneUnderline"));
+        var add = Assert.Single(marketplaces.GetVisualDescendants().OfType<Button>(), button => Equals(button.Content, "Add and browse"));
+        Assert.Contains("accent", add.Classes);
+        var skillSources = page.FindControl<Grid>("SkillSourcesPane")!;
+        Assert.True(skillSources.IsEffectivelyVisible);
+        Assert.True(skillSources.Bounds.Right <= marketplaces.Bounds.Left);
+        Assert.InRange(input.Bounds.Width, 100, double.MaxValue);
+        Assert.InRange(input.Bounds.Height, 30, 40);
+        var addRight = add.TranslatePoint(new Point(add.Bounds.Width, 0), marketplaces)!.Value.X;
+        Assert.InRange(addRight, add.Bounds.Width, marketplaces.Bounds.Width);
+        var heading = page.FindControl<TextBlock>("MarketplacesHeading")!;
+        var toolFilter = page.FindControl<ComboBox>("MarketplacesToolFilter")!;
+        var headingLine = heading.TextLayout.TextLines;
+        Assert.Single(headingLine);
+        Assert.False(headingLine[0].HasCollapsed);
+        Assert.True(toolFilter.IsEffectivelyVisible);
+        Assert.InRange(toolFilter.TranslatePoint(new Point(toolFilter.Bounds.Width, 0), marketplaces)!.Value.X, 1, marketplaces.Bounds.Width);
+        if (width >= 1200)
+        {
+            Assert.Equal(0, Grid.GetRow(toolFilter));
+            Assert.True(heading.Bounds.Right <= toolFilter.Bounds.Left);
+        }
+        else
+        {
+            Assert.Equal(1, Grid.GetRow(toolFilter));
+            Assert.True(toolFilter.Bounds.Top >= heading.Bounds.Bottom);
+        }
+        Assert.True(input.Focus());
+        host.Pump();
+        AgentLibraryTestEvidence.Capture(host, $"inputs-sources-marketplace-{width}");
+
+        await SelectLibraryViewAsync(page, host, vm, (int)AgentLibraryView.Discover);
+        vm.ToggleAddSourceCommand.Execute(null);
+        vm.SearchPublicCatalog = true;
+        host.Pump();
+        AgentLibraryTestEvidence.Capture(host, $"inputs-discover-{width}");
+        vm.AgentPlugins.ShowInstallIdentifierCommand.Execute(null);
+        host.Pump();
+        page.FindControl<TextBox>("PluginInput")!.Focus();
+        host.Pump();
+        AgentLibraryTestEvidence.Capture(host, $"inputs-discover-plugin-{width}");
         return true;
     }, CancellationToken.None);
 

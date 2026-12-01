@@ -3,6 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using UniGetUI.Avalonia.Infrastructure;
@@ -29,6 +31,7 @@ public partial class AgentSkillsPage : UserControl
         sources.SourcesChanged += async (_, _) => await viewModel.OnSourcesChangedAsync();
         SourcesHost.Content = sources;
         SizeChanged += (_, _) => UpdateWorkspace();
+        PluginMarketplacesPane.SizeChanged += (_, e) => UpdateMarketplacesHeader(e.NewSize.Width);
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Left && e.KeyModifiers.HasFlag(KeyModifiers.Alt)
@@ -105,6 +108,18 @@ public partial class AgentSkillsPage : UserControl
         SourcesWorkspace.ColumnDefinitions[1].Width = _viewModel.ShowPluginMarketplaces
             ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         SourcesWorkspace.ColumnSpacing = _viewModel.ShowSkillSources && _viewModel.ShowPluginMarketplaces ? 16 : 0;
+    }
+
+    private void UpdateMarketplacesHeader(double width)
+    {
+        using var heading = new TextLayout(MarketplacesHeading.Text ?? "",
+            new Typeface(MarketplacesHeading.FontFamily, MarketplacesHeading.FontStyle, MarketplacesHeading.FontWeight),
+            MarketplacesHeading.FontSize, null);
+        double filter = Math.Max(MarketplacesToolFilter.MinWidth, MarketplacesToolFilter.DesiredSize.Width);
+        bool stacked = width < heading.WidthIncludingTrailingWhitespace + MarketplacesHeader.ColumnSpacing + filter;
+        Grid.SetRow(MarketplacesToolFilter, stacked ? 1 : 0);
+        Grid.SetColumn(MarketplacesToolFilter, stacked ? 0 : 1);
+        MarketplacesHeader.RowSpacing = stacked ? 8 : 0;
     }
 
     private async void LibraryViewChanged(object? sender, SelectionChangedEventArgs e)

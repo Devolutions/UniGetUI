@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using UniGetUI.Avalonia.Infrastructure;
 using UniGetUI.Avalonia.ViewModels.Pages;
@@ -16,6 +17,29 @@ public partial class GitRepositoriesPage : UserControl
 
         PageGrid.RowDefinitions[DetailsRow].Height = new GridLength(GitRepositoryList.DetailsHeight);
         DetailsSplitter.DragCompleted += (_, _) => SaveDetailsHeight();
+
+        LayoutUpdated += (_, _) => ShareScrollBarGutter();
+    }
+
+    private void ShareScrollBarGutter()
+    {
+        double repositoryGutter = ScrollBarGutter(RepositoryList.Scroll as ScrollViewer);
+        double worktreeGutter = ScrollBarGutter(WorktreeScroll);
+        double shared = Math.Max(repositoryGutter, worktreeGutter);
+        SetRightMargin(RepositoryHeaderBorder, shared);
+        SetRightMargin(WorktreeHeaderBorder, shared);
+        SetRightMargin(RepositoryList, shared - repositoryGutter);
+        SetRightMargin(WorktreeScroll, shared - worktreeGutter);
+    }
+
+    private static double ScrollBarGutter(ScrollViewer? viewer) =>
+        viewer is { IsEffectivelyVisible: true } ? Math.Max(0, viewer.Bounds.Width - viewer.Viewport.Width) : 0;
+
+    private static void SetRightMargin(Control control, double right)
+    {
+        Thickness margin = control.Margin;
+        if (margin.Right != right)
+            control.Margin = new Thickness(margin.Left, margin.Top, right, margin.Bottom);
     }
 
     /// <summary>

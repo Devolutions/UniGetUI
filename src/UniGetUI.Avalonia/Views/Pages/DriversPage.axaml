@@ -168,7 +168,8 @@
         <Panel Grid.Row="5">
             <ListBox Name="DriverList"
                      ItemsSource="{Binding Updates}"
-                     Background="Transparent" Padding="0"
+                     Background="Transparent" Padding="0" Margin="0,0,-8,0"
+                     ScrollViewer.VerticalScrollBarVisibility="Visible"
                      IsVisible="{Binding HasUpdates}"
                      automation:AutomationProperties.Name="{t:Translate Driver updates}">
                 <ListBox.ItemTemplate>
@@ -233,7 +234,7 @@
                                                    TextTrimming="CharacterEllipsis" MaxWidth="260"
                                                    ToolTip.Tip="{Binding StateText}"/>
                                     </Border>
-                                    <Button Content="{t:Translate Install}" Classes="accent" MinWidth="96"
+                                    <Button Content="{t:Translate Install}" Classes="accent" MinWidth="96" HorizontalContentAlignment="Center"
                                             IsVisible="{Binding CanInstall}"
                                             IsEnabled="{Binding !$parent[UserControl].((vm:DriversViewModel)DataContext).IsBusy}"
                                             Command="{Binding $parent[UserControl].((vm:DriversViewModel)DataContext).InstallOneCommand}"

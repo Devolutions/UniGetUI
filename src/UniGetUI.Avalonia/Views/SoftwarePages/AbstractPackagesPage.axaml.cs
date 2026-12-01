@@ -131,6 +131,8 @@ public abstract partial class AbstractPackagesPage : UserControl,
         InitializeToolbarOverflow();
         ViewModel.FilteredPackages.SelectionStateChanged += (_, _) => ScheduleSelectionGatesRefresh();
         PackageList.SelectionChanged += (_, _) => ScheduleSelectionGatesRefresh();
+        ViewModel.FilteredPackagesRebuilding += SaveListSelection;
+        ViewModel.FilteredPackagesRebuilt += RestoreListSelection;
         // Posted, so subclass predicates only run once their constructor has finished
         ScheduleSelectionGatesRefresh();
 
@@ -567,6 +569,32 @@ public abstract partial class AbstractPackagesPage : UserControl,
         OrderByInstallerHost_Menu.Icon = Check(ViewModel.SortFieldIndex == 7);
         OrderByAscending_Menu.Icon = Check(ViewModel.SortAscending);
         OrderByDescending_Menu.Icon = Check(!ViewModel.SortAscending);
+    }
+
+    private object? _selectedItemBeforeRebuild;
+    private List<object>? _selectedItemsBeforeRebuild;
+
+    private void SaveListSelection()
+    {
+        _selectedItemBeforeRebuild = PackageList.SelectedItem;
+        _selectedItemsBeforeRebuild = PackageList.SelectedItems.Cast<object>().ToList();
+    }
+
+    private void RestoreListSelection()
+    {
+        object? primary = _selectedItemBeforeRebuild;
+        List<object>? items = _selectedItemsBeforeRebuild;
+        _selectedItemBeforeRebuild = null;
+        _selectedItemsBeforeRebuild = null;
+        if (primary is null || items is null) return;
+
+        var present = new HashSet<object>(ViewModel.FilteredPackages, ReferenceEqualityComparer.Instance);
+        if (present.Contains(primary)) PackageList.SelectedItem = primary;
+        foreach (object item in items)
+        {
+            if (!ReferenceEquals(item, primary) && present.Contains(item))
+                PackageList.SelectedItems.Add(item);
+        }
     }
 
     private void UpdateSortArrows()

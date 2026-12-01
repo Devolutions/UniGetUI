@@ -772,13 +772,18 @@ public partial class PackagesPageViewModel : ViewModelBase
         }
     }
 
+    public event Action? FilteredPackagesRebuilding;
+    public event Action? FilteredPackagesRebuilt;
+
     public void FilterPackages()
     {
         var filter = BuildPackageFilter(out string query);
         var results = FilteredPackages.ApplyToList(_wrappedPackages.Where(filter)).ToList();
 
+        FilteredPackagesRebuilding?.Invoke();
         FilteredPackages.Clear();
         foreach (var w in results) FilteredPackages.Add(w);
+        FilteredPackagesRebuilt?.Invoke();
 
         UpdateFilteredState(query);
     }

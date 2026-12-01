@@ -10,6 +10,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -6622,6 +6623,24 @@ public sealed class XcodeTests : IDisposable
     });
 
     // ─── The page itself ─────────────────────────────────────────────────────
+
+    [Fact]
+    public Task TheSearchBoxesUseTheSharedStandaloneInputStyle() => _session.Dispatch(() =>
+    {
+        var vm = new XcodeViewModel(new FakeXcodes().Service);
+        try
+        {
+            var view = new XcodePage(vm);
+            TextBox versions = Assert.Single(view.GetLogicalDescendants().OfType<TextBox>(),
+                box => box.PlaceholderText == "Search versions");
+            Assert.Contains("search-field-standalone", versions.Classes);
+            Assert.Contains("search-field-standalone", view.FindControl<TextBox>("SimulatorRuntimeSearch")!.Classes);
+        }
+        finally
+        {
+            vm.Stop();
+        }
+    }, CancellationToken.None);
 
     [Theory]
     [InlineData(false)]

@@ -33,28 +33,55 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             _ => throw new InvalidDataException("Invalid package operation"),
         };
 
-        if (
-            package.OverridenOptions.Scope == PackageScope.Global
-            || (
-                package.OverridenOptions.Scope is null
-                && options.InstallationScope == PackageScope.Global
-            )
-        )
+        if (IsGlobal(package, options) is true)
             parameters.Add("--global");
 
         if (options.PreRelease)
             parameters.AddRange(["--include", "dev"]);
 
-        parameters.AddRange(
-            operation switch
-            {
-                OperationType.Update => options.CustomParameters_Update,
-                OperationType.Uninstall => options.CustomParameters_Uninstall,
-                _ => options.CustomParameters_Install,
-            }
-        );
+        IReadOnlyList<string> customParameters = operation switch
+        {
+            OperationType.Update => options.CustomParameters_Update,
+            OperationType.Uninstall => options.CustomParameters_Uninstall,
+            _ => options.CustomParameters_Install,
+        };
+
+        if (
+            operation is not OperationType.Uninstall
+            && SilencesWarnings(customParameters)
+            && !customParameters.Any(p => p.StartsWith("--strict-allow-scripts", StringComparison.OrdinalIgnoreCase))
+        )
+            parameters.Add("--strict-allow-scripts");
+
+        parameters.AddRange(customParameters);
 
         return parameters;
+    }
+
+    private static bool? IsGlobal(IPackage package, InstallOptions? options) =>
+        package.OverridenOptions.Scope is { } scope ? scope == PackageScope.Global
+        : options is null ? null
+        : options.InstallationScope == PackageScope.Global;
+
+    private static bool SilencesWarnings(IReadOnlyList<string> customParameters)
+    {
+        for (int i = 0; i < customParameters.Count; i++)
+        {
+            string parameter = customParameters[i];
+            if (parameter is "-s" or "--silent")
+                return true;
+
+            string? level = null;
+            if (parameter.StartsWith("--loglevel=", StringComparison.OrdinalIgnoreCase))
+                level = parameter["--loglevel=".Length..];
+            else if (parameter.Equals("--loglevel", StringComparison.OrdinalIgnoreCase) && i + 1 < customParameters.Count)
+                level = customParameters[i + 1];
+
+            if (level is not null && (level.Equals("silent", StringComparison.OrdinalIgnoreCase) || level.Equals("error", StringComparison.OrdinalIgnoreCase)))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -116,13 +143,91 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
         return aliased ? $"{localName}@npm:{targetName}{suffix}" : $"{id}{suffix}";
     }
 
+    internal static Func<string> LocalProjectSearchStart = () =>
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
     protected override OperationVeredict _getOperationResult(
         IPackage package,
         OperationType operation,
         IReadOnlyList<string> processOutput,
         int returnCode
+    ) => _getOperationResult(package, operation, processOutput, returnCode, null);
+
+    protected override OperationVeredict _getOperationResult(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options
     )
     {
-        return returnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure;
+        if (returnCode != 0)
+            return OperationVeredict.Failure;
+
+        return BlockedScriptsOf(package, operation, processOutput, options) is null
+            ? OperationVeredict.Success
+            : OperationVeredict.Failure;
+    }
+
+    public override string? GetFailureExplanation(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    )
+    {
+        if (returnCode != 0 || BlockedScriptsOf(package, operation, processOutput, options) is not { } blocked)
+            return null;
+
+        return blocked.Count > 0
+            ? CoreTools.Translate(
+                "npm installed {0}, but did not run the install scripts of {1}, so it may not work. Allow them with the npm command shown in the output, then install {0} again.",
+                package.Name,
+                string.Join(", ", blocked.Select(p => p.Name).Distinct())
+            )
+            : CoreTools.Translate(
+                "npm installed {0}, but did not run some of its install scripts, so it may not work. Allow them with the npm command shown in the output, then install {0} again.",
+                package.Name
+            );
+    }
+
+    public override bool FailedOperationChangedPackage(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    ) => returnCode == 0 && BlockedScriptsOf(package, operation, processOutput, options) is not null;
+
+    private static IReadOnlyList<BlockedInstallScript>? BlockedScriptsOf(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        InstallOptions? options
+    )
+    {
+        if (operation is OperationType.Uninstall)
+            return null;
+
+        if (NpmBlockedInstallScripts.Read(processOutput) is not { } report)
+            return null;
+
+        if (report.Packages.Count == 0 || IsGlobal(package, options) is not false)
+            return report.Packages;
+
+        var closure = NpmBlockedInstallScripts.DependencyClosure(
+            NpmBlockedInstallScripts.FindLocalProjectRoot(LocalProjectSearchStart()),
+            ResolveLocalName(package.Id)
+        );
+        if (closure is null)
+            return report.Packages;
+
+        var affecting = report
+            .Packages.Where(p =>
+                closure.Contains(p) || (p.Version.Length == 0 && closure.Any(c => c.Name == p.Name))
+            )
+            .ToList();
+        return affecting.Count > 0 ? affecting : null;
     }
 }

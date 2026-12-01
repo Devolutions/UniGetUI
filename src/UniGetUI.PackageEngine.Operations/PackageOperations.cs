@@ -110,6 +110,7 @@ namespace UniGetUI.PackageEngine.Operations
         internal bool IsReinstallStep { get; init; }
         public bool FailedBecauseApplicationRunning { get; private set; }
         public bool FailedBecauseUpdateNotSupported { get; private set; }
+        protected bool FailureChangedPackage { get; private set; }
         internal bool FailedBecauseWindowsInstallerBusy { get; private set; }
         internal bool WaitsForWindowsInstallerBeforeNextAttempt { get; private set; }
         internal const int MaxWindowsInstallerBusyRetries = 3;
@@ -1280,6 +1281,7 @@ namespace UniGetUI.PackageEngine.Operations
 
             FailedBecauseApplicationRunning = false;
             FailedBecauseUpdateNotSupported = false;
+            FailureChangedPackage = false;
             WaitsForWindowsInstallerBeforeNextAttempt = false;
             FailedBecauseWindowsInstallerBusy = false;
 #if WINDOWS
@@ -1320,6 +1322,13 @@ namespace UniGetUI.PackageEngine.Operations
                     is { Length: > 0 } explanation
                 )
                     Metadata.FailureMessage = explanation;
+                FailureChangedPackage = Package.Manager.OperationHelper.FailedOperationChangedPackage(
+                    Package,
+                    CommandRole,
+                    Output,
+                    ReturnCode,
+                    Options
+                );
                 if (CommandRole is OperationType.Update)
                 {
                     ExplainNotApplicableUpdate(Output, ReturnCode);
@@ -2043,10 +2052,26 @@ namespace UniGetUI.PackageEngine.Operations
         )
             : base(package, options, OperationType.Install, IgnoreParallelInstalls, req) { }
 
-        protected override Task HandleFailure()
+        protected override async Task HandleFailure()
         {
             Package.SetTag(PackageTag.Failed);
-            return Task.CompletedTask;
+            if (!FailureChangedPackage)
+                return;
+
+            try
+            {
+                bool explicitVersionRequested = !string.IsNullOrWhiteSpace(Options.Version);
+                var installedPackage = await ResolveInstalledPackageSnapshotAsync(
+                    explicitVersionRequested ? Options.Version : Package.VersionString,
+                    preferFallbackVersionWhenMissing: explicitVersionRequested
+                );
+                await InstalledPackagesLoader.Instance.AddForeign(installedPackage);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not list {Package.Id} as installed after its failed install");
+                Logger.Warn(ex);
+            }
         }
 
         protected override async Task HandleSuccess()
@@ -2126,10 +2151,41 @@ namespace UniGetUI.PackageEngine.Operations
 
         public bool KeepUpdatesPaused { get; init; }
 
-        protected override Task HandleFailure()
+        protected override async Task HandleFailure()
         {
             Package.SetTag(PackageTag.Failed);
-            return Task.CompletedTask;
+            if (!FailureChangedPackage)
+                return;
+
+            try
+            {
+                UpgradablePackagesLoader.Instance.Remove(Package);
+                InstalledPackagesLoader.Instance.Remove(Package);
+                var (targetVersion, explicitVersionRequested) = ResolveTargetVersion();
+                var installedPackage = await ResolveInstalledPackageSnapshotAsync(
+                    targetVersion,
+                    preferFallbackVersionWhenMissing: explicitVersionRequested
+                );
+                await InstalledPackagesLoader.Instance.AddForeign(installedPackage);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not list {Package.Id} at its new version after its failed update");
+                Logger.Warn(ex);
+            }
+        }
+
+        private (string TargetVersion, bool ExplicitVersionRequested) ResolveTargetVersion()
+        {
+            string? honoredVersion = string.IsNullOrWhiteSpace(Options.Version)
+                ? null
+                : UpdateVersionPin.HonoredUpdateVersion(Package, Options);
+            string targetVersion = honoredVersion is not null
+                ? honoredVersion
+                : string.IsNullOrWhiteSpace(Package.NewVersionString)
+                    ? Package.VersionString
+                    : Package.NewVersionString;
+            return (targetVersion, honoredVersion is not null);
         }
 
         protected override async Task HandleSuccess()
@@ -2143,15 +2199,7 @@ namespace UniGetUI.PackageEngine.Operations
             UpgradablePackagesLoader.Instance.Remove(Package);
             InstalledPackagesLoader.Instance.Remove(Package);
 
-            string? honoredVersion = string.IsNullOrWhiteSpace(Options.Version)
-                ? null
-                : UpdateVersionPin.HonoredUpdateVersion(Package, Options);
-            bool explicitVersionRequested = honoredVersion is not null;
-            string targetVersion = honoredVersion is not null
-                ? honoredVersion
-                : string.IsNullOrWhiteSpace(Package.NewVersionString)
-                    ? Package.VersionString
-                    : Package.NewVersionString;
+            var (targetVersion, explicitVersionRequested) = ResolveTargetVersion();
             IgnoredUpdatesDatabase.ForgetAvailableUpdate(Package, targetVersion);
 
             if (Settings.Get(Settings.K.AskToDeleteNewDesktopShortcuts))

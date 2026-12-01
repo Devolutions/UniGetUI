@@ -77,6 +77,15 @@ public class BrokerFailureDescriberTests
     }
 
     [Fact]
+    public void Describe_BrokerBusyIsBusyWhateverItsMessage()
+    {
+        var description = BrokerFailureDescriber.Describe(
+            BrokerError(503, ErrorCode.BrokerBusy, "too many connections"));
+
+        Assert.Equal(CoreTools.Translate("The Devolutions Agent is busy"), description.Title);
+    }
+
+    [Fact]
     public void Describe_UnstructuredServiceUnavailableIsBusy()
     {
         var description = BrokerFailureDescriber.Describe(new BrokerClientException(

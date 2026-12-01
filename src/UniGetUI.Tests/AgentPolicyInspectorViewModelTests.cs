@@ -302,6 +302,7 @@ public class AgentPolicyInspectorViewModelTests
     [InlineData(BrokerPolicyManagementStatus.InvalidResponse, "The policy management response is invalid")]
     [InlineData(BrokerPolicyManagementStatus.UnsafePolicyPath, "The configured policy path is unsafe")]
     [InlineData(BrokerPolicyManagementStatus.PolicyUnavailable, "The policy management state is unavailable")]
+    [InlineData(BrokerPolicyManagementStatus.Busy, "The Devolutions Agent is busy")]
     public async Task PageRefresh_ManagementFailureDoesNotCallInspection(
         BrokerPolicyManagementStatus status,
         string expectedTitle)

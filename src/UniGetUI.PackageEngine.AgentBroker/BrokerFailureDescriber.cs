@@ -93,6 +93,12 @@ public static class BrokerFailureDescriber
             CoreTools.Translate(
                 "The package broker is running, but it closed the connection without answering. This usually means that it does not trust this copy of UniGetUI: the Devolutions Agent only accepts UniGetUI installed for all users in a folder that only administrators can modify, such as Program Files. If you are running a development or self-built version, install an official release of UniGetUI and try again."));
 
+    public static BrokerFailureDescription DescribeBusy() =>
+        new(
+            CoreTools.Translate("The Devolutions Agent is busy"),
+            CoreTools.Translate(
+                "The Devolutions Agent is handling too many requests right now. Wait a moment, then try again."));
+
     public static BrokerFailureDescription? DescribeUnreachable(BrokerUnreachableCause cause) =>
         cause switch
         {
@@ -110,18 +116,14 @@ public static class BrokerFailureDescriber
         ErrorResponse? error = exception.BrokerError;
         string? brokerMessage = string.IsNullOrWhiteSpace(error?.Message) ? null : error.Message.Trim();
 
-        // The broker answers both "busy" (connection limit, retried by the client) and "no valid
-        // policy" with BrokerPaused over HTTP 503; only the busy reply says so in its message.
+        // An unstructured 503 is treated as busy too: a broker newer than this client may answer
+        // busy with a code the client cannot parse.
         bool busy = error is null
             ? exception.StatusCode is 503
-            : error.Code is ErrorCode.BrokerPaused
-                && brokerMessage?.Contains("busy", StringComparison.OrdinalIgnoreCase) is true;
+            : BrokerPolicyFailure.IsBusy(exception);
         if (busy)
         {
-            return new(
-                CoreTools.Translate("The Devolutions Agent is busy"),
-                CoreTools.Translate(
-                    "The Devolutions Agent is handling too many requests right now. Wait a moment, then try again."));
+            return DescribeBusy();
         }
 
         switch (error?.Code)

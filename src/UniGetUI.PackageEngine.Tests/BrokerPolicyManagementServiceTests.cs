@@ -325,6 +325,7 @@ public class BrokerPolicyManagementServiceTests
     [InlineData(400, ErrorCode.UnsupportedPolicyFilesystem, BrokerPolicyManagementStatus.UnsupportedPolicyFilesystem)]
     [InlineData(409, ErrorCode.Conflict, BrokerPolicyManagementStatus.PolicyUnavailable)]
     [InlineData(503, ErrorCode.BrokerPaused, BrokerPolicyManagementStatus.PolicyUnavailable)]
+    [InlineData(503, ErrorCode.BrokerBusy, BrokerPolicyManagementStatus.Busy)]
     [InlineData(500, ErrorCode.InternalError, BrokerPolicyManagementStatus.PolicyUnavailable)]
     public async Task GetManagementAsync_ClassifiesStructuredBrokerErrors(
         int statusCode,
@@ -633,6 +634,7 @@ public class BrokerPolicyManagementServiceTests
     [InlineData(413, ErrorCode.PayloadTooLarge, BrokerPolicyValidationStatus.RequestTooLarge)]
     [InlineData(400, ErrorCode.ValidationFailed, BrokerPolicyValidationStatus.ValidationUnavailable)]
     [InlineData(503, ErrorCode.BrokerPaused, BrokerPolicyValidationStatus.ValidationUnavailable)]
+    [InlineData(503, ErrorCode.BrokerBusy, BrokerPolicyValidationStatus.Busy)]
     public async Task ValidateAsync_ClassifiesStructuredBrokerErrors(
         int statusCode,
         ErrorCode errorCode,
@@ -654,6 +656,26 @@ public class BrokerPolicyManagementServiceTests
 
         Assert.Equal(expected, outcome.Status);
         Assert.Equal("simulated failure", outcome.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task OlderBrokersBusyReplyIsBusyForManagementAndValidation()
+    {
+        var error = new ErrorResponse
+        {
+            Server = new ServerContext { ServerVersion = "tests", Transport = ApiTransport.HttpNamedPipe },
+            Code = ErrorCode.BrokerPaused,
+            Message = "package broker is busy; retry later",
+        };
+        var response = new BrokerTransportResponse { StatusCode = 503, Body = BrokerSerializer.Serialize(error) };
+
+        BrokerPolicyManagementResult management =
+            await CreateService(new FakeTransport(response)).GetManagementAsync(CancellationToken.None);
+        BrokerPolicyValidationOutcome validation =
+            await CreateService(new FakeTransport(response)).ValidateAsync(EmptyDraft(), CancellationToken.None);
+
+        Assert.Equal(BrokerPolicyManagementStatus.Busy, management.Status);
+        Assert.Equal(BrokerPolicyValidationStatus.Busy, validation.Status);
     }
 
     [Fact]

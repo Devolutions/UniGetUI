@@ -137,6 +137,7 @@ public class BrokerPolicyInspectorTests
     [InlineData(403, ErrorCode.Forbidden, BrokerPolicyInspectionStatus.AccessDenied)]
     [InlineData(409, ErrorCode.Conflict, BrokerPolicyInspectionStatus.PolicyUnavailable)]
     [InlineData(500, ErrorCode.InternalError, BrokerPolicyInspectionStatus.PolicyUnavailable)]
+    [InlineData(503, ErrorCode.BrokerBusy, BrokerPolicyInspectionStatus.Busy)]
     public async Task InspectAsync_ClassifiesStructuredBrokerErrors(
         int statusCode,
         ErrorCode errorCode,
@@ -157,6 +158,29 @@ public class BrokerPolicyInspectorTests
 
         Assert.Equal(expected, result.Status);
         Assert.Equal("simulated failure", result.ErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("package broker is busy; retry later", BrokerPolicyInspectionStatus.Busy)]
+    [InlineData("active policy is unavailable", BrokerPolicyInspectionStatus.PolicyUnavailable)]
+    public async Task InspectAsync_TellsAnOlderBrokersBusyReplyFromPaused(
+        string message,
+        BrokerPolicyInspectionStatus expected)
+    {
+        var error = new ErrorResponse
+        {
+            Server = new ServerContext { ServerVersion = "tests", Transport = ApiTransport.HttpNamedPipe },
+            Code = ErrorCode.BrokerPaused,
+            Message = message,
+        };
+
+        BrokerPolicyInspectionResult result = await CreateInspector(new FakeTransport(new()
+        {
+            StatusCode = 503,
+            Body = BrokerSerializer.Serialize(error),
+        })).InspectAsync(CancellationToken.None);
+
+        Assert.Equal(expected, result.Status);
     }
 
     [Theory]

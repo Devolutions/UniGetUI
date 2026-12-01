@@ -53,6 +53,20 @@ public class PolicyEditorProductionAdaptersTests
         Assert.Equal("newer-token", outcome.Response!.Management.StoreToken);
     }
 
+    [Fact]
+    public async Task ValidateAsync_BusyBroker_ReportsBrokerBusy()
+    {
+        var client = new BrokerPolicyEditorValidationClient(new FakeManagementService(
+            new(BrokerPolicyManagementStatus.AgentUnavailable),
+            new(BrokerPolicyValidationStatus.Busy)));
+
+        PolicyEditorValidationOutcome outcome =
+            await client.ValidateAsync(JsonDocument.Parse("{}").RootElement, CancellationToken.None);
+
+        Assert.Null(outcome.Validation);
+        Assert.Equal(ErrorCode.BrokerBusy, outcome.ErrorCode);
+    }
+
     [Theory]
     [InlineData(BrokerPolicyManagementStatus.AgentUnavailable)]
     [InlineData(BrokerPolicyManagementStatus.InvalidResponse)]
@@ -295,7 +309,9 @@ public class PolicyEditorProductionAdaptersTests
             => Task.FromResult(resultFactory(request));
     }
 
-    private sealed class FakeManagementService(BrokerPolicyManagementResult managementResult)
+    private sealed class FakeManagementService(
+        BrokerPolicyManagementResult managementResult,
+        BrokerPolicyValidationOutcome? validationOutcome = null)
         : IBrokerPolicyManagementService
     {
         public int ManagementCallCount { get; private set; }
@@ -309,7 +325,9 @@ public class PolicyEditorProductionAdaptersTests
         public Task<BrokerPolicyValidationOutcome> ValidateAsync(
             JsonElement draft,
             CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+            validationOutcome is null
+                ? throw new NotSupportedException()
+                : Task.FromResult(validationOutcome);
     }
 
     private sealed class NonCancellableBlockingManagementService : IBrokerPolicyManagementService

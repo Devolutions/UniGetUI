@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
@@ -6,7 +7,7 @@ using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Managers.BunManager;
 
-internal sealed class BunPkgOperationHelper : BasePkgOperationHelper
+internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
 {
     public BunPkgOperationHelper(Bun manager) : base(manager) { }
 
@@ -92,6 +93,41 @@ internal sealed class BunPkgOperationHelper : BasePkgOperationHelper
         IReadOnlyList<string> processOutput,
         int returnCode)
     {
-        return returnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure;
+        if (returnCode != 0)
+            return OperationVeredict.Failure;
+
+        return BlockedPostinstalls(operation, processOutput) ? OperationVeredict.Failure : OperationVeredict.Success;
     }
+
+    public override string? GetFailureExplanation(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    )
+    {
+        if (returnCode != 0 || !BlockedPostinstalls(operation, processOutput))
+            return null;
+
+        return CoreTools.Translate(
+            "Bun installed {0}, but blocked some of its postinstall scripts, so it may not work. List them with the bun pm command shown in the output, trust them, then install {0} again.",
+            package.Name
+        );
+    }
+
+    public override bool FailedOperationChangedPackage(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    ) => returnCode == 0 && BlockedPostinstalls(operation, processOutput);
+
+    [GeneratedRegex(@"^Blocked \d+ postinstalls?\b", RegexOptions.IgnoreCase)]
+    private static partial Regex BlockedPostinstallsPattern();
+
+    private static bool BlockedPostinstalls(OperationType operation, IReadOnlyList<string> processOutput) =>
+        operation is not OperationType.Uninstall
+        && processOutput.Any(line => BlockedPostinstallsPattern().IsMatch(line.Trim()));
 }

@@ -551,6 +551,50 @@ public sealed class BunManagerTests
     /// <summary>
     /// Tests OperationHelper returns Failure for non-zero exit code.
     /// </summary>
+    [Theory]
+    [InlineData(OperationType.Install, "Blocked 1 postinstall. Run `bun pm -g untrusted` for details.")]
+    [InlineData(OperationType.Update, "Blocked 2 postinstalls. Run `bun pm untrusted` for details.")]
+    public void OperationHelperFailsWhenPostinstallsWereBlocked(OperationType operation, string blockedLine)
+    {
+        var manager = new Bun();
+        var package = new PackageBuilder().WithManager(manager).WithId("frida").WithName("frida").Build();
+        string[] output =
+        [
+            "bun add v1.4.4 (38afee6c8)",
+            "Resolving dependencies",
+            "Resolved, downloaded and extracted [164]",
+            "Saved lockfile",
+            "installed frida@17.30.0",
+            "41 packages installed [3.37s]",
+            blockedLine,
+        ];
+
+        Assert.Equal(OperationVeredict.Failure, manager.OperationHelper.GetResult(package, operation, output, 0));
+        Assert.True(manager.OperationHelper.FailedOperationChangedPackage(package, operation, output, 0));
+        Assert.Contains("frida", manager.OperationHelper.GetFailureExplanation(package, operation, output, 0));
+        Assert.Equal(
+            OperationVeredict.Success,
+            manager.OperationHelper.GetResult(package, OperationType.Uninstall, output, 0)
+        );
+    }
+
+    [Fact]
+    public void OperationHelperSucceedsWithoutBlockedPostinstalls()
+    {
+        var manager = new Bun();
+        var package = new PackageBuilder().WithManager(manager).WithId("is-number").Build();
+        string[] output =
+        [
+            "bun add v1.4.4 (38afee6c8)",
+            "installed is-number@7.0.0",
+            "1 package installed [241.00ms]",
+        ];
+
+        Assert.Equal(OperationVeredict.Success, manager.OperationHelper.GetResult(package, OperationType.Install, output, 0));
+        Assert.False(manager.OperationHelper.FailedOperationChangedPackage(package, OperationType.Install, output, 0));
+        Assert.Null(manager.OperationHelper.GetFailureExplanation(package, OperationType.Install, output, 0));
+    }
+
     [Fact]
     public void OperationHelperReturnsFailureForNonZeroExitCode()
     {

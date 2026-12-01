@@ -179,6 +179,14 @@ public abstract class BasePkgOperationHelper : IPackageOperationHelper
         InstallOptions? options = null
     ) => null;
 
+    public virtual bool FailedOperationChangedPackage(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    ) => false;
+
     public virtual string? GetReinstallRefusal(IPackage package, InstallOptions options) => null;
 
     public virtual bool UpdateWasRefusedByPublisher(IReadOnlyList<string> processOutput, int returnCode) =>

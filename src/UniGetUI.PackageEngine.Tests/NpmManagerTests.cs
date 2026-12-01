@@ -166,6 +166,284 @@ public sealed class NpmManagerTests
         );
     }
 
+    private static readonly string[] GlobalBlockedFridaOutput =
+    [
+        "changed 41 packages in 3s",
+        "npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:",
+        "npm warn install-scripts   frida@17.30.0 (install: node scripts/install.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install -g --allow-scripts=frida` to allow these scripts once, or `npm config set allow-scripts=frida --location=user` to allow them for all global installs.",
+    ];
+
+    private static readonly string[] LocalBlockedFridaOutput =
+    [
+        "added 1 package, and audited 43 packages in 2s",
+        "npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:",
+        "npm warn install-scripts   frida@17.30.0 (install: node scripts/install.js)",
+        "npm warn install-scripts",
+        "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.",
+    ];
+
+    private static readonly InstallOptions GlobalOptions = new() { InstallationScope = PackageScope.Global };
+    private static readonly InstallOptions LocalOptions = new() { InstallationScope = PackageScope.Local };
+
+    [Theory]
+    [InlineData(OperationType.Install)]
+    [InlineData(OperationType.Update)]
+    public void OperationHelperFailsWhenInstallScriptsWereBlocked(OperationType operation)
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("frida").Build();
+
+        var result = manager.OperationHelper.GetResult(package, operation, GlobalBlockedFridaOutput, 0, GlobalOptions);
+
+        Assert.Equal(OperationVeredict.Failure, result);
+        Assert.True(
+            manager.OperationHelper.FailedOperationChangedPackage(package, operation, GlobalBlockedFridaOutput, 0, GlobalOptions)
+        );
+        Assert.Contains(
+            "frida",
+            manager.OperationHelper.GetFailureExplanation(package, operation, GlobalBlockedFridaOutput, 0, GlobalOptions)
+        );
+    }
+
+    [Fact]
+    public void OperationHelperFailsWhenScopeIsUnknown()
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("contoso-tool").Build();
+
+        var result = manager.OperationHelper.GetResult(package, OperationType.Install, LocalBlockedFridaOutput, 0);
+
+        Assert.Equal(OperationVeredict.Failure, result);
+    }
+
+    [Fact]
+    public void OperationHelperSucceedsWithoutBlockedInstallScripts()
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("contoso-tool").Build();
+        string[] unrelatedWarnings =
+        [
+            "npm warn install-scripts .npmrc: ignoring unparseable entry \"???\"",
+            "npm warn install-scripts .npmrc allow-scripts setting is being ignored because --allow-scripts was passed on the command line",
+            "added 1 package in 2s",
+        ];
+
+        var install = manager.OperationHelper.GetResult(package, OperationType.Install, unrelatedWarnings, 0, GlobalOptions);
+        var uninstall = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Uninstall,
+            GlobalBlockedFridaOutput,
+            0,
+            GlobalOptions
+        );
+
+        Assert.Equal(OperationVeredict.Success, install);
+        Assert.Equal(OperationVeredict.Success, uninstall);
+        Assert.False(
+            manager.OperationHelper.FailedOperationChangedPackage(package, OperationType.Install, GlobalBlockedFridaOutput, 1, GlobalOptions)
+        );
+        Assert.Null(manager.OperationHelper.GetFailureExplanation(package, OperationType.Install, unrelatedWarnings, 0, GlobalOptions));
+    }
+
+    [Fact]
+    public void OperationHelperFailsWhenOnlyTheHeaderCanBeRead()
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("frida").Build();
+        string[] output =
+        [
+            "npm warn install-scripts 1 package had install scripts blocked because they are not covered by allowScripts:",
+            "npm warn install-scripts   - frida, version 17.30.0",
+        ];
+
+        var result = manager.OperationHelper.GetResult(package, OperationType.Install, output, 0, LocalOptions);
+
+        Assert.Equal(OperationVeredict.Failure, result);
+    }
+
+    [Fact]
+    public void OperationHelperFailsOnEntriesUnderARewordedHeader()
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("frida").Build();
+        string[] output =
+        [
+            "npm warn install-scripts 1 package has unapproved install scripts:",
+            "npm warn install-scripts   frida@17.30.0 (install: node scripts/install.js)",
+        ];
+
+        var result = manager.OperationHelper.GetResult(package, OperationType.Install, output, 0, GlobalOptions);
+
+        Assert.Equal(OperationVeredict.Failure, result);
+    }
+
+    [Fact]
+    public void OperationHelperReadsBlockedScriptsFromJsonOutput()
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("frida").Build();
+        string[] output =
+        [
+            "{",
+            "\"add\": [",
+            "{",
+            "\"name\": \"frida\",",
+            "\"version\": \"17.30.0\",",
+            "\"path\": \"C:\\\\npm\\\\node_modules\\\\frida\"",
+            "}",
+            "],",
+            "\"added\": 41,",
+            "\"unreviewedScripts\": [",
+            "{",
+            "\"name\": \"frida\",",
+            "\"version\": \"17.30.0\",",
+            "\"path\": \"C:\\\\npm\\\\node_modules\\\\frida\",",
+            "\"scripts\": {",
+            "\"install\": \"node scripts/install.js\"",
+            "}",
+            "}",
+            "]",
+            "}",
+        ];
+
+        var result = manager.OperationHelper.GetResult(package, OperationType.Install, output, 0, GlobalOptions);
+
+        Assert.Equal(OperationVeredict.Failure, result);
+        Assert.Contains(
+            "frida",
+            manager.OperationHelper.GetFailureExplanation(package, OperationType.Install, output, 0, GlobalOptions)
+        );
+    }
+
+    [Fact]
+    public void OperationHelperIgnoresBlockedScriptsOfUnrelatedLocalPackages()
+    {
+        string project = CreateLocalProject();
+        var previousStart = NpmPkgOperationHelper.LocalProjectSearchStart;
+        NpmPkgOperationHelper.LocalProjectSearchStart = () => project;
+        try
+        {
+            var manager = new Npm();
+            var unrelated = new PackageBuilder().WithManager(manager).WithId("is-number").Build();
+            var dependent = new PackageBuilder().WithManager(manager).WithId("rea-agents").Build();
+            var blocked = new PackageBuilder().WithManager(manager).WithId("frida").Build();
+            var missing = new PackageBuilder().WithManager(manager).WithId("not-in-lockfile").Build();
+            var linked = new PackageBuilder().WithManager(manager).WithId("subpkg").Build();
+            var brokenLink = new PackageBuilder().WithManager(manager).WithId("dangling").Build();
+
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(linked, OperationType.Install, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(brokenLink, OperationType.Install, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
+
+            Assert.Equal(
+                OperationVeredict.Success,
+                manager.OperationHelper.GetResult(unrelated, OperationType.Install, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
+            Assert.False(
+                manager.OperationHelper.FailedOperationChangedPackage(unrelated, OperationType.Install, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(dependent, OperationType.Update, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(blocked, OperationType.Install, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(missing, OperationType.Install, LocalBlockedFridaOutput, 0, LocalOptions)
+            );
+        }
+        finally
+        {
+            NpmPkgOperationHelper.LocalProjectSearchStart = previousStart;
+            Directory.Delete(project, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("--silent")]
+    [InlineData("-s")]
+    [InlineData("--loglevel=error")]
+    [InlineData("--loglevel", "silent")]
+    public void OperationHelperAsksNpmToFailWhenWarningsAreSilenced(params string[] customParameters)
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("frida").WithVersion("17.30.0").Build();
+        var options = new InstallOptions { InstallationScope = PackageScope.Global };
+        options.CustomParameters_Install.AddRange(customParameters);
+
+        var parameters = manager.OperationHelper.GetParameters(package, options, OperationType.Install);
+
+        Assert.Equal(["install", "frida@17.30.0", "--global", "--strict-allow-scripts", .. customParameters], parameters);
+    }
+
+    [Fact]
+    public void OperationHelperLeavesStrictModeToTheUser()
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("frida").WithVersion("17.30.0").Build();
+        var silenced = new InstallOptions { InstallationScope = PackageScope.Global };
+        silenced.CustomParameters_Install.AddRange(["--silent", "--strict-allow-scripts=false"]);
+        var uninstall = new InstallOptions { InstallationScope = PackageScope.Global };
+        uninstall.CustomParameters_Uninstall.Add("--silent");
+
+        Assert.DoesNotContain(
+            "--strict-allow-scripts",
+            manager.OperationHelper.GetParameters(package, GlobalOptions, OperationType.Install)
+        );
+        Assert.Equal(
+            ["install", "frida@17.30.0", "--global", "--silent", "--strict-allow-scripts=false"],
+            manager.OperationHelper.GetParameters(package, silenced, OperationType.Install)
+        );
+        Assert.DoesNotContain(
+            "--strict-allow-scripts",
+            manager.OperationHelper.GetParameters(package, uninstall, OperationType.Uninstall)
+        );
+    }
+
+    private static string CreateLocalProject()
+    {
+        string project = Path.Combine(Path.GetTempPath(), "UniGetUI-npm-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(project, "node_modules"));
+        File.WriteAllText(Path.Combine(project, "package.json"), "{\"name\":\"localproj\",\"version\":\"1.0.0\"}");
+        File.WriteAllText(
+            Path.Combine(project, "node_modules", ".package-lock.json"),
+            """
+            {
+              "name": "localproj",
+              "lockfileVersion": 3,
+              "packages": {
+                "node_modules/rea-agents": {
+                  "version": "7.0.0",
+                  "dependencies": { "frida": "^17.0.0", "@scope/helper": "^1.0.0" }
+                },
+                "node_modules/rea-agents/node_modules/@scope/helper": { "version": "1.2.0" },
+                "node_modules/frida": {
+                  "version": "17.30.0",
+                  "hasInstallScript": true,
+                  "dependencies": { "bindings": "^1.5.0" }
+                },
+                "node_modules/bindings": { "version": "1.5.0" },
+                "node_modules/is-number": { "version": "7.0.0" },
+                "node_modules/subpkg": { "resolved": "sub", "link": true },
+                "sub": { "name": "subpkg", "version": "2.0.0", "dependencies": { "frida": "17.30.0" } },
+                "node_modules/dangling": { "resolved": "gone", "link": true }
+              }
+            }
+            """
+        );
+        return project;
+    }
+
     [Fact]
     public void OperationHelperLetsPackageScopeOverrideUpdateScope()
     {

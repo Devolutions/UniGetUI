@@ -47,6 +47,17 @@ public sealed class TestPackageOperationHelper(TestPackageManager manager)
         InstallOptions? options = null
     ) => FailureExplanationFactory(package, operation, processOutput, returnCode);
 
+    public Func<IPackage, OperationType, IReadOnlyList<string>, int, bool> FailureChangedPackageFactory { get; set; } =
+        static (_, _, _, _) => false;
+
+    public override bool FailedOperationChangedPackage(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    ) => FailureChangedPackageFactory(package, operation, processOutput, returnCode);
+
     public Func<IPackage, InstallOptions, string?> ReinstallRefusalFactory { get; set; } =
         static (_, _) => null;
 

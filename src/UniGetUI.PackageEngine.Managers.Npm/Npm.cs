@@ -265,7 +265,10 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
         public override IReadOnlyList<string> FindCandidateExecutableFiles()
         {
             if (OperatingSystem.IsWindows())
-                return CoreTools.WhichMultiple("npm.cmd");
+                return CoreTools.WhichMultiple("npm.cmd")
+                    .Concat(CoreTools.WhichMultiple("npm.exe"))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
 
             return CoreTools.WhichMultiple("npm")
                 .Concat(

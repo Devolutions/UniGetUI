@@ -5,6 +5,42 @@ namespace UniGetUI.PackageEngine.Tests;
 [Collection(nameof(OperationOrchestrationTestCollection))]
 public sealed class NpmNvmDiscoveryTests
 {
+    [Fact]
+    public void WindowsDiscoveryIncludesNpmExeAndPreservesCmdPreference()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string directory = Path.Join(Path.GetTempPath(), "npm discovery " + Guid.NewGuid().ToString("N"));
+        string? originalPath = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            string cmd = Path.Join(directory, "npm.cmd");
+            string exe = Path.Join(directory, "npm.exe");
+            File.WriteAllText(cmd, "");
+            File.WriteAllText(exe, "");
+            Environment.SetEnvironmentVariable("PATH", directory + Path.PathSeparator + originalPath);
+
+            var candidates = new Npm().FindCandidateExecutableFiles().ToList();
+
+            Assert.Contains(cmd, candidates);
+            Assert.Contains(exe, candidates);
+            Assert.True(candidates.IndexOf(cmd) < candidates.IndexOf(exe));
+
+            File.Delete(cmd);
+            var exeOnlyCandidates = new Npm().FindCandidateExecutableFiles();
+            Assert.DoesNotContain(cmd, exeOnlyCandidates);
+            Assert.Contains(exe, exeOnlyCandidates);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", originalPath);
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, true);
+        }
+    }
+
     private static string CreateNvmNode(string nvmDirectory, string version)
     {
         string binDirectory = Path.Join(nvmDirectory, "versions", "node", version, "bin");

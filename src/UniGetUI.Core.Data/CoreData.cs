@@ -410,6 +410,12 @@ namespace UniGetUI.Core.Data
         /// </summary>
         public static string ElevatorArgs = "";
 
+        /// <summary>
+        /// The askpass helper UniGetUI wrote for its own sudo elevator, or "" when it uses none
+        /// or one the user configured. Managers with their own password prompt may replace it.
+        /// </summary>
+        public static string ElevatorAskpassPath = "";
+
         public static IReadOnlyList<string> ElevatorArgumentVector =>
             ElevatorArgs.Split(' ', StringSplitOptions.RemoveEmptyEntries);
 

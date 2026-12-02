@@ -1510,6 +1510,7 @@
   "You are signed in to Notion.": "You are signed in to Notion.",
   "Could not sign in to Notion: {0}": "Could not sign in to Notion: {0}",
   "This operation requires administrator privileges, but the elevation tool could not be found. The operation cannot continue.": "This operation requires administrator privileges, but the elevation tool could not be found. The operation cannot continue.",
+  "UniGetUI is trying to make changes that require administrator rights. Enter your password to allow this.": "UniGetUI is trying to make changes that require administrator rights. Enter your password to allow this.",
   "{package} installer and manifest download": "{package} installer and manifest download",
   "{0} installer and manifest are being downloaded": "{0} installer and manifest are being downloaded",
   "{package} installer and manifest were downloaded successfully": "{package} installer and manifest were downloaded successfully",

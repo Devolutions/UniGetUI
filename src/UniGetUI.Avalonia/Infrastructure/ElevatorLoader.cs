@@ -26,7 +26,7 @@ internal static class ElevatorLoader
 
             if (OperatingSystem.IsMacOS())
             {
-                Logger.Warn("No elevation tool is available on macOS; operations that require administrator rights will fail.");
+                await LoadMacElevatorAsync();
                 return;
             }
 
@@ -121,6 +121,68 @@ internal static class ElevatorLoader
 
         return null;
     }
+
+    internal const string MacSudoPath = "/usr/bin/sudo";
+    internal const string MacOsaScriptPath = "/usr/bin/osascript";
+
+    [System.Runtime.Versioning.SupportedOSPlatform("macos")]
+    private static async Task LoadMacElevatorAsync()
+    {
+        if (!File.Exists(MacSudoPath) || !File.Exists(MacOsaScriptPath))
+        {
+            Logger.Warn("sudo or osascript is missing; operations that require administrator rights will fail.");
+            return;
+        }
+
+        // sudo -A asks this helper for the password, which shows it in a native dialog,
+        // so elevated commands keep streaming their output into the operation log.
+        string? askpass = Environment.GetEnvironmentVariable("SUDO_ASKPASS");
+        if (string.IsNullOrEmpty(askpass) || !File.Exists(askpass))
+        {
+            askpass = Path.Join(CoreData.UniGetUIDataDirectory, "macos-askpass.sh");
+            await File.WriteAllTextAsync(askpass, BuildMacAskpassScript(
+                CoreTools.Translate("UniGetUI is trying to make changes that require administrator rights. Enter your password to allow this."),
+                CoreTools.Translate("Cancel"),
+                CoreTools.Translate("OK"),
+                ResolveMacBundleIconPath(Environment.ProcessPath)));
+            File.SetUnixFileMode(askpass, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            Environment.SetEnvironmentVariable("SUDO_ASKPASS", askpass);
+            CoreData.ElevatorAskpassPath = askpass;
+        }
+
+        CoreData.ElevatorPath = MacSudoPath;
+        CoreData.ElevatorArgs = "-A";
+        Logger.Debug($"Using sudo -A with askpass '{askpass}'");
+    }
+
+    internal static string BuildMacAskpassScript(string message, string cancelLabel, string okLabel, string? iconPath)
+    {
+        string icon = iconPath is null ? "" : $" with icon (POSIX file {AppleScriptString(iconPath)})";
+        return "#!/bin/sh\n"
+            + $"exec {MacOsaScriptPath} - <<'UNIGETUI_ASKPASS'\n"
+            + "on run\n"
+            + $"\tset dialogResult to display dialog {AppleScriptString(message)} default answer \"\" with hidden answer"
+            + $" with title \"UniGetUI\" buttons {{{AppleScriptString(cancelLabel)}, {AppleScriptString(okLabel)}}}"
+            + $" default button 2 cancel button 1{icon}\n"
+            + "\treturn text returned of dialogResult\n"
+            + "end run\n"
+            + "UNIGETUI_ASKPASS\n";
+    }
+
+    internal static string? ResolveMacBundleIconPath(string? processPath)
+    {
+        // Inside UniGetUI.app the executable is Contents/MacOS/UniGetUI; dev builds have no bundle.
+        string? macOsDirectory = Path.GetDirectoryName(processPath);
+        string? contentsDirectory = Path.GetDirectoryName(macOsDirectory);
+        if (contentsDirectory is null)
+            return null;
+
+        string icon = Path.Join(contentsDirectory, "Resources", "UniGetUI.icns");
+        return File.Exists(icon) ? icon : null;
+    }
+
+    private static string AppleScriptString(string value) =>
+        "\"" + value.ReplaceLineEndings(" ").Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
     [System.Runtime.Versioning.SupportedOSPlatform("linux")]
     private static async Task LoadLinuxElevatorAsync()

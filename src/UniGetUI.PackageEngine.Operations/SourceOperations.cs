@@ -120,6 +120,7 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 if (
                     OperatingSystem.IsLinux()
+                    || OperatingSystem.IsMacOS()
                     || Settings.Get(Settings.K.DoCacheAdminRights)
                     || Settings.Get(Settings.K.DoCacheAdminRightsForBatches)
                 )

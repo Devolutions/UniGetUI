@@ -352,6 +352,7 @@ namespace UniGetUI.PackageEngine.Operations
                 IsAdmin = true;
                 if (
                     OperatingSystem.IsLinux()
+                    || OperatingSystem.IsMacOS()
                     || Settings.Get(Settings.K.DoCacheAdminRights)
                     || Settings.Get(Settings.K.DoCacheAdminRightsForBatches)
                 )

@@ -15,9 +15,13 @@ using UniGetUI.PackageEngine;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
+#if !WINDOWS
+using UniGetUI.PackageEngine.Managers.HomebrewManager;
+#endif
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
+using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageOperations;
 #if WINDOWS
 using UniGetUI.PackageEngine.Managers.WingetManager;
@@ -43,6 +47,7 @@ internal static class AvaloniaPackageOperationHelper
         IReadOnlyList<IPackage> packages, bool background = false)
     {
         List<AbstractOperation> started = [];
+        List<(IPackage Package, InstallOptions Options)> candidates = [];
         foreach (var listed in packages)
         {
             var pkg = await UpgradablePackagesLoader.Instance.ResolveSkippedMajorUpdateAsync(listed);
@@ -50,15 +55,47 @@ internal static class AvaloniaPackageOperationHelper
             var opts = await InstallOptionsFactory.LoadApplicableAsync(pkg);
             if (PackageOperation.HasPendingOperation(pkg, OperationType.Update)) continue;
             if (PackageOperation.IsLeftOutOfBulkUpdates(pkg, opts)) continue;
-            var op = new UpdatePackageOperation(pkg, opts) { IsBackgroundOperation = background };
-            op.OperationSucceeded += (_, _) => TelemetryHandler.UpdatePackage(pkg, TEL_OP_RESULT.SUCCESS);
-            op.OperationFailed += (_, _) => TelemetryHandler.UpdatePackage(pkg, TEL_OP_RESULT.FAILED);
+            candidates.Add((pkg, opts));
+        }
+
+        IReadOnlySet<IPackage> batched = RegisterHomebrewUpdateBatches(candidates, background);
+        foreach (var candidate in candidates)
+        {
+            var op = new UpdatePackageOperation(
+                candidate.Package,
+                candidate.Options,
+                IgnoreParallelInstalls: batched.Contains(candidate.Package)
+            )
+            { IsBackgroundOperation = background };
+            op.OperationSucceeded += (_, _) => TelemetryHandler.UpdatePackage(candidate.Package, TEL_OP_RESULT.SUCCESS);
+            op.OperationFailed += (_, _) => TelemetryHandler.UpdatePackage(candidate.Package, TEL_OP_RESULT.FAILED);
             AvaloniaOperationRegistry.Add(op);
             _ = op.MainThread();
             started.Add(op);
         }
-
         return started;
+    }
+
+    internal static IReadOnlySet<IPackage> RegisterHomebrewUpdateBatches(
+        IEnumerable<(IPackage Package, InstallOptions Options)> updates,
+        bool background = false
+    )
+    {
+        HashSet<IPackage> registered = new(ReferenceEqualityComparer.Instance);
+#if WINDOWS
+        return registered;
+#else
+        if (background)
+            return registered;
+
+        foreach (var group in updates.Where(update => update.Package.Manager is Homebrew)
+            .GroupBy(update => (Homebrew)update.Package.Manager))
+        {
+            registered.UnionWith(group.Key.RegisterUpdateBatches([.. group]));
+        }
+
+        return registered;
+#endif
     }
 
     public static async Task UpdateForIdAsync(string packageId)

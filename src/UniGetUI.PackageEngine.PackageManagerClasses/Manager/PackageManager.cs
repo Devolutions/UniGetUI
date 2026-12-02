@@ -56,6 +56,11 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
         public virtual bool IdentifiersAreQuotedOnCommandLine => false;
 
         public virtual void PrepareProcessEnvironment(IDictionary<string, string?> environment) { }
+        public virtual void PrepareProcessEnvironment(
+            IDictionary<string, string?> environment,
+            bool isBackgroundOperation,
+            string packageName
+        ) => PrepareProcessEnvironment(environment);
 
         public virtual bool CanUpdateToExactVersion =>
             Capabilities.SupportsCustomVersions

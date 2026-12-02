@@ -32,6 +32,9 @@ public class LogTextEditor : TextEditor
         Padding = new Thickness(8);
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        // AvaloniaEdit pads the extent by a viewport by default, so scrolling to the end would leave
+        // only the last line visible at the top, hiding the output above it (such as an error).
+        Options.AllowScrollBelowDocument = false;
 
         TextArea.TextView.LineTransformers.Add(new SeverityColorizer(_lineColors));
         UpdateLinkColor();

@@ -269,15 +269,48 @@ public abstract class AbstractProcessOperation : AbstractOperation
             DisposeProcess();
     }
 
+    /// <summary>How long an elevated command may take to stop before it is killed.</summary>
+    internal static TimeSpan ElevatedStopGracePeriod = TimeSpan.FromSeconds(10);
+
+    // sudo's command runs as root, out of this process's reach: sudo relays SIGTERM to it, but
+    // not the SIGKILL of Process.Kill, which would leave the command running without its sudo.
+    private bool TryTerminateElevatedProcess() =>
+        !OperatingSystem.IsWindows()
+        && !string.IsNullOrEmpty(CoreData.ElevatorPath)
+        && process.StartInfo.FileName == CoreData.ElevatorPath
+        && PosixSignals.Terminate(process.Id);
+
     private void StopProcess()
     {
         try
         {
             if (!process.HasExited)
             {
-                process.Kill(entireProcessTree: true);
+                if (TryTerminateElevatedProcess())
+                    _ = KillAfterGracePeriodAsync(process);
+                else
+                    process.Kill(entireProcessTree: true);
                 ProcessKilled = true;
             }
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private static async Task KillAfterGracePeriodAsync(Process target)
+    {
+        try
+        {
+            using CancellationTokenSource grace = new(ElevatedStopGracePeriod);
+            await target.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            Logger.Warn("An elevated process ignored SIGTERM and is being killed");
+            try
+            {
+                target.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { }
         }
         catch (InvalidOperationException) { }
     }
@@ -288,7 +321,8 @@ public abstract class AbstractProcessOperation : AbstractOperation
         {
             if (!process.HasExited)
             {
-                process.Kill(entireProcessTree: true);
+                if (!TryTerminateElevatedProcess() || !process.WaitForExit(ElevatedStopGracePeriod))
+                    process.Kill(entireProcessTree: true);
                 ProcessKilled = true;
                 process.WaitForExit();
             }

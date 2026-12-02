@@ -242,13 +242,13 @@ public sealed class ElevatedProcessCancelTests : IDisposable
             List<string> Output
         ) => Task.FromResult(ReturnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure);
     }
-}
 
-file sealed class UnixFactAttribute : FactAttribute
-{
-    public UnixFactAttribute()
+    private sealed class UnixFactAttribute : FactAttribute
     {
-        if (OperatingSystem.IsWindows())
-            Skip = "Runs on Linux and macOS only";
+        public UnixFactAttribute()
+        {
+            if (OperatingSystem.IsWindows())
+                Skip = "Runs on Linux and macOS only";
+        }
     }
 }

@@ -18,6 +18,15 @@ internal static class MacPortsOutput
         }
     }
 
+    // port search lists matches alphabetically and Discover keeps only the first 100, so the
+    // exact name goes first, then names starting with the query, shortest first.
+    internal static IEnumerable<Listed> RankSearchResults(string query, IEnumerable<Listed> ports) =>
+        ports
+            .OrderBy(port => port.Name.Equals(query, StringComparison.OrdinalIgnoreCase) ? 0
+                : port.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+            .ThenBy(port => port.Name.Length)
+            .ThenBy(port => port.Name, StringComparer.Ordinal);
+
     // port installed: "  name @1.2.3_0+variant1+variant2 (active)"; inactive images are skipped.
     internal static IEnumerable<Listed> ParseInstalled(IEnumerable<string> lines)
     {

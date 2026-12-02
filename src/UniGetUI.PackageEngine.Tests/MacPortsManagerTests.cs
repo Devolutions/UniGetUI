@@ -46,6 +46,16 @@ public sealed class MacPortsManagerTests
     }
 
     [Fact]
+    public void SearchPutsTheExactNameAndPrefixMatchesFirst()
+    {
+        var ports = MacPortsOutput.RankSearchResults(
+            "tree",
+            [new("as-tree", "0.12.0"), new("treesheets", "1.0"), new("tree", "2.2.1"), new("tree-sitter", "0.25.0")]);
+
+        Assert.Equal(["tree", "treesheets", "tree-sitter", "as-tree"], ports.Select(port => port.Name));
+    }
+
+    [Fact]
     public void InstalledListsActivePortsWithoutVariants()
     {
         var ports = MacPortsOutput.ParseInstalled(

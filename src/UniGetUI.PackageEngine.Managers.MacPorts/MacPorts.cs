@@ -113,7 +113,7 @@ public class MacPorts : PackageManager
     {
         // No -q: quiet search prints bare names, without the version.
         var (output, _, _) = RunPort(LoggableTaskType.FindPackages, "search", "--name", "--line", query);
-        return MacPortsOutput.ParseSearch(output)
+        return MacPortsOutput.RankSearchResults(query, MacPortsOutput.ParseSearch(output))
             .Select(port => new Package(CoreTools.FormatAsName(port.Name), port.Name, port.Version, Properties.DefaultSource!, this))
             .ToList();
     }

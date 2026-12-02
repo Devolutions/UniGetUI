@@ -3138,5 +3138,13 @@
   "Another installation is in progress. Waiting for it to finish before trying again...": "另一項安裝作業正在進行中。請等待其完成後再重試...",
   "Last incomplete listing: {0}": "上次未完成的清單：{0}",
   "Incomplete": "不完整",
-  "{0} could only be listed partially: {1}": "{0} 僅能部分列出：{1}"
+  "{0} could only be listed partially: {1}": "{0} 僅能部分列出：{1}",
+  "WinGet refuses to change {package} from an elevated process because it is a per-user package. Run UniGetUI as a regular user, then try again": "WinGet 因為 {package} 是每位使用者套件，因此拒絕在提升權限的程序中變更它。請以一般使用者身分執行 UniGetUI，然後再試一次",
+  "WinGet refuses to change {package} with administrator rights because it is a per-user package. Turn off \"Run as admin\" in its installation options, then try again": "WinGet 因為 {package} 是每位使用者套件，因此拒絕以系統管理員權限變更它。請在安裝選項中關閉「以系統管理員身分執行」，然後再試一次",
+  "WinGet refuses to change {package} with administrator rights because it is a per-user package": "WinGet 因為 {package} 是每位使用者套件，因此拒絕以系統管理員權限變更它",
+  "{package} could not be updated because WinGet had to uninstall the installed version first, and its uninstaller could not be found. That version may already have been removed, leaving an outdated entry in Apps & Features": "無法更新 {package}，因為 WinGet 必須先解除安裝目前版本，但找不到該版本的解除安裝程式。該版本可能已經移除，因此在「應用程式與功能」中留下過時的項目",
+  "{package} could not be uninstalled because its uninstaller could not be found. It may already have been removed, leaving an outdated entry in Apps & Features": "無法解除安裝 {package}，因為找不到它的解除安裝程式。它可能已經移除，因此在「應用程式與功能」中留下過時的項目",
+  "npm installed {0}, but did not run the install scripts of {1}, so it may not work. Allow them with the npm command shown in the output, then install {0} again.": "npm 已安裝 {0}，但未執行 {1} 的安裝指令碼，因此它可能無法正常運作。請使用輸出內容中顯示的 npm 命令允許這些指令碼，然後重新安裝 {0}。",
+  "npm installed {0}, but did not run some of its install scripts, so it may not work. Allow them with the npm command shown in the output, then install {0} again.": "npm 已安裝 {0}，但未執行其中部分安裝指令碼，因此它可能無法正常運作。請使用輸出內容中顯示的 npm 命令允許這些指令碼，然後重新安裝 {0}。",
+  "Bun installed {0}, but blocked some of its postinstall scripts, so it may not work. List them with the bun pm command shown in the output, trust them, then install {0} again.": "Bun 已安裝 {0}，但封鎖了其中部分 postinstall 指令碼，因此它可能無法正常運作。請使用輸出內容中顯示的 bun pm 命令列出這些指令碼並信任它們，然後重新安裝 {0}。"
 }

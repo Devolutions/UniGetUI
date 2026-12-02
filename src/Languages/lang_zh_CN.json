@@ -3168,5 +3168,13 @@
   "Another installation is in progress. Waiting for it to finish before trying again...": "另一个安装正在进行中。等待其完成后再重试……",
   "Last incomplete listing: {0}": "上次未完成的列表：{0}",
   "Incomplete": "未完成",
-  "{0} could only be listed partially: {1}": "{0} 只能部分列出：{1}"
+  "{0} could only be listed partially: {1}": "{0} 只能部分列出：{1}",
+  "WinGet refuses to change {package} from an elevated process because it is a per-user package. Run UniGetUI as a regular user, then try again": "WinGet 无法在提升权限的进程中更改 {package}，因为它是按用户安装的软件包。请以普通用户身份运行 UniGetUI，然后重试。",
+  "WinGet refuses to change {package} with administrator rights because it is a per-user package. Turn off \"Run as admin\" in its installation options, then try again": "WinGet 无法以管理员权限更改 {package}，因为它是按用户安装的软件包。请在其安装选项中关闭“以管理员身份运行”，然后重试。",
+  "WinGet refuses to change {package} with administrator rights because it is a per-user package": "WinGet 无法以管理员权限更改 {package}，因为它是按用户安装的软件包。",
+  "{package} could not be updated because WinGet had to uninstall the installed version first, and its uninstaller could not be found. That version may already have been removed, leaving an outdated entry in Apps & Features": "无法更新 {package}，因为 WinGet 必须先卸载已安装的版本，但找不到该版本的卸载程序。该版本可能已被移除，因此“应用和功能”中可能留有过时条目。",
+  "{package} could not be uninstalled because its uninstaller could not be found. It may already have been removed, leaving an outdated entry in Apps & Features": "无法卸载 {package}，因为找不到它的卸载程序。它可能已被移除，因此“应用和功能”中可能留有过时条目。",
+  "npm installed {0}, but did not run the install scripts of {1}, so it may not work. Allow them with the npm command shown in the output, then install {0} again.": "npm 已安装 {0}，但未运行 {1} 的安装脚本，因此它可能无法正常工作。请使用输出中显示的 npm 命令允许这些脚本，然后重新安装 {0}。",
+  "npm installed {0}, but did not run some of its install scripts, so it may not work. Allow them with the npm command shown in the output, then install {0} again.": "npm 已安装 {0}，但未运行其部分安装脚本，因此它可能无法正常工作。请使用输出中显示的 npm 命令允许这些脚本，然后重新安装 {0}。",
+  "Bun installed {0}, but blocked some of its postinstall scripts, so it may not work. List them with the bun pm command shown in the output, trust them, then install {0} again.": "Bun 已安装 {0}，但阻止了它的部分 postinstall 脚本，因此它可能无法正常工作。请使用输出中显示的 bun pm 命令列出并信任这些脚本，然后重新安装 {0}。"
 }

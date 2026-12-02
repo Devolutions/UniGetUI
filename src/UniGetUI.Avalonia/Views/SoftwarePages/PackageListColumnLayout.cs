@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Threading;
 using UniGetUI.Core.SettingsEngine;
 
 namespace UniGetUI.Avalonia.Views.Pages;
@@ -58,6 +59,7 @@ public static class PackageListColumnLayout
                 DataGridLength width = col.Width;
                 col.Width = DataGridLength.Auto;
                 col.Width = new DataGridLength(width.Value, DataGridLengthUnitType.Star);
+                Dispatcher.UIThread.Post(grid.InvalidateMeasure, DispatcherPriority.Background);
             };
         }
     }

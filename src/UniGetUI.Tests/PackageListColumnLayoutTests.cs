@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using UniGetUI.Avalonia.Views.Pages;
 using UniGetUI.Core.Data;
 using CoreSettings = UniGetUI.Core.SettingsEngine.Settings;
@@ -80,6 +81,26 @@ public sealed class PackageListColumnLayoutTests : IDisposable
         }
         window.Close();
         untouchedWindow.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task ShowingAHiddenColumnFitsItWithoutAHorizontalScrollBar() => _session.Dispatch(() =>
+    {
+        var (window, grid) = Show(1000, newVersionVisible: false);
+        PackageListColumnLayout.TrackShownColumns(grid);
+        ScrollBar scrollBar = grid.GetVisualDescendants().OfType<ScrollBar>().First(s => s.Name == "PART_HorizontalScrollbar");
+        Assert.False(scrollBar.IsVisible);
+
+        Column(grid, "NewVersion").IsVisible = true;
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(scrollBar.IsVisible);
+        double expected = Column(grid, "Name").ActualWidth;
+        foreach (string tag in Tags)
+            Assert.Equal(expected, Column(grid, tag).ActualWidth, 1);
+        window.Close();
     }, CancellationToken.None);
 
     [Fact]

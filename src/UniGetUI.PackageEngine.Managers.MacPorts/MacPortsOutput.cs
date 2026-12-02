@@ -1,0 +1,86 @@
+namespace UniGetUI.PackageEngine.Managers.MacPortsManager;
+
+/// <summary>Parsers for the formats port.tcl prints; notices and warnings are skipped.</summary>
+internal static class MacPortsOutput
+{
+    internal readonly record struct Listed(string Name, string Version);
+
+    internal readonly record struct Outdated(string Name, string InstalledVersion, string NewVersion);
+
+    // port search --name --line: "name<TAB>version<TAB>categories<TAB>description"
+    internal static IEnumerable<Listed> ParseSearch(IEnumerable<string> lines)
+    {
+        foreach (string line in lines)
+        {
+            string[] fields = line.Split('\t');
+            if (fields.Length >= 2 && fields[0].Length > 0 && fields[1].Length > 0)
+                yield return new(fields[0], fields[1]);
+        }
+    }
+
+    // port installed: "  name @1.2.3_0+variant1+variant2 (active)"; inactive images are skipped.
+    internal static IEnumerable<Listed> ParseInstalled(IEnumerable<string> lines)
+    {
+        foreach (string line in lines)
+        {
+            string[] tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length < 3 || tokens[1].Length < 2 || tokens[1][0] != '@' || !tokens.Contains("(active)"))
+                continue;
+
+            string version = tokens[1][1..];
+            int variants = version.IndexOf('+');
+            yield return new(tokens[0], variants >= 0 ? version[..variants] : version);
+        }
+    }
+
+    // port outdated: "name   1.2.3_0 < 1.2.4_0 [reason]"
+    internal static IEnumerable<Outdated> ParseOutdated(IEnumerable<string> lines)
+    {
+        foreach (string line in lines)
+        {
+            string[] tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length >= 4 && tokens[2] == "<")
+                yield return new(tokens[0], tokens[1], tokens[3]);
+        }
+    }
+
+    // port info (without --line or --pretty): one "field: value" line per requested field.
+    internal static Dictionary<string, string> ParseInfo(IEnumerable<string> lines)
+    {
+        Dictionary<string, string> fields = new(StringComparer.Ordinal);
+        foreach (string line in lines)
+        {
+            int separator = line.IndexOf(": ", StringComparison.Ordinal);
+            // Field names are lowercase identifiers, which keeps "Warning: ..." lines out.
+            if (separator <= 0 || line[..separator].Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '_'))
+                continue;
+
+            fields.TryAdd(line[..separator], line[(separator + 2)..].Trim());
+        }
+        return fields;
+    }
+
+    // "port:openssl3, path:lib/libz.dylib:zlib, bin:git:git" -> openssl3, zlib, git
+    internal static IEnumerable<string> ParseDependencies(string value)
+    {
+        foreach (string dependency in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string name = dependency[(dependency.LastIndexOf(':') + 1)..];
+            if (name.Length > 0)
+                yield return name;
+        }
+    }
+
+    // port version: "Version: 2.10.5"
+    internal static string ParseVersion(string output)
+    {
+        const string Prefix = "Version:";
+        foreach (string line in output.Split('\n'))
+        {
+            string trimmed = line.Trim();
+            if (trimmed.StartsWith(Prefix, StringComparison.Ordinal))
+                return trimmed[Prefix.Length..].Trim();
+        }
+        return output.Trim();
+    }
+}

@@ -1,0 +1,139 @@
+using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Managers.MacPortsManager;
+using UniGetUI.PackageEngine.PackageClasses;
+using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
+
+namespace UniGetUI.PackageEngine.Tests;
+
+public sealed class MacPortsManagerTests
+{
+    // Expected results follow MacPorts' vercmp (pextlib1.0/vercomp.c) and port outdated, not rpm.
+    [Theory]
+    [InlineData("1.0", "1.0", 0)]
+    [InlineData("1.10", "1.9", 1)]
+    [InlineData("1.0.1", "1.0", 1)]
+    [InlineData("1.0", "1.0.1", -1)]
+    [InlineData("1.01", "1.1", 0)]
+    [InlineData("1.0a", "1.0", 1)]
+    [InlineData("2.0rc1", "2.0", 1)]
+    [InlineData("1.0b", "1.0a", 1)]
+    [InlineData("1.0", "1a", 1)]
+    [InlineData("1a", "1.0", -1)]
+    [InlineData("20240101", "20231231", 1)]
+    [InlineData("1.2.3_1", "1.2.3_0", 1)]
+    [InlineData("1.2.3_10", "1.2.3_9", 1)]
+    [InlineData("1.2.4_0", "1.2.3_9", 1)]
+    [InlineData("1.2.3", "1.2.3_0", 0)]
+    public void VersionsCompareLikePortOutdated(string a, string b, int expected)
+    {
+        Assert.Equal(expected, Math.Sign(MacPortsVersion.Compare(a, b)));
+        Assert.Equal(-expected, Math.Sign(MacPortsVersion.Compare(b, a)));
+    }
+
+    [Fact]
+    public void SearchReadsTheLineFormat()
+    {
+        var ports = MacPortsOutput.ParseSearch(
+            [
+                "wget\t1.25.0\tnet www\tinternet file retriever",
+                "wget2\t2.2.0\t\tsuccessor of wget",
+                "No match for nothing found",
+                "",
+            ]).ToList();
+
+        Assert.Equal([new("wget", "1.25.0"), new("wget2", "2.2.0")], ports);
+    }
+
+    [Fact]
+    public void InstalledListsActivePortsWithoutVariants()
+    {
+        var ports = MacPortsOutput.ParseInstalled(
+            [
+                "The following ports are currently installed:",
+                "  curl @8.11.1_0+ssl (active)",
+                "  curl @8.10.0_0+ssl",
+                "  python312 @3.12.8_0+lto+optimizations (active)",
+                "  zlib @1.3.1_0 (active)",
+            ]).ToList();
+
+        Assert.Equal([new("curl", "8.11.1_0"), new("python312", "3.12.8_0"), new("zlib", "1.3.1_0")], ports);
+    }
+
+    [Fact]
+    public void OutdatedReadsInstalledAndLatestVersions()
+    {
+        var ports = MacPortsOutput.ParseOutdated(
+            [
+                "The following installed ports are outdated:",
+                "curl                           8.10.0_0 < 8.11.1_0",
+                "gettext                        0.22.5_0 < 0.22.5_1",
+                "libfoo                         2.0_0 < 1.5_0 (epoch 0 < 1)",
+                "No installed ports are outdated.",
+            ]).ToList();
+
+        Assert.Equal(
+            [
+                new("curl", "8.10.0_0", "8.11.1_0"),
+                new("gettext", "0.22.5_0", "0.22.5_1"),
+                new("libfoo", "2.0_0", "1.5_0"),
+            ],
+            ports);
+    }
+
+    [Fact]
+    public void DetailsComeFromTheLabelledInfoFields()
+    {
+        var details = new PackageDetails(new PackageBuilder().WithManager(new MacPorts()).WithId("wget").Build());
+        var fields = MacPortsOutput.ParseInfo(
+            [
+                "description: internet file retriever",
+                "long_description: GNU Wget is a free software package.\\nIt supports HTTP and FTP.",
+                "homepage: https://www.gnu.org/software/wget/",
+                "license: GPL-3+",
+                "categories: net, www",
+                "depends_lib: port:gettext-runtime, path:lib/libssl.dylib:openssl, port:zlib",
+                "depends_run: ",
+                "Warning: port definitions are more than two weeks old",
+            ]);
+
+        MacPortsPkgDetailsHelper.Apply(details, fields);
+
+        Assert.Equal("GNU Wget is a free software package.\nIt supports HTTP and FTP.", details.Description);
+        Assert.Equal(new Uri("https://www.gnu.org/software/wget/"), details.HomepageUrl);
+        Assert.Equal("GPL-3+", details.License);
+        Assert.Equal(["net", "www"], details.Tags);
+        Assert.Equal(["gettext-runtime", "openssl", "zlib"], details.Dependencies.Select(d => d.Name));
+        Assert.DoesNotContain("Warning", fields.Keys);
+    }
+
+    [Theory]
+    [InlineData(OperationType.Install, "install")]
+    [InlineData(OperationType.Update, "upgrade")]
+    [InlineData(OperationType.Uninstall, "uninstall")]
+    public void OperationsRunNonInteractivelyAsAdministrator(OperationType operation, string verb)
+    {
+        var manager = new MacPorts();
+        var package = new PackageBuilder().WithManager(manager).WithId("wget").Build();
+        var options = new InstallOptions();
+
+        var parameters = manager.OperationHelper.GetParameters(package, options, operation);
+
+        Assert.Equal(["-N", verb, "wget"], parameters.Take(3));
+        Assert.True(options.RunAsAdministrator);
+    }
+
+    [Fact]
+    public void VersionCommandOutputIsReadWithOrWithoutItsLabel()
+    {
+        Assert.Equal("2.10.5", MacPortsOutput.ParseVersion("Version: 2.10.5\n"));
+        Assert.Equal("2.10.5", MacPortsOutput.ParseVersion("2.10.5\n"));
+    }
+
+    [Fact]
+    public void OnlyMacOSLooksForThePortExecutable()
+    {
+        if (!OperatingSystem.IsMacOS())
+            Assert.Empty(new MacPorts().FindCandidateExecutableFiles());
+    }
+}

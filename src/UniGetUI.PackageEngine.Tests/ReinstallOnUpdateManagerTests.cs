@@ -10,6 +10,7 @@ using UniGetUI.PackageEngine.Managers.DotNetManager;
 using UniGetUI.PackageEngine.Managers.FlatpakManager;
 using UniGetUI.PackageEngine.Managers.HomebrewManager;
 using UniGetUI.PackageEngine.Managers.MacPkgManager;
+using UniGetUI.PackageEngine.Managers.MacPortsManager;
 using UniGetUI.PackageEngine.Managers.NpmManager;
 using UniGetUI.PackageEngine.Managers.PacmanManager;
 using UniGetUI.PackageEngine.Managers.PipManager;
@@ -52,6 +53,7 @@ public class ReinstallOnUpdateManagerTests
             { nameof(Snap), false },
             { nameof(MacPkg), false },
             { nameof(Uv), false },
+            { nameof(MacPorts), false },
         };
 #if WINDOWS
         data.Add(nameof(WinGet), true);
@@ -82,6 +84,7 @@ public class ReinstallOnUpdateManagerTests
             nameof(Snap) => new Snap(),
             nameof(MacPkg) => new MacPkg(),
             nameof(Uv) => new Uv(),
+            nameof(MacPorts) => new MacPorts(),
 #if WINDOWS
             nameof(WinGet) => new WinGet(),
             nameof(Scoop) => new Scoop(),

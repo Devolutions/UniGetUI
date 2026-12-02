@@ -3133,5 +3133,13 @@
   "Another installation is in progress. Waiting for it to finish before trying again...": "다른 설치가 진행 중입니다. 완료될 때까지 기다린 후 다시 시도합니다...",
   "Last incomplete listing: {0}": "마지막으로 일부만 표시된 목록: {0}",
   "Incomplete": "불완전",
-  "{0} could only be listed partially: {1}": "{0}을(를) 일부만 표시할 수 있었습니다: {1}"
+  "{0} could only be listed partially: {1}": "{0}을(를) 일부만 표시할 수 있었습니다: {1}",
+  "WinGet refuses to change {package} from an elevated process because it is a per-user package. Run UniGetUI as a regular user, then try again": "WinGet은 {package}이(가) 사용자별 패키지이므로 관리자 권한으로 실행 중일 때 변경할 수 없습니다. 일반 사용자로 UniGetUI를 실행한 다음 다시 시도하세요",
+  "WinGet refuses to change {package} with administrator rights because it is a per-user package. Turn off \"Run as admin\" in its installation options, then try again": "WinGet은 {package}이(가) 사용자별 패키지이므로 관리자 권한으로 변경할 수 없습니다. 설치 옵션에서 \"관리자 권한으로 실행\"을 끈 다음 다시 시도하세요",
+  "WinGet refuses to change {package} with administrator rights because it is a per-user package": "WinGet은 {package}이(가) 사용자별 패키지이므로 관리자 권한으로 변경할 수 없습니다",
+  "{package} could not be updated because WinGet had to uninstall the installed version first, and its uninstaller could not be found. That version may already have been removed, leaving an outdated entry in Apps & Features": "WinGet은 설치된 버전을 먼저 제거해야 하지만 제거 프로그램을 찾을 수 없어 {package}을(를) 업데이트하지 못했습니다. 해당 버전이 이미 제거되어 앱 및 기능에 오래된 항목만 남아 있을 수 있습니다",
+  "{package} could not be uninstalled because its uninstaller could not be found. It may already have been removed, leaving an outdated entry in Apps & Features": "제거 프로그램을 찾을 수 없어 {package}을(를) 제거하지 못했습니다. 이미 제거되어 앱 및 기능에 오래된 항목만 남아 있을 수 있습니다",
+  "npm installed {0}, but did not run the install scripts of {1}, so it may not work. Allow them with the npm command shown in the output, then install {0} again.": "npm에서 {0}을(를) 설치했지만 {1}의 설치 스크립트를 실행하지 않아 제대로 작동하지 않을 수 있습니다. 출력에 표시된 npm 명령으로 스크립트를 허용한 다음 {0}을(를) 다시 설치하세요.",
+  "npm installed {0}, but did not run some of its install scripts, so it may not work. Allow them with the npm command shown in the output, then install {0} again.": "npm에서 {0}을(를) 설치했지만 일부 설치 스크립트를 실행하지 않아 제대로 작동하지 않을 수 있습니다. 출력에 표시된 npm 명령으로 스크립트를 허용한 다음 {0}을(를) 다시 설치하세요.",
+  "Bun installed {0}, but blocked some of its postinstall scripts, so it may not work. List them with the bun pm command shown in the output, trust them, then install {0} again.": "Bun에서 {0}을(를) 설치했지만 일부 postinstall 스크립트를 차단하여 제대로 작동하지 않을 수 있습니다. 출력에 표시된 bun pm 명령으로 스크립트 목록을 확인하고 신뢰한 다음 {0}을(를) 다시 설치하세요."
 }

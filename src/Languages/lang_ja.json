@@ -3130,5 +3130,13 @@
   "Another installation is in progress. Waiting for it to finish before trying again...": "別のインストールが進行中です。完了するまで待ってから、もう一度お試しください...",
   "Last incomplete listing: {0}": "直近の不完全な一覧：{0}",
   "Incomplete": "不完全",
-  "{0} could only be listed partially: {1}": "{0}は一部のみ一覧表示できました：{1}"
+  "{0} could only be listed partially: {1}": "{0}は一部のみ一覧表示できました：{1}",
+  "WinGet refuses to change {package} from an elevated process because it is a per-user package. Run UniGetUI as a regular user, then try again": "WinGet はユーザーごとのパッケージである {package} を、昇格したプロセスから変更できません。UniGetUI を通常のユーザーとして実行してから、もう一度お試しください",
+  "WinGet refuses to change {package} with administrator rights because it is a per-user package. Turn off \"Run as admin\" in its installation options, then try again": "WinGet はユーザーごとのパッケージである {package} を、管理者権限で変更できません。インストールオプションで「管理者として実行」をオフにしてから、もう一度お試しください",
+  "WinGet refuses to change {package} with administrator rights because it is a per-user package": "WinGet はユーザーごとのパッケージである {package} を、管理者権限で変更できません",
+  "{package} could not be updated because WinGet had to uninstall the installed version first, and its uninstaller could not be found. That version may already have been removed, leaving an outdated entry in Apps & Features": "WinGet はインストール済みバージョンを先にアンインストールする必要がありましたが、アンインストーラーが見つからなかったため、{package} を更新できませんでした。そのバージョンはすでに削除され、アプリと機能に古いエントリが残っている可能性があります",
+  "{package} could not be uninstalled because its uninstaller could not be found. It may already have been removed, leaving an outdated entry in Apps & Features": "アンインストーラーが見つからなかったため、{package} をアンインストールできませんでした。すでに削除され、アプリと機能に古いエントリが残っている可能性があります",
+  "npm installed {0}, but did not run the install scripts of {1}, so it may not work. Allow them with the npm command shown in the output, then install {0} again.": "npm は {0} をインストールしましたが、{1} のインストールスクリプトを実行しなかったため、正常に動作しない可能性があります。出力に表示された npm コマンドでスクリプトを許可してから、{0} をもう一度インストールしてください。",
+  "npm installed {0}, but did not run some of its install scripts, so it may not work. Allow them with the npm command shown in the output, then install {0} again.": "npm は {0} をインストールしましたが、一部のインストールスクリプトを実行しなかったため、正常に動作しない可能性があります。出力に表示された npm コマンドでスクリプトを許可してから、{0} をもう一度インストールしてください。",
+  "Bun installed {0}, but blocked some of its postinstall scripts, so it may not work. List them with the bun pm command shown in the output, trust them, then install {0} again.": "Bun は {0} をインストールしましたが、一部の postinstall スクリプトをブロックしたため、正常に動作しない可能性があります。出力に表示された bun pm コマンドでスクリプトを一覧表示し、信頼してから、{0} をもう一度インストールしてください。"
 }

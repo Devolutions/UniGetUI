@@ -432,9 +432,19 @@ namespace UniGetUI.PackageEngine.PackageClasses
         // (1=Major, 2=Minor, 3=Patch, 4=Remainder), or 0 if identical/unparseable.
         private int HighestChangedVersionComponent()
         {
-            if (NormalizedVersion == CoreTools.Version.Null || NormalizedNewVersion == CoreTools.Version.Null)
+            CoreTools.Version installed = ClassifiedVersion(VersionString, NormalizedVersion);
+            CoreTools.Version latest = ClassifiedVersion(NewVersionString, NormalizedNewVersion);
+            if (installed == CoreTools.Version.Null || latest == CoreTools.Version.Null)
                 return 0;
-            return NormalizedVersion.FirstDifferingComponent(NormalizedNewVersion);
+            return installed.FirstDifferingComponent(latest);
+        }
+
+        // An epoch orders versions but is none of their components, as in GetMajorVersion: without
+        // this, "1:2.4" parses as 12.4 and "2.5" -> "1:2.4" reads as a change of major.
+        private static CoreTools.Version ClassifiedVersion(string version, CoreTools.Version normalized)
+        {
+            string withoutEpoch = CoreTools.WithoutEpoch(version);
+            return ReferenceEquals(withoutEpoch, version) ? normalized : CoreTools.VersionStringToStruct(withoutEpoch);
         }
 
         public virtual bool IsUpdateMinor(int level = InstallOptions.DefaultSkipMinorLevel)
@@ -455,7 +465,10 @@ namespace UniGetUI.PackageEngine.PackageClasses
             )
                 return false;
 
-            if (NormalizedVersion != CoreTools.Version.Null && NormalizedNewVersion != CoreTools.Version.Null)
+            if (
+                ClassifiedVersion(VersionString, NormalizedVersion) != CoreTools.Version.Null
+                && ClassifiedVersion(NewVersionString, NormalizedNewVersion) != CoreTools.Version.Null
+            )
                 return HighestChangedVersionComponent() == 1;
 
             return CoreTools.GetMajorVersion(VersionString) is { } installedMajor

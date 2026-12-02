@@ -17,6 +17,16 @@
       "website": "https://icons8.com/license",
       "copyright": "Copyright (c) Icons8",
       "licenseTextPath": "texts/icons8.txt"
+    },
+    {
+      "name": "MacPorts vercomp",
+      "version": "2.12.7",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/macports/macports-base",
+      "website": "https://www.macports.org",
+      "copyright": "Copyright (c) 2002 - 2003 Apple Inc.; Copyright (c) 2004 Landon Fuller <landonf@macports.org>",
+      "repositoryCommit": "dcf596a2d661edf370cd448d65db8fe99f8524e9",
+      "licenseTextPath": "texts/macports-vercomp.txt"
     }
   ]
 }

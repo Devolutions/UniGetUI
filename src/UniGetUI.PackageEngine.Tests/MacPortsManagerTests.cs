@@ -107,11 +107,13 @@ public sealed class MacPortsManagerTests
         Assert.DoesNotContain("Warning", fields.Keys);
     }
 
+    // Updates drop the version they replace, and uninstalls remove every installed version:
+    // a bare "port uninstall wget" fails once an update has left an inactive copy behind.
     [Theory]
-    [InlineData(OperationType.Install, "install")]
-    [InlineData(OperationType.Update, "upgrade")]
-    [InlineData(OperationType.Uninstall, "uninstall")]
-    public void OperationsRunNonInteractivelyAsAdministrator(OperationType operation, string verb)
+    [InlineData(OperationType.Install, new[] { "-N", "install", "wget" })]
+    [InlineData(OperationType.Update, new[] { "-N", "-u", "upgrade", "wget" })]
+    [InlineData(OperationType.Uninstall, new[] { "-N", "uninstall", "wget", "and", "installed" })]
+    public void OperationsRunNonInteractivelyAsAdministrator(OperationType operation, string[] expected)
     {
         var manager = new MacPorts();
         var package = new PackageBuilder().WithManager(manager).WithId("wget").Build();
@@ -119,7 +121,7 @@ public sealed class MacPortsManagerTests
 
         var parameters = manager.OperationHelper.GetParameters(package, options, operation);
 
-        Assert.Equal(["-N", verb, "wget"], parameters.Take(3));
+        Assert.Equal(expected, parameters.Take(expected.Length));
         Assert.True(options.RunAsAdministrator);
     }
 

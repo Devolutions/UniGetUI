@@ -482,6 +482,7 @@ Maintenance actions, as `manager action --action` accepts them:
 | `install-scoop`, `uninstall-scoop` | Scoop (Windows) | Installs Scoop (elevated), or removes it with every package it installed. |
 | `cleanup-scoop` | Scoop (Windows) | Removes old app versions, per user and machine-wide (the machine-wide half is elevated), then empties Scoop's download cache, which both scopes share. |
 | `clear-cache` | Chocolatey, Pip, Npm, Bun, .NET Tool, Homebrew | Runs the manager's own cache-cleaning command. |
+| `selfupdate` | MacPorts (macOS) | Runs `port selfupdate`, which updates MacPorts and syncs its list of ports. Elevated; listed only when an elevator is available. |
 
 Actions that need the manager's own executable are only listed once the manager has been found. `repair-winget`, `reset-sources` and `install-scoop` are listed even when it has not. A maintenance command that runs for more than 15 minutes is stopped and reported as failed.
 

@@ -18,18 +18,15 @@ internal sealed class MacPortsPkgOperationHelper : BasePkgOperationHelper
         // MacPorts installs into a root-owned prefix (/opt/local), so every change runs through sudo.
         options.RunAsAdministrator = true;
 
-        List<string> parameters =
-        [
-            "-N",
-            operation switch
-            {
-                OperationType.Install => Manager.Properties.InstallVerb,
-                OperationType.Update => Manager.Properties.UpdateVerb,
-                OperationType.Uninstall => Manager.Properties.UninstallVerb,
-                _ => throw new InvalidDataException("Invalid package operation"),
-            },
-            package.Id,
-        ];
+        // An upgrade leaves the old version installed but inactive: -u removes it (this port only),
+        // and "<port> and installed" uninstalls every version, which a bare name refuses to do.
+        List<string> parameters = operation switch
+        {
+            OperationType.Install => ["-N", Manager.Properties.InstallVerb, package.Id],
+            OperationType.Update => ["-N", "-u", Manager.Properties.UpdateVerb, package.Id],
+            OperationType.Uninstall => ["-N", Manager.Properties.UninstallVerb, package.Id, "and", "installed"],
+            _ => throw new InvalidDataException("Invalid package operation"),
+        };
 
         parameters.AddRange(
             operation switch

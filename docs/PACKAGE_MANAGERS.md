@@ -333,7 +333,8 @@ is synced. UniGetUI does not sync it on its own, since that needs the password e
 **Sync ports** on the MacPorts page, or run `sudo port selfupdate` in a terminal. Variants
 (`+universal` and the like) are not offered as options; a port is installed with its default
 variants, unless your `variants.conf` says otherwise, and an update keeps the variants it was
-installed with.
+installed with. An update removes the version it replaces (`port -u upgrade`), and an uninstall
+removes every installed version of the port, including inactive ones left by earlier updates.
 
 Check: `port version`
 

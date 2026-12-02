@@ -15,7 +15,9 @@ using UniGetUI.PackageEngine;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
+#if !WINDOWS
 using UniGetUI.PackageEngine.Managers.HomebrewManager;
+#endif
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
@@ -80,6 +82,9 @@ internal static class AvaloniaPackageOperationHelper
     )
     {
         HashSet<IPackage> registered = new(ReferenceEqualityComparer.Instance);
+#if WINDOWS
+        return registered;
+#else
         if (background)
             return registered;
 
@@ -90,6 +95,7 @@ internal static class AvaloniaPackageOperationHelper
         }
 
         return registered;
+#endif
     }
 
     public static async Task UpdateForIdAsync(string packageId)

@@ -10,13 +10,20 @@ internal sealed class MacPortsPkgOperationHelper : BasePkgOperationHelper
     public MacPortsPkgOperationHelper(MacPorts manager)
         : base(manager) { }
 
+    // MacPorts installs into a root-owned prefix (/opt/local), so every change runs through sudo.
+    public override void ApplyElevationRequirements(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+        => package.OverridenOptions.RunAsAdministrator = true;
+
     protected override IReadOnlyList<string> _getOperationParameters(
         IPackage package,
         InstallOptions options,
         OperationType operation)
     {
-        // MacPorts installs into a root-owned prefix (/opt/local), so every change runs through sudo.
-        options.RunAsAdministrator = true;
+        // GetParameters passes a copy of the options for updates, so this goes on the package.
+        ApplyElevationRequirements(package, options, operation);
 
         // An upgrade leaves the old version installed but inactive: -u removes it (this port only),
         // and "<port> and installed" uninstalls every version, which a bare name refuses to do.

@@ -63,8 +63,19 @@ internal sealed class MacPortsPkgDetailsHelper : BasePkgDetailsHelper
 
     // Every port installs into the MacPorts prefix: /opt/local for /opt/local/bin/port.
     protected override string? GetInstallLocation_UnSafe(IPackage package)
+        => InstallPrefix(Manager.Status.ExecutablePath);
+
+    // The prefix is two levels above the real port binary, which may be reached through a symlink.
+    internal static string? InstallPrefix(string executablePath)
     {
-        string? prefix = Path.GetDirectoryName(Path.GetDirectoryName(Manager.Status.ExecutablePath));
+        string binary = executablePath;
+        try
+        {
+            binary = new FileInfo(executablePath).ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? executablePath;
+        }
+        catch (IOException) { }
+
+        string? prefix = Path.GetDirectoryName(Path.GetDirectoryName(binary));
         return prefix is not null && Directory.Exists(prefix) ? prefix : null;
     }
 

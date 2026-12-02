@@ -132,7 +132,33 @@ public sealed class MacPortsManagerTests
         var parameters = manager.OperationHelper.GetParameters(package, options, operation);
 
         Assert.Equal(expected, parameters.Take(expected.Length));
-        Assert.True(options.RunAsAdministrator);
+        Assert.True(package.OverridenOptions.RunAsAdministrator);
+    }
+
+    [Fact]
+    public void TheInstallPrefixIsFoundThroughASymlinkedExecutable()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        string root = Path.Combine(Path.GetTempPath(), "MacPortsPrefix", Guid.NewGuid().ToString("N"));
+        try
+        {
+            string prefix = Path.Combine(root, "opt", "local");
+            Directory.CreateDirectory(Path.Combine(prefix, "bin"));
+            string port = Path.Combine(prefix, "bin", "port");
+            File.WriteAllText(port, "");
+            Directory.CreateDirectory(Path.Combine(root, "usr", "bin"));
+            string link = Path.Combine(root, "usr", "bin", "port");
+            File.CreateSymbolicLink(link, port);
+
+            Assert.Equal(prefix, MacPortsPkgDetailsHelper.InstallPrefix(port));
+            Assert.Equal(prefix, MacPortsPkgDetailsHelper.InstallPrefix(link));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]

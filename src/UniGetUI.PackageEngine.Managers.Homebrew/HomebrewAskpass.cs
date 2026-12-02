@@ -35,6 +35,13 @@ internal static class HomebrewAskpass
         if (!OperatingSystem.IsMacOS())
             return;
 
+        // The elevator's generic prompt is inherited from UniGetUI's own environment; brew's
+        // sudo gets the package-named prompt below instead, or none in the background.
+        if (CoreData.ElevatorAskpassPath.Length > 0
+            && environment.TryGetValue("SUDO_ASKPASS", out string? inherited)
+            && inherited == CoreData.ElevatorAskpassPath)
+            environment.Remove("SUDO_ASKPASS");
+
         if (Settings.Get(Settings.K.ProhibitElevation))
             return;
 

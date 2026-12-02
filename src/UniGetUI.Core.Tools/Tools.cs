@@ -972,23 +972,28 @@ namespace UniGetUI.Core.Tools
 
         public static long UACCacheGeneration => Interlocked.Read(ref _uacCacheGeneration);
 
-        public static async Task CacheUACForCurrentProcess()
+        /// <returns>False when sudo refused or was not given the password, so asking it again
+        /// would only show another prompt; true otherwise.</returns>
+        public static async Task<bool> CacheUACForCurrentProcess(
+            CancellationToken cancellationToken = default
+        )
         {
             if (Settings.Get(Settings.K.ProhibitElevation))
             {
                 Logger.Error(
                     "Elevation is prohibited, CacheUACForCurrentProcess() call will be ignored"
                 );
-                return;
+                return true;
             }
 
             var elevatorName = Path.GetFileName(CoreData.ElevatorPath);
 
             // pkexec prompts on every invocation and has no caching protocol.
             if (elevatorName == "pkexec")
-                return;
+                return true;
 
             bool isSessionCache = elevatorName != "sudo";
+            bool validated = true;
 
             await _uacCacheLock.WaitAsync();
             try
@@ -996,7 +1001,7 @@ namespace UniGetUI.Core.Tools
                 if (isSessionCache && _uacCacheHeld)
                 {
                     if (await ProbeElevationCacheAsync() is not ElevationCacheState.Unavailable)
-                        return;
+                        return true;
 
                     Logger.Warn(
                         "The administrator rights cache is no longer reachable, it will be requested again"
@@ -1037,6 +1042,18 @@ namespace UniGetUI.Core.Tools
 
                 p.Start();
 
+                // Canceling the operation closes the prompt, which is all this process is doing.
+                using CancellationTokenRegistration closePrompt = cancellationToken.Register(() =>
+                {
+                    try
+                    {
+                        p.Kill(entireProcessTree: true);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or AggregateException)
+                    {
+                    }
+                });
+
                 Task<string> stdout = p.StandardOutput.ReadToEndAsync();
                 Task<string> stderr = p.StandardError.ReadToEndAsync();
                 await Task.WhenAll(stdout, stderr);
@@ -1054,6 +1071,7 @@ namespace UniGetUI.Core.Tools
                 if (p.ExitCode != 0)
                 {
                     _uacCacheHeld = false;
+                    validated = isSessionCache;
                     Logger.Error(
                         $"The elevator could not cache administrator rights (exit code {p.ExitCode}). "
                             + "Every operation that requires elevation will ask for consent separately."
@@ -1096,6 +1114,8 @@ namespace UniGetUI.Core.Tools
             {
                 _uacCacheLock.Release();
             }
+
+            return validated;
         }
 
         private enum ElevationCacheState

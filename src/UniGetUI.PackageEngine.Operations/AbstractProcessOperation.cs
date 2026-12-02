@@ -146,7 +146,8 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (_requiresUACCache)
         {
             _requiresUACCache = false;
-            await CoreTools.CacheUACForCurrentProcess();
+            if (!await CoreTools.CacheUACForCurrentProcess(CancellationToken))
+                KeepElevatorFromPromptingAgain();
         }
 
         CancellationToken.ThrowIfCancellationRequested();
@@ -162,7 +163,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (CancellationToken.IsCancellationRequested)
         {
             StopProcess();
-            await process.WaitForExitAsync().ConfigureAwait(false);
+            await WaitForProcessExitAsync().ConfigureAwait(false);
             return OperationVeredict.Canceled;
         }
 
@@ -221,7 +222,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         }
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
-            await process.WaitForExitAsync().ConfigureAwait(false);
+            await WaitForProcessExitAsync().ConfigureAwait(false);
             return OperationVeredict.Canceled;
         }
 
@@ -231,7 +232,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         }
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
-            await process.WaitForExitAsync().ConfigureAwait(false);
+            await WaitForProcessExitAsync().ConfigureAwait(false);
             return OperationVeredict.Canceled;
         }
 
@@ -269,6 +270,28 @@ public abstract class AbstractProcessOperation : AbstractOperation
             DisposeProcess();
     }
 
+    // The user just declined or failed sudo's prompt: -n makes sudo fail instead of asking again,
+    // while commands the sudoers file allows without a password still run.
+    private void KeepElevatorFromPromptingAgain()
+    {
+        if (process.StartInfo.FileName != CoreData.ElevatorPath || Path.GetFileName(CoreData.ElevatorPath) != "sudo")
+            return;
+
+        if (process.StartInfo.ArgumentList.Count > 0)
+            process.StartInfo.ArgumentList.Insert(0, "-n");
+        else
+            process.StartInfo.Arguments = "-n " + process.StartInfo.Arguments;
+        Line(" - Administrator rights were not granted, sudo will not ask again (-n)", LineType.VerboseDetails);
+    }
+
+    // A command sudo started as root can outlive a killed sudo and keep the output pipe open, so a
+    // canceled run waits for the process itself rather than for the end of its output.
+    private async Task WaitForProcessExitAsync()
+    {
+        while (!process.HasExited)
+            await Task.Delay(100).ConfigureAwait(false);
+    }
+
     /// <summary>How long an elevated command may take to stop before it is killed.</summary>
     internal static TimeSpan ElevatedStopGracePeriod = TimeSpan.FromSeconds(10);
 
@@ -289,7 +312,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 if (TryTerminateElevatedProcess())
                     _ = KillAfterGracePeriodAsync(process);
                 else
-                    process.Kill(entireProcessTree: true);
+                    KillProcessTree(process);
                 ProcessKilled = true;
             }
         }
@@ -306,13 +329,23 @@ public abstract class AbstractProcessOperation : AbstractOperation
         catch (OperationCanceledException)
         {
             Logger.Warn("An elevated process ignored SIGTERM and is being killed");
-            try
-            {
-                target.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException) { }
+            KillProcessTree(target);
         }
         catch (InvalidOperationException) { }
+    }
+
+    // Kill reports a child it may not signal, such as sudo's root command, as an AggregateException.
+    private static void KillProcessTree(Process target)
+    {
+        try
+        {
+            target.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException) { }
+        catch (AggregateException ex)
+        {
+            Logger.Warn($"Part of a process tree could not be stopped: {ex.InnerException?.Message}");
+        }
     }
 
     private void DisposeProcess()
@@ -322,7 +355,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
             if (!process.HasExited)
             {
                 if (!TryTerminateElevatedProcess() || !process.WaitForExit(ElevatedStopGracePeriod))
-                    process.Kill(entireProcessTree: true);
+                    KillProcessTree(process);
                 ProcessKilled = true;
                 process.WaitForExit();
             }

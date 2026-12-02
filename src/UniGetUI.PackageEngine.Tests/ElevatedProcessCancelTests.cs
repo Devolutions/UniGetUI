@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.SettingsEngine.SecureSettings;
@@ -6,8 +7,8 @@ using UniGetUI.PackageOperations;
 
 namespace UniGetUI.PackageEngine.Tests;
 
-// A script stands in for sudo: canceling must reach it as SIGTERM, which sudo relays to its root
-// command, and kill it only if it is still running after the grace period.
+// A script named sudo stands in for the elevator: it must be stopped with SIGTERM, which sudo relays
+// to its root command, must not be asked for a password twice, and must let a cancel close its prompt.
 [Collection(nameof(OperationOrchestrationTestCollection))]
 public sealed class ElevatedProcessCancelTests : IDisposable
 {
@@ -17,6 +18,7 @@ public sealed class ElevatedProcessCancelTests : IDisposable
         Guid.NewGuid().ToString("N")
     );
     private readonly string _previousElevator = CoreData.ElevatorPath;
+    private readonly string _previousElevatorArgs = CoreData.ElevatorArgs;
     private readonly TimeSpan _previousGracePeriod = AbstractProcessOperation.ElevatedStopGracePeriod;
 
     public ElevatedProcessCancelTests()
@@ -32,10 +34,13 @@ public sealed class ElevatedProcessCancelTests : IDisposable
     public void Dispose()
     {
         CoreData.ElevatorPath = _previousElevator;
+        CoreData.ElevatorArgs = _previousElevatorArgs;
         AbstractProcessOperation.ElevatedStopGracePeriod = _previousGracePeriod;
         Settings.ResetSettings();
         CoreData.TEST_DataDirectoryOverride = null;
         SecureSettings.TEST_SecureSettingsRootOverride = null;
+        StopProcessFromFile("orphan");
+        StopProcessFromFile("prompting");
         try
         {
             Directory.Delete(_testRoot, recursive: true);
@@ -46,15 +51,19 @@ public sealed class ElevatedProcessCancelTests : IDisposable
     [UnixFact]
     public async Task CancelingAnElevatedProcessSendsItSigterm()
     {
-        string elevator = WriteElevator(
-            """
-            trap 'kill $child; echo terminated > "$1/signal"; exit 143' TERM
+        WriteElevator(
+            $"""
+            sleep 60 &
+            child=$!
+            trap 'kill $child; echo terminated > "{_testRoot}/signal"; exit 143' TERM
+            echo started > "{_testRoot}/started"
+            wait $child
             """
         );
 
-        using var operation = new ElevatedOperation(elevator, _testRoot);
+        using var operation = new ElevatedOperation(cacheCredentials: false);
         Task run = operation.MainThread();
-        await WaitForStartAsync();
+        await WaitForFileAsync("started");
 
         operation.Cancel();
         await run.WaitAsync(TimeSpan.FromSeconds(30));
@@ -67,11 +76,19 @@ public sealed class ElevatedProcessCancelTests : IDisposable
     public async Task AnElevatedProcessIgnoringSigtermIsKilledAfterTheGracePeriod()
     {
         AbstractProcessOperation.ElevatedStopGracePeriod = TimeSpan.FromSeconds(1);
-        string elevator = WriteElevator("trap '' TERM");
+        WriteElevator(
+            $"""
+            sleep 60 &
+            child=$!
+            trap '' TERM
+            echo started > "{_testRoot}/started"
+            wait $child
+            """
+        );
 
-        using var operation = new ElevatedOperation(elevator, _testRoot);
+        using var operation = new ElevatedOperation(cacheCredentials: false);
         Task run = operation.MainThread();
-        await WaitForStartAsync();
+        await WaitForFileAsync("started");
 
         operation.Cancel();
         await run.WaitAsync(TimeSpan.FromSeconds(30));
@@ -79,50 +96,129 @@ public sealed class ElevatedProcessCancelTests : IDisposable
         Assert.Equal(OperationStatus.Canceled, operation.Status);
     }
 
-    private string WriteElevator(string trap)
+    // Like sudo's root command, the orphan cannot be killed with the elevator and keeps its output.
+    [UnixFact]
+    public async Task AnOrphanKeepingTheOutputOpenDoesNotHoldACanceledOperation()
     {
-        string path = Path.Combine(_testRoot, "fake-sudo.sh");
-        File.WriteAllText(
-            path,
+        WriteElevator(
             $"""
-            #!/bin/sh
+            ( sleep 60 & echo $! > "{_testRoot}/orphan" )
+            trap 'exit 143' TERM
+            echo started > "{_testRoot}/started"
             sleep 60 &
-            child=$!
-            {trap}
-            echo started > "$1/started"
-            wait $child
-
+            wait $!
             """
         );
+
+        using var operation = new ElevatedOperation(cacheCredentials: false);
+        Task run = operation.MainThread();
+        await WaitForFileAsync("started");
+
+        operation.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(OperationStatus.Canceled, operation.Status);
+    }
+
+    [UnixFact]
+    public async Task ARefusedPasswordPromptIsNotShownAgain()
+    {
+        WriteElevator(
+            $"""
+            if [ "$1" = "-Av" ]; then exit 1; fi
+            echo "$@" > "{_testRoot}/arguments"
+            """
+        );
+
+        using var operation = new ElevatedOperation(cacheCredentials: true);
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal("-n -A command", File.ReadAllText(Path.Combine(_testRoot, "arguments")).Trim());
+    }
+
+    [UnixFact]
+    public async Task CancelingDuringThePasswordPromptClosesIt()
+    {
+        WriteElevator(
+            $"""
+            if [ "$1" = "-Av" ]; then echo $$ > "{_testRoot}/prompting"; exec sleep 60; fi
+            echo ran > "{_testRoot}/arguments"
+            """
+        );
+
+        using var operation = new ElevatedOperation(cacheCredentials: true);
+        Task run = operation.MainThread();
+        await WaitForFileAsync("prompting");
+
+        operation.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(OperationStatus.Canceled, operation.Status);
+        Assert.False(File.Exists(Path.Combine(_testRoot, "arguments")));
+        int prompt = int.Parse(File.ReadAllText(Path.Combine(_testRoot, "prompting")).Trim());
+        Assert.True(HasExited(prompt));
+    }
+
+    private void WriteElevator(string body)
+    {
+        string directory = Path.Combine(_testRoot, "bin");
+        Directory.CreateDirectory(directory);
+        string path = Path.Combine(directory, "sudo");
+        File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
         File.SetUnixFileMode(
             path,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
         );
         CoreData.ElevatorPath = path;
-        return path;
+        CoreData.ElevatorArgs = "-A";
     }
 
-    private async Task WaitForStartAsync()
+    private async Task WaitForFileAsync(string name)
     {
-        string marker = Path.Combine(_testRoot, "started");
+        string marker = Path.Combine(_testRoot, name);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        while (!File.Exists(marker))
+        while (!File.Exists(marker) || new FileInfo(marker).Length == 0)
             await Task.Delay(50, timeout.Token);
+    }
+
+    private static bool HasExited(int processId)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(processId);
+            return process.WaitForExit(5000);
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+    }
+
+    private void StopProcessFromFile(string name)
+    {
+        try
+        {
+            string path = Path.Combine(_testRoot, name);
+            if (File.Exists(path) && int.TryParse(File.ReadAllText(path).Trim(), out int processId))
+            {
+                using Process process = Process.GetProcessById(processId);
+                process.Kill();
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException) { }
     }
 
     private sealed class ElevatedOperation : AbstractProcessOperation
     {
-        private readonly string _elevator;
-        private readonly string _markerDirectory;
+        private readonly bool _cacheCredentials;
 
-        public ElevatedOperation(string elevator, string markerDirectory)
+        public ElevatedOperation(bool cacheCredentials)
             : base(queue_enabled: false)
         {
-            _elevator = elevator;
-            _markerDirectory = markerDirectory;
-            Metadata.Title = "Elevated cancel";
+            _cacheCredentials = cacheCredentials;
+            Metadata.Title = "Elevated operation";
             Metadata.Status = "Running";
-            Metadata.OperationInformation = "Elevated cancel";
+            Metadata.OperationInformation = "Elevated operation";
             Metadata.SuccessTitle = "Succeeded";
             Metadata.SuccessMessage = "Succeeded";
             Metadata.FailureTitle = "Failed";
@@ -135,8 +231,10 @@ public sealed class ElevatedProcessCancelTests : IDisposable
 
         protected override void PrepareProcessStartInfo()
         {
-            process.StartInfo.FileName = _elevator;
-            SetArgumentVector([_markerDirectory]);
+            process.StartInfo.FileName = CoreData.ElevatorPath;
+            SetArgumentVector(["-A", "command"]);
+            if (_cacheCredentials)
+                RequestCachingOfUACPrompt();
         }
 
         protected override Task<OperationVeredict> GetProcessVeredict(

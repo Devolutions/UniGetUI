@@ -830,6 +830,15 @@ namespace UniGetUI.Core.Tools
                 : BigInteger.Zero;
         }
 
+        /// <summary>The version without a leading numeric epoch: "1:2.4" (dpkg, rpm, MacPorts) or "1!2.4" (PEP 440).</summary>
+        public static string WithoutEpoch(string version)
+        {
+            int epoch = version.IndexOfAny([':', '!']);
+            return epoch > 0 && !version.AsSpan(0, epoch).ContainsAnyExceptInRange('0', '9')
+                ? version[(epoch + 1)..]
+                : version;
+        }
+
         public static BigInteger? GetMajorVersion(string version)
         {
             ReadOnlySpan<char> text = version.AsSpan().Trim().TrimStart("<>= ");

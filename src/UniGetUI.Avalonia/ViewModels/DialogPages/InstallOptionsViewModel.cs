@@ -721,9 +721,7 @@ public partial class InstallOptionsViewModel : ObservableObject
         var applied = await InstallOptionsFactory.LoadApplicableAsync(_package, overridePackageOptions: snap);
         try
         {
-            var args = await Task.Run(() =>
-                _package.Manager.OperationHelper.GetStandaloneParameters(_package, applied, op));
-            return _package.Manager.Properties.ExecutableFriendlyName + " " + string.Join(' ', args);
+            return await Task.Run(() => StandaloneCommand.Build(_package, applied, op));
         }
         catch (InvalidOperationException ex)
         {

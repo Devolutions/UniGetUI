@@ -171,6 +171,19 @@ public sealed class MacPortsManagerTests
         }
     }
 
+    // A manual action's command runs in the user's terminal, so it needs sudo just like the operation.
+    [Theory]
+    [InlineData(OperationType.Install, "port -N install wget")]
+    [InlineData(OperationType.Uninstall, "port -N uninstall wget and installed")]
+    public void ManualCommandsRunThroughSudo(OperationType operation, string command)
+    {
+        var manager = new MacPorts();
+        var package = new PackageBuilder().WithManager(manager).WithId("wget").Build();
+
+        string expected = OperatingSystem.IsWindows() ? command : "sudo " + command;
+        Assert.Equal(expected, StandaloneCommand.Build(package, new InstallOptions(), operation));
+    }
+
     [Fact]
     public void VersionCommandOutputIsReadWithOrWithoutItsLabel()
     {

@@ -66,6 +66,30 @@ public sealed class UpgradablePackagesLoaderTests : IDisposable
         Assert.True(await loader.EvaluatePackageAsync(package));
     }
 
+    // "2.5_0 < 2.4_0 (epoch 0 < 1)" stays within major 2, so skipping major updates keeps it.
+    [Theory]
+    [InlineData("1:2.4_0", true)]
+    [InlineData("1:3.0_0", false)]
+    public async Task EvaluatePackageAsync_SkipsMajorUpdatesWithoutCountingTheEpoch(string newVersion, bool kept)
+    {
+        var manager = new MacPorts();
+        _ = new InstalledPackagesLoader([manager]);
+        _ = new DiscoverablePackagesLoader([manager]);
+        var loader = new TestUpgradablePackagesLoader([manager]);
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("libfoo")
+            .WithVersion("2.5_0")
+            .WithNewVersion(newVersion)
+            .Build();
+        InstallOptionsFactory.SaveForPackage(
+            new InstallOptions { OverridesNextLevelOpts = true, SkipMajorUpdates = true },
+            package
+        );
+
+        Assert.Equal(kept, await loader.EvaluatePackageAsync(package));
+    }
+
     [Fact]
     public async Task EvaluatePackageAsync_SkipsMinorUpdatesWhenConfigured()
     {

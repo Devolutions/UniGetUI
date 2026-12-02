@@ -314,8 +314,7 @@ internal sealed class InstallOptionsDialog : FormDialog
             var snapshot = _o.Copy();
             snapshot.OverridesNextLevelOpts = !_followGlobal;
             var applied = await InstallOptionsFactory.LoadApplicableAsync(_package, overridePackageOptions: snapshot);
-            var args = await Task.Run(() => _manager.OperationHelper.GetStandaloneParameters(_package, applied, _profile));
-            _preview = _manager.Properties.ExecutableFriendlyName + " " + string.Join(' ', args);
+            _preview = await Task.Run(() => StandaloneCommand.Build(_package, applied, _profile));
         }
         catch (Exception ex)
         {

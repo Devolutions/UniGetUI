@@ -48,6 +48,20 @@ public static class PackageListColumnLayout
         }
     }
 
+    public static void TrackShownColumns(DataGrid grid)
+    {
+        foreach (var col in grid.Columns)
+        {
+            col.PropertyChanged += (_, e) =>
+            {
+                if (e.Property != DataGridColumn.IsVisibleProperty || !col.IsVisible || !col.Width.IsStar) return;
+                DataGridLength width = col.Width;
+                col.Width = DataGridLength.Auto;
+                col.Width = new DataGridLength(width.Value, DataGridLengthUnitType.Star);
+            };
+        }
+    }
+
     public static void SeedFrom(DataGrid grid)
     {
         var widths = new Dictionary<string, int>();

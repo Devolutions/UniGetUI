@@ -854,7 +854,7 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn Tag="InstallerHost" CanUserSort="False"
+                                <DataGridTemplateColumn Tag="InstallerHost"
                                                         Header="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).InstallerHostHeaderText}"
                                                         Width="*"
                                                         IsVisible="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).InstallerHostColumnVisible}">
@@ -878,7 +878,7 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn Tag="DownloadSize" CanUserSort="False"
+                                <DataGridTemplateColumn Tag="DownloadSize"
                                                         Header="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).DownloadSizeHeaderText}"
                                                         Width="*"
                                                         IsVisible="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).DownloadSizeColumnVisible}">
@@ -895,7 +895,7 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn Tag="ReleaseDate" CanUserSort="False"
+                                <DataGridTemplateColumn Tag="ReleaseDate"
                                                         Header="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).ReleaseDateHeaderText}"
                                                         Width="*"
                                                         IsVisible="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).ReleaseDateColumnVisible}">
@@ -1319,6 +1319,7 @@
                             <MenuItem x:Name="OrderBySource_Menu"     Header="{t:Translate Source}"      Command="{Binding SortBySourceCommand}"/>
                             <MenuItem x:Name="OrderByDownloadSize_Menu" Header="{t:Translate Download size}" Command="{Binding SortByDownloadSizeCommand}"/>
                             <MenuItem x:Name="OrderByReleaseDate_Menu" Header="{t:Translate Release date}" Command="{Binding SortByReleaseDateCommand}"/>
+                            <MenuItem x:Name="OrderByInstallerHost_Menu" Header="{t:Translate Installer host}" Command="{Binding SortByInstallerHostCommand}"/>
                             <Separator/>
                             <MenuItem x:Name="OrderByAscending_Menu"  Header="{t:Translate Ascendant}"   Command="{Binding SetSortAscendingCommand}"/>
                             <MenuItem x:Name="OrderByDescending_Menu" Header="{t:Translate Descendant}"  Command="{Binding SetSortDescendingCommand}"/>

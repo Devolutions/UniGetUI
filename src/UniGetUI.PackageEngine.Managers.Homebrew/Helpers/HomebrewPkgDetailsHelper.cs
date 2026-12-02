@@ -19,8 +19,7 @@ internal sealed class HomebrewPkgDetailsHelper : BasePkgDetailsHelper
     {
         using var p = new Process
         {
-            StartInfo = _brew.MakeBrewStartInfo(
-                $"info --json=v2 {(details.Package.Source.Name == "Homebrew Cask" ? "--cask" : "--formula")} {details.Package.Id}"),
+            StartInfo = _brew.MakeBrewStartInfo(BuildInfoArguments(details.Package)),
         };
 
         IProcessTaskLogger logger = Manager.TaskLogger.CreateNew(
@@ -48,6 +47,14 @@ internal sealed class HomebrewPkgDetailsHelper : BasePkgDetailsHelper
 
         logger.Close(0);
     }
+
+    internal static IReadOnlyList<string> BuildInfoArguments(IPackage package) =>
+    [
+        "info",
+        "--json=v2",
+        package.Source.Name == "Homebrew Cask" ? "--cask" : "--formula",
+        package.Id,
+    ];
 
     private static void _populateFromFormula(IPackageDetails details, JsonObject f)
     {

@@ -373,15 +373,14 @@ public sealed class HomebrewManagerTests : IDisposable
     [InlineData("Homebrew Cask", "--cask")]
     public void DetailsDisambiguateFormulaeAndCasksWithTheSameName(string sourceName, string typeFlag)
     {
-        var manager = new ListingHomebrew(FakeTypedBrew());
-        manager.Initialize();
-        Assert.True(manager.IsReady());
+        var manager = new Homebrew();
         var source = new ManagerSource(manager, sourceName, new Uri("https://brew.sh"));
-        var details = new PackageDetails(new Package("Shared", "shared", "1.0", source, manager));
+        var package = new Package("Shared", "shared", "1.0", source, manager);
 
-        manager.DetailsHelper.GetDetails(details);
-
-        Assert.Equal(typeFlag, details.Description);
+        Assert.Equal(
+            ["info", "--json=v2", typeFlag, "shared"],
+            HomebrewPkgDetailsHelper.BuildInfoArguments(package)
+        );
     }
 
     [Theory]

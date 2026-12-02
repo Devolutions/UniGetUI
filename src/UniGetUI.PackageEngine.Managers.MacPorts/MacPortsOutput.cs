@@ -48,10 +48,20 @@ internal static class MacPortsOutput
         foreach (string line in lines)
         {
             string[] tokens = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (tokens.Length >= 4 && tokens[2] == "<")
+            if (tokens.Length < 4 || tokens[2] != "<")
+                continue;
+
+            // "(epoch 0 < 1)": the new version reads as older, so it carries its epoch ("1:1.5_0").
+            if (tokens.Length >= 8 && tokens[4] == "(epoch"
+                && long.TryParse(tokens[5], out long installedEpoch)
+                && long.TryParse(tokens[7].TrimEnd(')'), out long latestEpoch))
+                yield return new(tokens[0], WithEpoch(installedEpoch, tokens[1]), WithEpoch(latestEpoch, tokens[3]));
+            else
                 yield return new(tokens[0], tokens[1], tokens[3]);
         }
     }
+
+    private static string WithEpoch(long epoch, string version) => epoch == 0 ? version : $"{epoch}:{version}";
 
     // port info (without --line or --pretty): one "field: value" line per requested field.
     internal static Dictionary<string, string> ParseInfo(IEnumerable<string> lines)

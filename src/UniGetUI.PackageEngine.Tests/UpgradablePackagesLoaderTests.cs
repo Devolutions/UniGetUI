@@ -4,6 +4,7 @@ using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.SettingsEngine.SecureSettings;
 using UniGetUI.Interface.Enums;
 using UniGetUI.PackageEngine.Classes.Packages.Classes;
+using UniGetUI.PackageEngine.Managers.MacPortsManager;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
@@ -40,6 +41,27 @@ public sealed class UpgradablePackagesLoaderTests : IDisposable
         {
             Directory.Delete(_testRoot, recursive: true);
         }
+    }
+
+    // port outdated lists "2.0_0 < 1.5_0 (epoch 0 < 1)": a real update, not a downgrade.
+    [Fact]
+    public async Task EvaluatePackageAsync_KeepsAMacPortsUpdateWhoseEpochWasRaised()
+    {
+        var manager = new MacPorts();
+        _ = new InstalledPackagesLoader([manager]);
+        _ = new DiscoverablePackagesLoader([manager]);
+        var loader = new TestUpgradablePackagesLoader([manager]);
+        var outdated = Assert.Single(
+            MacPortsOutput.ParseOutdated(["libfoo                         2.0_0 < 1.5_0 (epoch 0 < 1)"])
+        );
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId(outdated.Name)
+            .WithVersion(outdated.InstalledVersion)
+            .WithNewVersion(outdated.NewVersion)
+            .Build();
+
+        Assert.True(await loader.EvaluatePackageAsync(package));
     }
 
     [Fact]

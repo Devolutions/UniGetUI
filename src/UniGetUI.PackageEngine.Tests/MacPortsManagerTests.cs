@@ -23,6 +23,9 @@ public sealed class MacPortsManagerTests
     [InlineData("20240101", "20231231", 1)]
     [InlineData("1.2.3_1", "1.2.3_0", 1)]
     [InlineData("1.2.3_10", "1.2.3_9", 1)]
+    [InlineData("1:1.5_0", "2.0_0", 1)]
+    [InlineData("2:1.0_0", "1:9.0_0", 1)]
+    [InlineData("1:1.5_0", "1:1.5_1", -1)]
     [InlineData("1.2.4_0", "1.2.3_9", 1)]
     [InlineData("1.2.3", "1.2.3_0", 0)]
     public void VersionsCompareLikePortOutdated(string a, string b, int expected)
@@ -86,7 +89,7 @@ public sealed class MacPortsManagerTests
             [
                 new("curl", "8.10.0_0", "8.11.1_0"),
                 new("gettext", "0.22.5_0", "0.22.5_1"),
-                new("libfoo", "2.0_0", "1.5_0"),
+                new("libfoo", "2.0_0", "1:1.5_0"),
             ],
             ports);
     }

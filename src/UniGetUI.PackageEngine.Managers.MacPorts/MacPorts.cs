@@ -112,7 +112,9 @@ public class MacPorts : PackageManager
     protected override IReadOnlyList<Package> FindPackages_UnSafe(string query)
     {
         // No -q: quiet search prints bare names, without the version.
-        var (output, _, _) = RunPort(LoggableTaskType.FindPackages, "search", "--name", "--line", "--", query);
+        // A search without matches exits 0, so another exit code means the PortIndex could not be read.
+        var (output, error, exitCode) = RunPort(LoggableTaskType.FindPackages, "search", "--name", "--line", "--", query);
+        ReportIfListingFailed(exitCode, error);
         return MacPortsOutput.RankSearchResults(query, MacPortsOutput.ParseSearch(output))
             .Select(port => new Package(CoreTools.FormatAsName(port.Name), port.Name, port.Version, Properties.DefaultSource!, this))
             .ToList();

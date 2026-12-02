@@ -56,6 +56,9 @@ internal static class MacPortsOutput
                 && long.TryParse(tokens[5], out long installedEpoch)
                 && long.TryParse(tokens[7].TrimEnd(')'), out long latestEpoch))
                 yield return new(tokens[0], WithEpoch(installedEpoch, tokens[1]), WithEpoch(latestEpoch, tokens[3]));
+            // The same version, built for another macOS release or C++ stdlib: port upgrade rebuilds it.
+            else if (tokens[1] == tokens[3])
+                yield return new(tokens[0], tokens[1], tokens[3] + MacPortsVersion.RebuildSuffix);
             else
                 yield return new(tokens[0], tokens[1], tokens[3]);
         }

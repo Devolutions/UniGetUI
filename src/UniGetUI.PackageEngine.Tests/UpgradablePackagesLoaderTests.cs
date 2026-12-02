@@ -43,16 +43,18 @@ public sealed class UpgradablePackagesLoaderTests : IDisposable
         }
     }
 
-    // port outdated lists "2.0_0 < 1.5_0 (epoch 0 < 1)": a real update, not a downgrade.
-    [Fact]
-    public async Task EvaluatePackageAsync_KeepsAMacPortsUpdateWhoseEpochWasRaised()
+    // port outdated lists "2.0_0 < 1.5_0 (epoch 0 < 1)" and rebuilds of the same version: both are real updates.
+    [Theory]
+    [InlineData("libfoo                         2.0_0 < 1.5_0 (epoch 0 < 1)")]
+    [InlineData("libbar                         3.1_0 < 3.1_0 (platform darwin 24 != darwin 25)")]
+    public async Task EvaluatePackageAsync_KeepsMacPortsUpdatesThatDoNotRaiseTheVersion(string line)
     {
         var manager = new MacPorts();
         _ = new InstalledPackagesLoader([manager]);
         _ = new DiscoverablePackagesLoader([manager]);
         var loader = new TestUpgradablePackagesLoader([manager]);
         var outdated = Assert.Single(
-            MacPortsOutput.ParseOutdated(["libfoo                         2.0_0 < 1.5_0 (epoch 0 < 1)"])
+            MacPortsOutput.ParseOutdated([line])
         );
         var package = new PackageBuilder()
             .WithManager(manager)

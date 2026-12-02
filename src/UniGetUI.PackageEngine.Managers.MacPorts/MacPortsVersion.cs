@@ -36,10 +36,22 @@ namespace UniGetUI.PackageEngine.Managers.MacPortsManager;
 /// </summary>
 public static class MacPortsVersion
 {
+    // MacPortsOutput marks a port outdated only for its platform or C++ stdlib ("2.0_0+rebuild"),
+    // which ranks just above the same version without it.
+    internal const string RebuildSuffix = "+rebuild";
+
     public static int Compare(string a, string b)
     {
         if (string.Equals(a, b, StringComparison.Ordinal))
             return 0;
+
+        bool rebuildA = a.EndsWith(RebuildSuffix, StringComparison.Ordinal);
+        bool rebuildB = b.EndsWith(RebuildSuffix, StringComparison.Ordinal);
+        if (rebuildA || rebuildB)
+        {
+            int baseResult = Compare(rebuildA ? a[..^RebuildSuffix.Length] : a, rebuildB ? b[..^RebuildSuffix.Length] : b);
+            return baseResult != 0 ? baseResult : rebuildA.CompareTo(rebuildB);
+        }
 
         var (epochA, compoundA) = SplitEpoch(a);
         var (epochB, compoundB) = SplitEpoch(b);

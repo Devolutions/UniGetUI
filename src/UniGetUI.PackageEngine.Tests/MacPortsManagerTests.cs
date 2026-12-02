@@ -26,6 +26,9 @@ public sealed class MacPortsManagerTests
     [InlineData("1:1.5_0", "2.0_0", 1)]
     [InlineData("2:1.0_0", "1:9.0_0", 1)]
     [InlineData("1:1.5_0", "1:1.5_1", -1)]
+    [InlineData("3.1_0+rebuild", "3.1_0", 1)]
+    [InlineData("3.1_0+rebuild", "3.1_1", -1)]
+    [InlineData("3.2_0", "3.1_0+rebuild", 1)]
     [InlineData("1.2.4_0", "1.2.3_9", 1)]
     [InlineData("1.2.3", "1.2.3_0", 0)]
     public void VersionsCompareLikePortOutdated(string a, string b, int expected)
@@ -82,6 +85,8 @@ public sealed class MacPortsManagerTests
                 "curl                           8.10.0_0 < 8.11.1_0",
                 "gettext                        0.22.5_0 < 0.22.5_1",
                 "libfoo                         2.0_0 < 1.5_0 (epoch 0 < 1)",
+                "libbar                         3.1_0 < 3.1_0 (platform darwin 24 != darwin 25)",
+                "libbaz                         1.0_2 < 1.0_2 (C++ stdlib libstdc++ != libc++)",
                 "No installed ports are outdated.",
             ]).ToList();
 
@@ -90,6 +95,8 @@ public sealed class MacPortsManagerTests
                 new("curl", "8.10.0_0", "8.11.1_0"),
                 new("gettext", "0.22.5_0", "0.22.5_1"),
                 new("libfoo", "2.0_0", "1:1.5_0"),
+                new("libbar", "3.1_0", "3.1_0+rebuild"),
+                new("libbaz", "1.0_2", "1.0_2+rebuild"),
             ],
             ports);
     }

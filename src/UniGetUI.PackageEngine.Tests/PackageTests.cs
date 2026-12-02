@@ -369,6 +369,25 @@ public sealed class NewerVersionIsInstalledTests : IDisposable
         Assert.Equal(1, Math.Sign(new Homebrew().CompareVersions("1.0.0-1", "1.0.0")!.Value));
     }
 
+    // A MacPorts update whose installed version already has an epoch must still name the installed row.
+    [Fact]
+    public async Task AMacPortsEpochUpdateRemovesTheInstalledRowItReplaces()
+    {
+        var manager = new MacPorts();
+        InitializeLoaders();
+        var listed = Assert.Single(MacPortsOutput.ParseInstalled(["  libqux @2.0_0 (active)"]));
+        var installed = new PackageBuilder().WithManager(manager).WithId(listed.Name).WithVersion(listed.Version).Build();
+        await InstalledPackagesLoader.Instance.AddForeign(installed);
+
+        var outdated = Assert.Single(MacPortsOutput.ParseOutdated(["libqux                         2.0_0 < 1.5_0 (epoch 1 < 2)"]));
+        var update = new PackageBuilder()
+            .WithManager(manager).WithId(outdated.Name).WithVersion(outdated.InstalledVersion).WithNewVersion(outdated.NewVersion).Build();
+        InstalledPackagesLoader.Instance.Remove(update);
+
+        Assert.False(InstalledPackagesLoader.Instance.Contains(installed));
+        Assert.False(update.NewerVersionIsInstalled());
+    }
+
     private static void InitializeLoaders()
     {
         _ = new DiscoverablePackagesLoader([]);

@@ -85,6 +85,7 @@ public sealed class MacPortsManagerTests
                 "curl                           8.10.0_0 < 8.11.1_0",
                 "gettext                        0.22.5_0 < 0.22.5_1",
                 "libfoo                         2.0_0 < 1.5_0 (epoch 0 < 1)",
+                "libqux                         2.0_0 < 1.5_0 (epoch 1 < 2)",
                 "libbar                         3.1_0 < 3.1_0 (platform darwin 24 != darwin 25)",
                 "libbaz                         1.0_2 < 1.0_2 (C++ stdlib libstdc++ != libc++)",
                 "No installed ports are outdated.",
@@ -95,6 +96,7 @@ public sealed class MacPortsManagerTests
                 new("curl", "8.10.0_0", "8.11.1_0"),
                 new("gettext", "0.22.5_0", "0.22.5_1"),
                 new("libfoo", "2.0_0", "1:1.5_0"),
+                new("libqux", "2.0_0", "2:1.5_0"),
                 new("libbar", "3.1_0", "3.1_0+rebuild"),
                 new("libbaz", "1.0_2", "1.0_2+rebuild"),
             ],
@@ -181,7 +183,16 @@ public sealed class MacPortsManagerTests
         var package = new PackageBuilder().WithManager(manager).WithId("wget").Build();
 
         string expected = OperatingSystem.IsWindows() ? command : "sudo " + command;
-        Assert.Equal(expected, StandaloneCommand.Build(package, new InstallOptions(), operation));
+        Assert.Equal(expected, StandaloneCommand.Build(package, new InstallOptions(), operation, "/usr/bin/sudo"));
+    }
+
+    [Fact]
+    public void ManualCommandsUseTheElevatorUniGetUIFound()
+    {
+        var package = new PackageBuilder().WithManager(new MacPorts()).WithId("wget").Build();
+
+        string command = StandaloneCommand.Build(package, new InstallOptions(), OperationType.Install, "/usr/bin/pkexec");
+        Assert.Equal(OperatingSystem.IsWindows() ? "port -N install wget" : "pkexec port -N install wget", command);
     }
 
     [Fact]

@@ -52,10 +52,10 @@ internal static class MacPortsOutput
                 continue;
 
             // "(epoch 0 < 1)": the new version reads as older, so it carries its epoch ("1:1.5_0").
+            // The installed one stays as port installed prints it, which names the row to replace.
             if (tokens.Length >= 8 && tokens[4] == "(epoch"
-                && long.TryParse(tokens[5], out long installedEpoch)
                 && long.TryParse(tokens[7].TrimEnd(')'), out long latestEpoch))
-                yield return new(tokens[0], WithEpoch(installedEpoch, tokens[1]), WithEpoch(latestEpoch, tokens[3]));
+                yield return new(tokens[0], tokens[1], WithEpoch(latestEpoch, tokens[3]));
             // The same version, built for another macOS release or C++ stdlib: port upgrade rebuilds it.
             else if (tokens[1] == tokens[3])
                 yield return new(tokens[0], tokens[1], tokens[3] + MacPortsVersion.RebuildSuffix);

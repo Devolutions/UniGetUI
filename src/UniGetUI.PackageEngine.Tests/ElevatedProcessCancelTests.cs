@@ -159,6 +159,32 @@ public sealed class ElevatedProcessCancelTests : IDisposable
         Assert.True(HasExited(prompt));
     }
 
+    [UnixFact]
+    public async Task CancelingWhileAnotherOperationPromptsDoesNotWaitForThatPrompt()
+    {
+        WriteElevator(
+            $"""
+            if [ "$1" = "-Av" ]; then echo $$ > "{_testRoot}/prompting"; exec sleep 60; fi
+            """
+        );
+
+        using var prompting = new ElevatedOperation(cacheCredentials: true);
+        Task promptingRun = prompting.MainThread();
+        await WaitForFileAsync("prompting");
+
+        using var waiting = new ElevatedOperation(cacheCredentials: true);
+        Task waitingRun = waiting.MainThread();
+        await Task.Delay(500);
+
+        waiting.Cancel();
+        await waitingRun.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(OperationStatus.Canceled, waiting.Status);
+        Assert.False(promptingRun.IsCompleted);
+
+        prompting.Cancel();
+        await promptingRun.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
     private void WriteElevator(string body)
     {
         string directory = Path.Combine(_testRoot, "bin");

@@ -137,9 +137,10 @@ internal static class ElevatorLoader
         // sudo -A asks this helper for the password, which shows it in a native dialog,
         // so elevated commands keep streaming their output into the operation log.
         string? askpass = Environment.GetEnvironmentVariable("SUDO_ASKPASS");
-        if (string.IsNullOrEmpty(askpass) || !File.Exists(askpass))
+        string generated = Path.Join(CoreData.UniGetUIDataDirectory, "macos-askpass.sh");
+        if (!KeepsUserAskpass(askpass, generated))
         {
-            askpass = Path.Join(CoreData.UniGetUIDataDirectory, "macos-askpass.sh");
+            askpass = generated;
             await File.WriteAllTextAsync(askpass, BuildMacAskpassScript(
                 CoreTools.Translate("UniGetUI is trying to make changes that require administrator rights. Enter your password to allow this."),
                 CoreTools.Translate("Cancel"),
@@ -154,6 +155,13 @@ internal static class ElevatorLoader
         CoreData.ElevatorArgs = "-A";
         Logger.Debug($"Using sudo -A with askpass '{askpass}'");
     }
+
+    // A relaunched UniGetUI inherits SUDO_ASKPASS pointing to its own helper, which must still be
+    // rewritten (its text may be in another language) and registered as UniGetUI's.
+    internal static bool KeepsUserAskpass(string? inherited, string generatedPath) =>
+        !string.IsNullOrEmpty(inherited)
+        && File.Exists(inherited)
+        && !string.Equals(Path.GetFullPath(inherited), Path.GetFullPath(generatedPath), StringComparison.Ordinal);
 
     internal static string BuildMacAskpassScript(string message, string cancelLabel, string okLabel, string? iconPath)
     {

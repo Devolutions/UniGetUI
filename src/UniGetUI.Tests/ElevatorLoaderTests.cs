@@ -21,6 +21,21 @@ public sealed class ElevatorLoaderTests : IDisposable
     }
 
     [Fact]
+    public void OnlyAnAskpassOtherThanUniGetUIsOwnIsKept()
+    {
+        Directory.CreateDirectory(_root);
+        string generated = Path.Join(_root, "macos-askpass.sh");
+        string user = Path.Join(_root, "user-askpass.sh");
+        File.WriteAllText(generated, "");
+        File.WriteAllText(user, "");
+
+        Assert.True(ElevatorLoader.KeepsUserAskpass(user, generated));
+        Assert.False(ElevatorLoader.KeepsUserAskpass(generated, generated));
+        Assert.False(ElevatorLoader.KeepsUserAskpass(Path.Join(_root, "missing.sh"), generated));
+        Assert.False(ElevatorLoader.KeepsUserAskpass(null, generated));
+    }
+
+    [Fact]
     public void PrefersTheElevatorNextToTheExecutable()
     {
         string executableDirectory = Path.Join(_root, "app");

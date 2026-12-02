@@ -995,7 +995,8 @@ namespace UniGetUI.Core.Tools
             bool isSessionCache = elevatorName != "sudo";
             bool validated = true;
 
-            await _uacCacheLock.WaitAsync();
+            // Another operation's prompt may hold the lock for as long as it stays unanswered.
+            await _uacCacheLock.WaitAsync(cancellationToken);
             try
             {
                 if (isSessionCache && _uacCacheHeld)

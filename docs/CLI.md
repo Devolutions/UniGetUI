@@ -658,7 +658,7 @@ These parameters are accepted by the app executables in addition to the automati
 | Parameter | Meaning | Notes |
 | --- | --- | --- |
 | `--daemon` | Starts UniGetUI minimized to the notification area. | Requires the corresponding startup setting. |
-| `--updateapps` | Forces automatic installation of available updates. | Historical compatibility flag. |
+| `--updateapps` | Forces automatic installation of available updates. | Historical compatibility flag. Skips a package whose installed version its manager could not read, unless it is marked for automatic updates. |
 | `--uninstall-unigetui` | Unregisters UniGetUI from the notification panel and quits. | Historical; only valid for specific old versions. |
 | `--uninstall-wingetui` | Unregisters the legacy WingetUI install from the notification panel and quits. | Historical; used by the WingetUI uninstaller. |
 | `--migrate-wingetui-to-unigetui` | Migrates legacy WingetUI data and shortcuts, then quits. | Migration helper. |

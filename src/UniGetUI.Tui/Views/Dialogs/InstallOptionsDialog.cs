@@ -194,7 +194,7 @@ internal sealed class InstallOptionsDialog : FormDialog
             if (!_bundleMode)
             {
                 Form.AddCheck(CoreTools.Translate("Automatically update this package"), () => _autoUpdate, v => _autoUpdate = v);
-                Form.AddLiveNote(AutoUpdateHint);
+                Form.AddLiveNote(() => AutoUpdateHint(_package));
                 Form.AddCheck(CoreTools.Translate("Ignore future updates for this package"), () => _ignoreUpdates, v => _ignoreUpdates = v);
             }
 
@@ -290,11 +290,13 @@ internal sealed class InstallOptionsDialog : FormDialog
         }
     }
 
-    private static string AutoUpdateHint()
+    private static string AutoUpdateHint(IPackage? package)
     {
         var schedule = MaintenanceScheduleStore.Get(MaintenanceTaskKind.InstallUpdates);
         if (!schedule.Enabled)
             return CoreTools.Translate("Turn on \"Install available updates\" in the scheduled maintenance settings for this to take effect.");
+        if (schedule.InstallTargets is ScheduleInstallTargets.AllPackages && package is not null && AutoUpdatesDatabase.InstalledProgramIsUnconfirmed(package))
+            return CoreTools.Translate("The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.");
         if (schedule.InstallTargets is ScheduleInstallTargets.AllPackages)
             return CoreTools.Translate("Every upgradable package is already installed automatically, so this changes nothing until the scheduled task is limited to marked packages.");
         return CoreTools.Translate("This package will be updated when the scheduled maintenance task runs.");

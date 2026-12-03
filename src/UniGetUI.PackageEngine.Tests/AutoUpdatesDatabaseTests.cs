@@ -181,6 +181,34 @@ public sealed class AutoUpdatesDatabaseTests : IDisposable
         Assert.Equal(ScheduleInstallTargets.AllPackages, schedule.InstallTargets);
     }
 
+    [Theory]
+    [InlineData(ScheduleInstallTargets.AllPackages, false, "Unknown", false, true)]
+    [InlineData(ScheduleInstallTargets.AllPackages, true, "Unknown", false, false)]
+    [InlineData(ScheduleInstallTargets.AllPackages, true, "", false, false)]
+    [InlineData(ScheduleInstallTargets.AllPackages, true, "0.6.6", false, true)]
+    [InlineData(ScheduleInstallTargets.AllPackages, true, "Unknown", true, true)]
+    [InlineData(ScheduleInstallTargets.MarkedPackagesOnly, false, "1.0", false, false)]
+    [InlineData(ScheduleInstallTargets.MarkedPackagesOnly, false, "1.0", true, true)]
+    [InlineData(ScheduleInstallTargets.MarkedPackagesOnly, true, "Unknown", true, true)]
+    public void UnattendedUpdatesSkipAnUnconfirmedInstallUnlessItIsMarked(
+        ScheduleInstallTargets targets,
+        bool unverified,
+        string installedVersion,
+        bool marked,
+        bool expected
+    )
+    {
+        var manager = new PackageManagerBuilder().Build();
+        var package = new Package("magpie", "newdee.Magpie", installedVersion, "0.6.12", manager.DefaultSource, manager)
+        {
+            InstalledVersionIsUnverified = unverified,
+        };
+        if (marked)
+            AutoUpdatesDatabase.Add(AutoUpdatesDatabase.GetIdForPackage(package));
+
+        Assert.Equal(expected, AutoUpdatesDatabase.IsInstalledUnattended(package, targets));
+    }
+
     private static void WriteOptions(string managerName, string packageId, bool autoUpdate)
     {
         var options = new InstallOptions { AutoUpdatePackage = autoUpdate, OverridesNextLevelOpts = true };

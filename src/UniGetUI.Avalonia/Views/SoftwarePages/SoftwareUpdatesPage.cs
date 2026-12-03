@@ -553,9 +553,17 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
             {
                 bool firstUpdateAppsPass = AutomaticQuitMonitor.IsFirstUpdateAppsPass(
                     hasUpdateAppsArgument, checkSucceeded, foundUpdates: true, UpdateAppsPassHandled);
-                var started = await AvaloniaPackageOperationHelper.UpdateAllAsync(background: true);
+                var unattended = upgradable
+                    .Where(p => AutoUpdatesDatabase.IsInstalledUnattended(p, ScheduleInstallTargets.AllPackages))
+                    .ToList();
+                var started = await AvaloniaPackageOperationHelper.UpdateInBackgroundAsync(unattended);
                 bool launched = started.Count > 0;
-                ShowUpgradingPackagesNotification(await PackageOperation.WithoutUpdatesLeftOutOfBulkAsync(upgradable));
+                ShowUpgradingPackagesNotification(await PackageOperation.WithoutUpdatesLeftOutOfBulkAsync(unattended));
+                var heldBack = upgradable
+                    .Where(p => !unattended.Contains(p, ReferenceEqualityComparer.Instance))
+                    .ToList();
+                if (heldBack.Count > 0)
+                    ShowAvailableUpdatesNotification(heldBack);
                 Logger.Warn("Automatic install of updates has been enabled via Command Line (user settings have been overriden)");
                 if (firstUpdateAppsPass && AutomaticQuitMonitor.ShouldQuitAfterInstallPass(launched, checkSucceeded))
                     QuitAfterAutomaticUpdates.QuitWhenOperationsFinish(nothingToInstall: !launched);
@@ -575,14 +583,13 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
 
     private static async Task<bool> LaunchScheduledUpdate(IReadOnlyList<IPackage> upgradable)
     {
-        bool markedOnly = MaintenanceScheduleStore.GetInstallTargets()
-            is ScheduleInstallTargets.MarkedPackagesOnly;
+        var installTargets = MaintenanceScheduleStore.GetInstallTargets();
 
         List<IPackage> candidates = [];
         List<IPackage> skipped = [];
         foreach (var package in upgradable)
         {
-            if (!markedOnly || AutoUpdatesDatabase.IsAutoUpdated(package))
+            if (AutoUpdatesDatabase.IsInstalledUnattended(package, installTargets))
                 candidates.Add(package);
             else
                 skipped.Add(package);

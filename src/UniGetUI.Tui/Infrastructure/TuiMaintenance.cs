@@ -306,9 +306,9 @@ internal static class TuiUpdatesPolicy
             if (TuiMaintenanceScheduler.IsAutoInstallDue())
             {
                 TuiMaintenanceScheduler.MarkAutoInstallHandled();
-                bool markedOnly = MaintenanceScheduleStore.GetInstallTargets() is ScheduleInstallTargets.MarkedPackagesOnly;
+                var installTargets = MaintenanceScheduleStore.GetInstallTargets();
                 var targets = await PackageOperation.WithoutUpdatesLeftOutOfBulkAsync(
-                    upgradable.Where(p => !markedOnly || AutoUpdatesDatabase.IsAutoUpdated(p)));
+                    upgradable.Where(p => AutoUpdatesDatabase.IsInstalledUnattended(p, installTargets)));
                 if (targets.Count > 0)
                 {
                     await TuiPackageActions.UpdateAsync(targets, bulk: true);
@@ -320,8 +320,13 @@ internal static class TuiUpdatesPolicy
             }
             else if (firstLoad && TuiStartup.Current?.UpdateAppsOnStart == true)
             {
-                await TuiPackageActions.UpdateAllAsync();
-                ShowUpgrading(await PackageOperation.WithoutUpdatesLeftOutOfBulkAsync(upgradable));
+                var unattended = upgradable
+                    .Where(p => AutoUpdatesDatabase.IsInstalledUnattended(p, ScheduleInstallTargets.AllPackages))
+                    .ToList();
+                await TuiPackageActions.UpdateAsync(unattended, bulk: true);
+                ShowUpgrading(await PackageOperation.WithoutUpdatesLeftOutOfBulkAsync(unattended));
+                var heldBack = upgradable.Where(p => !unattended.Contains(p, ReferenceEqualityComparer.Instance)).ToList();
+                if (heldBack.Count > 0) ShowAvailable(heldBack);
             }
             else
             {

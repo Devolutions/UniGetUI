@@ -200,7 +200,7 @@ Add these options after `uniget tui`:
 | `--theme <id>` | Choose a theme for this session without saving it. |
 | `--fake-data` | Explore with simulated packages and separate settings. |
 | `--fake-data-dir <folder>` | Explore with simulated packages and keep demo state in the chosen folder. |
-| `--updateapps` | Start updating every available package after the update check finishes. |
+| `--updateapps` | Start updating every available package after the update check finishes, except a package whose installed version its manager could not read, unless it is marked for automatic updates. |
 | `<bundle-file>` | Open an existing `.ubundle`, `.json`, `.yaml` or `.xml` package bundle. |
 | `--help` | Show usage, settings commands and theme IDs, then exit. |
 

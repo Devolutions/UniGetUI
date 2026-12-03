@@ -295,6 +295,28 @@ public sealed class InstallOptionsDialogTests : IDisposable
         );
     }
 
+    [Theory]
+    [InlineData(false, "Every upgradable package is already installed automatically, so this changes nothing until the scheduled task is limited to marked packages.")]
+    [InlineData(true, "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.")]
+    public Task AutoUpdateHintExplainsWhenMarkingAnUnverifiedPackageMatters(bool unverified, string expected) =>
+        _session.Dispatch<bool>(() =>
+        {
+            Settings.Set(Settings.K.AutomaticallyUpdatePackages, true);
+            var manager = new Uv();
+            IPackage package = new Package(
+                "magpie", "magpie", "Unknown", "0.6.12",
+                manager.Properties.DefaultSource, manager, new OverridenInstallationOptions())
+            {
+                InstalledVersionIsUnverified = unverified,
+            };
+
+            var (vm, _, window) = ShowDialog(package, new InstallOptions());
+
+            Assert.Equal(expected, vm.AutoUpdateHint_Content);
+            window.Close();
+            return Task.FromResult(true);
+        }, CancellationToken.None);
+
     private (InstallOptionsViewModel Vm, InstallOptionsControl Control, Window Window) ShowDialog(
         IPackage package, InstallOptions options)
     {

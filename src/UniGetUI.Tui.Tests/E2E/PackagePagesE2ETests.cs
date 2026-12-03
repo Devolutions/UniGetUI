@@ -1,8 +1,10 @@
 using NUnit.Framework;
+using UniGetUI.Core.SettingsEngine;
 using UniGetUI.PackageEngine.Classes.Packages.Classes;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
 using UniGetUI.PackageEngine.PackageLoader;
+using UniGetUI.Tui.FakeData;
 using UniGetUI.Tui.Infrastructure;
 using UniGetUI.Tui.Views.Dialogs;
 using UniGetUI.Tui.Views.Pages;
@@ -252,6 +254,66 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await ChooseAsync("1 week");
         await WaitUntilAsync(() => UpgradablePackagesLoader.Instance.Packages.All(p => p.Id != "Northwind.Terminal"), "updates to be paused");
         NAssert.That(IgnoredUpdatesDatabase.GetDatabase().Single(kv => kv.Key.Contains("Northwind.Terminal")).Value, Does.StartWith("<"));
+    }
+
+    [Test]
+    public async Task ScheduledInstall_SkipsAnUpdateWhoseInstalledVersionIsUnknown()
+    {
+        try
+        {
+            await ResetAsync(TuiPageIds.Updates);
+            FakeStateStore.Update(Env.StatePath, s =>
+                s.Installed.Single(p => p.Manager == "Winget" && p.Id == "Northwind.Terminal").Version = "Unknown");
+            await OnUi(() =>
+            {
+                Settings.Set(Settings.K.DisableAutoCheckforUpdates, true);
+                Settings.Set(Settings.K.AutomaticallyUpdatePackages, true);
+            });
+
+            await UpgradablePackagesLoader.Instance.ReloadPackages();
+            await WaitUntilAsync(() => InstalledVersion("Winget", "Contoso.Editor") == "4.3.1", "the scheduled install", TimeSpan.FromSeconds(40));
+            await WaitForOperationsToFinishAsync();
+            NAssert.That(InstalledVersion("Winget", "Northwind.Terminal"), Is.EqualTo("Unknown"));
+
+            await EnterPage();
+            await FilterPackagesAsync("Northwind Terminal");
+            await Type("o");
+            await WaitUntilAsync(() => TuiModal.Top is InstallOptionsDialog { StateLoaded: true }, "the options to load");
+            await WaitForTextAsync("could not be read");
+        }
+        finally
+        {
+            await OnUi(() =>
+            {
+                TuiModal.CloseAll();
+                Settings.Set(Settings.K.AutomaticallyUpdatePackages, false);
+                Settings.Set(Settings.K.DisableAutoCheckforUpdates, false);
+            });
+        }
+    }
+
+    [Test]
+    public async Task UpdateAppsOnStart_SkipsAnUpdateWhoseInstalledVersionIsUnknown()
+    {
+        TuiCommandLine? startup = TuiStartup.Current;
+        try
+        {
+            await ResetAsync(TuiPageIds.Updates);
+            FakeStateStore.Update(Env.StatePath, s =>
+                s.Installed.Single(p => p.Manager == "Winget" && p.Id == "Northwind.Terminal").Version = "Unknown");
+            await UpgradablePackagesLoader.Instance.ReloadPackages();
+            await WaitUntilAsync(() => UpgradablePackagesLoader.Instance.Packages.Any(p => p.Id == "Northwind.Terminal"), "the unknown-version update to be listed");
+
+            TuiStartup.Current = TuiCommandLine.Parse(["--fake-data", "--updateapps"]);
+            await OnUi(() => TuiUpdatesPolicy.OnUpdatesLoadedAsync(firstLoad: true));
+            await WaitUntilAsync(() => InstalledVersion("Winget", "Contoso.Editor") == "4.3.1", "the --updateapps install", TimeSpan.FromSeconds(40));
+            await WaitForOperationsToFinishAsync();
+            NAssert.That(InstalledVersion("Winget", "Northwind.Terminal"), Is.EqualTo("Unknown"));
+        }
+        finally
+        {
+            TuiStartup.Current = startup;
+        }
     }
 
     [Test]

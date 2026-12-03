@@ -254,6 +254,34 @@ public sealed class RemoteInventorySnapshotTests
     }
 
     [Fact]
+    public void WhileAManagersPresenceIsUnknownTheLastScanDecidesItsState()
+    {
+        // A re-probe resets Found until it finishes; the scan that listed the manager still stands.
+        var reprobing = new SnapshotManager("reprobing", found: false) { IsInitializing = true };
+        var unprobed = new SnapshotManager("unprobed", found: false, probed: false);
+        var unlisted = new SnapshotManager("unlisted", found: false) { IsInitializing = true };
+        // Once absence is established, it wins over an older scan that listed the manager.
+        var removed = new SnapshotManager("removed", found: false);
+        var scan = new CompletedPackageScan(
+            [Row(reprobing, "p", null), Row(unprobed, "q", null), Row(removed, "r", null)],
+            Installed,
+            new HashSet<IPackageManager> { reprobing, removed },
+            FailedManagers: new Dictionary<IPackageManager, ManagerScanFailure> { [unprobed] = ManagerScanFailure.Failed });
+
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [reprobing, unprobed, unlisted, removed], scan, Scan(Updated, [], reprobing, removed), []);
+
+        Assert.Equal(RemoteManagerScanState.Completed, Manager(snapshot, "reprobing").InstalledScan);
+        Assert.Equal("2026-11-15T10:05:00.0000000Z", Manager(snapshot, "reprobing").UpdatesCompletedAt);
+        Assert.Equal(RemoteManagerScanState.Failed, Manager(snapshot, "unprobed").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "unlisted").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.NotInstalled, Manager(snapshot, "removed").InstalledScan);
+        Assert.Null(Manager(snapshot, "removed").UpdatesCompletedAt);
+        Assert.Equal("p", Assert.Single(snapshot.InstalledPackages).Id);
+        Assert.False(snapshot.IsComplete);
+    }
+
+    [Fact]
     public void AScanThatMergedScopesDoesNotCompleteItsManagers()
     {
         var a = new SnapshotManager("a");

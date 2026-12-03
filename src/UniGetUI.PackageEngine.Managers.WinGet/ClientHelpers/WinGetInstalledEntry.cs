@@ -31,7 +31,7 @@ internal static class WinGetInstalledEntry
                 _ => null,
             };
             string key = parts[3];
-            return hive is null || view is null || key.Length == 0 || key.Contains('\\')
+            return hive is null || view is null || !IPackage.IsValidArpKey(key)
                 ? null
                 : new ArpInstalledEntry(hive.Value, view.Value, key);
         }

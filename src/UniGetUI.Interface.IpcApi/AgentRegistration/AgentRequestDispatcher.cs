@@ -196,7 +196,7 @@ internal sealed class AgentRequestDispatcher
     {
         switch (package.InstalledEntry)
         {
-            case ArpInstalledEntry arp when arp.Key.Length != 0:
+            case ArpInstalledEntry arp when IPackage.IsValidArpKey(arp.Key):
                 writer.WriteStartObject("installedEntry");
                 writer.WriteString("kind", "Arp");
                 writer.WriteString("hive", arp.Hive is ArpHive.Machine ? "Machine" : "User");

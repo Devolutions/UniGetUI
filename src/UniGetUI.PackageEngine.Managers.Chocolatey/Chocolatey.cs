@@ -477,17 +477,17 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
         {
             if (
                 IPackage.NormalizeInstallLocation(executablePath) is not { } executable
-                || !CoreTools.IsValidPackageIdentifier(packageId)
-                || packageId.IndexOfAny(['/', '\\']) >= 0
+                || packageId.Length == 0
                 || packageId is "." or ".."
-                || Path.GetDirectoryName(executable) is not { } directory
+                || packageId.IndexOfAny(['/', '\\', ':', '\0']) >= 0
+                || executable.LastIndexOf('\\') is not (> 2 and var separator)
             )
                 return null;
 
-            string root = Path.GetFileName(directory).Equals("bin", StringComparison.OrdinalIgnoreCase)
-                ? Path.GetDirectoryName(directory) ?? directory
-                : directory;
-            return Path.Join(root, "lib", packageId);
+            string root = executable[..separator];
+            if (root.EndsWith(@"\bin", StringComparison.OrdinalIgnoreCase) && root.Length > 6)
+                root = root[..^4];
+            return IPackage.NormalizeInstallLocation($@"{root}\lib\{packageId}");
         }
 
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()

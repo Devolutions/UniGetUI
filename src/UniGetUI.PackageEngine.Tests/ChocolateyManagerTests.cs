@@ -57,6 +57,7 @@ public sealed class ChocolateyManagerTests : IDisposable
     [InlineData(@"C:\ProgramData\chocolatey\bin\choco.exe", "git", @"C:\ProgramData\chocolatey\lib\git")]
     [InlineData(@"C:\Tools\chocolatey\choco.exe", "git", @"C:\Tools\chocolatey\lib\git")]
     [InlineData(@"C:\ProgramData\chocolatey\bin\choco.exe", "..", null)]
+    [InlineData(@"\\server\share\chocolatey\choco.exe", "git", null)]
     [InlineData("", "git", null)]
     public void InstalledPackagesLiveInTheLibFolderOfTheRunningRoot(string executable, string id, string? expected)
     {

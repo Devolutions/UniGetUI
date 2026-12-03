@@ -130,6 +130,16 @@ namespace UniGetUI.PackageEngine.Interfaces
             return packages;
         }
 
+        /// <summary>
+        /// Like <see cref="GetInstalledPackages(out bool)"/>, and also reports whether the listing
+        /// failed because it timed out.
+        /// </summary>
+        public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed, out bool timedOut)
+        {
+            timedOut = false;
+            return GetInstalledPackages(out failed);
+        }
+
         public long InstalledPackagesGeneration { get; }
 
         public void InvalidateInstalledPackages();

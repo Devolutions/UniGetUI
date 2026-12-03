@@ -272,6 +272,20 @@ namespace UniGetUI.PackageEngine.PackageLoader
         }
 
         /// <summary>
+        /// Like <see cref="LoadPackagesFromManager(IPackageManager, out bool)"/>, and also reports
+        /// whether the call failed because the listing timed out.
+        /// </summary>
+        protected virtual IReadOnlyList<IPackage> LoadPackagesFromManager(
+            IPackageManager manager,
+            out bool failed,
+            out bool timedOut
+        )
+        {
+            timedOut = false;
+            return LoadPackagesFromManager(manager, out failed);
+        }
+
+        /// <summary>
         /// Will trigger a forceful reload of the packages
         /// </summary>
         public virtual Task ReloadPackages() => ReloadPackagesCore(listingOnly: false);
@@ -348,9 +362,10 @@ namespace UniGetUI.PackageEngine.PackageLoader
                     await CoreTools.WaitForInternetConnection().ConfigureAwait(false);
                 }
 
-                List<Task<(IReadOnlyList<IPackage> Packages, bool Failed)>> tasks = [];
-                Dictionary<Task<(IReadOnlyList<IPackage> Packages, bool Failed)>, IPackageManager> taskManagers = [];
+                List<Task<(IReadOnlyList<IPackage> Packages, bool Failed, bool TimedOut)>> tasks = [];
+                Dictionary<Task<(IReadOnlyList<IPackage> Packages, bool Failed, bool TimedOut)>, IPackageManager> taskManagers = [];
                 HashSet<IPackageManager> succeededManagers = [];
+                Dictionary<IPackageManager, ManagerScanFailure> failedManagers = [];
 
                 foreach (IPackageManager manager in Managers)
                 {
@@ -362,8 +377,8 @@ namespace UniGetUI.PackageEngine.PackageLoader
                             using IDisposable? scope = listingOnly
                                 ? PackageListingScope.EnterListingOnly()
                                 : null;
-                            var packages = LoadPackagesFromManager(manager, out bool failed);
-                            return (packages, failed);
+                            var packages = LoadPackagesFromManager(manager, out bool failed, out bool timedOut);
+                            return (packages, failed, timedOut);
                         });
                         tasks.Add(task);
                         taskManagers[task] = manager;
@@ -393,6 +408,15 @@ namespace UniGetUI.PackageEngine.PackageLoader
                                 || (task.Result.Failed && taskManagers[task].IsReady())
                             )
                                 LastLoadReportedFailures = true;
+
+                            if (!task.IsCompletedSuccessfully || task.Result.Failed)
+                            {
+                                bool timedOut = task.IsCompletedSuccessfully
+                                    ? task.Result.TimedOut
+                                    : task.Exception?.Flatten().InnerExceptions.Any(e => e is TimeoutException) == true;
+                                failedManagers[taskManagers[task]] =
+                                    timedOut ? ManagerScanFailure.TimedOut : ManagerScanFailure.Failed;
+                            }
 
                             if (
                                 LoadOperationIdentifier == current_identifier
@@ -434,7 +458,9 @@ namespace UniGetUI.PackageEngine.PackageLoader
                                 PackageReference.Values.ToArray(),
                                 DateTime.UtcNow,
                                 succeededManagers,
-                                startGeneration
+                                startGeneration,
+                                failedManagers,
+                                DistinguishReportedScopes
                             )
                         );
                         IsLoading = false;

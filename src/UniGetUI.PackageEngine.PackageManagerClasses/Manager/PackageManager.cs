@@ -881,6 +881,13 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             ManagerListingKind kind,
             Func<ListingOutcome, IReadOnlyList<IPackage>> listing,
             out bool failed
+        ) => TrackListing(kind, listing, out failed, out _);
+
+        private IReadOnlyList<IPackage> TrackListing(
+            ManagerListingKind kind,
+            Func<ListingOutcome, IReadOnlyList<IPackage>> listing,
+            out bool failed,
+            out bool timedOut
         )
         {
             ListingOutcome outcome = new() { Started = Stopwatch.GetTimestamp() };
@@ -926,6 +933,7 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             failed =
                 outcome.Failure is not null
                 || (outcome.Skipped && kind is ManagerListingKind.Installed or ManagerListingKind.Updates);
+            timedOut = outcome.Failure is TimeoutException;
             if (kind is ManagerListingKind.Installed)
                 LastInstalledListingFailed = failed;
             else if (kind is ManagerListingKind.Updates)
@@ -1264,13 +1272,17 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
 
         public IReadOnlyList<IPackage> GetInstalledPackages() => GetInstalledPackages(out _);
 
-        public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed)
+        public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed) =>
+            GetInstalledPackages(out failed, out _);
+
+        public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed, out bool timedOut)
         {
             LastInstalledListingFailed = false;
             return TrackListing(
                 ManagerListingKind.Installed,
                 outcome => _getInstalledPackages(false, outcome),
-                out failed
+                out failed,
+                out timedOut
             );
         }
 

@@ -4,6 +4,6 @@
   "ok": false,
   "error": {
     "code": "Failed",
-    "message": "No completed package scan covers every enabled package manager."
+    "message": "The package managers and their scans could not be read."
   }
 }

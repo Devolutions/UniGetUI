@@ -1051,6 +1051,23 @@ public sealed class PackageManagerTests : IDisposable
     }
 
     [Fact]
+    public void AnInstalledListingReportsWhetherItFailedByTimingOut()
+    {
+        var manager = CreateReadyManager();
+        manager.ExpectsInstalled = true;
+        manager.SetInstalledPackages(() => throw new TimeoutException("slow"));
+
+        manager.GetInstalledPackages(out bool failed, out bool timedOut);
+        Assert.True(failed);
+        Assert.True(timedOut);
+
+        manager.SetInstalledPackages(() => throw new InvalidOperationException("broken"));
+        manager.GetInstalledPackages(out failed, out timedOut);
+        Assert.True(failed);
+        Assert.False(timedOut);
+    }
+
+    [Fact]
     public void ASingleInstalledListingTimeoutDoesNotNeedAttention()
     {
         var manager = CreateReadyManager();

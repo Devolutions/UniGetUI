@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Globalization;
 using System.Text.Json;
 using Devolutions.Now.Policy.Api;
 using UniGetUI.PackageEngine.AgentBroker;
@@ -18,7 +17,7 @@ internal sealed class AgentRequestDispatcher
     private const string BusyMessage = "UniGetUI is busy; try again later.";
     private const string FailedMessage = "The request could not be completed.";
     private const string InventoryUnavailableMessage =
-        "No completed package scan covers every enabled package manager.";
+        "The package managers and their scans could not be read.";
     private const string RescanFailedMessage =
         "The package rescan did not complete for every enabled package manager.";
     private const string ScopeNotAllowedMessage =
@@ -126,16 +125,6 @@ internal sealed class AgentRequestDispatcher
             writer =>
             {
                 writer.WriteStartObject();
-                writer.WriteString("completedAt", FormatUtc(snapshot.CompletedUtc));
-                if (snapshot.UpdateCompletedUtc is DateTime updateCompleted)
-                {
-                    writer.WriteString("updateCompletedAt", FormatUtc(updateCompleted));
-                }
-                else
-                {
-                    writer.WriteNull("updateCompletedAt");
-                }
-
                 writer.WritePropertyName("managers");
                 JsonSerializer.Serialize(
                     writer,
@@ -149,23 +138,11 @@ internal sealed class AgentRequestDispatcher
                     IpcJson.GetTypeInfo<IReadOnlyList<IpcSourceInfo>>()
                 );
                 WritePackages(writer, "installedPackages", snapshot.InstalledPackages);
-                WritePackages(
-                    writer,
-                    "updates",
-                    snapshot.UpdateCompletedUtc is null ? [] : snapshot.Updates
-                );
+                WritePackages(writer, "updates", snapshot.Updates);
                 writer.WriteEndObject();
             }
         );
     }
-
-    internal static string FormatUtc(DateTime value) =>
-        DateTime
-            .SpecifyKind(
-                value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : value,
-                DateTimeKind.Utc
-            )
-            .ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
 
     // systemRestartPending is left out: remote requests never read the pending-reboot store.
     private static void WritePackages(

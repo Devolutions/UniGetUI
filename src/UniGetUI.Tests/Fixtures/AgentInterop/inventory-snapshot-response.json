@@ -3,14 +3,12 @@
   "id": "11111111-2222-3333-4444-555555555555",
   "ok": true,
   "result": {
-    "completedAt": "2026-11-15T13:20:05.1234567Z",
-    "updateCompletedAt": "2026-11-15T13:22:05.1234567Z",
     "managers": [
       {
-        "name": "winget",
-        "displayName": "winget",
-        "enabled": true,
-        "ready": true,
+        "name": "cargo",
+        "displayName": "cargo",
+        "enabled": false,
+        "ready": false,
         "notificationsSuppressed": false,
         "executablePath": "",
         "executableArguments": "",
@@ -70,139 +68,10 @@
             "lastFastRepairReason": null,
             "recentDurationsMs": []
           }
-        }
-      },
-      {
-        "name": "winps",
-        "displayName": "winps",
-        "enabled": true,
-        "ready": true,
-        "notificationsSuppressed": false,
-        "executablePath": "",
-        "executableArguments": "",
-        "capabilities": {
-          "canRunAsAdmin": false,
-          "canSkipIntegrityChecks": false,
-          "canRunInteractively": false,
-          "canRemoveDataOnUninstall": false,
-          "canDownloadInstaller": false,
-          "supportsCustomVersions": false,
-          "supportsCustomArchitectures": false,
-          "supportsCustomScopes": false,
-          "supportsPreRelease": false,
-          "supportsCustomLocations": false,
-          "supportsCustomSources": false,
-          "mustInstallSourcesAsAdmin": false
         },
-        "health": {
-          "state": "unknown",
-          "needsAttention": false,
-          "failingListing": null,
-          "reason": null,
-          "consecutiveFailures": 0,
-          "search": {
-            "lastSuccessUtc": null,
-            "lastFailureUtc": null,
-            "lastFailureReason": null,
-            "lastFailureWasTimeout": false,
-            "consecutiveFailures": 0,
-            "failureStreakStartUtc": null,
-            "lastPackageCount": null,
-            "lastFastRepairUtc": null,
-            "lastFastRepairReason": null,
-            "recentDurationsMs": []
-          },
-          "installed": {
-            "lastSuccessUtc": null,
-            "lastFailureUtc": null,
-            "lastFailureReason": null,
-            "lastFailureWasTimeout": false,
-            "consecutiveFailures": 0,
-            "failureStreakStartUtc": null,
-            "lastPackageCount": null,
-            "lastFastRepairUtc": null,
-            "lastFastRepairReason": null,
-            "recentDurationsMs": []
-          },
-          "updates": {
-            "lastSuccessUtc": null,
-            "lastFailureUtc": null,
-            "lastFailureReason": null,
-            "lastFailureWasTimeout": false,
-            "consecutiveFailures": 0,
-            "failureStreakStartUtc": null,
-            "lastPackageCount": null,
-            "lastFastRepairUtc": null,
-            "lastFastRepairReason": null,
-            "recentDurationsMs": []
-          }
-        }
-      },
-      {
-        "name": "pwsh",
-        "displayName": "pwsh",
-        "enabled": true,
-        "ready": true,
-        "notificationsSuppressed": false,
-        "executablePath": "",
-        "executableArguments": "",
-        "capabilities": {
-          "canRunAsAdmin": false,
-          "canSkipIntegrityChecks": false,
-          "canRunInteractively": false,
-          "canRemoveDataOnUninstall": false,
-          "canDownloadInstaller": false,
-          "supportsCustomVersions": false,
-          "supportsCustomArchitectures": false,
-          "supportsCustomScopes": false,
-          "supportsPreRelease": false,
-          "supportsCustomLocations": false,
-          "supportsCustomSources": false,
-          "mustInstallSourcesAsAdmin": false
-        },
-        "health": {
-          "state": "unknown",
-          "needsAttention": false,
-          "failingListing": null,
-          "reason": null,
-          "consecutiveFailures": 0,
-          "search": {
-            "lastSuccessUtc": null,
-            "lastFailureUtc": null,
-            "lastFailureReason": null,
-            "lastFailureWasTimeout": false,
-            "consecutiveFailures": 0,
-            "failureStreakStartUtc": null,
-            "lastPackageCount": null,
-            "lastFastRepairUtc": null,
-            "lastFastRepairReason": null,
-            "recentDurationsMs": []
-          },
-          "installed": {
-            "lastSuccessUtc": null,
-            "lastFailureUtc": null,
-            "lastFailureReason": null,
-            "lastFailureWasTimeout": false,
-            "consecutiveFailures": 0,
-            "failureStreakStartUtc": null,
-            "lastPackageCount": null,
-            "lastFastRepairUtc": null,
-            "lastFastRepairReason": null,
-            "recentDurationsMs": []
-          },
-          "updates": {
-            "lastSuccessUtc": null,
-            "lastFailureUtc": null,
-            "lastFailureReason": null,
-            "lastFailureWasTimeout": false,
-            "consecutiveFailures": 0,
-            "failureStreakStartUtc": null,
-            "lastPackageCount": null,
-            "lastFastRepairUtc": null,
-            "lastFastRepairReason": null,
-            "recentDurationsMs": []
-          }
-        }
+        "installedScan": "Disabled",
+        "installedCompletedAt": null,
+        "updatesCompletedAt": null
       },
       {
         "name": "dotnet-tool",
@@ -268,7 +137,10 @@
             "lastFastRepairReason": null,
             "recentDurationsMs": []
           }
-        }
+        },
+        "installedScan": "Completed",
+        "installedCompletedAt": "2026-11-15T13:20:05.1234567Z",
+        "updatesCompletedAt": "2026-11-15T13:22:05.1234567Z"
       },
       {
         "name": "pip",
@@ -334,13 +206,16 @@
             "lastFastRepairReason": null,
             "recentDurationsMs": []
           }
-        }
+        },
+        "installedScan": "Completed",
+        "installedCompletedAt": "2026-11-15T13:20:05.1234567Z",
+        "updatesCompletedAt": "2026-11-15T13:22:05.1234567Z"
       },
       {
-        "name": "cargo",
-        "displayName": "cargo",
-        "enabled": false,
-        "ready": false,
+        "name": "pwsh",
+        "displayName": "pwsh",
+        "enabled": true,
+        "ready": true,
         "notificationsSuppressed": false,
         "executablePath": "",
         "executableArguments": "",
@@ -400,7 +275,148 @@
             "lastFastRepairReason": null,
             "recentDurationsMs": []
           }
-        }
+        },
+        "installedScan": "Completed",
+        "installedCompletedAt": "2026-11-15T13:20:05.1234567Z",
+        "updatesCompletedAt": "2026-11-15T13:22:05.1234567Z"
+      },
+      {
+        "name": "winget",
+        "displayName": "winget",
+        "enabled": true,
+        "ready": true,
+        "notificationsSuppressed": false,
+        "executablePath": "",
+        "executableArguments": "",
+        "capabilities": {
+          "canRunAsAdmin": false,
+          "canSkipIntegrityChecks": false,
+          "canRunInteractively": false,
+          "canRemoveDataOnUninstall": false,
+          "canDownloadInstaller": false,
+          "supportsCustomVersions": false,
+          "supportsCustomArchitectures": false,
+          "supportsCustomScopes": false,
+          "supportsPreRelease": false,
+          "supportsCustomLocations": false,
+          "supportsCustomSources": false,
+          "mustInstallSourcesAsAdmin": false
+        },
+        "health": {
+          "state": "unknown",
+          "needsAttention": false,
+          "failingListing": null,
+          "reason": null,
+          "consecutiveFailures": 0,
+          "search": {
+            "lastSuccessUtc": null,
+            "lastFailureUtc": null,
+            "lastFailureReason": null,
+            "lastFailureWasTimeout": false,
+            "consecutiveFailures": 0,
+            "failureStreakStartUtc": null,
+            "lastPackageCount": null,
+            "lastFastRepairUtc": null,
+            "lastFastRepairReason": null,
+            "recentDurationsMs": []
+          },
+          "installed": {
+            "lastSuccessUtc": null,
+            "lastFailureUtc": null,
+            "lastFailureReason": null,
+            "lastFailureWasTimeout": false,
+            "consecutiveFailures": 0,
+            "failureStreakStartUtc": null,
+            "lastPackageCount": null,
+            "lastFastRepairUtc": null,
+            "lastFastRepairReason": null,
+            "recentDurationsMs": []
+          },
+          "updates": {
+            "lastSuccessUtc": null,
+            "lastFailureUtc": null,
+            "lastFailureReason": null,
+            "lastFailureWasTimeout": false,
+            "consecutiveFailures": 0,
+            "failureStreakStartUtc": null,
+            "lastPackageCount": null,
+            "lastFastRepairUtc": null,
+            "lastFastRepairReason": null,
+            "recentDurationsMs": []
+          }
+        },
+        "installedScan": "Completed",
+        "installedCompletedAt": "2026-11-15T13:20:05.1234567Z",
+        "updatesCompletedAt": "2026-11-15T13:22:05.1234567Z"
+      },
+      {
+        "name": "winps",
+        "displayName": "winps",
+        "enabled": true,
+        "ready": true,
+        "notificationsSuppressed": false,
+        "executablePath": "",
+        "executableArguments": "",
+        "capabilities": {
+          "canRunAsAdmin": false,
+          "canSkipIntegrityChecks": false,
+          "canRunInteractively": false,
+          "canRemoveDataOnUninstall": false,
+          "canDownloadInstaller": false,
+          "supportsCustomVersions": false,
+          "supportsCustomArchitectures": false,
+          "supportsCustomScopes": false,
+          "supportsPreRelease": false,
+          "supportsCustomLocations": false,
+          "supportsCustomSources": false,
+          "mustInstallSourcesAsAdmin": false
+        },
+        "health": {
+          "state": "unknown",
+          "needsAttention": false,
+          "failingListing": null,
+          "reason": null,
+          "consecutiveFailures": 0,
+          "search": {
+            "lastSuccessUtc": null,
+            "lastFailureUtc": null,
+            "lastFailureReason": null,
+            "lastFailureWasTimeout": false,
+            "consecutiveFailures": 0,
+            "failureStreakStartUtc": null,
+            "lastPackageCount": null,
+            "lastFastRepairUtc": null,
+            "lastFastRepairReason": null,
+            "recentDurationsMs": []
+          },
+          "installed": {
+            "lastSuccessUtc": null,
+            "lastFailureUtc": null,
+            "lastFailureReason": null,
+            "lastFailureWasTimeout": false,
+            "consecutiveFailures": 0,
+            "failureStreakStartUtc": null,
+            "lastPackageCount": null,
+            "lastFastRepairUtc": null,
+            "lastFastRepairReason": null,
+            "recentDurationsMs": []
+          },
+          "updates": {
+            "lastSuccessUtc": null,
+            "lastFailureUtc": null,
+            "lastFailureReason": null,
+            "lastFailureWasTimeout": false,
+            "consecutiveFailures": 0,
+            "failureStreakStartUtc": null,
+            "lastPackageCount": null,
+            "lastFastRepairUtc": null,
+            "lastFastRepairReason": null,
+            "recentDurationsMs": []
+          }
+        },
+        "installedScan": "Completed",
+        "installedCompletedAt": "2026-11-15T13:20:05.1234567Z",
+        "updatesCompletedAt": "2026-11-15T13:22:05.1234567Z"
       }
     ],
     "sources": [

@@ -460,10 +460,34 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
                         DefaultSource,
                         this
                     )
+                    {
+                        InstallLocation = PackageFolder(Status?.ExecutablePath, elements[0]),
+                    }
                 );
             }
 
             return packages;
+        }
+
+        /// <summary>
+        /// The folder `choco list` read a package from: the lib folder of the Chocolatey root that
+        /// holds the executable (either the root itself or its bin folder).
+        /// </summary>
+        internal static string? PackageFolder(string? executablePath, string packageId)
+        {
+            if (
+                IPackage.NormalizeInstallLocation(executablePath) is not { } executable
+                || !CoreTools.IsValidPackageIdentifier(packageId)
+                || packageId.IndexOfAny(['/', '\\']) >= 0
+                || packageId is "." or ".."
+                || Path.GetDirectoryName(executable) is not { } directory
+            )
+                return null;
+
+            string root = Path.GetFileName(directory).Equals("bin", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetDirectoryName(directory) ?? directory
+                : directory;
+            return Path.Join(root, "lib", packageId);
         }
 
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()

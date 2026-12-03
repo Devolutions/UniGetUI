@@ -1501,6 +1501,52 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal("Valve.Steam", Assert.Single(helper.BuildUpdatePackages(response)).Id);
     }
 
+    [Fact]
+    public void PingetCliHelperKeepsTheInstalledEntryOfACatalogLinkedRow()
+    {
+        var helper = new PingetCliHelper(new WinGet(), @"C:\Program Files\UniGetUI\pinget.exe");
+        ListResponse response = PingetCorrelatedListResponse("OpenTTD.OpenTTD", @"ARP\Machine\X86\OpenTTD");
+
+        Package installed = Assert.Single(helper.BuildInstalledPackages(response));
+        Assert.Equal("OpenTTD.OpenTTD", installed.Id);
+        Assert.Equal(new ArpInstalledEntry(ArpHive.Machine, ArpView.Registry32, "OpenTTD"), installed.InstalledEntry);
+        Assert.Equal(@"D:\SteamLibrary\steamapps\common\OpenTTD", installed.InstallLocation);
+    }
+
+    [Theory]
+    [InlineData(@"ARP\Machine\X64\Git_is1", ArpHive.Machine, ArpView.Registry64, "Git_is1")]
+    [InlineData(@"ARP\User\X64\{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1", ArpHive.User, ArpView.Registry64, "{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1")]
+    [InlineData(@"ARP\Machine\X86\Mozilla Firefox 133.0 (x86 en-US)", ArpHive.Machine, ArpView.Registry32, "Mozilla Firefox 133.0 (x86 en-US)")]
+    [InlineData(@"ARP\Machine\Arm64\7-Zip", ArpHive.Machine, ArpView.Registry64, "7-Zip")]
+    public void WinGetLocalIdentifiersNameTheirAppsAndFeaturesEntry(string localId, ArpHive hive, ArpView view, string key)
+    {
+        Assert.Equal(new ArpInstalledEntry(hive, view, key), WinGetInstalledEntry.FromLocalId(localId));
+    }
+
+    [Fact]
+    public void WinGetMsixLocalIdentifiersNameTheirPackageFamily()
+    {
+        const string fullName = "Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe";
+        var expected = new MsixInstalledEntry("Microsoft.VisualStudioCode_8wekyb3d8bbwe", fullName);
+
+        Assert.Equal(expected, WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName));
+        Assert.Equal(expected, WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName, ["Microsoft.VisualStudioCode_8wekyb3d8bbwe"]));
+        Assert.Null(WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName, ["Contoso.Other_8wekyb3d8bbwe"]));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Git.Git")]
+    [InlineData(@"ARP\Machine\X64\")]
+    [InlineData(@"ARP\Machine\X64\Outer\Inner")]
+    [InlineData(@"ARP\Everyone\X64\Git_is1")]
+    [InlineData(@"ARP\Machine\Neutral\Git_is1")]
+    [InlineData(@"MSIX\NotAFullName")]
+    public void OtherWinGetIdentifiersNameNoEntry(string? localId)
+    {
+        Assert.Null(WinGetInstalledEntry.FromLocalId(localId));
+    }
+
     [Theory]
     [InlineData(@"ARP\Machine\X86\Steam App 1536610", LocalSourceKind.Steam)]
     [InlineData(@"ARP\User\X64\Uplay Install 4311", LocalSourceKind.Ubisoft)]

@@ -126,6 +126,8 @@ internal sealed partial class PingetCliHelper : IWinGetManagerHelper
                     InstalledVersionIsUnverified = WinGetPkgOperationHelper.IsUnknownVersion(
                         match.InstalledVersion
                     ),
+                    InstalledEntry = WinGetInstalledEntry.FromLocalId(match.LocalId, match.PackageFamilyNames),
+                    InstallLocation = IPackage.NormalizeInstallLocation(match.InstallLocation),
                 };
             })
             .ToArray();

@@ -125,7 +125,8 @@ public sealed record RemoteInventorySnapshot(
 
 /// <summary>
 /// Projections of UniGetUI's package state for the Devolutions Agent. They read finished scans
-/// only and never send local paths, credentials or unproven source names.
+/// only and never send credentials or unproven source names. The only local paths sent are
+/// installed rows' install locations, which the Agent checks to classify ownership.
 /// </summary>
 public static class IpcRemoteInventory
 {
@@ -501,6 +502,12 @@ public static class IpcRemoteInventory
             {
                 var info = IpcPackageApi.ToIpcPackageInfo(package, pendingRestartKeys);
                 info.Source = SafeText(info.Source);
+                if (installed)
+                {
+                    info.InstalledEntry = package.InstalledEntry;
+                    info.InstallLocation = IPackage.NormalizeInstallLocation(package.InstallLocation);
+                }
+
                 return info;
             })
             .OrderBy(package => package.Name, StringComparer.OrdinalIgnoreCase)

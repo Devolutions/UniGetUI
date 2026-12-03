@@ -566,11 +566,32 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                         this,
                         options
                     )
+                    {
+                        InstallLocation = AppLocation(id, options.Scope),
+                    }
                 );
             }
 
             _pinnedInstalls = pinnedInstalls;
             return packages;
+        }
+
+        /// <summary>
+        /// The folder Scoop keeps an app's versions in, under the root of the scope it was listed in.
+        /// </summary>
+        internal static string? AppLocation(string id, string? scope)
+        {
+            if (!CoreTools.IsValidPackageIdentifier(id) || id.IndexOfAny(['/', '\\']) >= 0 || id is "." or "..")
+                return null;
+
+            string? root = scope is PackageScope.Global
+                ? NonEmpty(Environment.GetEnvironmentVariable("SCOOP_GLOBAL"))
+                    ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "scoop")
+                : NonEmpty(Environment.GetEnvironmentVariable("SCOOP"))
+                    ?? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "scoop");
+            return IPackage.NormalizeInstallLocation(Path.Join(root, "apps", id));
+
+            static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
         }
 
         protected override IReadOnlyList<Package> FindPackages_UnSafe(string query)

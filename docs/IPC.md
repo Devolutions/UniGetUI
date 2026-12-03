@@ -89,6 +89,13 @@ That call is recorded as incomplete, so its manager is `Failed` and its rows are
 A manager's `name` is the identifier its rows carry in `manager`.
 Installations of one package that differ in reported scope are separate rows, and an update reporting a scope applies only to the row with that scope; an update without a scope applies only when exactly one installation matches.
 `sourceName` is always empty.
+Installed rows may also carry `installedEntry` and `installLocation`, which are omitted when the installed scan did not name them; update rows carry neither.
+They point the Agent at evidence it re-reads to classify the row as user or machine, and prove nothing by themselves.
+`installedEntry` is the entry the manager matched the installation to: `{"kind":"Arp","hive":"Machine"|"User","view":"Registry64"|"Registry32","key":<Uninstall subkey name>}` or `{"kind":"Msix","packageFamilyName":…,"packageFullName":…}`.
+WinGet supplies it from the local identifier of the installed scan, so a catalog-linked row such as `Git.Git` still names `ARP\Machine\X64\Git_is1`; the system WinGet CLI fallback can name it only for rows no catalog claimed.
+The Windows installer feed manager supplies the Apps and Features entry it matched.
+`installLocation` is an absolute folder the manager reported or a folder derived from the scope root its listing read, and may be shared by other packages of that root: WinGet's installed location, Windows installer feeds' `InstallLocation`, Scoop's `apps\<name>` under the user or global root, pip's site-packages (`pip list -v`), uv's tool environment (`--show-paths`), npm's module path (`npm list --long`), Bun's global `node_modules\<name>`, PowerShell's module `InstalledLocation`, Chocolatey's `lib\<id>`, global .NET tools' store folder, Cargo's install root `bin` and vcpkg's `installed\<triplet>`.
+It is the only local path sent to the Agent.
 Its `managers` items carry only a fixed set of fields, with `executablePath` and `executableArguments` empty and `health` at its unknown default, so a field added to the local manager endpoint is not sent to the Agent.
 Source entries with unsafe or ambiguous names are omitted, and source URLs are never sent.
 Safely reportable sources observed in either completed scan remain available when their manager is disabled, but its package rows are omitted and operations naming it are refused.

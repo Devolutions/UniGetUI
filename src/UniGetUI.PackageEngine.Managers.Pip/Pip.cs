@@ -832,7 +832,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
         protected override IReadOnlyList<Package> GetInstalledPackages_UnSafe()
         {
             return ParseInstalledPackages(
-                RunPipCommand(" list " + GetListingFormatArgument() + GetProxyArgument(), LoggableTaskType.ListInstalledPackages),
+                RunPipCommand(" list -v " + GetListingFormatArgument() + GetProxyArgument(), LoggableTaskType.ListInstalledPackages),
                 DefaultSource,
                 this
             );
@@ -926,6 +926,8 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
             bool dashesPassed = false;
             bool headerPassed = false;
             bool hasContent = false;
+            string? header = null;
+            (int Start, int End)? locationColumn = null;
             string? malformedRow = null;
             List<Package> packages = [];
             int requiredElements = expectAvailableVersion ? 3 : 2;
@@ -942,6 +944,8 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                         hasContent = true;
                         headerPassed = elements.Length >= 2 && elements[1] == "Version"
                             && (!expectAvailableVersion || (elements.Length >= 3 && elements[2] == "Latest"));
+                        // `pip list -v` adds each package's site-packages folder in a Location column.
+                        header = expectAvailableVersion ? null : line;
                     }
                     continue;
                 }
@@ -952,6 +956,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                     if (elements.Length >= requiredElements && elements.All(element => element.All(character => character == '-')))
                     {
                         dashesPassed = true;
+                        locationColumn = header is null ? null : FindColumn(header, line, "Location");
                     }
                     continue;
                 }
@@ -989,6 +994,12 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                             manager,
                             new(PackageScope.Global)
                         )
+                        {
+                            InstallLocation = locationColumn is { } column && line.Length > column.Start
+                                ? IPackage.NormalizeInstallLocation(
+                                    line[column.Start..Math.Min(column.End, line.Length)])
+                                : null,
+                        }
                 );
             }
 
@@ -1000,6 +1011,30 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 ));
 
             return packages;
+        }
+
+        // The span of the dashes under the column whose header is exactly the given title.
+        private static (int Start, int End)? FindColumn(string header, string dashes, string title)
+        {
+            int start = -1;
+            for (int i = 0; i <= dashes.Length; i++)
+            {
+                bool dash = i < dashes.Length && dashes[i] == '-';
+                if (dash && start < 0)
+                {
+                    start = i;
+                }
+                else if (!dash && start >= 0)
+                {
+                    if (header.Length >= start + title.Length
+                        && string.CompareOrdinal(header, start, title, 0, title.Length) == 0
+                        && (header.Length == start + title.Length || header[start + title.Length] == ' '))
+                        return (start, i);
+                    start = -1;
+                }
+            }
+
+            return null;
         }
 
         public override IReadOnlyList<string> FindCandidateExecutableFiles()

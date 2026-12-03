@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Text.Json;
 using Devolutions.Now.Policy.Api;
 using UniGetUI.PackageEngine.AgentBroker;
+using UniGetUI.PackageEngine.Interfaces;
 
 namespace UniGetUI.Interface.AgentRegistration;
 
@@ -183,10 +184,39 @@ internal sealed class AgentRequestDispatcher
             }
 
             writer.WriteBoolean("isUpgradable", package.IsUpgradable);
+            WriteInstalledEvidence(writer, package);
             writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
+    }
+
+    // Both members are evidence for the Agent to re-check, omitted when the scan named none.
+    private static void WriteInstalledEvidence(Utf8JsonWriter writer, IpcPackageInfo package)
+    {
+        switch (package.InstalledEntry)
+        {
+            case ArpInstalledEntry arp when arp.Key.Length != 0:
+                writer.WriteStartObject("installedEntry");
+                writer.WriteString("kind", "Arp");
+                writer.WriteString("hive", arp.Hive is ArpHive.Machine ? "Machine" : "User");
+                writer.WriteString("view", arp.View is ArpView.Registry64 ? "Registry64" : "Registry32");
+                writer.WriteString("key", arp.Key);
+                writer.WriteEndObject();
+                break;
+            case MsixInstalledEntry msix when msix.PackageFamilyName.Length != 0 && msix.PackageFullName.Length != 0:
+                writer.WriteStartObject("installedEntry");
+                writer.WriteString("kind", "Msix");
+                writer.WriteString("packageFamilyName", msix.PackageFamilyName);
+                writer.WriteString("packageFullName", msix.PackageFullName);
+                writer.WriteEndObject();
+                break;
+        }
+
+        if (!string.IsNullOrEmpty(package.InstallLocation))
+        {
+            writer.WriteString("installLocation", package.InstallLocation);
+        }
     }
 
     private async Task<byte[]> ExecutePackageOperationAsync(

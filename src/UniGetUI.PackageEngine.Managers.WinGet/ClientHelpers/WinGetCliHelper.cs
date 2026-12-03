@@ -290,6 +290,10 @@ internal sealed partial class WinGetCliHelper : IWinGetManagerHelper
                         new Package(name, id, version, source, manager)
                         {
                             InstalledVersionIsUnverified = versionUnknown,
+                            // The table names the local entry only for rows no catalog claimed.
+                            InstalledEntry = sourceName.Length == 0 && !id.EndsWith('…')
+                                ? WinGetInstalledEntry.FromLocalId(id)
+                                : null,
                         }
                     );
                 }

@@ -12,6 +12,7 @@ using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Manager.Classes;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.ManagerClasses.Manager;
 using UniGetUI.PackageEngine.PackageClasses;
@@ -272,6 +273,8 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
             );
             string? line;
             List<Package> Packages = [];
+            // `vcpkg list` reads the root's installed tree, one folder per triplet.
+            var (installedRootFound, installedRoot) = GetVcpkgRoot();
 
             p.Start();
 
@@ -317,6 +320,13 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                         value,
                         this
                     )
+                    {
+                        InstallLocation = installedRootFound
+                            && PackageTriplet.Length != 0
+                            && PackageTriplet.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
+                            ? IPackage.NormalizeInstallLocation(Path.Join(installedRoot, "installed", PackageTriplet))
+                            : null,
+                    }
                 );
             }
 

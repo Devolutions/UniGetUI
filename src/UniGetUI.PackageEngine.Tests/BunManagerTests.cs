@@ -311,6 +311,29 @@ public sealed class BunManagerTests
         Assert.Equal("2.5.3", packageList[1].VersionString);
     }
 
+    [Fact]
+    public void ParseInstalledPackagesPlacesModulesInTheGlobalDirectory()
+    {
+        var manager = new Bun();
+        string globalDir = Path.Combine(Path.GetTempPath(), "bun-global");
+        var output = """
+            ├── @scope/package@1.0.0
+            └── typescript@5.7.3
+            """;
+
+        var packages = Bun.ParseInstalledPackages(output, manager.DefaultSource, manager,
+            new OverridenInstallationOptions(PackageScope.Global), globalDir);
+
+        Assert.Equal(
+            [
+                Path.GetFullPath(Path.Combine(globalDir, "node_modules", "@scope", "package")),
+                Path.GetFullPath(Path.Combine(globalDir, "node_modules", "typescript")),
+            ],
+            packages.Select(package => package.InstallLocation));
+        Assert.Null(Bun.ModuleLocation(globalDir, "../outside"));
+        Assert.Null(Bun.ModuleLocation(globalDir, "@scope/.."));
+    }
+
     /// <summary>
     /// Tests that invalid or malformed tree lines are skipped during parsing.
     /// </summary>

@@ -283,6 +283,102 @@ public sealed class LinkTextBlockTests
         window.Close();
     }, CancellationToken.None);
 
+    [Fact]
+    public Task CopyReplacesLayoutRunsAndKeepsTheSameCharactersInTheText() => _session.Dispatch(() =>
+    {
+        var (window, text) = ShowWithLayoutRuns();
+
+        text.SelectAll();
+        text.Copy();
+        Dispatcher.UIThread.RunJobs();
+
+        string expected = "Search\tLast\u2009success\u200B" + Environment.NewLine + Environment.NewLine + "End";
+        Assert.Equal(expected, RunDispatcherUntilDone(window.Clipboard!.TryGetTextAsync()));
+        Assert.Equal(expected, text.FullPlainText);
+        window.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task ASelectionStartingInsideALayoutRunCopiesItsReplacementOnce() => _session.Dispatch(() =>
+    {
+        var (window, text) = ShowWithLayoutRuns();
+
+        text.SelectionStart = "Search".Length + 2;
+        text.SelectionEnd = "Search".Length + 5 + "Last".Length;
+
+        Assert.Equal("\tLast", text.SelectedPlainText);
+        window.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task ScreenReadersReadTheTextWithoutLayoutRuns() => _session.Dispatch(() =>
+    {
+        var (window, text) = ShowWithLayoutRuns();
+
+        Assert.Equal(text.FullPlainText, ControlAutomationPeer.CreatePeerForElement(text).GetName());
+        window.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task ALinkWithPlainTextIsLeftOutOfCopiesButStaysALink() => _session.Dispatch(() =>
+    {
+        var (window, text) = ShowWithLayoutRuns();
+        int activated = 0;
+        text.AddLink("Show more", null, () => activated++, Brushes.Blue, plainText: "");
+        window.UpdateLayout();
+
+        Assert.EndsWith("End", text.FullPlainText);
+        var links = ControlAutomationPeer.CreatePeerForElement(text).GetChildren();
+        Assert.Equal(["Show more"], links.Select(link => link.GetName()));
+        Assert.IsAssignableFrom<IInvokeProvider>(links[0]).Invoke();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(1, activated);
+        window.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task ALayoutLineBreakIsLeftOutOfCopies() => _session.Dispatch(() =>
+    {
+        var (window, text) = ShowWithLayoutRuns();
+        text.AddLineBreak();
+        text.AddRun(new Run("exited with code "));
+        text.AddLineBreak(12, plainText: "");
+        text.AddLayoutRun(new Run("\u2009\u2009") { FontSize = 4 });
+        text.AddRun(new Run("-1073741502"));
+        window.UpdateLayout();
+
+        text.SelectAll();
+        text.Copy();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.EndsWith(
+            "End" + Environment.NewLine + "exited with code -1073741502",
+            RunDispatcherUntilDone(window.Clipboard!.TryGetTextAsync())
+        );
+        window.Close();
+    }, CancellationToken.None);
+
+    private static (Window Window, LinkTextBlock Text) ShowWithLayoutRuns()
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any())
+            Application.Current.Styles.Add(new FluentTheme());
+
+        var text = new LinkTextBlock { VerticalAlignment = VerticalAlignment.Top };
+        text.AddRun(new Run("Search"));
+        text.AddLayoutRun(new Run("\u2009\u2009\u2009\u2009\u2009") { FontSize = 4 }, "\t");
+        text.AddRun(new Run("Last\u2009success\u200B"));
+        text.AddLineBreak();
+        text.AddLayoutRun(new Run("\u200B") { FontSize = 6 });
+        text.AddLineBreak(6);
+        text.AddRun(new Run("End"));
+
+        var window = new Window { Width = 800, Height = 300, Content = text };
+        window.Show();
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        return (window, text);
+    }
+
     private static (Window Window, LinkTextBlock Text, Probe Probe) Show()
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any())

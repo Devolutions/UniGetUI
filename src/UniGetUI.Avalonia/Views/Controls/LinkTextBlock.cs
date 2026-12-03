@@ -1,4 +1,6 @@
+using System.Text;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
@@ -28,8 +30,11 @@ public class LinkTextBlock : SelectableTextBlock
 
     private sealed record Tip(int Start, int Length, string Text);
 
+    private sealed record LayoutRun(int Start, int Length, string Replacement);
+
     private readonly List<Link> _links = [];
     private readonly List<Tip> _tips = [];
+    private readonly List<LayoutRun> _layoutRuns = [];
     private readonly DispatcherTimer _pendingActivation = new();
     private readonly MenuItem _copyLinkItem;
     private readonly MenuItem _copySelectionItem;
@@ -61,7 +66,12 @@ public class LinkTextBlock : SelectableTextBlock
         };
 
         _copySelectionItem = new MenuItem { Header = CoreTools.Translate("Copy") };
-        _copySelectionItem.Click += async (_, _) => await CopyToClipboardAsync(SelectedText);
+        _copySelectionItem.Click += async (_, _) => await CopyToClipboardAsync(SelectedPlainText);
+        AddHandler(CopyingToClipboardEvent, async (_, e) =>
+        {
+            e.Handled = true;
+            await CopyToClipboardAsync(SelectedPlainText);
+        });
         _copyLinkItem = new MenuItem { Header = CoreTools.Translate("Copy link") };
         _copyLinkItem.Click += async (_, _) => await CopyToClipboardAsync(_contextLink?.Url);
         var flyout = new MenuFlyout();
@@ -80,12 +90,41 @@ public class LinkTextBlock : SelectableTextBlock
 
     internal IReadOnlyList<Link> Links => _links;
 
+    public string SelectedPlainText =>
+        PlainText(Math.Min(SelectionStart, SelectionEnd), Math.Max(SelectionStart, SelectionEnd));
+
+    public string FullPlainText => PlainText(0, int.MaxValue);
+
+    private string PlainText(int start, int end)
+    {
+        string text = Inlines?.Text ?? "";
+        start = Math.Clamp(start, 0, text.Length);
+        end = Math.Clamp(end, start, text.Length);
+        var result = new StringBuilder(end - start);
+        int position = start;
+        foreach (var layoutRun in _layoutRuns.OrderBy(run => run.Start))
+        {
+            int runEnd = layoutRun.Start + layoutRun.Length;
+            if (runEnd <= position || layoutRun.Start >= end)
+                continue;
+            if (layoutRun.Start > position)
+                result.Append(text, position, layoutRun.Start - position);
+            result.Append(layoutRun.Replacement);
+            position = Math.Min(runEnd, end);
+        }
+
+        if (position < end)
+            result.Append(text, position, end - position);
+        return result.ToString();
+    }
+
     public void Clear()
     {
         ResetLinkInteraction();
         Inlines!.Clear();
         _links.Clear();
         _tips.Clear();
+        _layoutRuns.Clear();
         _length = 0;
         _atLineStart = false;
         ClearSelection();
@@ -109,15 +148,35 @@ public class LinkTextBlock : SelectableTextBlock
             _tips.Add(new Tip(start, _length - start, tooltip));
     }
 
-    public void AddLineBreak()
+    public void AddLayoutRun(Run run, string plainText = "")
     {
-        Inlines!.Add(new LineBreak());
+        int start = _length;
+        AddRun(run);
+        _layoutRuns.Add(new LayoutRun(start, _length - start, plainText));
+    }
+
+    public void AddLineBreak(double? fontSize = null, string? plainText = null)
+    {
+        var lineBreak = new LineBreak();
+        if (fontSize is { } size)
+            lineBreak.FontSize = size;
+        Inlines!.Add(lineBreak);
+        if (plainText is not null)
+            _layoutRuns.Add(new LayoutRun(_length, Environment.NewLine.Length, plainText));
         _length += Environment.NewLine.Length;
         _atLineStart = true;
     }
 
     /// <summary>Adds a link. A URL also enables "Copy link"; leave it null for an action-only link.</summary>
-    public void AddLink(string text, string? url, Action activate, IBrush foreground, FontWeight? fontWeight = null)
+    public void AddLink(
+        string text,
+        string? url,
+        Action activate,
+        IBrush foreground,
+        FontWeight? fontWeight = null,
+        double? fontSize = null,
+        string? plainText = null
+    )
     {
         var run = new Run(text)
         {
@@ -126,10 +185,14 @@ public class LinkTextBlock : SelectableTextBlock
         };
         if (fontWeight is { } weight)
             run.FontWeight = weight;
+        if (fontSize is { } size)
+            run.FontSize = size;
 
         int start = _length;
         AddRun(run);
         _links.Add(new Link(start, text.Length, text, url, activate));
+        if (plainText is not null)
+            _layoutRuns.Add(new LayoutRun(start, text.Length, plainText));
         (ControlAutomationPeer.FromElement(this) as LinkTextBlockAutomationPeer)?.LinksChanged();
     }
 
@@ -143,6 +206,14 @@ public class LinkTextBlock : SelectableTextBlock
             : null;
 
     internal bool IsLinkFocused(Link link) => IsFocused && FocusedLink == link;
+
+    protected int KeyboardFocusedLinkIndex => IsFocused && FocusedLink is not null ? _focusedLink : -1;
+
+    protected void FocusLinkAt(int index)
+    {
+        if (index >= 0 && index < _links.Count)
+            FocusLink(_links[index]);
+    }
 
     /// <summary>Moves keyboard focus to a link by selecting it, so the selection highlight shows where focus is.</summary>
     internal void FocusLink(Link link)
@@ -339,6 +410,9 @@ public class LinkTextBlockAutomationPeer : TextBlockAutomationPeer
     }
 
     public new LinkTextBlock Owner => (LinkTextBlock)base.Owner;
+
+    protected override string? GetNameCore() =>
+        AutomationProperties.GetName(Owner) is { Length: > 0 } name ? name : Owner.FullPlainText;
 
     internal void LinksChanged()
     {

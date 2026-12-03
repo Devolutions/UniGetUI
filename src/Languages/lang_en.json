@@ -3157,5 +3157,7 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew needs your administrator password to finish this operation.",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew needs your administrator password to update {0}."
+  "Homebrew needs your administrator password to update {0}.": "Homebrew needs your administrator password to update {0}.",
+  "Show more": "Show more",
+  "Show less": "Show less"
 }

@@ -62,6 +62,22 @@ public sealed class VcpkgBootstrapTests : IDisposable
         public void RunExtraLoadingSteps() => _performExtraLoadingSteps();
     }
 
+    private sealed class LaunchSimulatingVcpkg : Vcpkg
+    {
+        protected override string RunVersionCommand()
+        {
+            string firstLine = File.ReadLines(Status.ExecutablePath).FirstOrDefault() ?? "";
+            if (firstLine.Length == 0)
+            {
+                throw new Win32Exception(193, "The specified executable is not a valid application");
+            }
+
+            return firstLine.Trim();
+        }
+    }
+
+    private const string RestoredVersion = "vcpkg version 2099-01-01";
+
     private static string ExecutableName => OperatingSystem.IsWindows() ? "vcpkg.exe" : "vcpkg";
 
     private string ExecutablePath => Path.Combine(_vcpkgRoot, ExecutableName);
@@ -69,20 +85,22 @@ public sealed class VcpkgBootstrapTests : IDisposable
     private static void MarkVcpkgEnabledBefore() =>
         Settings.SetDictionaryItem(Settings.K.DisabledManagers, "vcpkg", false);
 
-    private void PlantBootstrapScript(string extraCommand = "")
+    private void PlantBootstrapScript(string extraCommand = "", bool launchable = false)
     {
         if (OperatingSystem.IsWindows())
         {
+            string restore = launchable ? $"echo {RestoredVersion}> vcpkg.exe" : "type nul > vcpkg.exe";
             File.WriteAllText(
                 Path.Combine(_vcpkgRoot, "bootstrap-vcpkg.bat"),
-                $"@echo off\r\necho run>>bootstrap-runs.txt\r\n{extraCommand}\r\ntype nul > vcpkg.exe\r\n"
+                $"@echo off\r\necho run>>bootstrap-runs.txt\r\n{extraCommand}\r\n{restore}\r\n"
             );
         }
         else
         {
+            string restore = launchable ? $"echo \"{RestoredVersion}\" > vcpkg" : ": > vcpkg";
             File.WriteAllText(
                 Path.Combine(_vcpkgRoot, "bootstrap-vcpkg.sh"),
-                $"echo run >> bootstrap-runs.txt\n{extraCommand}\n: > vcpkg\n"
+                $"echo run >> bootstrap-runs.txt\n{extraCommand}\n{restore}\n"
             );
         }
     }
@@ -112,7 +130,7 @@ public sealed class VcpkgBootstrapTests : IDisposable
     }
 
     [Fact]
-    public void InitializeRestoresAMissingExecutableWithASingleBootstrap()
+    public void InitializeMakesVcpkgReadyAfterRestoringAMissingExecutable()
     {
         if (VcpkgIsOnPath())
         {
@@ -120,14 +138,34 @@ public sealed class VcpkgBootstrapTests : IDisposable
         }
 
         MarkVcpkgEnabledBefore();
-        PlantBootstrapScript();
-        var vcpkg = new Vcpkg();
+        PlantBootstrapScript(launchable: true);
+        var vcpkg = new LaunchSimulatingVcpkg();
 
         vcpkg.Initialize();
 
-        Assert.True(vcpkg.Status.Found);
+        Assert.True(vcpkg.IsReady());
         Assert.Equal(ExecutablePath, vcpkg.Status.ExecutablePath, ignoreCase: true);
-        Assert.True(File.Exists(ExecutablePath));
+        Assert.StartsWith(RestoredVersion, vcpkg.Status.Version);
+        Assert.Equal(1, BootstrapRuns());
+    }
+
+    [Fact]
+    public void InitializeMakesVcpkgReadyAfterRestoringAnUnlaunchableExecutable()
+    {
+        if (VcpkgIsOnPath())
+        {
+            return;
+        }
+
+        MarkVcpkgEnabledBefore();
+        PlantBootstrapScript(launchable: true);
+        File.WriteAllText(ExecutablePath, "");
+        var vcpkg = new LaunchSimulatingVcpkg();
+
+        vcpkg.Initialize();
+
+        Assert.True(vcpkg.IsReady());
+        Assert.StartsWith(RestoredVersion, vcpkg.Status.Version);
         Assert.Equal(1, BootstrapRuns());
     }
 
@@ -219,6 +257,24 @@ public sealed class VcpkgBootstrapTests : IDisposable
         new LoadingVcpkg().RunExtraLoadingSteps();
 
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(30), stopwatch.Elapsed.ToString());
+        Assert.Equal(1, BootstrapRuns());
+    }
+
+    [Fact]
+    public void ADescendantHoldingTheOutputOpenDoesNotOutlastTheTimeout()
+    {
+        PlantBootstrapScript(
+            OperatingSystem.IsWindows()
+                ? "start \"\" /b /d \"%TEMP%\" ping -n 20 127.0.0.1"
+                : "(cd /tmp && sleep 20) &"
+        );
+        File.WriteAllText(ExecutablePath, "");
+        Vcpkg.BootstrapTimeout = TimeSpan.FromSeconds(2);
+
+        var stopwatch = Stopwatch.StartNew();
+        new LoadingVcpkg().RunExtraLoadingSteps();
+
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(12), stopwatch.Elapsed.ToString());
         Assert.Equal(1, BootstrapRuns());
     }
 }

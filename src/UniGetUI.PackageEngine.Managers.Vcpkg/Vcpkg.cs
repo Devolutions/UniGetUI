@@ -25,6 +25,7 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
         public static Uri URI_VCPKG_IO = new Uri("https://vcpkg.io/");
         private bool _bootstrappedDuringLoad;
         internal static TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan OutputGracePeriod = TimeSpan.FromSeconds(5);
 
         public Vcpkg()
         {
@@ -394,10 +395,9 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
         {
             var (rootFound, rootPath) = GetVcpkgRoot();
 
-            Process process = CreateVersionProcess();
             try
             {
-                process.Start();
+                version = RunVersionCommand();
             }
             catch (Win32Exception ex)
                 when (!_bootstrappedDuringLoad
@@ -406,18 +406,11 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                     && IsRootExecutable(rootPath, Status.ExecutablePath)
                 )
             {
-                process.Dispose();
                 Logger.Warn(
                     $"{Status.ExecutablePath} could not be started ({ex.Message}), running {BootstrapScriptName} to restore it"
                 );
                 RunBootstrapScript(rootPath);
-                process = CreateVersionProcess();
-                process.Start();
-            }
-
-            using (process)
-            {
-                version = process.StandardOutput.ReadLine()?.Trim() ?? "";
+                version = RunVersionCommand();
             }
 
             version += RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
@@ -425,8 +418,9 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                 : $"\n$VCPKG_ROOT = {rootPath}";
         }
 
-        private Process CreateVersionProcess() =>
-            new()
+        protected virtual string RunVersionCommand()
+        {
+            using Process process = new()
             {
                 StartInfo = new ProcessStartInfo
                 {
@@ -440,6 +434,9 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                     StandardErrorEncoding = Encoding.UTF8,
                 },
             };
+            process.Start();
+            return process.StandardOutput.ReadLine()?.Trim() ?? "";
+        }
 
         protected override void _performExtraLoadingSteps()
         {
@@ -488,9 +485,17 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                 LoggableTaskType.RefreshIndexes,
                 p2
             );
+            Stopwatch elapsed = Stopwatch.StartNew();
             p2.Start();
             Task<string> stdout = p2.StandardOutput.ReadToEndAsync();
             Task<string> stderr = p2.StandardError.ReadToEndAsync();
+            Task output = Task.WhenAll(stdout, stderr);
+            output.ContinueWith(
+                t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,
+                TaskScheduler.Default
+            );
             if (!p2.WaitForExit(BootstrapTimeout))
             {
                 try
@@ -505,8 +510,21 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
             }
 
             p2.WaitForExit();
-            processLogger2.AddToStdOut(stdout.GetAwaiter().GetResult());
-            processLogger2.AddToStdErr(stderr.GetAwaiter().GetResult());
+            TimeSpan remaining = BootstrapTimeout - elapsed.Elapsed;
+            Task outputDeadline = Task.Delay(
+                remaining > OutputGracePeriod ? remaining : OutputGracePeriod
+            );
+            if (Task.WhenAny(output, outputDeadline).GetAwaiter().GetResult() != output)
+            {
+                Logger.Warn(
+                    $"A process started by {BootstrapScriptName} kept its output open, the rest of its output will not be logged"
+                );
+            }
+
+            if (stdout.IsCompletedSuccessfully)
+                processLogger2.AddToStdOut(stdout.Result);
+            if (stderr.IsCompletedSuccessfully)
+                processLogger2.AddToStdErr(stderr.Result);
             if (p2.ExitCode != 0)
             {
                 Logger.Error($"{BootstrapScriptName} failed with exit code {p2.ExitCode}");

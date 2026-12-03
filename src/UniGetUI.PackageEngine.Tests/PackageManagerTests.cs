@@ -1056,27 +1056,27 @@ public sealed class PackageManagerTests : IDisposable
         var manager = CreateReadyManager();
         manager.ExpectsInstalled = true;
         manager.SetInstalledPackages(() => throw new InvalidOperationException("wrapped", new TimeoutException("slow")));
-        manager.GetInstalledPackages(out ListingFailureKind failure);
+        manager.ListInstalledPackages(out ListingFailureKind failure);
         Assert.Equal(ListingFailureKind.TimedOut, failure);
 
         // A retry that fails differently after a timed-out first attempt still timed out.
         int attempts = 0;
         manager.SetInstalledPackages(() =>
             ++attempts == 1 ? throw new TimeoutException("slow") : throw new InvalidOperationException("broken"));
-        manager.GetInstalledPackages(out failure);
+        manager.ListInstalledPackages(out failure);
         Assert.Equal(ListingFailureKind.TimedOut, failure);
 
         manager.SetInstalledPackages(() => throw new InvalidOperationException("broken"));
-        manager.GetInstalledPackages(out failure);
+        manager.ListInstalledPackages(out failure);
         Assert.Equal(ListingFailureKind.Failed, failure);
 
         manager.SetInstalledPackages(() => []);
-        manager.GetInstalledPackages(out failure);
+        manager.ListInstalledPackages(out failure);
         Assert.Equal(ListingFailureKind.None, failure);
 
         var unready = CreateManager();
         Assert.False(unready.IsReady());
-        unready.GetInstalledPackages(out failure);
+        unready.ListInstalledPackages(out failure);
         Assert.Equal(ListingFailureKind.NotRun, failure);
         Assert.True(unready.LastInstalledListingFailed);
     }

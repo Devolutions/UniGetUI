@@ -1276,16 +1276,16 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
         public void InvalidateInstalledPackages() =>
             Interlocked.Increment(ref _installedPackagesGeneration);
 
-        public IReadOnlyList<IPackage> GetInstalledPackages() => GetInstalledPackages(out bool _);
+        public IReadOnlyList<IPackage> GetInstalledPackages() => GetInstalledPackages(out _);
 
         public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed)
         {
-            var packages = GetInstalledPackages(out ListingFailureKind failure);
+            var packages = ListInstalledPackages(out ListingFailureKind failure);
             failed = failure is not ListingFailureKind.None;
             return packages;
         }
 
-        public IReadOnlyList<IPackage> GetInstalledPackages(out ListingFailureKind failure)
+        public IReadOnlyList<IPackage> ListInstalledPackages(out ListingFailureKind failure)
         {
             LastInstalledListingFailed = false;
             return TrackListing(

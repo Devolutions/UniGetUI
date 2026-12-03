@@ -275,7 +275,7 @@ namespace UniGetUI.PackageEngine.PackageLoader
         /// Like <see cref="LoadPackagesFromManager(IPackageManager, out bool)"/>, and also reports
         /// why the call failed.
         /// </summary>
-        protected virtual IReadOnlyList<IPackage> LoadPackagesFromManager(
+        protected virtual IReadOnlyList<IPackage> ListPackagesFromManager(
             IPackageManager manager,
             out ListingFailureKind failure
         )
@@ -377,7 +377,7 @@ namespace UniGetUI.PackageEngine.PackageLoader
                             using IDisposable? scope = listingOnly
                                 ? PackageListingScope.EnterListingOnly()
                                 : null;
-                            var packages = LoadPackagesFromManager(manager, out ListingFailureKind failure);
+                            var packages = ListPackagesFromManager(manager, out ListingFailureKind failure);
                             return (packages, failure);
                         });
                         tasks.Add(task);

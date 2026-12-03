@@ -145,7 +145,7 @@ namespace UniGetUI.PackageEngine.Interfaces
         /// Like <see cref="GetInstalledPackages(out bool)"/>, and also reports why the listing
         /// failed: it timed out, it did not run (the manager was not ready), or it failed otherwise.
         /// </summary>
-        public IReadOnlyList<IPackage> GetInstalledPackages(out ListingFailureKind failure)
+        public IReadOnlyList<IPackage> ListInstalledPackages(out ListingFailureKind failure)
         {
             var packages = GetInstalledPackages(out bool failed);
             failure = failed ? ListingFailureKind.Failed : ListingFailureKind.None;

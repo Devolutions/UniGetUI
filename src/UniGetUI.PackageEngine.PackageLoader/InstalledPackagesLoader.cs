@@ -41,12 +41,12 @@ namespace UniGetUI.PackageEngine.PackageLoader
             return manager.GetInstalledPackages(out failed);
         }
 
-        protected override IReadOnlyList<IPackage> LoadPackagesFromManager(
+        protected override IReadOnlyList<IPackage> ListPackagesFromManager(
             IPackageManager manager,
             out ListingFailureKind failure
         )
         {
-            return manager.GetInstalledPackages(out failure);
+            return manager.ListInstalledPackages(out failure);
         }
 
         protected override async Task WhenAddingPackage(IPackage package)

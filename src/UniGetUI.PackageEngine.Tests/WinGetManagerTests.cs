@@ -1509,6 +1509,35 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal(@"D:\SteamLibrary\steamapps\common\OpenTTD", installed.InstallLocation);
     }
 
+    [Fact]
+    public void PingetCliHelperNamesTheEntryOfAnUncorrelatedRowFromItsId()
+    {
+        var helper = new PingetCliHelper(new WinGet(), @"C:\Program Files\UniGetUI\pinget.exe");
+        ListResponse response = PingetCliHelper.DeserializeJson<ListResponse>(
+            """
+            {
+                "Matches": [
+                    {
+                        "Name": "Some Tool",
+                        "Id": "ARP\\User\\X64\\SomeTool",
+                        "LocalId": null,
+                        "InstalledVersion": "1.0",
+                        "AvailableVersion": null,
+                        "SourceName": null,
+                        "PackageFamilyNames": [],
+                        "ProductCodes": [],
+                        "UpgradeCodes": []
+                    }
+                ],
+                "Warnings": [],
+                "Truncated": false
+            }
+            """);
+
+        Package installed = Assert.Single(helper.BuildInstalledPackages(response));
+        Assert.Equal(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "SomeTool"), installed.InstalledEntry);
+    }
+
     [Theory]
     [InlineData(@"ARP\Machine\X64\Git_is1", ArpHive.Machine, ArpView.Registry64, "Git_is1")]
     [InlineData(@"ARP\User\X64\{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1", ArpHive.User, ArpView.Registry64, "{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1")]

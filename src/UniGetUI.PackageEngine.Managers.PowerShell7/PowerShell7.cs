@@ -138,6 +138,8 @@ namespace UniGetUI.PackageEngine.Managers.PowerShell7Manager
 
         internal static string InstalledListingCommand =>
             (PackageListingScope.IsListingOnly ? "$ErrorActionPreference = 'Stop';" : "")
+            // Redirected output otherwise uses the OEM code page, which garbles non-ASCII paths.
+            + " try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {};"
             + " $Error.Clear();"
             + " foreach ($scope in 'AllUsers', 'CurrentUser') {"
             + " Write-Output ('##SCOPE:' + $scope + '##');"

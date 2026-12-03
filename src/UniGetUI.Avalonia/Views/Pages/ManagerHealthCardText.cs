@@ -28,6 +28,8 @@ public class ManagerHealthCardText : LinkTextBlock
     private const double BadgeSpacing = 12;
     private const double MinimumLabelGap = 8;
     private const int MaximumFillerLength = 1000;
+    private const double WrapSafetyMargin = 2;
+    private const double MinimumWrapWidth = 40;
     private const int CollapsedLineCount = 3;
     private const int CollapsedCharacterCount = 400;
     private const char Ellipsis = (char)0x2026;
@@ -38,6 +40,7 @@ public class ManagerHealthCardText : LinkTextBlock
     private string? _shownKey;
     private bool _rebuildPending;
     private int _titleLength;
+    private double _wrapWidth;
     private readonly HashSet<string> _expanded = [];
 
     public Control? Badge
@@ -68,7 +71,9 @@ public class ManagerHealthCardText : LinkTextBlock
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == ForegroundProperty || change.Property == FontFamilyProperty)
+        if (change.Property == ForegroundProperty
+            || change.Property == FontFamilyProperty
+            || (change.Property == BoundsProperty && Math.Abs(Bounds.Width - _wrapWidth) > 0.5))
         {
             _shownKey = null;
             ScheduleRebuild();
@@ -163,6 +168,7 @@ public class ManagerHealthCardText : LinkTextBlock
         if (key == _shownKey)
             return;
         _shownKey = key;
+        _wrapWidth = Bounds.Width;
 
         Color baseColor = (Foreground as ISolidColorBrush)?.Color ?? Colors.Gray;
         IBrush description = new SolidColorBrush(baseColor, 0.85);
@@ -195,7 +201,7 @@ public class ManagerHealthCardText : LinkTextBlock
                 Math.Max(MinimumLabelGap, LabelColumnWidth - MeasureWidth(listing.Name, FontWeight.SemiBold, DetailFontSize)),
                 fillerWidth
             );
-            AddRun(new Run(listing.LastSuccess + "  " + listing.Duration) { FontSize = DetailFontSize, Foreground = detail });
+            AddDetailText(listing.LastSuccess + "  " + listing.Duration, detail, fillerWidth);
 
             if (listing.HasFailure)
                 AddReason($"{index}|failure", listing.LastFailure, detail, fillerWidth);
@@ -235,7 +241,7 @@ public class ManagerHealthCardText : LinkTextBlock
             AddLineBreak(DetailFontSize);
             AddFiller(LabelColumnWidth, fillerWidth);
             string text = truncated && index == shown.Count - 1 ? shown[index].TrimEnd() + Ellipsis : shown[index];
-            AddRun(new Run(text) { FontSize = DetailFontSize, Foreground = foreground });
+            AddDetailText(text, foreground, fillerWidth);
         }
 
         if (!truncated && !canCollapse)
@@ -269,10 +275,51 @@ public class ManagerHealthCardText : LinkTextBlock
         AddLineBreak(fontSize);
     }
 
-    private void AddFiller(double width, double fillerWidth)
+    private void AddDetailText(string text, IBrush foreground, double fillerWidth)
+    {
+        var segments = WrapToColumn(text);
+        for (int index = 0; index < segments.Count; index++)
+        {
+            if (index > 0)
+            {
+                AddLineBreak(DetailFontSize, plainText: "");
+                AddFiller(LabelColumnWidth, fillerWidth, plainText: "");
+            }
+
+            AddRun(new Run(segments[index]) { FontSize = DetailFontSize, Foreground = foreground });
+        }
+    }
+
+    private List<string> WrapToColumn(string text)
+    {
+        double available = _wrapWidth - LabelColumnWidth - WrapSafetyMargin;
+        if (text.Length == 0 || available < MinimumWrapWidth)
+            return [text];
+
+        using var layout = new TextLayout(
+            text,
+            new Typeface(FontFamily, FontStyle.Normal, FontWeight.Normal),
+            DetailFontSize,
+            null,
+            textWrapping: TextWrapping.Wrap,
+            maxWidth: available
+        );
+        var segments = new List<string>();
+        foreach (var line in layout.TextLines)
+        {
+            int start = Math.Min(line.FirstTextSourceIndex, text.Length);
+            int length = Math.Min(line.Length, text.Length - start);
+            if (length > 0)
+                segments.Add(text.Substring(start, length));
+        }
+
+        return segments.Count > 0 ? segments : [text];
+    }
+
+    private void AddFiller(double width, double fillerWidth, string plainText = "\t")
     {
         int count = Math.Clamp((int)Math.Round(width / fillerWidth), 1, MaximumFillerLength);
-        AddLayoutRun(new Run(new string(Filler, count)) { FontSize = FillerFontSize }, "\t");
+        AddLayoutRun(new Run(new string(Filler, count)) { FontSize = FillerFontSize }, plainText);
     }
 
     private double MeasureWidth(string text, FontWeight weight, double fontSize)

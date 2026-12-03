@@ -336,6 +336,28 @@ public sealed class LinkTextBlockTests
         window.Close();
     }, CancellationToken.None);
 
+    [Fact]
+    public Task ALayoutLineBreakIsLeftOutOfCopies() => _session.Dispatch(() =>
+    {
+        var (window, text) = ShowWithLayoutRuns();
+        text.AddLineBreak();
+        text.AddRun(new Run("exited with code "));
+        text.AddLineBreak(12, plainText: "");
+        text.AddLayoutRun(new Run("\u2009\u2009") { FontSize = 4 });
+        text.AddRun(new Run("-1073741502"));
+        window.UpdateLayout();
+
+        text.SelectAll();
+        text.Copy();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.EndsWith(
+            "End" + Environment.NewLine + "exited with code -1073741502",
+            RunDispatcherUntilDone(window.Clipboard!.TryGetTextAsync())
+        );
+        window.Close();
+    }, CancellationToken.None);
+
     private static (Window Window, LinkTextBlock Text) ShowWithLayoutRuns()
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any())

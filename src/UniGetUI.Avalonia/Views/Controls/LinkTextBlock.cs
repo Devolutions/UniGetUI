@@ -155,12 +155,14 @@ public class LinkTextBlock : SelectableTextBlock
         _layoutRuns.Add(new LayoutRun(start, _length - start, plainText));
     }
 
-    public void AddLineBreak(double? fontSize = null)
+    public void AddLineBreak(double? fontSize = null, string? plainText = null)
     {
         var lineBreak = new LineBreak();
         if (fontSize is { } size)
             lineBreak.FontSize = size;
         Inlines!.Add(lineBreak);
+        if (plainText is not null)
+            _layoutRuns.Add(new LayoutRun(_length, Environment.NewLine.Length, plainText));
         _length += Environment.NewLine.Length;
         _atLineStart = true;
     }

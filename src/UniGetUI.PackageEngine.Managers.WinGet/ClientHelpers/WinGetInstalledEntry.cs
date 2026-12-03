@@ -1,3 +1,6 @@
+using System.Security;
+using Microsoft.Win32;
+using UniGetUI.Core.Logging;
 using UniGetUI.PackageEngine.Interfaces;
 
 namespace UniGetUI.PackageEngine.Managers.WingetManager;
@@ -55,5 +58,33 @@ internal static class WinGetInstalledEntry
         }
 
         return null;
+    }
+
+    internal const string UninstallKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+
+    /// <summary>
+    /// The <c>InstallLocation</c> of an ARP entry, read from the key itself as WinGet does. Asking the
+    /// COM server instead (<c>GetMetadata(InstalledLocation)</c>) crashes it before WinGet 1.11
+    /// whenever the key has no such value (microsoft/winget-cli#5349), which ends the rest of the scan.
+    /// </summary>
+    internal static string? ReadInstallLocation(InstalledEntry? entry, string uninstallKeyPath = UninstallKeyPath)
+    {
+        if (entry is not ArpInstalledEntry arp || !OperatingSystem.IsWindows())
+            return null;
+
+        try
+        {
+            using var root = RegistryKey.OpenBaseKey(
+                arp.Hive == ArpHive.Machine ? RegistryHive.LocalMachine : RegistryHive.CurrentUser,
+                arp.View == ArpView.Registry64 ? RegistryView.Registry64 : RegistryView.Registry32
+            );
+            using var key = root.OpenSubKey(uninstallKeyPath + @"\" + arp.Key);
+            return IPackage.NormalizeInstallLocation(key?.GetValue("InstallLocation") as string);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            Logger.Debug($"Could not read the install location of the ARP entry {arp.Key}: {ex.Message}");
+            return null;
+        }
     }
 }

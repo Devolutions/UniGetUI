@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Devolutions.Pinget.Core;
+using Microsoft.Win32;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
@@ -1558,6 +1559,33 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal(expected, WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName, ["Microsoft.VisualStudioCode_8wekyb3d8bbwe"]));
         Assert.Null(WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName, ["Contoso.Other_8wekyb3d8bbwe"]));
         Assert.Null(WinGetInstalledEntry.FromLocalId("MSIX\\Contoso.App_1.0.0.0_neutral__8we\0kyb3d8bbwe"));
+    }
+
+    [Fact]
+    public void WinGetInstallLocationsAreReadFromTheEntryRatherThanTheComServer()
+    {
+        // GetMetadata(InstalledLocation) crashes WinGet's COM server before 1.11 when the value is
+        // absent (microsoft/winget-cli#5349); the entry's own key is read instead.
+        string root = $@"Software\UniGetUI.Tests\{Guid.NewGuid():N}";
+        try
+        {
+            using (var withLocation = Registry.CurrentUser.CreateSubKey($@"{root}\SomeTool_is1"))
+                withLocation.SetValue("InstallLocation", @"C:\Users\Test\AppData\Local\Programs\SomeTool");
+            using (Registry.CurrentUser.CreateSubKey($@"{root}\NoLocation_is1")) { }
+
+            Assert.Equal(
+                @"C:\Users\Test\AppData\Local\Programs\SomeTool",
+                WinGetInstalledEntry.ReadInstallLocation(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "SomeTool_is1"), root)
+            );
+            Assert.Null(WinGetInstalledEntry.ReadInstallLocation(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "NoLocation_is1"), root));
+            Assert.Null(WinGetInstalledEntry.ReadInstallLocation(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "Missing_is1"), root));
+            Assert.Null(WinGetInstalledEntry.ReadInstallLocation(
+                new MsixInstalledEntry("Microsoft.VisualStudioCode_8wekyb3d8bbwe", "Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe"), root));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, throwOnMissingSubKey: false);
+        }
     }
 
     [Theory]

@@ -248,6 +248,12 @@ UniGetUI finds `cargo` on `PATH`, and also in `$CARGO_HOME/bin` (or `~/.cargo/bi
 `CARGO_HOME` is not set), so it works before a new terminal or session has picked up rustup's
 `PATH` change.
 
+Search always looks up crates on crates.io. When your Cargo configuration replaces `crates-io`
+with a mirror or another source (`[source.crates-io] replace-with = ...`), Cargo refuses a plain
+`cargo search`, so UniGetUI repeats the search with `--registry crates-io`. Installs and updates
+then build the crate with `cargo install`, which downloads it through your replacement, so a crate
+found on crates.io but missing from that source cannot be installed.
+
 Check: `cargo --version`
 
 ## vcpkg

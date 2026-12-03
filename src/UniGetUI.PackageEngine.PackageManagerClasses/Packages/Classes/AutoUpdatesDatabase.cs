@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
+using UniGetUI.Core.Tools.Scheduling;
 using UniGetUI.PackageEngine.Interfaces;
 
 namespace UniGetUI.PackageEngine.Classes.Packages.Classes;
@@ -57,6 +59,33 @@ public static class AutoUpdatesDatabase
     }
 
     public static bool IsAutoUpdated(IPackage package) => IsAutoUpdated(GetIdForPackage(package));
+
+    private static readonly ConcurrentDictionary<string, byte> _loggedUnmatchedSkips = new();
+
+    public static bool InstalledProgramIsUnconfirmed(IPackage package) =>
+        package.InstalledVersionIsUnverified && package.VersionString is "" or "Unknown";
+
+    public static bool IsInstalledUnattended(IPackage package, ScheduleInstallTargets targets)
+    {
+        if (IsAutoUpdated(package))
+            return true;
+
+        if (targets is ScheduleInstallTargets.MarkedPackagesOnly)
+            return false;
+
+        if (!InstalledProgramIsUnconfirmed(package))
+            return true;
+
+        if (_loggedUnmatchedSkips.TryAdd($"{GetIdForPackage(package)}|{package.NewVersionString}", 0))
+        {
+            Logger.Warn(
+                $"The update of {package.Id} to {package.NewVersionString} will not be installed automatically: "
+                    + $"{package.Manager.DisplayName} could not read the installed version, so the installed program may not be this package. "
+                    + "Mark it for automatic updates to install it anyway."
+            );
+        }
+        return false;
+    }
 
     public static void AddRange(IEnumerable<string> autoUpdateIds)
     {

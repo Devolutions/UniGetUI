@@ -1610,6 +1610,7 @@
   "{0} package(s) marked for automatic updates": "{0} package(s) marked for automatic updates",
   "Turn on \"Install available updates\" in the scheduled maintenance settings for this to take effect.": "Turn on \"Install available updates\" in the scheduled maintenance settings for this to take effect.",
   "Every upgradable package is already installed automatically, so this changes nothing until the scheduled task is limited to marked packages.": "Every upgradable package is already installed automatically, so this changes nothing until the scheduled task is limited to marked packages.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.",
   "They will be updated when the scheduled maintenance task runs.": "They will be updated when the scheduled maintenance task runs.",
   "This package will be updated when the scheduled maintenance task runs.": "This package will be updated when the scheduled maintenance task runs.",
   "Turn on \"Install available updates\" in the scheduled maintenance settings for this list to take effect.": "Turn on \"Install available updates\" in the scheduled maintenance settings for this list to take effect.",

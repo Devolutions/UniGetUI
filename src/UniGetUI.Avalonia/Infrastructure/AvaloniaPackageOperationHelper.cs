@@ -38,6 +38,9 @@ internal static class AvaloniaPackageOperationHelper
     public static Task<IReadOnlyList<AbstractOperation>> UpdateAllAsync(bool background = false)
         => UpdatePackagesAsync(UpgradablePackagesLoader.Instance.Packages.ToList(), background);
 
+    public static Task<IReadOnlyList<AbstractOperation>> UpdateInBackgroundAsync(IReadOnlyList<IPackage> packages)
+        => UpdatePackagesAsync(packages, background: true);
+
     public static Task<IReadOnlyList<AbstractOperation>> UpdateAllForManagerAsync(string managerName)
         => UpdatePackagesAsync(UpgradablePackagesLoader.Instance.Packages
             .Where(p => p.Manager.Id.Equals(managerName, StringComparison.OrdinalIgnoreCase))

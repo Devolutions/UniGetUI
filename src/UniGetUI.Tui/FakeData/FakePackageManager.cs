@@ -129,7 +129,10 @@ internal sealed class FakePackageManager : PackageManager
             if (CompareVersions(installed.Version, catalog.LatestVersion) is < 0)
             {
                 list.Add(new Package(catalog.Name, catalog.Id, installed.Version, catalog.LatestVersion,
-                    SourceFor(installed.Source), this));
+                    SourceFor(installed.Source), this)
+                {
+                    InstalledVersionIsUnverified = installed.Version is "Unknown",
+                });
                 logger.Log($"{catalog.Id} {installed.Version} -> {catalog.LatestVersion}");
             }
         }
@@ -146,7 +149,10 @@ internal sealed class FakePackageManager : PackageManager
         {
             FakeCatalogPackage? catalog = FakeCatalog.Find(_profile.Name, installed.Id);
             list.Add(new Package(catalog?.Name ?? installed.Id, installed.Id, installed.Version,
-                SourceFor(installed.Source), this));
+                SourceFor(installed.Source), this)
+            {
+                InstalledVersionIsUnverified = installed.Version is "Unknown",
+            });
             logger.Log($"{installed.Id} {installed.Version}");
         }
 

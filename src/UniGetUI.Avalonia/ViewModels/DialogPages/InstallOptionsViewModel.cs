@@ -117,7 +117,7 @@ public partial class InstallOptionsViewModel : ObservableObject
     public string SkipMajorCheckBox_Content { get; } = CoreTools.Translate("Skip major updates for this package");
     public string AutoUpdateCheckBox_Content { get; } = CoreTools.Translate("Automatically update this package");
     public string IgnoreUpdatesCheckBox_Content { get; } = CoreTools.Translate("Ignore future updates for this package");
-    public string AutoUpdateHint_Content { get; } = BuildAutoUpdateHint();
+    public string AutoUpdateHint_Content { get; }
 
     // ── Security-gated sections (CLI args & pre/post commands), mirrors WinUI ──
     public bool CliEnabled { get; }
@@ -311,6 +311,7 @@ public partial class InstallOptionsViewModel : ObservableObject
     {
         _package = package;
         _options = options;
+        AutoUpdateHint_Content = BuildAutoUpdateHint(package);
         var caps = package.Manager.Capabilities;
 
         DialogTitle = CoreTools.Translate("{0} installation options", package.Name);
@@ -564,12 +565,15 @@ public partial class InstallOptionsViewModel : ObservableObject
         catch (Exception ex) { Logger.Warn($"[InstallOptionsViewModel] Failed to apply ignored-updates state: {ex.Message}"); }
     }
 
-    private static string BuildAutoUpdateHint()
+    private static string BuildAutoUpdateHint(IPackage package)
     {
         var schedule = MaintenanceScheduleStore.Get(MaintenanceTaskKind.InstallUpdates);
 
         if (!schedule.Enabled)
             return CoreTools.Translate("Turn on \"Install available updates\" in the scheduled maintenance settings for this to take effect.");
+
+        if (schedule.InstallTargets is ScheduleInstallTargets.AllPackages && AutoUpdatesDatabase.InstalledProgramIsUnconfirmed(package))
+            return CoreTools.Translate("The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.");
 
         if (schedule.InstallTargets is ScheduleInstallTargets.AllPackages)
             return CoreTools.Translate("Every upgradable package is already installed automatically, so this changes nothing until the scheduled task is limited to marked packages.");

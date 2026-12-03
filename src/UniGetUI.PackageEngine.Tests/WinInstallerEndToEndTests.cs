@@ -174,6 +174,8 @@ public sealed class WinInstallerEndToEndTests : IDisposable
         var first = Assert.Single(EntriesNamed(name));
         Assert.False(first.PerMachine, Log);
         Assert.True(first.WindowsInstaller);
+        // A per-user Windows Installer product can register its entry under HKLM; it is evidence wherever it is.
+        Assert.Equal(first.Key, first.Location?.Key);
 
         manager = Manager();
         var installed = Assert.Single(manager.ListInstalled());

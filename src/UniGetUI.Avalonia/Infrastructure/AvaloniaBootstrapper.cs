@@ -1,5 +1,6 @@
 using Avalonia.Threading;
 using UniGetUI.Avalonia.Models;
+using UniGetUI.Avalonia.ViewModels.Pages;
 using UniGetUI.Avalonia.Views;
 using UniGetUI.Avalonia.Views.DialogPages;
 using UniGetUI.Core.Data;
@@ -396,9 +397,26 @@ internal static class AvaloniaBootstrapper
         MainWindow window = MainWindow.Instance
             ?? throw new InvalidOperationException("The application window is not available.");
         window.ShowFromTray();
-        _ = new PackageDetailsWindow(
-            package, OperationType.Install, TEL_InstallReferral.DIRECT_SEARCH).ShowDialog(window);
+        _ = ShowPackageDetailsAsync(package, window);
         return IpcCommandResult.Success("show-package");
+    }
+
+    private static async Task ShowPackageDetailsAsync(IPackage package, MainWindow window)
+    {
+        try
+        {
+            var dialog = new PackageDetailsWindow(
+                package, OperationType.Install, TEL_InstallReferral.DIRECT_SEARCH);
+            await dialog.ShowDialog(window);
+
+            if (dialog.ShouldProceedWithOperation)
+                await PackagesPageViewModel.LaunchInstall([package]);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"Could not show or install the package {package.Id} requested through IPC");
+            Logger.Error(ex);
+        }
     }
 
     private static IpcCommandResult QuitApp()

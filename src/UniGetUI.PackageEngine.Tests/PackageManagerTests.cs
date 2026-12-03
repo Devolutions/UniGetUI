@@ -101,6 +101,7 @@ public sealed class PackageManagerTests : IDisposable
         Assert.True(manager.IsEnabled());
         Assert.False(manager.IsReady());
         Assert.False(manager.Status.Found);
+        Assert.True(manager.Status.Probed);
         Assert.Equal(manager.ExecutablePath, manager.Status.ExecutablePath);
         Assert.Equal(
             CoreTools.Translate("{pm} was not found!").Replace("{pm}", manager.DisplayName).Trim('!'),
@@ -1069,6 +1070,17 @@ public sealed class PackageManagerTests : IDisposable
         manager.SetInstalledPackages(() => throw new InvalidOperationException("broken"));
         manager.ListInstalledPackages(out failure);
         Assert.Equal(ListingFailureKind.Failed, failure);
+
+        // The health record keeps the timeout behind an unavailable source, and so does this.
+        manager.SetInstalledPackages(() =>
+        {
+            PackageListingScope.ReportSourceUnavailable("catalog", "unreachable");
+            PackageListingScope.ReportIncomplete(new TimeoutException("slow"));
+            return [];
+        });
+        manager.ListInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.TimedOut, failure);
+        Assert.True(manager.GetHealthRecord().Installed.LastFailureWasTimeout);
 
         manager.SetInstalledPackages(() => []);
         manager.ListInstalledPackages(out failure);

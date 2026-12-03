@@ -25,12 +25,13 @@ public sealed class RemoteInventorySnapshotTests
     private static readonly DateTime Installed = new(2026, 11, 15, 10, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Updated = Installed.AddMinutes(5);
 
-    internal sealed class SnapshotManager(string id, bool enabled = true, bool found = true, bool ready = true)
+    internal sealed class SnapshotManager(
+        string id, bool enabled = true, bool found = true, bool ready = true, bool probed = true)
         : IPackageManager
     {
         public ManagerProperties Properties { get; } = new(IsDummy: true);
         public ManagerCapabilities Capabilities { get; } = new(IsDummy: true);
-        public ManagerStatus Status { get; } = new() { Found = found };
+        public ManagerStatus Status { get; } = new() { Found = found, Probed = probed };
         public string Id => id;
         public string Name => id;
         public string DisplayName => id;
@@ -238,12 +239,15 @@ public sealed class RemoteInventorySnapshotTests
     {
         var a = new SnapshotManager("a");
         var probing = new SnapshotManager("probing", found: false) { IsInitializing = true };
+        // The probe threw: Found was never set, so the manager may well be installed.
+        var unprobed = new SnapshotManager("unprobed", found: false, probed: false);
         var snapshot = IpcRemoteInventory.BuildSnapshot(
-            [a, new SnapshotManager("b", enabled: false), probing], null, null, []);
+            [a, new SnapshotManager("b", enabled: false), probing, unprobed], null, null, []);
 
         Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "a").InstalledScan);
         Assert.Equal(RemoteManagerScanState.Disabled, Manager(snapshot, "b").InstalledScan);
         Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "probing").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "unprobed").InstalledScan);
         Assert.False(snapshot.IsComplete);
         Assert.Empty(snapshot.InstalledPackages);
         Assert.Empty(snapshot.Updates);

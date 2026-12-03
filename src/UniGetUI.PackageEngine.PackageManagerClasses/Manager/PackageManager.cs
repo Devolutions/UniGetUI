@@ -365,6 +365,7 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
                 Status = new ManagerStatus
                 {
                     Found = found,
+                    Probed = true,
                     ExecutablePath = path,
                     ExecutableCallArgs = callArguments,
                 };
@@ -933,10 +934,12 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             failed =
                 outcome.Failure is not null
                 || (outcome.Skipped && kind is ManagerListingKind.Installed or ManagerListingKind.Updates);
-            // Classified as the health record does, so a timed-out first attempt counts too.
+            // Classified from the failure the health record keeps, so the two agree: a timeout
+            // behind an unavailable source, and a timed-out first attempt, count as timeouts.
+            Exception? classified = healthFailure ?? outcome.Failure;
             failure = !failed ? ListingFailureKind.None
-                : outcome.Failure is null ? ListingFailureKind.NotRun
-                : ManagerHealthStore.IsTimeout(outcome.Failure)
+                : classified is null ? ListingFailureKind.NotRun
+                : ManagerHealthStore.IsTimeout(classified)
                     || (outcome.FastRepairCause is not null && ManagerHealthStore.IsTimeout(outcome.FastRepairCause))
                     ? ListingFailureKind.TimedOut
                 : ListingFailureKind.Failed;

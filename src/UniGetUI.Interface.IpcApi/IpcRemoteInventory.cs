@@ -201,8 +201,11 @@ public static class IpcRemoteInventory
             return RemoteManagerScanState.Disabled;
         if (!manager.Status.Found)
         {
-            // Found is false until the manager's probe finishes, so only a finished probe proves absence.
-            return manager.IsInitializing ? RemoteManagerScanState.NotScanned : RemoteManagerScanState.NotInstalled;
+            // Found is false until the manager's probe finishes, and stays false when the probe
+            // threw, so only a finished probe proves absence.
+            return manager.IsInitializing || !manager.Status.Probed
+                ? RemoteManagerScanState.NotScanned
+                : RemoteManagerScanState.NotInstalled;
         }
         if (scan is null)
             return RemoteManagerScanState.NotScanned;

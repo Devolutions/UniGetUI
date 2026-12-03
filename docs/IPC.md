@@ -80,7 +80,7 @@ After a lost connection it retries with a growing delay, which starts over only 
 ### Inventory snapshot
 
 `GetInventorySnapshot` returns `managers`, `sources`, `installedPackages` and `updates` copied from the last completed installed-package and update scans; it never starts a scan or refresh and never reads the pending-reboot or manager-health stores.
-Each `managers` item reports its own `installedScan`: `Completed`, `Failed`, `TimedOut`, `NotScanned` (no completed scan listed it, for example because it was not ready or still starting), `Disabled` or `NotInstalled` (enabled, and its finished probe did not find it).
+Each `managers` item reports its own `installedScan`: `Completed`, `Failed`, `TimedOut`, `NotScanned` (no completed scan listed it, for example because it was not ready, was still starting or its probe failed), `Disabled` or `NotInstalled` (enabled, and its finished probe did not find it).
 `installedCompletedAt` is the installed scan's completion time for a `Completed` manager and null otherwise, and `updatesCompletedAt` is the update scan's completion time when that scan also listed a `Completed` manager without failure, and null otherwise; both are RFC 3339 UTC strings.
 `installedPackages` holds only the rows of `Completed` managers, and `updates` and each row's `newVersion` only those of managers with an `updatesCompletedAt`, so a manager whose listing failed or timed out withholds nothing of the others.
 A normal user Reload can still display partial rows when a listing command fails or some output cannot be parsed, without those diagnostics causing repair or another listing attempt.

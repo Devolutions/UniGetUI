@@ -604,7 +604,7 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
 
             string? configHome = NonEmpty(getEnvironmentVariable("XDG_CONFIG_HOME"))
                 ?? (NonEmpty(getEnvironmentVariable("USERPROFILE")) is { } profile ? $@"{profile}\.config" : null);
-            string? portableConfig = installRoot is null ? null : $@"{installRoot}\apps\scoop\current\config.json";
+            string? portableConfig = installRoot is null ? null : $@"{installRoot}\config.json";
             string? configText = (portableConfig is null ? null : readFile(portableConfig))
                 ?? (configHome is null ? null : readFile($@"{configHome}\scoop\config.json"));
 

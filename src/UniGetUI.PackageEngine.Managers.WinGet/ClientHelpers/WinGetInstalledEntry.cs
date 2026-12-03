@@ -23,11 +23,12 @@ internal static class WinGetInstalledEntry
                 "user" => ArpHive.User,
                 _ => null,
             };
-            // WinGet names the view by the architecture it stands for on this machine.
+            // WinGet names the view by the architecture it stands for on this machine. On ARM64,
+            // the 32-bit view holds x86 entries, so an Arm entry has no view to name.
             ArpView? view = parts[2].ToLowerInvariant() switch
             {
                 "x64" or "arm64" => ArpView.Registry64,
-                "x86" or "arm" => ArpView.Registry32,
+                "x86" => ArpView.Registry32,
                 _ => null,
             };
             string key = parts[3];
@@ -44,6 +45,8 @@ internal static class WinGetInstalledEntry
                 return null;
 
             string familyName = $"{fields[0]}_{fields[4]}";
+            if (!IPackage.IsValidMsixName(fullName) || !IPackage.IsValidMsixName(familyName))
+                return null;
             // WinGet also reports the family name; a conflicting one leaves the entry unproven.
             string[] reported = packageFamilyNames?.Where(name => !string.IsNullOrWhiteSpace(name)).ToArray() ?? [];
             return reported.Length == 0 || reported.Contains(familyName, StringComparer.OrdinalIgnoreCase)

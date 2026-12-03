@@ -5,6 +5,7 @@
              xmlns:vm="using:UniGetUI.Avalonia.ViewModels.Pages"
              xmlns:controls="using:UniGetUI.Avalonia.Views.Controls"
              xmlns:t="using:UniGetUI.Avalonia.MarkupExtensions"
+             xmlns:local="using:UniGetUI.Avalonia.Views.Pages"
              x:DataType="vm:ManagerHealthViewModel">
     <UserControl.Styles>
         <Style Selector="Border.health-card">
@@ -88,38 +89,16 @@
                     <DataTemplate x:DataType="vm:ManagerHealthRowViewModel">
                         <Border Classes="health-card">
                             <StackPanel Spacing="8">
-                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                                    <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontSize="16"
-                                               FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                    <Border Grid.Column="1" Classes="state"
+                                <Panel>
+                                    <local:ManagerHealthCardText Badge="{Binding #StateBadge}"/>
+                                    <Border Name="StateBadge" Classes="state" VerticalAlignment="Top" IsHitTestVisible="False"
+                                            automation:AutomationProperties.AccessibilityView="Raw"
                                             Classes.ok="{Binding IsHealthy}"
                                             Classes.error="{Binding NeedsAttention}"
                                             Classes.warning="{Binding IsWarning}">
                                         <TextBlock Text="{Binding StateLabel}" FontSize="12"/>
                                     </Border>
-                                </Grid>
-                                <TextBlock Text="{Binding Description}" TextWrapping="Wrap" Opacity="0.85"/>
-                                <ItemsControl ItemsSource="{Binding Listings}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:ManagerListingHealthViewModel">
-                                            <Grid ColumnDefinitions="140,*" ColumnSpacing="8" Margin="0,2">
-                                                <TextBlock Grid.Column="0" Text="{Binding Name}" FontSize="12"
-                                                           FontWeight="SemiBold" Opacity="0.8"/>
-                                                <StackPanel Grid.Column="1">
-                                                    <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap">
-                                                        <Run Text="{Binding LastSuccess}"/>
-                                                        <Run Text="  "/>
-                                                        <Run Text="{Binding Duration}"/>
-                                                    </TextBlock>
-                                                    <TextBlock Text="{Binding LastFailure}" FontSize="12" Opacity="0.7"
-                                                               TextWrapping="Wrap" IsVisible="{Binding HasFailure}"/>
-                                                    <TextBlock Text="{Binding LastIncomplete}" FontSize="12" Opacity="0.7"
-                                                               TextWrapping="Wrap" IsVisible="{Binding HasIncomplete}"/>
-                                                </StackPanel>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                </Panel>
                                 <ItemsControl ItemsSource="{Binding Actions}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>

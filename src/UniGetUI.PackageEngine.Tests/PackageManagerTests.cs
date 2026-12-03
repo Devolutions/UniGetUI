@@ -1051,20 +1051,34 @@ public sealed class PackageManagerTests : IDisposable
     }
 
     [Fact]
-    public void AnInstalledListingReportsWhetherItFailedByTimingOut()
+    public void AnInstalledListingReportsWhyItFailed()
     {
         var manager = CreateReadyManager();
         manager.ExpectsInstalled = true;
-        manager.SetInstalledPackages(() => throw new TimeoutException("slow"));
+        manager.SetInstalledPackages(() => throw new InvalidOperationException("wrapped", new TimeoutException("slow")));
+        manager.GetInstalledPackages(out ListingFailureKind failure);
+        Assert.Equal(ListingFailureKind.TimedOut, failure);
 
-        manager.GetInstalledPackages(out bool failed, out bool timedOut);
-        Assert.True(failed);
-        Assert.True(timedOut);
+        // A retry that fails differently after a timed-out first attempt still timed out.
+        int attempts = 0;
+        manager.SetInstalledPackages(() =>
+            ++attempts == 1 ? throw new TimeoutException("slow") : throw new InvalidOperationException("broken"));
+        manager.GetInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.TimedOut, failure);
 
         manager.SetInstalledPackages(() => throw new InvalidOperationException("broken"));
-        manager.GetInstalledPackages(out failed, out timedOut);
-        Assert.True(failed);
-        Assert.False(timedOut);
+        manager.GetInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.Failed, failure);
+
+        manager.SetInstalledPackages(() => []);
+        manager.GetInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.None, failure);
+
+        var unready = CreateManager();
+        Assert.False(unready.IsReady());
+        unready.GetInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.NotRun, failure);
+        Assert.True(unready.LastInstalledListingFailed);
     }
 
     [Fact]

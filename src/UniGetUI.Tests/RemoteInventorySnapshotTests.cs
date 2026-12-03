@@ -47,11 +47,14 @@ public sealed class RemoteInventorySnapshotTests
         public bool LastUpdatesListingFailed => false;
         public bool LastInstalledListingFailed { get; set; }
         public bool InstalledListingTimesOut { get; set; }
-        public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed, out bool timedOut)
+        public bool InstalledListingSkipped { get; set; }
+        public IReadOnlyList<IPackage> GetInstalledPackages(out ListingFailureKind failure)
         {
             var packages = GetInstalledPackages();
-            timedOut = InstalledListingTimesOut;
-            failed = LastInstalledListingFailed || timedOut;
+            failure = InstalledListingSkipped ? ListingFailureKind.NotRun
+                : InstalledListingTimesOut ? ListingFailureKind.TimedOut
+                : LastInstalledListingFailed ? ListingFailureKind.Failed
+                : ListingFailureKind.None;
             return packages;
         }
         public IReadOnlyList<IPackage> ListedPackages { get; set; } = [];
@@ -68,7 +71,7 @@ public sealed class RemoteInventorySnapshotTests
         public IReadOnlyList<IPackage> FindPackages(string query, out bool failed) => throw new NotSupportedException();
         public ManagerHealthRecord GetHealthRecord() => throw new NotSupportedException();
         public bool ExpectsInstalledPackages => true;
-        public bool IsInitializing => false;
+        public bool IsInitializing { get; set; }
         public IReadOnlyList<ManagerMaintenanceAction> GetMaintenanceActions() => [];
         public IReadOnlyList<IPackage> GetAvailableUpdates() => throw new NotSupportedException();
         public IReadOnlyList<IPackage> GetInstalledPackages()
@@ -124,6 +127,14 @@ public sealed class RemoteInventorySnapshotTests
             await loader.ReloadPackages();
             snapshot = IpcRemoteInventory.BuildSnapshot([manager], loader.LastCompletedScan, null, []);
             Assert.Equal(RemoteManagerScanState.TimedOut, Manager(snapshot, "a").InstalledScan);
+            Assert.Empty(snapshot.InstalledPackages);
+
+            // Ready when queued, then not ready when the listing ran: it was never scanned.
+            manager.InstalledListingTimesOut = false;
+            manager.InstalledListingSkipped = true;
+            await loader.ReloadPackages();
+            snapshot = IpcRemoteInventory.BuildSnapshot([manager], loader.LastCompletedScan, null, []);
+            Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "a").InstalledScan);
             Assert.Empty(snapshot.InstalledPackages);
         }
         finally
@@ -226,10 +237,14 @@ public sealed class RemoteInventorySnapshotTests
     public void BeforeAnyScanEveryUsableManagerIsNotScanned()
     {
         var a = new SnapshotManager("a");
-        var snapshot = IpcRemoteInventory.BuildSnapshot([a, new SnapshotManager("b", enabled: false)], null, null, []);
+        var probing = new SnapshotManager("probing", found: false) { IsInitializing = true };
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [a, new SnapshotManager("b", enabled: false), probing], null, null, []);
 
         Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "a").InstalledScan);
         Assert.Equal(RemoteManagerScanState.Disabled, Manager(snapshot, "b").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "probing").InstalledScan);
+        Assert.False(snapshot.IsComplete);
         Assert.Empty(snapshot.InstalledPackages);
         Assert.Empty(snapshot.Updates);
     }

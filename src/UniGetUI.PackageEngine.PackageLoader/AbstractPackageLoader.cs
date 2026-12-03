@@ -273,16 +273,16 @@ namespace UniGetUI.PackageEngine.PackageLoader
 
         /// <summary>
         /// Like <see cref="LoadPackagesFromManager(IPackageManager, out bool)"/>, and also reports
-        /// whether the call failed because the listing timed out.
+        /// why the call failed.
         /// </summary>
         protected virtual IReadOnlyList<IPackage> LoadPackagesFromManager(
             IPackageManager manager,
-            out bool failed,
-            out bool timedOut
+            out ListingFailureKind failure
         )
         {
-            timedOut = false;
-            return LoadPackagesFromManager(manager, out failed);
+            var packages = LoadPackagesFromManager(manager, out bool failed);
+            failure = failed ? ListingFailureKind.Failed : ListingFailureKind.None;
+            return packages;
         }
 
         /// <summary>
@@ -362,8 +362,8 @@ namespace UniGetUI.PackageEngine.PackageLoader
                     await CoreTools.WaitForInternetConnection().ConfigureAwait(false);
                 }
 
-                List<Task<(IReadOnlyList<IPackage> Packages, bool Failed, bool TimedOut)>> tasks = [];
-                Dictionary<Task<(IReadOnlyList<IPackage> Packages, bool Failed, bool TimedOut)>, IPackageManager> taskManagers = [];
+                List<Task<(IReadOnlyList<IPackage> Packages, ListingFailureKind Failure)>> tasks = [];
+                Dictionary<Task<(IReadOnlyList<IPackage> Packages, ListingFailureKind Failure)>, IPackageManager> taskManagers = [];
                 HashSet<IPackageManager> succeededManagers = [];
                 Dictionary<IPackageManager, ManagerScanFailure> failedManagers = [];
 
@@ -377,8 +377,8 @@ namespace UniGetUI.PackageEngine.PackageLoader
                             using IDisposable? scope = listingOnly
                                 ? PackageListingScope.EnterListingOnly()
                                 : null;
-                            var packages = LoadPackagesFromManager(manager, out bool failed, out bool timedOut);
-                            return (packages, failed, timedOut);
+                            var packages = LoadPackagesFromManager(manager, out ListingFailureKind failure);
+                            return (packages, failure);
                         });
                         tasks.Add(task);
                         taskManagers[task] = manager;
@@ -402,20 +402,30 @@ namespace UniGetUI.PackageEngine.PackageLoader
                         {
                             // Each call reports its own result: a manager's shared failure flag
                             // can be reset meanwhile by another listing of the same manager.
+                            bool failed = !task.IsCompletedSuccessfully
+                                || task.Result.Failure is not ListingFailureKind.None;
                             if (
                                 task.IsFaulted
                                 || task.IsCanceled
-                                || (task.Result.Failed && taskManagers[task].IsReady())
+                                || (failed && taskManagers[task].IsReady())
                             )
                                 LastLoadReportedFailures = true;
 
-                            if (!task.IsCompletedSuccessfully || task.Result.Failed)
+                            // A listing that did not run is neither failed nor succeeded: not scanned.
+                            if (!task.IsCompletedSuccessfully)
                             {
-                                bool timedOut = task.IsCompletedSuccessfully
-                                    ? task.Result.TimedOut
-                                    : task.Exception?.Flatten().InnerExceptions.Any(e => e is TimeoutException) == true;
+                                bool timedOut = task.Exception?.Flatten().InnerExceptions
+                                    .Any(e => e is TimeoutException) == true;
                                 failedManagers[taskManagers[task]] =
                                     timedOut ? ManagerScanFailure.TimedOut : ManagerScanFailure.Failed;
+                            }
+                            else if (task.Result.Failure is ListingFailureKind.TimedOut)
+                            {
+                                failedManagers[taskManagers[task]] = ManagerScanFailure.TimedOut;
+                            }
+                            else if (task.Result.Failure is ListingFailureKind.Failed)
+                            {
+                                failedManagers[taskManagers[task]] = ManagerScanFailure.Failed;
                             }
 
                             if (
@@ -436,7 +446,7 @@ namespace UniGetUI.PackageEngine.PackageLoader
                                 }
 
                                 InvokePackagesChangedEvent(true, toAdd, []);
-                                if (!task.Result.Failed)
+                                if (task.Result.Failure is ListingFailureKind.None)
                                     succeededManagers.Add(taskManagers[task]);
                             }
 

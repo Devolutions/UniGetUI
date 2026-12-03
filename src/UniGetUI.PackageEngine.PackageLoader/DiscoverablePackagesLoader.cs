@@ -94,7 +94,7 @@ namespace UniGetUI.PackageEngine.PackageLoader
             => query != string.Empty || manager.Capabilities.SupportsEmptySearchQuery;
 
         protected override IReadOnlyList<IPackage> LoadPackagesFromManager(IPackageManager manager)
-            => LoadPackagesFromManager(manager, out _);
+            => LoadPackagesFromManager(manager, out bool _);
 
         protected override IReadOnlyList<IPackage> LoadPackagesFromManager(
             IPackageManager manager,

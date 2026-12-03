@@ -887,7 +887,7 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             ManagerListingKind kind,
             Func<ListingOutcome, IReadOnlyList<IPackage>> listing,
             out bool failed,
-            out bool timedOut
+            out ListingFailureKind failure
         )
         {
             ListingOutcome outcome = new() { Started = Stopwatch.GetTimestamp() };
@@ -933,7 +933,13 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             failed =
                 outcome.Failure is not null
                 || (outcome.Skipped && kind is ManagerListingKind.Installed or ManagerListingKind.Updates);
-            timedOut = outcome.Failure is TimeoutException;
+            // Classified as the health record does, so a timed-out first attempt counts too.
+            failure = !failed ? ListingFailureKind.None
+                : outcome.Failure is null ? ListingFailureKind.NotRun
+                : ManagerHealthStore.IsTimeout(outcome.Failure)
+                    || (outcome.FastRepairCause is not null && ManagerHealthStore.IsTimeout(outcome.FastRepairCause))
+                    ? ListingFailureKind.TimedOut
+                : ListingFailureKind.Failed;
             if (kind is ManagerListingKind.Installed)
                 LastInstalledListingFailed = failed;
             else if (kind is ManagerListingKind.Updates)
@@ -1270,19 +1276,23 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
         public void InvalidateInstalledPackages() =>
             Interlocked.Increment(ref _installedPackagesGeneration);
 
-        public IReadOnlyList<IPackage> GetInstalledPackages() => GetInstalledPackages(out _);
+        public IReadOnlyList<IPackage> GetInstalledPackages() => GetInstalledPackages(out bool _);
 
-        public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed) =>
-            GetInstalledPackages(out failed, out _);
+        public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed)
+        {
+            var packages = GetInstalledPackages(out ListingFailureKind failure);
+            failed = failure is not ListingFailureKind.None;
+            return packages;
+        }
 
-        public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed, out bool timedOut)
+        public IReadOnlyList<IPackage> GetInstalledPackages(out ListingFailureKind failure)
         {
             LastInstalledListingFailed = false;
             return TrackListing(
                 ManagerListingKind.Installed,
                 outcome => _getInstalledPackages(false, outcome),
-                out failed,
-                out timedOut
+                out _,
+                out failure
             );
         }
 

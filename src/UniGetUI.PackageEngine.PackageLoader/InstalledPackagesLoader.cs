@@ -43,11 +43,10 @@ namespace UniGetUI.PackageEngine.PackageLoader
 
         protected override IReadOnlyList<IPackage> LoadPackagesFromManager(
             IPackageManager manager,
-            out bool failed,
-            out bool timedOut
+            out ListingFailureKind failure
         )
         {
-            return manager.GetInstalledPackages(out failed, out timedOut);
+            return manager.GetInstalledPackages(out failure);
         }
 
         protected override async Task WhenAddingPackage(IPackage package)

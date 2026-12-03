@@ -194,7 +194,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShell7Manager
                     )
                     {
                         InstallLocation = elements.Length > 3
-                            ? PowerShellModuleLocation.From(elements[3], elements[0])
+                            ? PowerShellModuleLocation.From(elements[3], elements[0], elements[1])
                             : null,
                     }
                 );

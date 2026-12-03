@@ -148,29 +148,19 @@ if (-not $SkipInstaller) {
         Write-Host "`n=== Building installer ===" -ForegroundColor Cyan
         $InstallerBaseName = "UniGetUI.Installer.$Platform"
         $IssPath = Join-Path $RepoRoot "UniGetUI.iss"
-        $IssContent = Get-Content $IssPath -Raw
 
         Write-Host "`n=== Refreshing integrity tree before installer packaging ===" -ForegroundColor Cyan
         & (Join-Path $PSScriptRoot "refresh-integrity-tree.ps1") -Path $BinDir -FailOnUnexpectedFiles
 
-        try {
-            $IssContentNoSign = $IssContent -Replace '(?m)^SignTool=.*$', '; SignTool=azsign (disabled for local build)'
-            $IssContentNoSign = $IssContentNoSign -Replace '(?m)^SignedUninstaller=yes', 'SignedUninstaller=no'
-            Set-Content $IssPath $IssContentNoSign -NoNewline
-
-            $IsccArgs = @($IssPath, "/F$InstallerBaseName", "/O$OutputPath")
-            if ($MaxInstallerCompression) {
-                Write-Host "Using lzma/ultra64 installer compression."
-                $IsccArgs = @('/DInstallerCompression=lzma/ultra64') + $IsccArgs
-            }
-
-            & $IsccPath @IsccArgs
-            if ($LASTEXITCODE -ne 0) {
-                throw "Inno Setup failed with exit code $LASTEXITCODE"
-            }
+        $IsccArgs = @('/DUnsignedInstaller', $IssPath, "/F$InstallerBaseName", "/O$OutputPath")
+        if ($MaxInstallerCompression) {
+            Write-Host "Using lzma/ultra64 installer compression."
+            $IsccArgs = @('/DInstallerCompression=lzma/ultra64') + $IsccArgs
         }
-        finally {
-            Set-Content $IssPath $IssContent -NoNewline
+
+        & $IsccPath @IsccArgs
+        if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup failed with exit code $LASTEXITCODE"
         }
     } else {
         Write-Warning "Inno Setup 6 (ISCC.exe) not found — skipping installer build."

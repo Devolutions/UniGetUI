@@ -52,11 +52,12 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputBaseFilename=UniGetUI Installer
 OutputDir=.     
-; Comment line below to disable digital signature of installer
+#ifndef UnsignedInstaller
+; ISCC signs the embedded setup engine before packing it, then the outer installer.
 SignTool=azsign
-
 SignedUninstaller=yes
 SignedUninstallerDir=InstallerExtras\
+#endif
 MinVersion=10.0
 SetupIconFile=src\SharedAssets\Assets\Images\icon.ico
 UninstallDisplayIcon={app}\UniGetUI.exe

@@ -75,14 +75,17 @@ public sealed class PowerShell7ManagerTests : IDisposable
             [
                 "##SCOPE:AllUsers##",
                 "Pester\t5.7.1\tPSGallery\tC:\\Program Files\\PowerShell\\Modules\\Pester\\5.7.1",
+                "Az\t12.0.0\tPSGallery\tC:\\Program Files\\PowerShell\\Az\\12.0.0",
+                "Other\t1.0\tPSGallery\tC:\\Program Files\\PowerShell\\Modules\\Pester\\1.0",
                 "##SCOPE:CurrentUser##",
                 "PSReadLine\t2.2.5\tPSGallery\t",
             ],
             new PowerShell7()
         );
 
+        // Only a Modules\<module>\<version> folder of the row's own module is sent.
         Assert.Equal(
-            [@"C:\Program Files\PowerShell\Modules\Pester\5.7.1", null],
+            [@"C:\Program Files\PowerShell\Modules\Pester\5.7.1", null, null, null],
             packages.Select(package => package.InstallLocation));
     }
 

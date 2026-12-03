@@ -240,7 +240,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     )
                     {
                         InstallLocation = elements.Length > 3
-                            ? UniGetUI.PackageEngine.Interfaces.IPackage.NormalizeInstallLocation(elements[3])
+                            ? UniGetUI.PackageEngine.Managers.PowerShellManager.PowerShellModuleLocation.From(elements[3], elements[0])
                             : null,
                     }
                 );

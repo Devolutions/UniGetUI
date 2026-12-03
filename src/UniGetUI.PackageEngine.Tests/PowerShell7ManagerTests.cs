@@ -77,6 +77,8 @@ public sealed class PowerShell7ManagerTests : IDisposable
                 "Pester\t5.7.1\tPSGallery\tC:\\Program Files\\PowerShell\\Modules\\Pester\\5.7.1",
                 "Az\t12.0.0\tPSGallery\tC:\\Program Files\\PowerShell\\Az\\12.0.0",
                 "Other\t1.0\tPSGallery\tC:\\Program Files\\PowerShell\\Modules\\Pester\\1.0",
+                // PSResourceGet can report the shared root, which is completed with the module and version.
+                "Pester\t5.6.1\tPSGallery\tC:\\Users\\someone\\Documents\\PowerShell\\Modules",
                 "##SCOPE:CurrentUser##",
                 "PSReadLine\t2.2.5\tPSGallery\t",
             ],
@@ -85,7 +87,10 @@ public sealed class PowerShell7ManagerTests : IDisposable
 
         // Only a Modules\<module>\<version> folder of the row's own module is sent.
         Assert.Equal(
-            [@"C:\Program Files\PowerShell\Modules\Pester\5.7.1", null, null, null],
+            [
+                @"C:\Program Files\PowerShell\Modules\Pester\5.7.1", null, null,
+                @"C:\Users\someone\Documents\PowerShell\Modules\Pester\5.6.1", null,
+            ],
             packages.Select(package => package.InstallLocation));
     }
 

@@ -184,6 +184,7 @@ public class ManagerHealthCardText : LinkTextBlock
         if (!double.IsFinite(fillerWidth) || fillerWidth <= 0)
             fillerWidth = FillerFontSize / 5;
 
+        int focusedLink = KeyboardFocusedLinkIndex;
         Clear();
         AddRun(new Run(row.DisplayName) { FontSize = TitleFontSize, FontWeight = FontWeight.SemiBold });
         _titleLength = row.DisplayName.Length;
@@ -217,6 +218,7 @@ public class ManagerHealthCardText : LinkTextBlock
 
         AutomationProperties.SetName(this, $"{row.DisplayName}, {row.StateLabel}{FullPlainText[_titleLength..]}");
         InvalidateArrange();
+        FocusLinkAt(focusedLink);
     }
 
     private void AddReason(string id, string reason, IBrush foreground, double fillerWidth)

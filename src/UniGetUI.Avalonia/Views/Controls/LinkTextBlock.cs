@@ -207,6 +207,14 @@ public class LinkTextBlock : SelectableTextBlock
 
     internal bool IsLinkFocused(Link link) => IsFocused && FocusedLink == link;
 
+    protected int KeyboardFocusedLinkIndex => IsFocused && FocusedLink is not null ? _focusedLink : -1;
+
+    protected void FocusLinkAt(int index)
+    {
+        if (index >= 0 && index < _links.Count)
+            FocusLink(_links[index]);
+    }
+
     /// <summary>Moves keyboard focus to a link by selecting it, so the selection highlight shows where focus is.</summary>
     internal void FocusLink(Link link)
     {

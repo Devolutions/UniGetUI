@@ -311,6 +311,30 @@ public sealed class RemoteInventorySnapshotTests
     }
 
     [Fact]
+    public void EnabledAndReadyAgreeWithTheStateRatherThanAnEarlierDescription()
+    {
+        // The description was read before the managers were toggled.
+        var disabled = new SnapshotManager("disabled", enabled: false);
+        var enabled = new SnapshotManager("enabled", ready: false);
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [disabled, enabled],
+            Scan(Installed, [Row(disabled, "p", null), Row(enabled, "q", null)], disabled, enabled),
+            null,
+            [
+                new IpcRemoteManagerInfo { Name = "disabled", Enabled = true, Ready = true },
+                new IpcRemoteManagerInfo { Name = "enabled", Enabled = false, Ready = true },
+            ]);
+
+        Assert.Equal(
+            (false, RemoteManagerScanState.Disabled),
+            (Manager(snapshot, "disabled").Enabled, Manager(snapshot, "disabled").InstalledScan));
+        Assert.Equal(
+            (true, false, RemoteManagerScanState.Completed),
+            (Manager(snapshot, "enabled").Enabled, Manager(snapshot, "enabled").Ready, Manager(snapshot, "enabled").InstalledScan));
+        Assert.Equal("q", Assert.Single(snapshot.InstalledPackages).Id);
+    }
+
+    [Fact]
     public void DisabledAndMissingManagersAreNotExpectedAndTheirRowsAreDropped()
     {
         var a = new SnapshotManager("a");

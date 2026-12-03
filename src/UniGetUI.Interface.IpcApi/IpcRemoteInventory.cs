@@ -1,5 +1,6 @@
 using System.Globalization;
 using UniGetUI.PackageEngine;
+using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations.Reboot;
 using UniGetUI.PackageEngine.PackageLoader;
@@ -200,8 +201,11 @@ public static class IpcRemoteInventory
         if (!manager.IsEnabled())
             return RemoteManagerScanState.Disabled;
         // Found is false until the manager's probe finishes, and stays false when the probe threw,
-        // so only a finished probe proves absence; until then the last scan's verdict stands.
-        bool absenceKnown = !manager.Status.Found && !manager.IsInitializing && manager.Status.Probed;
+        // so only a finished probe proves absence; until then the last scan's verdict stands. A
+        // probe replaces Status with a new object, so both fields are read from one instance.
+        bool initializing = manager.IsInitializing;
+        ManagerStatus status = manager.Status;
+        bool absenceKnown = !initializing && status.Probed && !status.Found;
         if (absenceKnown)
             return RemoteManagerScanState.NotInstalled;
         if (scan is null)
@@ -264,8 +268,10 @@ public static class IpcRemoteInventory
                 // Package items name their manager by this identifier, so the two always agree.
                 Name = name,
                 DisplayName = basis?.DisplayName ?? manager.DisplayName,
-                Enabled = basis?.Enabled ?? manager.IsEnabled(),
-                Ready = basis?.Ready ?? manager.IsReady(),
+                // Taken from the state that chose the packages, so a concurrent toggle cannot
+                // contradict it; readiness is read now rather than from the earlier description.
+                Enabled = state is not RemoteManagerScanState.Disabled,
+                Ready = manager.IsReady(),
                 NotificationsSuppressed = basis?.NotificationsSuppressed ?? false,
                 Capabilities = basis?.Capabilities ?? new(),
                 InstalledScan = state,

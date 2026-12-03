@@ -131,14 +131,24 @@ internal sealed class AgentRequestDispatcher
             return Error(id, "Failed", InventoryUnavailableMessage);
         }
 
-        byte[] response = SnapshotResponse(id, snapshot, includeEvidence: true);
-        // The evidence is optional: dropping it from every row beats failing the whole snapshot.
-        return response.Length <= AgentFrameCodec.MaxFrameLength
-            ? response
-            : SnapshotResponse(id, snapshot, includeEvidence: false);
+        // The evidence is optional: dropping it beats failing the whole snapshot. Locations go
+        // first, then installed entries.
+        byte[] response = SnapshotResponse(id, snapshot, Evidence.All);
+        if (response.Length > AgentFrameCodec.MaxFrameLength)
+            response = SnapshotResponse(id, snapshot, Evidence.EntriesOnly);
+        if (response.Length > AgentFrameCodec.MaxFrameLength)
+            response = SnapshotResponse(id, snapshot, Evidence.None);
+        return response;
     }
 
-    private static byte[] SnapshotResponse(string id, RemoteInventorySnapshot snapshot, bool includeEvidence) =>
+    private enum Evidence
+    {
+        All,
+        EntriesOnly,
+        None,
+    }
+
+    private static byte[] SnapshotResponse(string id, RemoteInventorySnapshot snapshot, Evidence evidence) =>
         Ok(
             id,
             writer =>
@@ -156,8 +166,8 @@ internal sealed class AgentRequestDispatcher
                     snapshot.Sources,
                     IpcJson.GetTypeInfo<IReadOnlyList<IpcSourceInfo>>()
                 );
-                WritePackages(writer, "installedPackages", snapshot.InstalledPackages, includeEvidence);
-                WritePackages(writer, "updates", snapshot.Updates, includeEvidence: false);
+                WritePackages(writer, "installedPackages", snapshot.InstalledPackages, evidence);
+                WritePackages(writer, "updates", snapshot.Updates, Evidence.None);
                 writer.WriteEndObject();
             }
         );
@@ -167,7 +177,7 @@ internal sealed class AgentRequestDispatcher
         Utf8JsonWriter writer,
         string name,
         IReadOnlyList<IpcPackageInfo> packages,
-        bool includeEvidence
+        Evidence evidence
     )
     {
         writer.WriteStartArray(name);
@@ -192,9 +202,9 @@ internal sealed class AgentRequestDispatcher
             }
 
             writer.WriteBoolean("isUpgradable", package.IsUpgradable);
-            if (includeEvidence)
+            if (evidence is not Evidence.None)
             {
-                WriteInstalledEvidence(writer, package);
+                WriteInstalledEvidence(writer, package, includeLocation: evidence is Evidence.All);
             }
 
             writer.WriteEndObject();
@@ -205,7 +215,7 @@ internal sealed class AgentRequestDispatcher
 
     // Both members are evidence for the Agent to re-check, omitted when the scan named none. Only
     // values the Agent accepts are written, so a malformed entry is never sent.
-    private static void WriteInstalledEvidence(Utf8JsonWriter writer, IpcPackageInfo package)
+    private static void WriteInstalledEvidence(Utf8JsonWriter writer, IpcPackageInfo package, bool includeLocation)
     {
         switch (package.InstalledEntry)
         {
@@ -229,7 +239,7 @@ internal sealed class AgentRequestDispatcher
                 break;
         }
 
-        if (IPackage.NormalizeInstallLocation(package.InstallLocation) is { } location)
+        if (includeLocation && IPackage.NormalizeInstallLocation(package.InstallLocation) is { } location)
         {
             writer.WriteString("installLocation", location);
         }

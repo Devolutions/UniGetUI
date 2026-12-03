@@ -1170,17 +1170,23 @@ public class AgentRegistrationTests
         Assert.False(rows["requests"].TryGetProperty("installLocation", out _));
     }
 
-    [Fact]
-    public async Task InventoryEvidenceIsDroppedFromEveryRowRatherThanOverflowingTheFrame()
+    [Theory]
+    // Locations alone overflow: they are dropped and the entries kept.
+    [InlineData(2000, 10, true)]
+    // Entries overflow too: both are dropped.
+    [InlineData(2500, 240, false)]
+    public async Task InventoryEvidenceIsDroppedInStagesRatherThanOverflowingTheFrame(
+        int rowCount, int keyLength, bool entriesKept)
     {
-        string folder = @"C:\Program Files\" + new string('f', 230);
-        IpcPackageInfo[] installed = Enumerable.Range(0, 2500)
+        string folder = @"C:\Program Files\" + new string('f', 400);
+        IpcPackageInfo[] installed = Enumerable.Range(0, rowCount)
             .Select(i => new IpcPackageInfo
             {
                 Id = $"Package.{i}",
                 Version = "1.0",
                 Manager = "winget",
-                InstalledEntry = new ArpInstalledEntry(ArpHive.Machine, ArpView.Registry64, $"{i}_" + new string('k', 240)),
+                InstalledEntry = new ArpInstalledEntry(
+                    ArpHive.Machine, ArpView.Registry64, $"{i}_" + new string('k', keyLength)),
                 InstallLocation = $@"{folder}\{i}",
             })
             .ToArray();
@@ -1194,7 +1200,7 @@ public class AgentRegistrationTests
         Assert.Equal(installed.Length, rows.Count);
         Assert.All(rows, row =>
         {
-            Assert.False(row.TryGetProperty("installedEntry", out _));
+            Assert.Equal(entriesKept, row.TryGetProperty("installedEntry", out _));
             Assert.False(row.TryGetProperty("installLocation", out _));
         });
     }

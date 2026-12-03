@@ -97,6 +97,8 @@ public sealed class TestPackageManager : PackageManager
 
     public Exception? VersionLoadFailure { get; set; }
 
+    public Exception? ExecutableLookupFailure { get; set; }
+
     public int AttemptFastRepairCalls { get; private set; }
 
     public int RefreshPackageIndexesCalls { get; private set; }
@@ -211,6 +213,11 @@ public sealed class TestPackageManager : PackageManager
         out string callArguments
     )
     {
+        if (ExecutableLookupFailure is not null)
+        {
+            throw ExecutableLookupFailure;
+        }
+
         found = ExecutableFound;
         path = ExecutablePath;
         callArguments = ExecutableArguments;

@@ -346,7 +346,8 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
                     return;
                 }
 
-                // Find package manager executable
+                // Find package manager executable; until it answers, absence is unproven.
+                Status.Probed = false;
                 _loadManagerExecutableFile(
                     out bool found,
                     out string path,

@@ -107,6 +107,12 @@ public sealed class PackageManagerTests : IDisposable
             CoreTools.Translate("{pm} was not found!").Replace("{pm}", manager.DisplayName).Trim('!'),
             manager.Status.Version
         );
+
+        // A later lookup that throws leaves absence unproven again.
+        manager.ExecutableLookupFailure = new IOException("lookup failed");
+        manager.Initialize();
+        Assert.False(manager.Status.Found);
+        Assert.False(manager.Status.Probed);
     }
 
     [Fact]

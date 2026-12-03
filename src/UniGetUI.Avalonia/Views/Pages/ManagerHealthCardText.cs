@@ -18,6 +18,7 @@ public class ManagerHealthCardText : LinkTextBlock
     public static readonly StyledProperty<Control?> BadgeProperty =
         AvaloniaProperty.Register<ManagerHealthCardText, Control?>(nameof(Badge));
 
+    private const double BlockFontSize = 1;
     private const double TitleFontSize = 16;
     private const double DescriptionFontSize = 14;
     private const double DetailFontSize = 12;
@@ -42,6 +43,11 @@ public class ManagerHealthCardText : LinkTextBlock
     private int _titleLength;
     private double _wrapWidth;
     private readonly HashSet<string> _expanded = [];
+
+    public ManagerHealthCardText()
+    {
+        FontSize = BlockFontSize;
+    }
 
     public Control? Badge
     {

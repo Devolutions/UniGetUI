@@ -116,8 +116,9 @@ internal static partial class UvToolListParser
             }
 
             char closer = start is '[' ? ']' : ')';
-            int end = rest.IndexOf(closer, index);
-            if (end < 0)
+            // The environment path closes the header and may itself hold parentheses.
+            int end = start is '(' ? rest.LastIndexOf(')') : rest.IndexOf(closer, index);
+            if (end < index)
                 break;
 
             string content = rest[(index + 1)..end].Trim();

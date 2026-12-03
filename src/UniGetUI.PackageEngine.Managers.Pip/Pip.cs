@@ -869,6 +869,8 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
             };
 
             IProcessTaskLogger logger = TaskLogger.CreateNew(taskType, p);
+            // Redirected Python output otherwise uses the ANSI code page, which garbles non-ASCII paths.
+            p.StartInfo.Environment["PYTHONIOENCODING"] = "utf-8";
 
             p.Start();
             RegisterListingProcess(p);
@@ -995,9 +997,8 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                             new(PackageScope.Global)
                         )
                         {
-                            InstallLocation = locationColumn is { } column && line.Length > column.Start
-                                ? IPackage.NormalizeInstallLocation(
-                                    line[column.Start..Math.Min(column.End, line.Length)])
+                            InstallLocation = locationColumn is { } column
+                                ? IPackage.NormalizeInstallLocation(SliceByCodePoints(line, column.Start, column.End))
                                 : null,
                         }
                 );
@@ -1011,6 +1012,23 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 ));
 
             return packages;
+        }
+
+        // pip pads its table by Python string length, which counts code points, not UTF-16 units.
+        private static string SliceByCodePoints(string line, int start, int end)
+        {
+            var text = new System.Text.StringBuilder();
+            int index = 0;
+            foreach (System.Text.Rune rune in line.EnumerateRunes())
+            {
+                if (index >= end)
+                    break;
+                if (index >= start)
+                    text.Append(rune.ToString());
+                index++;
+            }
+
+            return text.ToString();
         }
 
         // The span of the dashes under the column whose header is exactly the given title.

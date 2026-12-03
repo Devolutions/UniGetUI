@@ -461,7 +461,11 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
                         this
                     )
                     {
-                        InstallLocation = PackageFolder(Status?.ExecutablePath, elements[0]),
+                        InstallLocation = PackageFolder(
+                            Status?.ExecutablePath,
+                            elements[0],
+                            Environment.GetEnvironmentVariable(LegacyInstallVariable)
+                        ),
                     }
                 );
             }
@@ -470,24 +474,34 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
         }
 
         /// <summary>
-        /// The folder `choco list` read a package from: the lib folder of the Chocolatey root that
-        /// holds the executable (either the root itself or its bin folder).
+        /// The folder `choco list` read a package from: the lib folder of the Chocolatey root, which
+        /// is <c>ChocolateyInstall</c> when set (as Chocolatey resolves it), else the folder holding
+        /// the executable (either the root itself or its bin folder).
         /// </summary>
-        internal static string? PackageFolder(string? executablePath, string packageId)
+        internal static string? PackageFolder(string? executablePath, string packageId, string? configuredRoot)
         {
             if (
-                IPackage.NormalizeInstallLocation(executablePath) is not { } executable
-                || packageId.Length == 0
+                packageId.Length == 0
                 || packageId is "." or ".."
                 || packageId.IndexOfAny(['/', '\\', ':', '\0']) >= 0
-                || executable.LastIndexOf('\\') is not (> 2 and var separator)
             )
                 return null;
 
-            string root = executable[..separator];
-            if (root.EndsWith(@"\bin", StringComparison.OrdinalIgnoreCase) && root.Length > 6)
-                root = root[..^4];
-            return IPackage.NormalizeInstallLocation($@"{root}\lib\{packageId}");
+            string? root = IPackage.NormalizeInstallLocation(configuredRoot)?.TrimEnd('\\');
+            if (string.IsNullOrWhiteSpace(configuredRoot))
+            {
+                if (
+                    IPackage.NormalizeInstallLocation(executablePath) is not { } executable
+                    || executable.LastIndexOf('\\') is not (> 2 and var separator)
+                )
+                    return null;
+
+                root = executable[..separator];
+                if (root.EndsWith(@"\bin", StringComparison.OrdinalIgnoreCase) && root.Length > 6)
+                    root = root[..^4];
+            }
+
+            return root is { Length: > 2 } ? IPackage.NormalizeInstallLocation($@"{root}\lib\{packageId}") : null;
         }
 
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()

@@ -1407,11 +1407,13 @@ public sealed class PipManagerTests : IDisposable
         [
             ["Package", "Version", "Editable project location", "Location", "Installer"],
             ["mytool", "0.1.0", @"C:\src\my tool", @"C:\Program Files\Python312\Lib\site-packages", "pip"],
-            ["requests", "2.31.0", "", @"C:\Users\someone\AppData\Roaming\Python\Python312\site-packages", "pip"],
+            ["requests", "2.31.0", "", "C:\\Users\\José😀\\AppData\\Roaming\\Python\\Python312\\site-packages", "pip"],
         ];
-        int[] widths = [.. Enumerable.Range(0, 5).Select(column => rows.Max(row => row[column].Length))];
+        // pip pads by Python string length, which counts code points.
+        static int Width(string text) => text.EnumerateRunes().Count();
+        int[] widths = [.. Enumerable.Range(0, 5).Select(column => rows.Max(row => Width(row[column])))];
         string Line(string[] cells) =>
-            string.Join(' ', cells.Select((cell, column) => cell.PadRight(widths[column]))).TrimEnd();
+            string.Join(' ', cells.Select((cell, column) => cell + new string(' ', widths[column] - Width(cell)))).TrimEnd();
         string[] lines =
         [
             Line(rows[0]),
@@ -1424,7 +1426,7 @@ public sealed class PipManagerTests : IDisposable
         Assert.Collection(
             packages,
             package => Assert.Equal(@"C:\Program Files\Python312\Lib\site-packages", package.InstallLocation),
-            package => Assert.Equal(@"C:\Users\someone\AppData\Roaming\Python\Python312\site-packages", package.InstallLocation)
+            package => Assert.Equal(rows[2][3], package.InstallLocation)
         );
     }
 

@@ -111,6 +111,39 @@ public sealed class ScoopManagerTests : IDisposable
     }
 
     [Fact]
+    public void ScoopRootsFollowScoopsOwnPrecedence()
+    {
+        Dictionary<string, string> env = new()
+        {
+            ["USERPROFILE"] = @"C:\Users\someone",
+            ["ProgramData"] = @"C:\ProgramData",
+        };
+        Dictionary<string, string> files = [];
+        Scoop.ScoopRoots Resolve(string? script = @"D:\tools\scoop\shims\scoop.ps1") =>
+            Scoop.ResolveRoots(script, env.GetValueOrDefault, files.GetValueOrDefault);
+
+        Assert.Equal(new Scoop.ScoopRoots(@"D:\tools\scoop", @"C:\ProgramData\scoop"), Resolve());
+        Assert.Equal(@"C:\Users\someone\scoop", Resolve(script: null).User);
+
+        files[@"C:\Users\someone\.config\scoop\config.json"] =
+            """{"root_path":"E:\\scoop","global_path":"F:\\global-scoop"}""";
+        Assert.Equal(new Scoop.ScoopRoots(@"E:\scoop", @"F:\global-scoop"), Resolve());
+
+        env["SCOOP"] = @"G:\scoop\";
+        env["SCOOP_GLOBAL"] = @"H:\scoop";
+        Assert.Equal(new Scoop.ScoopRoots(@"G:\scoop", @"H:\scoop"), Resolve());
+        Assert.Equal(@"G:\scoop\apps\git", Scoop.AppLocation("git", PackageScope.User, Resolve()));
+        Assert.Equal(@"H:\scoop\apps\git", Scoop.AppLocation("git", PackageScope.Global, Resolve()));
+
+        files[@"C:\Users\someone\.config\scoop\config.json"] = "{ not json";
+        Assert.Equal(new Scoop.ScoopRoots(@"G:\scoop", @"H:\scoop"), Resolve());
+        env.Remove("SCOOP");
+        env.Remove("SCOOP_GLOBAL");
+        Assert.Equal(new Scoop.ScoopRoots(null, null), Resolve());
+        Assert.Null(Scoop.AppLocation("git", PackageScope.User, Resolve()));
+    }
+
+    [Fact]
     public void ParseAvailableUpdatesPreservesInstalledSourceAndScope()
     {
         var manager = CreateManagerWithKnownSources("main", "versions");

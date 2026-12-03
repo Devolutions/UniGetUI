@@ -146,7 +146,7 @@ public partial class CatalogEditorViewModel : ViewModelBase
         if (File.Exists(path)) return false;
         try
         {
-            using (File.OpenRead(path)) return false;
+            using (SharedFileReader.Open(path)) return false;
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -314,22 +314,17 @@ public partial class CatalogEditorViewModel : ViewModelBase
         try
         {
             var definitions = CopyCatalogs(Catalogs.Select(c => c.ToDefinition()));
-            try
+            bool global = string.Equals(Path.GetFullPath(path), Path.GetFullPath(SoftwareCatalog.FilePath),
+                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+            string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+            // On Windows the machine-wide folder must belong to Administrators with no inherited
+            // access before the Devolutions Agent writes into it; only an elevated process can own
+            // it that way, so an unelevated one creates it through the administrator copy.
+            bool protectNewFolder = global && OperatingSystem.IsWindows() && !Directory.Exists(folder);
+            if (!await WriteAsync(path, definitions, global, folder, protectNewFolder))
             {
-                // The machine-wide folder belongs to UniGetUI; create it on first save (as an administrator when needed).
-                if (string.Equals(Path.GetFullPath(path), Path.GetFullPath(SoftwareCatalog.FilePath),
-                        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-                await SoftwareCatalog.SaveAsync(path, definitions);
-            }
-            catch (UnauthorizedAccessException) when (SoftwareCatalog.CanSaveWithAdminRights)
-            {
-                // The machine-wide catalog can be admin-owned; ask for an administrator instead.
-                if (!await SoftwareCatalog.SaveWithAdminRightsAsync(path, definitions))
-                {
-                    Message = CoreTools.Translate("The catalog was not saved.");
-                    return false;
-                }
+                Message = CoreTools.Translate("The catalog was not saved.");
+                return false;
             }
             FilePath = Path.GetFullPath(path);
             _savedCatalogs = definitions;
@@ -347,6 +342,30 @@ public partial class CatalogEditorViewModel : ViewModelBase
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    // Returns false when the user cancels the administrator prompt.
+    private static async Task<bool> WriteAsync(
+        string path, CatalogDefinition[] definitions, bool global, string folder, bool protectNewFolder)
+    {
+        if (protectNewFolder && !CoreTools.IsAdministrator())
+            return await SoftwareCatalog.SaveWithAdminRightsAsync(path, definitions, protectNewFolder: true);
+
+        try
+        {
+            // The machine-wide folder belongs to UniGetUI; create it on first save.
+            if (protectNewFolder && OperatingSystem.IsWindows())
+                CatalogFolderSecurity.Create(folder, administratorsOwn: true);
+            else if (global)
+                Directory.CreateDirectory(folder);
+            await SoftwareCatalog.SaveAsync(path, definitions);
+            return true;
+        }
+        catch (UnauthorizedAccessException) when (SoftwareCatalog.CanSaveWithAdminRights)
+        {
+            // The machine-wide catalog can be admin-owned; ask for an administrator instead.
+            return await SoftwareCatalog.SaveWithAdminRightsAsync(path, definitions);
         }
     }
 

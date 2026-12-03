@@ -101,12 +101,12 @@ internal static class SoftwareCatalog
     /// Saves through the administrator prompt (macOS password dialog, Windows UAC), for a
     /// machine-wide location the user cannot write. Returns false when the user cancels the prompt.
     /// </summary>
-    internal static Task<bool> SaveWithAdminRightsAsync(string filePath, CatalogDefinition[] catalogs)
+    internal static Task<bool> SaveWithAdminRightsAsync(string filePath, CatalogDefinition[] catalogs, bool protectNewFolder = false)
     {
         string destination = Path.GetFullPath(filePath);
         string contents = Serialize(catalogs) + Environment.NewLine;
         if (OperatingSystem.IsWindows())
-            return WindowsAdminFileInstaller.WriteAsync(destination, contents);
+            return WindowsAdminFileInstaller.WriteAsync(destination, contents, protectNewFolder);
         if (OperatingSystem.IsMacOS())
             return MacAdminFileInstaller.WriteAsync(destination, contents,
                 CoreTools.Translate("UniGetUI needs administrator rights to save the software catalog."));
@@ -148,7 +148,7 @@ internal static class SoftwareCatalog
         try
         {
             // A pkgFeed fills its catalog only on macOS and Windows, where an Installer packages manager exists.
-            return File.Exists(filePath) && Parse(File.ReadAllText(filePath)).Any(c => c.Packages.Length > 0
+            return File.Exists(filePath) && Parse(SharedFileReader.ReadAllText(filePath)).Any(c => c.Packages.Length > 0
                 || ((OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()) && !string.IsNullOrWhiteSpace(c.PkgFeed)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -157,12 +157,9 @@ internal static class SoftwareCatalog
         }
     }
 
-    internal static async Task<CatalogDefinition[]> LoadAsync(string filePath)
-    {
-        await using var stream = File.OpenRead(filePath);
-        using var reader = new StreamReader(stream);
-        return Parse(await reader.ReadToEndAsync());
-    }
+    // Shared read: the Devolutions Agent replaces this file in place while UniGetUI may be reading it.
+    internal static async Task<CatalogDefinition[]> LoadAsync(string filePath) =>
+        Parse(await SharedFileReader.ReadAllTextAsync(filePath));
 
     internal static CatalogDefinition[] Parse(string json)
     {

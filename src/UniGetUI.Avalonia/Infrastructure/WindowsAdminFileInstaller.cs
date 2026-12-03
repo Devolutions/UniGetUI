@@ -11,14 +11,26 @@ internal static class WindowsAdminFileInstaller
     private const int ErrorCancelled = 1223;
     private const int RobocopyFirstFailureCode = 8;
 
-    public static async Task<bool> WriteAsync(string destination, string contents)
+    /// <param name="protectNewFolder">
+    /// When the destination folder does not exist yet, create it with
+    /// <see cref="CatalogFolderSecurity.Protected"/> access: robocopy's /SEC gives a folder it creates
+    /// the staging folder's access, and the elevated copy makes Administrators its owner.
+    /// </param>
+    public static async Task<bool> WriteAsync(string destination, string contents, bool protectNewFolder = false)
     {
         string stagingDirectory = Directory.CreateTempSubdirectory("unigetui-admin-write-").FullName;
+        bool protectedStaging = false;
         try
         {
             await File.WriteAllTextAsync(Path.Combine(stagingDirectory, Path.GetFileName(destination)), contents);
+            bool secure = protectNewFolder && !Directory.Exists(Path.GetDirectoryName(destination));
+            if (secure)
+            {
+                new DirectoryInfo(stagingDirectory).SetAccessControl(CatalogFolderSecurity.Protected());
+                protectedStaging = true;
+            }
 
-            using var process = new Process { StartInfo = CreateStartInfo(stagingDirectory, destination) };
+            using var process = new Process { StartInfo = CreateStartInfo(stagingDirectory, destination, secure) };
             CoreTools.PrepareForegroundForElevation();
             try
             {
@@ -36,12 +48,17 @@ internal static class WindowsAdminFileInstaller
         }
         finally
         {
-            try { Directory.Delete(stagingDirectory, recursive: true); }
+            try
+            {
+                if (protectedStaging)
+                    CatalogFolderSecurity.Release(stagingDirectory);
+                Directory.Delete(stagingDirectory, recursive: true);
+            }
             catch { }
         }
     }
 
-    internal static ProcessStartInfo CreateStartInfo(string stagingDirectory, string destination)
+    internal static ProcessStartInfo CreateStartInfo(string stagingDirectory, string destination, bool copySecurity = false)
     {
         var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "robocopy.exe"))
         {
@@ -55,6 +72,8 @@ internal static class WindowsAdminFileInstaller
             "/IS", "/IT", "/R:0", "/W:0", "/NP", "/NJH", "/NJS",
         })
             startInfo.ArgumentList.Add(argument);
+        if (copySecurity)
+            startInfo.ArgumentList.Add("/SEC");
         return startInfo;
     }
 }

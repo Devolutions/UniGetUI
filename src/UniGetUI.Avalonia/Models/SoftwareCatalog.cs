@@ -101,12 +101,12 @@ internal static class SoftwareCatalog
     /// Saves through the administrator prompt (macOS password dialog, Windows UAC), for a
     /// machine-wide location the user cannot write. Returns false when the user cancels the prompt.
     /// </summary>
-    internal static Task<bool> SaveWithAdminRightsAsync(string filePath, CatalogDefinition[] catalogs, bool protectNewFolder = false)
+    internal static Task<bool> SaveWithAdminRightsAsync(string filePath, CatalogDefinition[] catalogs)
     {
         string destination = Path.GetFullPath(filePath);
         string contents = Serialize(catalogs) + Environment.NewLine;
         if (OperatingSystem.IsWindows())
-            return WindowsAdminFileInstaller.WriteAsync(destination, contents, protectNewFolder);
+            return WindowsAdminFileInstaller.WriteAsync(destination, contents);
         if (OperatingSystem.IsMacOS())
             return MacAdminFileInstaller.WriteAsync(destination, contents,
                 CoreTools.Translate("UniGetUI needs administrator rights to save the software catalog."));

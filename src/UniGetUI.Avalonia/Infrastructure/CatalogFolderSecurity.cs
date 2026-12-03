@@ -48,15 +48,4 @@ internal static class CatalogFolderSecurity
             security.SetOwner(Administrators);
         new DirectoryInfo(full).Create(security);
     }
-
-    /// <summary>Gives the current user back full control of a folder it owns, so it can be deleted.</summary>
-    internal static void Release(string folder)
-    {
-        var security = new DirectorySecurity();
-        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.FullControl,
-            InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None,
-            AccessControlType.Allow));
-        new DirectoryInfo(folder).SetAccessControl(security);
-    }
 }

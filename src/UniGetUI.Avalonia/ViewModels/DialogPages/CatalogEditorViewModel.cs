@@ -318,9 +318,10 @@ public partial class CatalogEditorViewModel : ViewModelBase
                 OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
             string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
             // On Windows the machine-wide folder must belong to Administrators with no inherited
-            // access before the Devolutions Agent writes into it; only an elevated process can own
-            // it that way, so an unelevated one creates it through the administrator copy.
-            bool protectNewFolder = global && OperatingSystem.IsWindows() && !Directory.Exists(folder);
+            // access for the Devolutions Agent to keep it. Only an elevated process can create it
+            // that way; otherwise it is created as before, and the Agent recreates it on its first sync.
+            bool protectNewFolder = global && OperatingSystem.IsWindows() && !Directory.Exists(folder)
+                && CoreTools.IsAdministrator();
             if (!await WriteAsync(path, definitions, global, folder, protectNewFolder))
             {
                 Message = CoreTools.Translate("The catalog was not saved.");
@@ -349,9 +350,6 @@ public partial class CatalogEditorViewModel : ViewModelBase
     private static async Task<bool> WriteAsync(
         string path, CatalogDefinition[] definitions, bool global, string folder, bool protectNewFolder)
     {
-        if (protectNewFolder && !CoreTools.IsAdministrator())
-            return await SoftwareCatalog.SaveWithAdminRightsAsync(path, definitions, protectNewFolder: true);
-
         try
         {
             // The machine-wide folder belongs to UniGetUI; create it on first save.

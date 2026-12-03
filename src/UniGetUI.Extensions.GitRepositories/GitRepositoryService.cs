@@ -592,7 +592,15 @@ public sealed class GitRepositoryService
 
     /// <summary>A full path without a trailing separator, as paths are compared here.</summary>
     public static string NormalizePath(string path)
-        => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        => Path.TrimEndingDirectorySeparator(Path.GetFullPath(OperatingSystem.IsWindows() ? FromPosixDrivePath(path) : path));
+
+    internal static string FromPosixDrivePath(string path)
+    {
+        string rest = path.StartsWith("/cygdrive/", StringComparison.OrdinalIgnoreCase) ? path["/cygdrive".Length..] : path;
+        if (rest.Length < 2 || rest[0] != '/' || !char.IsAsciiLetter(rest[1]) || (rest.Length > 2 && rest[2] != '/'))
+            return path;
+        return $"{char.ToUpperInvariant(rest[1])}:\\{rest[Math.Min(3, rest.Length)..].Replace('/', '\\')}";
+    }
 
     /// <summary>Whether two paths name the same folder, ignoring case where the file system does.</summary>
     public static bool SamePath(string a, string b)

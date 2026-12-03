@@ -131,7 +131,15 @@ internal sealed class AgentRequestDispatcher
             return Error(id, "Failed", InventoryUnavailableMessage);
         }
 
-        return Ok(
+        byte[] response = SnapshotResponse(id, snapshot, includeEvidence: true);
+        // The evidence is optional: dropping it from every row beats failing the whole snapshot.
+        return response.Length <= AgentFrameCodec.MaxFrameLength
+            ? response
+            : SnapshotResponse(id, snapshot, includeEvidence: false);
+    }
+
+    private static byte[] SnapshotResponse(string id, RemoteInventorySnapshot snapshot, bool includeEvidence) =>
+        Ok(
             id,
             writer =>
             {
@@ -148,18 +156,18 @@ internal sealed class AgentRequestDispatcher
                     snapshot.Sources,
                     IpcJson.GetTypeInfo<IReadOnlyList<IpcSourceInfo>>()
                 );
-                WritePackages(writer, "installedPackages", snapshot.InstalledPackages);
-                WritePackages(writer, "updates", snapshot.Updates);
+                WritePackages(writer, "installedPackages", snapshot.InstalledPackages, includeEvidence);
+                WritePackages(writer, "updates", snapshot.Updates, includeEvidence: false);
                 writer.WriteEndObject();
             }
         );
-    }
 
     // systemRestartPending is left out: remote requests never read the pending-reboot store.
     private static void WritePackages(
         Utf8JsonWriter writer,
         string name,
-        IReadOnlyList<IpcPackageInfo> packages
+        IReadOnlyList<IpcPackageInfo> packages,
+        bool includeEvidence
     )
     {
         writer.WriteStartArray(name);
@@ -184,19 +192,26 @@ internal sealed class AgentRequestDispatcher
             }
 
             writer.WriteBoolean("isUpgradable", package.IsUpgradable);
-            WriteInstalledEvidence(writer, package);
+            if (includeEvidence)
+            {
+                WriteInstalledEvidence(writer, package);
+            }
+
             writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
     }
 
-    // Both members are evidence for the Agent to re-check, omitted when the scan named none.
+    // Both members are evidence for the Agent to re-check, omitted when the scan named none. Only
+    // values the Agent accepts are written, so a malformed entry is never sent.
     private static void WriteInstalledEvidence(Utf8JsonWriter writer, IpcPackageInfo package)
     {
         switch (package.InstalledEntry)
         {
-            case ArpInstalledEntry arp when IPackage.IsValidArpKey(arp.Key):
+            case ArpInstalledEntry arp when IPackage.IsValidArpKey(arp.Key)
+                && arp.Hive is ArpHive.Machine or ArpHive.User
+                && arp.View is ArpView.Registry64 or ArpView.Registry32:
                 writer.WriteStartObject("installedEntry");
                 writer.WriteString("kind", "Arp");
                 writer.WriteString("hive", arp.Hive is ArpHive.Machine ? "Machine" : "User");
@@ -204,7 +219,8 @@ internal sealed class AgentRequestDispatcher
                 writer.WriteString("key", arp.Key);
                 writer.WriteEndObject();
                 break;
-            case MsixInstalledEntry msix when msix.PackageFamilyName.Length != 0 && msix.PackageFullName.Length != 0:
+            case MsixInstalledEntry msix when IPackage.IsValidMsixName(msix.PackageFamilyName)
+                && IPackage.IsValidMsixName(msix.PackageFullName):
                 writer.WriteStartObject("installedEntry");
                 writer.WriteString("kind", "Msix");
                 writer.WriteString("packageFamilyName", msix.PackageFamilyName);
@@ -213,9 +229,9 @@ internal sealed class AgentRequestDispatcher
                 break;
         }
 
-        if (!string.IsNullOrEmpty(package.InstallLocation))
+        if (IPackage.NormalizeInstallLocation(package.InstallLocation) is { } location)
         {
-            writer.WriteString("installLocation", package.InstallLocation);
+            writer.WriteString("installLocation", location);
         }
     }
 

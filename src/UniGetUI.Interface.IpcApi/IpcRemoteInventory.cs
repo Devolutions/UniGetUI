@@ -520,8 +520,11 @@ public static class IpcRemoteInventory
         package.Manager.Id is "winget" or "installer"
             ? package.InstalledEntry switch
             {
-                ArpInstalledEntry arp when IPackage.IsValidArpKey(arp.Key) => arp,
-                MsixInstalledEntry msix when msix.PackageFamilyName.Length != 0 && msix.PackageFullName.Length != 0 => msix,
+                ArpInstalledEntry arp when IPackage.IsValidArpKey(arp.Key)
+                    && arp.Hive is ArpHive.Machine or ArpHive.User
+                    && arp.View is ArpView.Registry64 or ArpView.Registry32 => arp,
+                MsixInstalledEntry msix when IPackage.IsValidMsixName(msix.PackageFamilyName)
+                    && IPackage.IsValidMsixName(msix.PackageFullName) => msix,
                 _ => null,
             }
             : null;

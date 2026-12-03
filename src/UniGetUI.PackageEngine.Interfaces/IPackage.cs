@@ -102,6 +102,12 @@ namespace UniGetUI.PackageEngine.Interfaces
         public static bool IsValidArpKey(string? key) =>
             key is { Length: >= 1 and <= 255 } && key.IndexOfAny(['\\', '\0']) < 0;
 
+        /// <summary>
+        /// Whether an MSIX package family or full name can be sent: nonempty, with no backslash and no NUL.
+        /// </summary>
+        public static bool IsValidMsixName(string? name) =>
+            !string.IsNullOrEmpty(name) && name.IndexOfAny(['\\', '\0']) < 0;
+
         public string AutomationName { get; }
 
         /// <summary>

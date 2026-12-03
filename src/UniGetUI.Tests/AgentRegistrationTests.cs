@@ -1169,4 +1169,33 @@ public class AgentRegistrationTests
         Assert.False(rows["requests"].TryGetProperty("installedEntry", out _));
         Assert.False(rows["requests"].TryGetProperty("installLocation", out _));
     }
+
+    [Fact]
+    public async Task InventoryEvidenceIsDroppedFromEveryRowRatherThanOverflowingTheFrame()
+    {
+        string folder = @"C:\Program Files\" + new string('f', 230);
+        IpcPackageInfo[] installed = Enumerable.Range(0, 2500)
+            .Select(i => new IpcPackageInfo
+            {
+                Id = $"Package.{i}",
+                Version = "1.0",
+                Manager = "winget",
+                InstalledEntry = new ArpInstalledEntry(ArpHive.Machine, ArpView.Registry64, $"{i}_" + new string('k', 240)),
+                InstallLocation = $@"{folder}\{i}",
+            })
+            .ToArray();
+        var h = new Harness();
+        h.Backend.Snapshot = new RemoteInventorySnapshot(DateTime.UtcNow, null, [], [], installed, []);
+        await h.WelcomeAsync();
+
+        var rows = Result(await h.RequestAsync(Uuid1, "GetInventorySnapshot"))
+            .GetProperty("installedPackages").EnumerateArray().ToList();
+
+        Assert.Equal(installed.Length, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.False(row.TryGetProperty("installedEntry", out _));
+            Assert.False(row.TryGetProperty("installLocation", out _));
+        });
+    }
 }

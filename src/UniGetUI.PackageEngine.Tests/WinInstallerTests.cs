@@ -92,6 +92,22 @@ public sealed class WinInstallerTests : IDisposable
             architectures, null, details);
 
     [Fact]
+    public void AnEntryIsEvidenceOnlyWhenItsHiveAgreesWithTheInstallationsScope()
+    {
+        Assert.Equal(
+            new UniGetUI.PackageEngine.Interfaces.ArpInstalledEntry(
+                UniGetUI.PackageEngine.Interfaces.ArpHive.Machine, UniGetUI.PackageEngine.Interfaces.ArpView.Registry32, "{GUID}"),
+            ArpEntries.Evidence(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry32, "{GUID}", perMachine: true));
+        Assert.Equal(
+            UniGetUI.PackageEngine.Interfaces.ArpHive.User,
+            ArpEntries.Evidence(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64, "Tool", perMachine: false)!.Hive);
+        // A per-user Windows Installer product registers its entry under HKLM.
+        Assert.Null(ArpEntries.Evidence(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64, "{GUID}", perMachine: false));
+        Assert.Null(ArpEntries.Evidence(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64, "{GUID}", perMachine: true));
+        Assert.Null(ArpEntries.Evidence(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64, new string('k', 256), perMachine: true));
+    }
+
+    [Fact]
     public void ThePeReaderAgreesWithWindowsOnVersionResources()
     {
         foreach (string file in new[] { Environment.ProcessPath!, typeof(object).Assembly.Location, typeof(WinInstallerTests).Assembly.Location })

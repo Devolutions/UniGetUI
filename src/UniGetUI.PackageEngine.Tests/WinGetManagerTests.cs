@@ -1561,6 +1561,7 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal(expected, WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName));
         Assert.Equal(expected, WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName, ["Microsoft.VisualStudioCode_8wekyb3d8bbwe"]));
         Assert.Null(WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName, ["Contoso.Other_8wekyb3d8bbwe"]));
+        Assert.Null(WinGetInstalledEntry.FromLocalId("MSIX\\Contoso.App_1.0.0.0_neutral__8we\0kyb3d8bbwe"));
     }
 
     [Theory]
@@ -1571,6 +1572,7 @@ public sealed class WinGetManagerTests : IDisposable
     [InlineData("ARP\\Machine\\X64\\Git\0_is1")]
     [InlineData(@"ARP\Everyone\X64\Git_is1")]
     [InlineData(@"ARP\Machine\Neutral\Git_is1")]
+    [InlineData(@"ARP\Machine\Arm\Git_is1")]
     [InlineData(@"MSIX\NotAFullName")]
     public void OtherWinGetIdentifiersNameNoEntry(string? localId)
     {

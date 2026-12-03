@@ -92,9 +92,11 @@ Installations of one package that differ in reported scope are separate rows, an
 Installed rows may also carry `installedEntry` and `installLocation`, which are omitted when the installed scan did not name them; update rows carry neither.
 They point the Agent at evidence it re-reads to classify the row as user or machine, and prove nothing by themselves.
 `installedEntry` is the entry the manager matched the installation to: `{"kind":"Arp","hive":"Machine"|"User","view":"Registry64"|"Registry32","key":<Uninstall subkey name>}` or `{"kind":"Msix","packageFamilyName":…,"packageFullName":…}`.
-It is sent on WinGet and Windows installer feed rows only, and `key` is copied verbatim and sent only when it has 1 to 255 characters and no backslash or NUL.
+It is sent on WinGet and Windows installer feed rows only, and `key` is copied verbatim and sent only when it has 1 to 255 characters and no backslash or NUL; MSIX names are sent only when nonempty with no backslash or NUL.
+WinGet's architecture `X64` or `Arm64` names the 64-bit view and `X86` the 32-bit one; an `Arm` entry is not sent, since on ARM64 the 32-bit view holds x86 entries.
+The Windows installer feed manager sends the Apps and Features entry it matched, only when the hive agrees with the installation's scope, since a per-user Windows Installer product registers its entry under HKLM.
+If these members would make the response exceed the frame size, they are omitted from every row rather than failing the snapshot.
 WinGet supplies it from the local identifier of the installed scan, so a catalog-linked row such as `Git.Git` still names `ARP\Machine\X64\Git_is1`; the system WinGet CLI fallback can name it only for rows no catalog claimed.
-The Windows installer feed manager supplies the Apps and Features entry it matched.
 The Agent compares the entry's version with the row's `version`, so a row whose version UniGetUI substituted (WinGet's `Unknown`, or an installer feed receipt) is not classified.
 `installLocation` is the folder holding the package's own files, only as a plain local drive path (`C:\...`), never a UNC or `\\?\` path: WinGet's installed location, Windows installer feeds' `InstallLocation`, Scoop's `apps\<name>` under the user or global root Scoop resolves, uv's tool environment (`--show-paths`), npm's module path (`npm list --long`), Bun's global `node_modules\<name>`, PowerShell's module `InstalledLocation`, Chocolatey's `lib\<id>` and global .NET tools' `.store\<id>\<version>`.
 pip is the one exception: its location is the `site-packages` folder that holds the package's `<name>-<version>.dist-info` (`pip list -v`), which other packages share, so the Agent checks that folder for the package's own metadata.

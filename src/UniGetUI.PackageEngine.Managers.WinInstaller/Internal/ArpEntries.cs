@@ -74,13 +74,7 @@ internal static class ArpEntries
                             string code when InstallerDetails.Guid(code) is { } guid => [guid],
                             _ => [],
                         },
-                        // Where the entry is, which for Windows Installer products is not their scope.
-                        IPackage.IsValidArpKey(name)
-                            ? new ArpInstalledEntry(
-                                hive == RegistryHive.LocalMachine ? ArpHive.Machine : ArpHive.User,
-                                view == RegistryView.Registry64 ? ArpView.Registry64 : ArpView.Registry32,
-                                name)
-                            : null,
+                        Evidence(hive, view, name, perMachine),
                         IPackage.NormalizeInstallLocation(Text(key, "InstallLocation"))));
                 }
             }
@@ -94,4 +88,17 @@ internal static class ArpEntries
 
     private static string? Text(RegistryKey key, string name) =>
         key.GetValue(name) is string value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
+
+    /// <summary>
+    /// Where the entry is, sent only when its hive agrees with the installation's scope: a
+    /// per-user Windows Installer product registers its entry under HKLM, and the Agent would
+    /// read a trusted machine key as a machine-wide installation.
+    /// </summary>
+    internal static ArpInstalledEntry? Evidence(RegistryHive hive, RegistryView view, string name, bool perMachine) =>
+        IPackage.IsValidArpKey(name) && perMachine == (hive == RegistryHive.LocalMachine)
+            ? new ArpInstalledEntry(
+                hive == RegistryHive.LocalMachine ? ArpHive.Machine : ArpHive.User,
+                view == RegistryView.Registry64 ? ArpView.Registry64 : ArpView.Registry32,
+                name)
+            : null;
 }

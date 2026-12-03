@@ -129,6 +129,11 @@ public sealed class ScoopManagerTests : IDisposable
             """{"root_path":"E:\\scoop","global_path":"F:\\global-scoop"}""";
         Assert.Equal(new Scoop.ScoopRoots(@"E:\scoop", @"F:\global-scoop"), Resolve());
 
+        // A portable configuration in the root Scoop is installed in comes first.
+        files[@"D:\tools\scoop\config.json"] = """{"global_path":"P:\\portable-global"}""";
+        Assert.Equal(new Scoop.ScoopRoots(@"D:\tools\scoop", @"P:\portable-global"), Resolve());
+        files.Remove(@"D:\tools\scoop\config.json");
+
         env["SCOOP"] = @"G:\scoop\";
         env["SCOOP_GLOBAL"] = @"H:\scoop";
         Assert.Equal(new Scoop.ScoopRoots(@"G:\scoop", @"H:\scoop"), Resolve());

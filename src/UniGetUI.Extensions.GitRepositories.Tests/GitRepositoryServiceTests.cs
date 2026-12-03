@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace UniGetUI.Extensions.GitRepositories.Tests;
 
 public sealed class GitRepositoryServiceTests : IDisposable
@@ -39,6 +41,48 @@ public sealed class GitRepositoryServiceTests : IDisposable
         Assert.Equal(clone, location.MainClonePath);
         Assert.True(location.IsLinkedWorktree);
     }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("/cygdrive")]
+    public async Task Locate_ReadsThePosixDrivePathsOfAnMsysOrCygwinGit(string prefix)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+        _sandbox.CreateOrigin();
+        string clone = _sandbox.Clone("clone");
+        string worktree = Path.Combine(_sandbox.Root, "wt");
+        _sandbox.Git(clone, "worktree", "add", "--quiet", "-b", "feature", worktree);
+        var service = new GitRepositoryService(async (root, args, timeout, token) =>
+        {
+            GitResult result = await _sandbox.Runner.RunAsync(root, args, timeout, token);
+            string output = Regex.Replace(result.StandardOutput, @"(^|\0|worktree )([A-Za-z]):/",
+                match => $"{match.Groups[1].Value}{prefix}/{char.ToLowerInvariant(match.Groups[2].Value[0])}/",
+                RegexOptions.Multiline);
+            return result with { StandardOutput = output };
+        });
+
+        GitRepositoryLocation? main = await service.LocateAsync(clone);
+        GitRepositoryLocation? linked = await service.LocateAsync(worktree);
+
+        Assert.NotNull(main);
+        Assert.Equal(clone, main.MainClonePath, ignoreCase: true);
+        Assert.NotNull(linked);
+        Assert.Equal(worktree, linked.Root, ignoreCase: true);
+        Assert.Equal(clone, linked.MainClonePath, ignoreCase: true);
+    }
+
+    [Theory]
+    [InlineData("/c/Users/me/Projects/src", @"C:\Users\me\Projects\src")]
+    [InlineData("/d", @"D:\")]
+    [InlineData("/cygdrive/e/work/", @"E:\work\")]
+    [InlineData(@"C:\Users\me", @"C:\Users\me")]
+    [InlineData("C:/Users/me", "C:/Users/me")]
+    [InlineData("/home/me", "/home/me")]
+    [InlineData("//server/share", "//server/share")]
+    [InlineData("/cygdrive", "/cygdrive")]
+    public void FromPosixDrivePath_MapsOnlyDriveLetterPaths(string path, string expected)
+        => Assert.Equal(expected, GitRepositoryService.FromPosixDrivePath(path));
 
     [Fact]
     public async Task Locate_ReturnsNullOutsideARepository()

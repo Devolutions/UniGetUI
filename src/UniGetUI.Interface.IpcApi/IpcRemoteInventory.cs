@@ -399,7 +399,7 @@ public static class IpcRemoteInventory
                 info.Source = SafeText(info.Source);
                 if (installed)
                 {
-                    info.InstalledEntry = package.InstalledEntry;
+                    info.InstalledEntry = SafeInstalledEntry(package);
                     info.InstallLocation = IPackage.NormalizeInstallLocation(package.InstallLocation);
                 }
 
@@ -409,6 +409,17 @@ public static class IpcRemoteInventory
             .ThenBy(package => package.Id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
+
+    // The Agent reads installed entries of WinGet and installer rows only.
+    private static InstalledEntry? SafeInstalledEntry(IPackage package) =>
+        package.Manager.Id is "winget" or "installer"
+            ? package.InstalledEntry switch
+            {
+                ArpInstalledEntry arp when IPackage.IsValidArpKey(arp.Key) => arp,
+                MsixInstalledEntry msix when msix.PackageFamilyName.Length != 0 && msix.PackageFullName.Length != 0 => msix,
+                _ => null,
+            }
+            : null;
 
     private static bool TryProject(
         AbstractPackageLoader? loader,

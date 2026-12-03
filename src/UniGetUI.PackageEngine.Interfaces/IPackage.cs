@@ -75,19 +75,32 @@ namespace UniGetUI.PackageEngine.Interfaces
             string.IsNullOrWhiteSpace(scope) ? null : scope.ToLowerInvariant();
 
         /// <summary>
-        /// A location reported by a manager, trimmed and unquoted, or null unless it is an absolute path.
+        /// A location reported by a manager, trimmed and unquoted, or null unless it is a plain local
+        /// drive path (<c>C:\...</c>): never a UNC, device or relative path, and with no other colon.
         /// </summary>
         public static string? NormalizeInstallLocation(string? location)
         {
             string? trimmed = location?.Trim();
             if (trimmed is { Length: >= 2 } && trimmed[0] == '"' && trimmed[^1] == '"')
                 trimmed = trimmed[1..^1].Trim();
-            return !string.IsNullOrEmpty(trimmed)
+            return trimmed is { Length: >= 3 }
+                && char.IsAsciiLetter(trimmed[0])
+                && trimmed[1] == ':'
+                && trimmed[2] == '\\'
+                && trimmed.IndexOf(':', 2) < 0
                 && trimmed.IndexOfAny(Path.GetInvalidPathChars()) < 0
-                && Path.IsPathFullyQualified(trimmed)
+                && !trimmed.Contains('\0')
+                && !trimmed.Contains('/')
                 ? trimmed
                 : null;
         }
+
+        /// <summary>
+        /// Whether a registry subkey name can be sent as an Apps and Features key: 1 to 255
+        /// characters with no backslash and no NUL.
+        /// </summary>
+        public static bool IsValidArpKey(string? key) =>
+            key is { Length: >= 1 and <= 255 } && key.IndexOfAny(['\\', '\0']) < 0;
 
         public string AutomationName { get; }
 

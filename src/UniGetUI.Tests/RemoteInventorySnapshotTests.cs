@@ -220,7 +220,7 @@ public sealed class RemoteInventorySnapshotTests
     [Fact]
     public void InstalledRowsCarryTheScanEvidenceAndUpdatesDoNot()
     {
-        var a = new SnapshotManager("a");
+        var a = new SnapshotManager("winget");
         var entry = new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1");
         Package Evidenced(string? newVersion = null) =>
             new("p", "p", "1.0", newVersion ?? "1.0", a.DefaultSource, a)
@@ -238,6 +238,33 @@ public sealed class RemoteInventorySnapshotTests
         IpcPackageInfo update = Assert.Single(snapshot.Updates);
         Assert.Null(update.InstalledEntry);
         Assert.Null(update.InstallLocation);
+    }
+
+    [Fact]
+    public void EvidenceTheAgentCannotUseIsNotSent()
+    {
+        var winget = new SnapshotManager("winget");
+        var pip = new SnapshotManager("pip");
+        var entry = new ArpInstalledEntry(ArpHive.Machine, ArpView.Registry64, "Git_is1");
+        IPackage[] rows =
+        [
+            new Package("unc", "unc", "1.0", winget.DefaultSource, winget)
+            {
+                InstalledEntry = new ArpInstalledEntry(ArpHive.Machine, ArpView.Registry64, new string('k', 256)),
+                InstallLocation = @"\\server\share\app",
+            },
+            new Package("device", "device", "1.0", winget.DefaultSource, winget) { InstallLocation = @"\\?\C:\app" },
+            new Package("requests", "requests", "1.0", pip.DefaultSource, pip) { InstalledEntry = entry },
+        ];
+
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [winget, pip], Scan(Installed, rows, winget, pip), null, []);
+
+        Assert.All(snapshot!.InstalledPackages, row =>
+        {
+            Assert.Null(row.InstalledEntry);
+            Assert.Null(row.InstallLocation);
+        });
     }
 
     [Fact]

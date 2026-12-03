@@ -237,8 +237,6 @@ public partial class Cargo : PackageManager
         LoggableTaskType taskType)
     {
         List<Package> Packages = [];
-        // `cargo install --list` reads the install root; every crate's binaries share its bin folder.
-        string? binaries = taskType is LoggableTaskType.ListInstalledPackages ? InstalledBinariesFolder() : null;
         foreach (var entry in entries)
         {
             var name = CoreTools.FormatAsName(entry.Id);
@@ -289,25 +287,9 @@ public partial class Cargo : PackageManager
             else if (taskType is LoggableTaskType.ListInstalledPackages)
                 Packages.Add(
                     new Package(name, entry.Id, entry.InstalledVersion, source, this)
-                    {
-                        InstallLocation = binaries,
-                    }
                 );
         }
         return Packages;
-    }
-
-    private static string? InstalledBinariesFolder()
-    {
-        try
-        {
-            return IPackage.NormalizeInstallLocation(Path.Join(CargoConfiguration.GetRoot(), "bin"));
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
-        {
-            Logger.Debug($"Cargo: the install root could not be resolved: {ex.Message}");
-            return null;
-        }
     }
 
     private List<CargoListEntry> GetInstalledCommandOutput()

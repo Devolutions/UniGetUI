@@ -409,16 +409,14 @@ namespace UniGetUI.PackageEngine.Managers.BunManager
         // A module's folder under a node_modules directory, or null for a name that would leave it.
         internal static string? ModuleLocation(string packagesDirectory, string packageName)
         {
+            string[] parts = packageName.Split('/');
+            bool scoped = parts.Length == 2 && parts[0].StartsWith('@') && parts[0].Length > 1;
             if (IPackage.NormalizeInstallLocation(packagesDirectory) is not { } root
-                || packageName.Contains('\\')
-                || packageName.Split('/').Any(part => part is "" or "." or ".."))
+                || !(parts.Length == 1 || scoped)
+                || parts.Any(part => part is "" or "." or ".." || part.IndexOfAny(['\\', ':', '\0']) >= 0))
                 return null;
 
-            string modules = Path.GetFullPath(Path.Join(root, "node_modules"));
-            string location = Path.GetFullPath(Path.Join(modules, packageName));
-            return location.StartsWith(Path.TrimEndingDirectorySeparator(modules) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                ? location
-                : null;
+            return IPackage.NormalizeInstallLocation($@"{root.TrimEnd('\\')}\node_modules\{string.Join('\\', parts)}");
         }
 
         /// <summary>

@@ -168,6 +168,16 @@ public sealed class DotNetManagerTests
     }
 
     [Fact]
+    public void GlobalToolsLiveInTheirVersionFolderOfTheToolStore()
+    {
+        Assert.Equal(
+            @"C:\Users\someone\.dotnet\tools\.store\dotnetsay\2.1.7",
+            DotNet.GlobalToolLocation("DotNetSay", "2.1.7", @"C:\Users\someone"));
+        Assert.Null(DotNet.GlobalToolLocation("..", "2.1.7", @"C:\Users\someone"));
+        Assert.Null(DotNet.GlobalToolLocation("dotnetsay", "2.1.7", @"\\server\home"));
+    }
+
+    [Fact]
     public void ParseInstalledPackages_PreservesRequestedScope()
     {
         var manager = new DotNet();

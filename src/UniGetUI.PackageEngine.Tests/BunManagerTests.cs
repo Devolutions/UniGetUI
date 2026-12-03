@@ -315,7 +315,7 @@ public sealed class BunManagerTests
     public void ParseInstalledPackagesPlacesModulesInTheGlobalDirectory()
     {
         var manager = new Bun();
-        string globalDir = Path.Combine(Path.GetTempPath(), "bun-global");
+        const string globalDir = @"C:\Users\someone\.bun\install\global";
         var output = """
             ├── @scope/package@1.0.0
             └── typescript@5.7.3
@@ -326,12 +326,14 @@ public sealed class BunManagerTests
 
         Assert.Equal(
             [
-                Path.GetFullPath(Path.Combine(globalDir, "node_modules", "@scope", "package")),
-                Path.GetFullPath(Path.Combine(globalDir, "node_modules", "typescript")),
+                globalDir + @"\node_modules\@scope\package",
+                globalDir + @"\node_modules\typescript",
             ],
             packages.Select(package => package.InstallLocation));
         Assert.Null(Bun.ModuleLocation(globalDir, "../outside"));
         Assert.Null(Bun.ModuleLocation(globalDir, "@scope/.."));
+        Assert.Null(Bun.ModuleLocation(globalDir, "a/b/c"));
+        Assert.Null(Bun.ModuleLocation(@"\\server\share\global", "typescript"));
     }
 
     /// <summary>

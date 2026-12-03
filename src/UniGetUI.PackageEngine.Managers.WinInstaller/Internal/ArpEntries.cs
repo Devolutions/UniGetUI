@@ -75,10 +75,12 @@ internal static class ArpEntries
                             _ => [],
                         },
                         // Where the entry is, which for Windows Installer products is not their scope.
-                        new ArpInstalledEntry(
-                            hive == RegistryHive.LocalMachine ? ArpHive.Machine : ArpHive.User,
-                            view == RegistryView.Registry64 ? ArpView.Registry64 : ArpView.Registry32,
-                            name),
+                        IPackage.IsValidArpKey(name)
+                            ? new ArpInstalledEntry(
+                                hive == RegistryHive.LocalMachine ? ArpHive.Machine : ArpHive.User,
+                                view == RegistryView.Registry64 ? ArpView.Registry64 : ArpView.Registry32,
+                                name)
+                            : null,
                         IPackage.NormalizeInstallLocation(Text(key, "InstallLocation"))));
                 }
             }

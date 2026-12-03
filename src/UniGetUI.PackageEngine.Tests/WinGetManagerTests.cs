@@ -1535,6 +1535,7 @@ public sealed class WinGetManagerTests : IDisposable
     [InlineData("Git.Git")]
     [InlineData(@"ARP\Machine\X64\")]
     [InlineData(@"ARP\Machine\X64\Outer\Inner")]
+    [InlineData("ARP\\Machine\\X64\\Git\0_is1")]
     [InlineData(@"ARP\Everyone\X64\Git_is1")]
     [InlineData(@"ARP\Machine\Neutral\Git_is1")]
     [InlineData(@"MSIX\NotAFullName")]

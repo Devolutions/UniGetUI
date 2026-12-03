@@ -542,6 +542,34 @@ public sealed class HomebrewManagerTests : IDisposable
     }
 
     [Fact]
+    public void TheElevatorsGenericPromptGivesWayToHomebrewsOwn()
+    {
+        string previous = CoreData.ElevatorAskpassPath;
+        CoreData.ElevatorAskpassPath = "/tmp/unigetui-elevator-askpass.sh";
+        try
+        {
+            var foreground = new Dictionary<string, string?> { ["SUDO_ASKPASS"] = CoreData.ElevatorAskpassPath };
+            var background = new Dictionary<string, string?> { ["SUDO_ASKPASS"] = CoreData.ElevatorAskpassPath };
+
+            new Homebrew().PrepareProcessEnvironment(foreground);
+            new Homebrew().PrepareProcessEnvironment(background, isBackgroundOperation: true, "wget");
+
+            if (!OperatingSystem.IsMacOS())
+            {
+                Assert.Equal(CoreData.ElevatorAskpassPath, foreground["SUDO_ASKPASS"]);
+                return;
+            }
+
+            Assert.Equal(Path.Combine(CoreData.UniGetUIDataDirectory, "homebrew-askpass.sh"), foreground["SUDO_ASKPASS"]);
+            Assert.False(background.ContainsKey("SUDO_ASKPASS"));
+        }
+        finally
+        {
+            CoreData.ElevatorAskpassPath = previous;
+        }
+    }
+
+    [Fact]
     public void NoPasswordPromptIsOfferedWhileElevationIsProhibited()
     {
         Settings.Set(Settings.K.ProhibitElevation, true);

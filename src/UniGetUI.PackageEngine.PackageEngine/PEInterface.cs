@@ -23,6 +23,7 @@ using UniGetUI.PackageEngine.Managers.AurManager;
 using UniGetUI.PackageEngine.Managers.DnfManager;
 using UniGetUI.PackageEngine.Managers.HomebrewManager;
 using UniGetUI.PackageEngine.Managers.MacPkgManager;
+using UniGetUI.PackageEngine.Managers.MacPortsManager;
 using UniGetUI.PackageEngine.Managers.PacmanManager;
 using UniGetUI.PackageEngine.Managers.SnapManager;
 using UniGetUI.PackageEngine.Managers.FlatpakManager;
@@ -60,6 +61,7 @@ namespace UniGetUI.PackageEngine
         public static readonly Aur? Aur = Create(() => new Aur());
         public static readonly Homebrew? Homebrew = Create(() => new Homebrew());
         public static readonly MacPkg? MacPkg = Create(() => new MacPkg());
+        public static readonly MacPorts? MacPorts = Create(() => new MacPorts());
         public static readonly Snap? Snap = Create(() => new Snap());
         public static readonly Flatpak? Flatpak = Create(() => new Flatpak());
 #endif
@@ -118,7 +120,10 @@ namespace UniGetUI.PackageEngine
 #else
             candidates.Insert(0, Homebrew);
             if (OperatingSystem.IsMacOS())
+            {
                 candidates.Insert(1, MacPkg);
+                candidates.Insert(2, MacPorts);
+            }
             if (OperatingSystem.IsLinux())
             {
                 var families = ReadLinuxDistroFamilies();

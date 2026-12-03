@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using UniGetUI.Avalonia.Infrastructure;
 
 namespace UniGetUI.Tests;
@@ -17,6 +18,21 @@ public sealed class ElevatorLoaderTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "");
         return path;
+    }
+
+    [Fact]
+    public void OnlyAnAskpassOtherThanUniGetUIsOwnIsKept()
+    {
+        Directory.CreateDirectory(_root);
+        string generated = Path.Join(_root, "macos-askpass.sh");
+        string user = Path.Join(_root, "user-askpass.sh");
+        File.WriteAllText(generated, "");
+        File.WriteAllText(user, "");
+
+        Assert.True(ElevatorLoader.KeepsUserAskpass(user, generated));
+        Assert.False(ElevatorLoader.KeepsUserAskpass(generated, generated));
+        Assert.False(ElevatorLoader.KeepsUserAskpass(Path.Join(_root, "missing.sh"), generated));
+        Assert.False(ElevatorLoader.KeepsUserAskpass(null, generated));
     }
 
     [Fact]
@@ -79,5 +95,58 @@ public sealed class ElevatorLoaderTests : IDisposable
         {
             Environment.SetEnvironmentVariable("PATH", oldPath, EnvironmentVariableTarget.Process);
         }
+    }
+
+    [Fact]
+    public void MacAskpassScriptQuotesTheDialogText()
+    {
+        string script = ElevatorLoader.BuildMacAskpassScript("Say \"yes\" \\ now", "No", "Yes", "/Apps/U\"I.app/Contents/Resources/UniGetUI.icns");
+
+        Assert.StartsWith("#!/bin/sh\nexec /usr/bin/osascript - <<'UNIGETUI_ASKPASS'\n", script);
+        Assert.Contains("display dialog \"Say \\\"yes\\\" \\\\ now\" default answer \"\" with hidden answer", script);
+        Assert.Contains("buttons {\"No\", \"Yes\"} default button 2 cancel button 1", script);
+        Assert.Contains("with icon (POSIX file \"/Apps/U\\\"I.app/Contents/Resources/UniGetUI.icns\")", script);
+        Assert.EndsWith("end run\nUNIGETUI_ASKPASS\n", script);
+    }
+
+    [Fact]
+    public void MacAskpassScriptOmitsTheIconOutsideAnAppBundle()
+    {
+        Assert.DoesNotContain("with icon", ElevatorLoader.BuildMacAskpassScript("m", "c", "o", null));
+    }
+
+    [Fact]
+    public void FindsTheIconOfTheAppBundle()
+    {
+        string contents = Path.Join(_root, "UniGetUI.app", "Contents");
+        Directory.CreateDirectory(Path.Join(contents, "MacOS"));
+        Directory.CreateDirectory(Path.Join(contents, "Resources"));
+        string icon = Path.Join(contents, "Resources", "UniGetUI.icns");
+        File.WriteAllText(icon, "");
+
+        Assert.Equal(icon, ElevatorLoader.ResolveMacBundleIconPath(Path.Join(contents, "MacOS", "UniGetUI")));
+        Assert.Null(ElevatorLoader.ResolveMacBundleIconPath(Path.Join(_root, "bin", "UniGetUI")));
+        Assert.Null(ElevatorLoader.ResolveMacBundleIconPath(null));
+    }
+
+    [MacOSFact]
+    public void MacAskpassScriptCompiles()
+    {
+        string script = ElevatorLoader.BuildMacAskpassScript("Quote \" and \\ backslash\nnew line", "Annuler", "OK", "/Applications/UniGetUI.app/Contents/Resources/UniGetUI.icns");
+        string[] lines = script.Split('\n');
+        int start = Array.IndexOf(lines, "on run");
+        int end = Array.IndexOf(lines, "end run");
+        Directory.CreateDirectory(_root);
+        string source = Path.Join(_root, "askpass.applescript");
+        File.WriteAllText(source, string.Join('\n', lines[start..(end + 1)]));
+
+        using Process osacompile = Process.Start(new ProcessStartInfo("/usr/bin/osacompile", ["-o", Path.Join(_root, "askpass.scpt"), source])
+        {
+            RedirectStandardError = true,
+        })!;
+        string error = osacompile.StandardError.ReadToEnd();
+        osacompile.WaitForExit();
+
+        Assert.True(osacompile.ExitCode == 0, error);
     }
 }

@@ -164,9 +164,7 @@ internal static class TuiPackageActions
         var options = await InstallOptionsFactory.LoadApplicableAsync(package);
         try
         {
-            var args = await Task.Run(() =>
-                package.Manager.OperationHelper.GetStandaloneParameters(package, options, operation));
-            return package.Manager.Properties.ExecutableFriendlyName + " " + string.Join(' ', args);
+            return await Task.Run(() => StandaloneCommand.Build(package, options, operation));
         }
         catch (InvalidOperationException ex)
         {

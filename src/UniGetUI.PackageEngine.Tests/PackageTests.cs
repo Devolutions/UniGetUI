@@ -7,6 +7,7 @@ using UniGetUI.PackageEngine.Managers.CargoManager;
 using UniGetUI.PackageEngine.Managers.DotNetManager;
 using UniGetUI.PackageEngine.Managers.FlatpakManager;
 using UniGetUI.PackageEngine.Managers.HomebrewManager;
+using UniGetUI.PackageEngine.Managers.MacPortsManager;
 using UniGetUI.PackageEngine.Managers.NpmManager;
 using UniGetUI.PackageEngine.Managers.PipManager;
 using UniGetUI.PackageEngine.Managers.SnapManager;
@@ -253,6 +254,8 @@ public sealed class NewerVersionIsInstalledTests : IDisposable
     [InlineData("homebrew", "18.4_1", "18.4", 1)]
     [InlineData("homebrew", "18.4", "18.4_1", -1)]
     [InlineData("homebrew", "1.2.3-4", "1.2.3", 1)]
+    [InlineData("macports", "1.2.3_1", "1.2.3_0", 1)]
+    [InlineData("macports", "1.2.3_0", "1.2.3_1", -1)]
     [InlineData("flatpak", "1.2.3-4", "1.2.3", 1)]
     [InlineData("snap", "1.2.3-4", "1.2.3", 1)]
     public void CompareVersions_KeepsRevisionSemanticsOnRevisionEcosystems(
@@ -265,6 +268,7 @@ public sealed class NewerVersionIsInstalledTests : IDisposable
         IPackageManager manager = managerName switch
         {
             "homebrew" => new Homebrew(),
+            "macports" => new MacPorts(),
             "flatpak" => new Flatpak(),
             "snap" => new Snap(),
             _ => throw new ArgumentOutOfRangeException(nameof(managerName)),
@@ -363,6 +367,25 @@ public sealed class NewerVersionIsInstalledTests : IDisposable
 
         // Revision ecosystems keep the shared numeric reading, where -1 is also NEWER
         Assert.Equal(1, Math.Sign(new Homebrew().CompareVersions("1.0.0-1", "1.0.0")!.Value));
+    }
+
+    // A MacPorts update whose installed version already has an epoch must still name the installed row.
+    [Fact]
+    public async Task AMacPortsEpochUpdateRemovesTheInstalledRowItReplaces()
+    {
+        var manager = new MacPorts();
+        InitializeLoaders();
+        var listed = Assert.Single(MacPortsOutput.ParseInstalled(["  libqux @2.0_0 (active)"]));
+        var installed = new PackageBuilder().WithManager(manager).WithId(listed.Name).WithVersion(listed.Version).Build();
+        await InstalledPackagesLoader.Instance.AddForeign(installed);
+
+        var outdated = Assert.Single(MacPortsOutput.ParseOutdated(["libqux                         2.0_0 < 1.5_0 (epoch 1 < 2)"]));
+        var update = new PackageBuilder()
+            .WithManager(manager).WithId(outdated.Name).WithVersion(outdated.InstalledVersion).WithNewVersion(outdated.NewVersion).Build();
+        InstalledPackagesLoader.Instance.Remove(update);
+
+        Assert.False(InstalledPackagesLoader.Instance.Contains(installed));
+        Assert.False(update.NewerVersionIsInstalled());
     }
 
     private static void InitializeLoaders()

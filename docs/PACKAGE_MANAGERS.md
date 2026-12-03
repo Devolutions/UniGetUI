@@ -60,6 +60,7 @@ macOS, the first terminal emulator UniGetUI finds on Linux).
 | [Cargo](#cargo) | Yes | Yes | Yes |
 | [vcpkg](#vcpkg) | Yes | Yes | Yes |
 | [Homebrew](#homebrew) | | Yes | Yes |
+| [MacPorts](#macports) | | Yes | |
 | [Apt](#apt), [Dnf](#dnf), [Pacman](#pacman), [AUR](#aur), [Snap](#snap), [Flatpak](#flatpak) | | | [Depends on the distribution](#linux-distributions) |
 
 Installer packages published by your organization (`.msi`, `.exe`, `.pkg`, `.dmg`) need no package
@@ -313,6 +314,29 @@ shared command is stopped only if every participating operation is canceled. Sys
 can still require another password prompt.
 
 Check: `brew --version`
+
+## MacPorts
+
+Install it with the installer for your version of macOS from
+<https://www.macports.org/install.php>; there is no one-line command, since the installer depends on
+the macOS release.
+
+UniGetUI finds `port` on `PATH`, and also in `/opt/local/bin`. It is offered on macOS only.
+
+MacPorts installs into `/opt/local`, which only an administrator can change, so installs, updates
+and uninstalls always run through `sudo`: enter the password you sign in with when the UniGetUI
+password dialog appears. An account that is not an administrator cannot change ports, and when
+**Prohibit any kind of elevation** is on, these operations fail.
+
+Updates are compared against the list of ports MacPorts keeps locally, which only changes when it
+is synced. UniGetUI does not sync it on its own, since that needs the password every time: use
+**Sync ports** on the MacPorts page, or run `sudo port selfupdate` in a terminal. Variants
+(`+universal` and the like) are not offered as options; a port is installed with its default
+variants, unless your `variants.conf` says otherwise, and an update keeps the variants it was
+installed with. An update removes the version it replaces (`port -u upgrade`), and an uninstall
+removes every installed version of the port, including inactive ones left by earlier updates.
+
+Check: `port version`
 
 ## Linux distributions
 

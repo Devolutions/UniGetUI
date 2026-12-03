@@ -157,6 +157,7 @@ public class UvManagerTests
         Assert.Equal(2, packages.Count);
         Assert.Equal("httpie", packages[0].Id);
         Assert.Equal("3.2.4", packages[0].VersionString);
+        Assert.Equal(@"C:\temp\uv-verify\tool-dir\httpie", packages[0].InstallLocation);
         Assert.Equal("ruff", packages[1].Id);
         Assert.Equal("0.5.0", packages[1].VersionString);
     }

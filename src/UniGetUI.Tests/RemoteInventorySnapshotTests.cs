@@ -218,6 +218,29 @@ public sealed class RemoteInventorySnapshotTests
     }
 
     [Fact]
+    public void InstalledRowsCarryTheScanEvidenceAndUpdatesDoNot()
+    {
+        var a = new SnapshotManager("a");
+        var entry = new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1");
+        Package Evidenced(string? newVersion = null) =>
+            new("p", "p", "1.0", newVersion ?? "1.0", a.DefaultSource, a)
+            {
+                InstalledEntry = entry,
+                InstallLocation = "\"C:\\Users\\someone\\AppData\\Local\\Programs\\Microsoft VS Code\\\"",
+            };
+
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [a], Scan(Installed, [Evidenced()], a), Scan(Updated, [Evidenced("2.0")], a), []);
+
+        IpcPackageInfo row = Assert.Single(snapshot!.InstalledPackages);
+        Assert.Equal(entry, row.InstalledEntry);
+        Assert.Equal(@"C:\Users\someone\AppData\Local\Programs\Microsoft VS Code\", row.InstallLocation);
+        IpcPackageInfo update = Assert.Single(snapshot.Updates);
+        Assert.Null(update.InstalledEntry);
+        Assert.Null(update.InstallLocation);
+    }
+
+    [Fact]
     public void ScopeDistinctInstallationsStaySeparateAndTakeTheirOwnUpdate()
     {
         var a = new SnapshotManager("a");

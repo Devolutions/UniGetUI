@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using UniGetUI.PackageEngine.Interfaces;
 
 namespace UniGetUI.PackageEngine.Managers.WinInstallerManager.Internal;
 
@@ -12,7 +13,9 @@ internal sealed record ArpEntry(
     string? QuietUninstallString,
     bool WindowsInstaller,
     bool Hidden,
-    IReadOnlyList<string> BundleUpgradeCodes);
+    IReadOnlyList<string> BundleUpgradeCodes,
+    ArpInstalledEntry? Location = null,
+    string? InstallLocation = null);
 
 internal static class ArpEntries
 {
@@ -70,7 +73,13 @@ internal static class ArpEntries
                             string[] codes => codes.Select(InstallerDetails.Guid).OfType<string>().ToArray(),
                             string code when InstallerDetails.Guid(code) is { } guid => [guid],
                             _ => [],
-                        }));
+                        },
+                        // Where the entry is, which for Windows Installer products is not their scope.
+                        new ArpInstalledEntry(
+                            hive == RegistryHive.LocalMachine ? ArpHive.Machine : ArpHive.User,
+                            view == RegistryView.Registry64 ? ArpView.Registry64 : ArpView.Registry32,
+                            name),
+                        IPackage.NormalizeInstallLocation(Text(key, "InstallLocation"))));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)

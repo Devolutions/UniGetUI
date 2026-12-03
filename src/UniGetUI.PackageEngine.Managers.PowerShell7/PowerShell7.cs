@@ -141,7 +141,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShell7Manager
             + " $Error.Clear();"
             + " foreach ($scope in 'AllUsers', 'CurrentUser') {"
             + " Write-Output ('##SCOPE:' + $scope + '##');"
-            + " try { Get-InstalledPSResource -Scope $scope | ForEach-Object { $_.Name + [char]9 + $_.Version + [char]9 + $_.Repository } }"
+            + " try { Get-InstalledPSResource -Scope $scope | ForEach-Object { $_.Name + [char]9 + $_.Version + [char]9 + $_.Repository + [char]9 + $_.InstalledLocation } }"
             + " catch { if ($_.FullyQualifiedErrorId -notlike 'InstalledPackageNotFound,*') { Write-Error $_ } } };"
             // Empty scopes are expected. Other non-terminating errors still invalidate the snapshot.
             + " if ($Error | Where-Object { $_.FullyQualifiedErrorId -notlike 'InstalledPackageNotFound,*' }) { exit 1 };"
@@ -190,6 +190,11 @@ namespace UniGetUI.PackageEngine.Managers.PowerShell7Manager
                         manager,
                         new(currentScope == "CurrentUser" ? PackageScope.User : PackageScope.Machine)
                     )
+                    {
+                        InstallLocation = elements.Length > 3
+                            ? IPackage.NormalizeInstallLocation(elements[3])
+                            : null,
+                    }
                 );
             }
 

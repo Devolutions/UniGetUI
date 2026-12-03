@@ -1034,6 +1034,11 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
                     InstalledVersionIsUnverified = WinGetPkgOperationHelper.IsUnknownVersion(
                         reportedVersion
                     ),
+                    InstalledEntry = WinGetInstalledEntry.FromLocalId(
+                        localIdentifier,
+                        NativeWinGetCollection.Copy(nativePackage.InstalledVersion.PackageFamilyNames)
+                    ),
+                    InstallLocation = ReadInstalledLocation(nativePackage.InstalledVersion),
                 };
                 NativePackageHandler.AddPackage(UniGetUIPackage, nativePackage);
                 NativePackageHandler.AddLocalIdentifier(
@@ -1049,6 +1054,22 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
         }
         logger.Close(0);
         return packages;
+    }
+
+    // The scan already holds the installed version; its location is metadata on that object.
+    private static string? ReadInstalledLocation(PackageVersionInfo installedVersion)
+    {
+        try
+        {
+            return IPackage.NormalizeInstallLocation(
+                installedVersion.GetMetadata(PackageVersionMetadataField.InstalledLocation)
+            );
+        }
+        catch (Exception ex)
+        {
+            Logger.Debug($"Could not read the installed location of a WinGet package: {ex.Message}");
+            return null;
+        }
     }
 
     private IReadOnlyList<CatalogPackage> GetCachedLocalWinGetPackages(int? cacheSeconds = null)

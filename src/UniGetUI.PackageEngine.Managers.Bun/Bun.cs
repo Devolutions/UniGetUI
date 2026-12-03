@@ -223,7 +223,7 @@ namespace UniGetUI.PackageEngine.Managers.BunManager
             string strContents = stdoutTask.Result;
             logger.AddToStdOut(strContents);
 
-            Packages.AddRange(ParseInstalledPackages(strContents, DefaultSource, this, new OverridenInstallationOptions(PackageScope.Global)));
+            Packages.AddRange(ParseInstalledPackages(strContents, DefaultSource, this, new OverridenInstallationOptions(PackageScope.Global), globalDir));
 
             logger.AddToStdErr(stderrTask.Result);
             p.WaitForExit();
@@ -373,7 +373,8 @@ namespace UniGetUI.PackageEngine.Managers.BunManager
             string output,
             IManagerSource source,
             IPackageManager manager,
-            OverridenInstallationOptions options)
+            OverridenInstallationOptions options,
+            string? globalDir = null)
         {
             List<Package> packages = [];
 
@@ -396,10 +397,28 @@ namespace UniGetUI.PackageEngine.Managers.BunManager
                 if (string.IsNullOrWhiteSpace(packageName) || string.IsNullOrWhiteSpace(version)) continue;
 
                 packages.Add(new Package(CoreTools.FormatAsName(packageName), packageName, version,
-                    source, manager, options));
+                    source, manager, options)
+                {
+                    InstallLocation = globalDir is null ? null : ModuleLocation(globalDir, packageName),
+                });
             }
 
             return packages;
+        }
+
+        // A module's folder under a node_modules directory, or null for a name that would leave it.
+        internal static string? ModuleLocation(string packagesDirectory, string packageName)
+        {
+            if (IPackage.NormalizeInstallLocation(packagesDirectory) is not { } root
+                || packageName.Contains('\\')
+                || packageName.Split('/').Any(part => part is "" or "." or ".."))
+                return null;
+
+            string modules = Path.GetFullPath(Path.Join(root, "node_modules"));
+            string location = Path.GetFullPath(Path.Join(modules, packageName));
+            return location.StartsWith(Path.TrimEndingDirectorySeparator(modules) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                ? location
+                : null;
         }
 
         /// <summary>

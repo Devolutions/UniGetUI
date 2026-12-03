@@ -319,7 +319,7 @@ public sealed class PipManagerTests : IDisposable
 
         using var scope = listingOnly ? PackageListingScope.EnterListingOnly() : null;
         Assert.Single(updates ? manager.ListUpdates() : manager.ListInstalled());
-        string expected = updates ? "list --outdated" : "list";
+        string expected = updates ? "list --outdated" : "list -v";
         if (listingOnly)
             expected += " --format=columns";
         string actual = string.Join(" ", File.ReadAllText(argumentsFile).Split(
@@ -808,6 +808,35 @@ public sealed class PipManagerTests : IDisposable
                 PackageAssert.Matches(package, "Django Reqtools", "django-reqtools", "1.0.0");
                 PackageAssert.BelongsTo(package, manager, manager.DefaultSource);
             }
+        );
+    }
+
+    [Fact]
+    public void VerboseInstalledListingGivesEachPackageItsSitePackagesFolder()
+    {
+        var manager = new Pip();
+        string[][] rows =
+        [
+            ["Package", "Version", "Editable project location", "Location", "Installer"],
+            ["mytool", "0.1.0", @"C:\src\my tool", @"C:\Program Files\Python312\Lib\site-packages", "pip"],
+            ["requests", "2.31.0", "", @"C:\Users\someone\AppData\Roaming\Python\Python312\site-packages", "pip"],
+        ];
+        int[] widths = [.. Enumerable.Range(0, 5).Select(column => rows.Max(row => row[column].Length))];
+        string Line(string[] cells) =>
+            string.Join(' ', cells.Select((cell, column) => cell.PadRight(widths[column]))).TrimEnd();
+        string[] lines =
+        [
+            Line(rows[0]),
+            string.Join(' ', widths.Select(width => new string('-', width))),
+            .. rows.Skip(1).Select(Line),
+        ];
+
+        var packages = Pip.ParseInstalledPackages(lines, manager.DefaultSource, manager);
+
+        Assert.Collection(
+            packages,
+            package => Assert.Equal(@"C:\Program Files\Python312\Lib\site-packages", package.InstallLocation),
+            package => Assert.Equal(@"C:\Users\someone\AppData\Roaming\Python\Python312\site-packages", package.InstallLocation)
         );
     }
 

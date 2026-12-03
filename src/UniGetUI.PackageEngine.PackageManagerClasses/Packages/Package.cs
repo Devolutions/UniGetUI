@@ -74,6 +74,8 @@ namespace UniGetUI.PackageEngine.PackageClasses
         public string Id { get; }
         public string? ReportedScope { get; }
         public string? NormalizedReportedScope { get; }
+        public InstalledEntry? InstalledEntry { get; init; }
+        public string? InstallLocation { get; init; }
         public virtual string VersionString { get; }
 
         public virtual bool HasConcreteVersion => true;

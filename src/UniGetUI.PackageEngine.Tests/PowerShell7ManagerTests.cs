@@ -69,6 +69,24 @@ public sealed class PowerShell7ManagerTests : IDisposable
     }
 
     [Fact]
+    public void ParseInstalledPackages_KeepsEachModulesInstalledLocation()
+    {
+        var packages = PowerShell7.ParseInstalledPackages(
+            [
+                "##SCOPE:AllUsers##",
+                "Pester\t5.7.1\tPSGallery\tC:\\Program Files\\PowerShell\\Modules\\Pester\\5.7.1",
+                "##SCOPE:CurrentUser##",
+                "PSReadLine\t2.2.5\tPSGallery\t",
+            ],
+            new PowerShell7()
+        );
+
+        Assert.Equal(
+            [@"C:\Program Files\PowerShell\Modules\Pester\5.7.1", null],
+            packages.Select(package => package.InstallLocation));
+    }
+
+    [Fact]
     public void ParseInstalledPackages_BuildsPackagesFromTabDelimitedOutput()
     {
         var manager = new PowerShell7();

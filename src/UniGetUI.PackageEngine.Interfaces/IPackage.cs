@@ -48,6 +48,19 @@ namespace UniGetUI.PackageEngine.Interfaces
         public string? ReportedScope => null;
 
         /// <summary>
+        /// The system entry the manager's installed scan matched this installation to, or null when
+        /// it named none. Like <see cref="InstallLocation"/>, it is evidence to re-check, not a verdict.
+        /// </summary>
+        public InstalledEntry? InstalledEntry => null;
+
+        /// <summary>
+        /// The folder the manager's installed scan placed this installation in, as an absolute path,
+        /// or null when the scan did not say. It may be a root shared with other packages of the
+        /// same manager and scope.
+        /// </summary>
+        public string? InstallLocation => null;
+
+        /// <summary>
         /// Like <see cref="GetVersionedHash"/>, but keyed on the canonical source name (the display name omits
         /// it for managers without custom sources) and also distinguishing installations that differ by <see cref="ReportedScope"/>. Unknown scope has its own identity.
         /// </summary>
@@ -60,6 +73,21 @@ namespace UniGetUI.PackageEngine.Interfaces
 
         public static string? NormalizeReportedScope(string? scope) =>
             string.IsNullOrWhiteSpace(scope) ? null : scope.ToLowerInvariant();
+
+        /// <summary>
+        /// A location reported by a manager, trimmed and unquoted, or null unless it is an absolute path.
+        /// </summary>
+        public static string? NormalizeInstallLocation(string? location)
+        {
+            string? trimmed = location?.Trim();
+            if (trimmed is { Length: >= 2 } && trimmed[0] == '"' && trimmed[^1] == '"')
+                trimmed = trimmed[1..^1].Trim();
+            return !string.IsNullOrEmpty(trimmed)
+                && trimmed.IndexOfAny(Path.GetInvalidPathChars()) < 0
+                && Path.IsPathFullyQualified(trimmed)
+                ? trimmed
+                : null;
+        }
 
         public string AutomationName { get; }
 

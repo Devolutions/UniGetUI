@@ -286,10 +286,29 @@ namespace UniGetUI.PackageEngine.Managers.DotNetManager
                         manager,
                         options
                     )
+                    {
+                        // Local tools come from a manifest; only global tools have a folder of their own.
+                        InstallLocation = options.Scope == PackageScope.Global
+                            ? GlobalToolLocation(elements[0])
+                            : null,
+                    }
                 );
             }
 
             return packages;
+        }
+
+        /// <summary>The store folder `dotnet tool list --global` reads a global tool from.</summary>
+        internal static string? GlobalToolLocation(string toolId)
+        {
+            if (!CoreTools.IsValidPackageIdentifier(toolId) || toolId.IndexOfAny(['/', '\\']) >= 0 || toolId is "." or "..")
+                return null;
+
+            string? home = Environment.GetEnvironmentVariable("DOTNET_CLI_HOME");
+            if (string.IsNullOrWhiteSpace(home))
+                home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return IPackage.NormalizeInstallLocation(
+                Path.Join(home, ".dotnet", "tools", ".store", toolId.ToLowerInvariant()));
         }
     }
 }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -22,6 +23,9 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
     {
         public Dictionary<string, ManagerSource> TripletSourceMap;
         public static Uri URI_VCPKG_IO = new Uri("https://vcpkg.io/");
+        private bool _bootstrappedDuringLoad;
+        internal static TimeSpan BootstrapTimeout = TimeSpan.FromMinutes(10);
+        private static readonly TimeSpan OutputGracePeriod = TimeSpan.FromSeconds(5);
 
         public Vcpkg()
         {
@@ -358,8 +362,23 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
             out string callArguments
         )
         {
+            _bootstrappedDuringLoad = false;
             var (exeFound, exePath) = GetExecutableFile();
-            var (rootFound, _) = GetVcpkgRoot();
+            var (rootFound, rootPath) = GetVcpkgRoot();
+
+            if (
+                !exeFound
+                && rootFound
+                && HasBootstrapScript(rootPath)
+                && Settings.DictionaryContainsKey<string, bool>(Settings.K.DisabledManagers, Name)
+            )
+            {
+                Logger.Warn(
+                    $"vcpkg was not found in the vcpkg root {rootPath}, running {BootstrapScriptName} to restore it"
+                );
+                RunBootstrapScript(rootPath);
+                (exeFound, exePath) = GetExecutableFile();
+            }
 
             if (!rootFound)
                 Logger.Error(
@@ -374,8 +393,33 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
 
         protected override void _loadManagerVersion(out string version)
         {
-            var (_, rootPath) = GetVcpkgRoot();
+            var (rootFound, rootPath) = GetVcpkgRoot();
 
+            try
+            {
+                version = RunVersionCommand();
+            }
+            catch (Win32Exception ex)
+                when (!_bootstrappedDuringLoad
+                    && rootFound
+                    && HasBootstrapScript(rootPath)
+                    && IsRootExecutable(rootPath, Status.ExecutablePath)
+                )
+            {
+                Logger.Warn(
+                    $"{Status.ExecutablePath} could not be started ({ex.Message}), running {BootstrapScriptName} to restore it"
+                );
+                RunBootstrapScript(rootPath);
+                version = RunVersionCommand();
+            }
+
+            version += RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+                ? $"\n%VCPKG_ROOT% = {rootPath}"
+                : $"\n$VCPKG_ROOT = {rootPath}";
+        }
+
+        protected virtual string RunVersionCommand()
+        {
             using Process process = new()
             {
                 StartInfo = new ProcessStartInfo
@@ -391,15 +435,38 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                 },
             };
             process.Start();
-            version = process.StandardOutput.ReadLine()?.Trim() ?? "";
-            version += RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
-                ? $"\n%VCPKG_ROOT% = {rootPath}"
-                : $"\n$VCPKG_ROOT = {rootPath}";
+            return process.StandardOutput.ReadLine()?.Trim() ?? "";
         }
 
         protected override void _performExtraLoadingSteps()
         {
+            if (_bootstrappedDuringLoad)
+                return;
+
             var (_, rootPath) = GetVcpkgRoot();
+            RunBootstrapScript(rootPath);
+        }
+
+        private static string BootstrapScriptName =>
+            OperatingSystem.IsWindows() ? "bootstrap-vcpkg.bat" : "bootstrap-vcpkg.sh";
+
+        private static bool HasBootstrapScript(string rootPath) =>
+            File.Exists(Path.Join(rootPath, BootstrapScriptName));
+
+        private static bool IsRootExecutable(string rootPath, string executablePath) =>
+            string.Equals(
+                Path.GetFullPath(executablePath),
+                Path.GetFullPath(
+                    Path.Join(rootPath, OperatingSystem.IsWindows() ? "vcpkg.exe" : "vcpkg")
+                ),
+                OperatingSystem.IsWindows()
+                    ? StringComparison.OrdinalIgnoreCase
+                    : StringComparison.Ordinal
+            );
+
+        private void RunBootstrapScript(string rootPath)
+        {
+            _bootstrappedDuringLoad = true;
             bool isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
             using Process p2 = new()
             {
@@ -409,6 +476,8 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                     WorkingDirectory = rootPath,
                     Arguments = isWindows ? "/C .\\bootstrap-vcpkg.bat" : "./bootstrap-vcpkg.sh",
                     UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
                     CreateNoWindow = true,
                 },
             };
@@ -416,8 +485,51 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                 LoggableTaskType.RefreshIndexes,
                 p2
             );
+            Stopwatch elapsed = Stopwatch.StartNew();
             p2.Start();
+            Task<string> stdout = p2.StandardOutput.ReadToEndAsync();
+            Task<string> stderr = p2.StandardError.ReadToEndAsync();
+            Task output = Task.WhenAll(stdout, stderr);
+            output.ContinueWith(
+                t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,
+                TaskScheduler.Default
+            );
+            if (!p2.WaitForExit(BootstrapTimeout))
+            {
+                try
+                {
+                    p2.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException) { }
+
+                Logger.Error(
+                    $"{BootstrapScriptName} did not finish within {BootstrapTimeout.TotalMinutes} minutes and was stopped"
+                );
+            }
+
             p2.WaitForExit();
+            TimeSpan remaining = BootstrapTimeout - elapsed.Elapsed;
+            Task outputDeadline = Task.Delay(
+                remaining > OutputGracePeriod ? remaining : OutputGracePeriod
+            );
+            if (Task.WhenAny(output, outputDeadline).GetAwaiter().GetResult() != output)
+            {
+                Logger.Warn(
+                    $"A process started by {BootstrapScriptName} kept its output open, the rest of its output will not be logged"
+                );
+            }
+
+            if (stdout.IsCompletedSuccessfully)
+                processLogger2.AddToStdOut(stdout.Result);
+            if (stderr.IsCompletedSuccessfully)
+                processLogger2.AddToStdErr(stderr.Result);
+            if (p2.ExitCode != 0)
+            {
+                Logger.Error($"{BootstrapScriptName} failed with exit code {p2.ExitCode}");
+            }
+
             processLogger2.Close(p2.ExitCode);
         }
 

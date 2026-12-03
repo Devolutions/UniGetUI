@@ -241,11 +241,18 @@ try {
         [IO.File]::WriteAllText((Join-Path $payload $name), 'isolated compiler fixture, not executable')
     }
     [IO.File]::WriteAllText((Join-Path $extras 'netcorecheck_x64.exe'), 'isolated compiler fixture')
-    $script = [IO.File]::ReadAllText((Join-Path $repo 'UniGetUI.iss'))
-    $script = $script -replace '(?m)^SignTool=azsign\r?$', '; Signing disabled in isolated compiler fixture'
-    $script = $script -replace '(?m)^SignedUninstaller=yes\r?$', 'SignedUninstaller=no'
-    [IO.File]::WriteAllText((Join-Path $fixtureRoot 'UniGetUI.iss'), $script)
-    & $Compiler /Q "/O$run" '/FUniGetUI-unsigned-isolated' '/DInstallerCompression=none' (Join-Path $fixtureRoot 'UniGetUI.iss')
+    Copy-Item (Join-Path $repo 'UniGetUI.iss') $fixtureRoot
+
+    # A signer returning success without attaching a signature must abort even before the outer EXE.
+    $compileLog = & $Compiler "/O$run" /FSigningProbe '/DInstallerCompression=none' `
+        '/Sazsign=cmd.exe /d /c echo $f' (Join-Path $fixtureRoot 'UniGetUI.iss') 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0 -or $compileLog -notmatch 'uninst\.e32\.tmp' -or
+        $compileLog -notmatch 'does not have a digital signature') {
+        throw "Expected ISCC to reject a missing embedded setup signature: $compileLog"
+    }
+    Write-Host 'PASS: ReleaseInstaller_RefusesUnsignedEngine'
+
+    & $Compiler /Q "/O$run" '/FUniGetUI-unsigned-isolated' /DUnsignedInstaller '/DInstallerCompression=none' (Join-Path $fixtureRoot 'UniGetUI.iss')
     if ($LASTEXITCODE -ne 0) { throw "Isolated full installer compile failed ($LASTEXITCODE)" }
     Write-Host "PASS: unsigned full installer compiled, NOT executed: $run\UniGetUI-unsigned-isolated.exe"
     Write-Host "Artifacts: $run"

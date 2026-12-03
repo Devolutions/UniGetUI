@@ -380,6 +380,12 @@ dotnet publish src/UniGetUI.Avalonia/UniGetUI.Avalonia.csproj /p:Configuration=R
 - Self-contained, publish-trimmed (partial), Windows App SDK self-contained
 - Tests use **xUnit** (`[Fact]`, `Assert.*`)
 
+Windows release installers must be signed **during** Inno Setup compilation: `SignTool=azsign`
+and `SignedUninstaller=yes` sign both the temporary setup engine and the final `.exe`.
+Only local builds, test fixtures and dry runs pass `/DUnsignedInstaller`. Before upload,
+`scripts/verify-inno-signatures.ps1` verifies both images against the signed app host for
+that architecture; signing only the outer file breaks installs under Smart App Control.
+
 The `.NET Tests` workflow runs the Windows build/tests, the full-trim NativeAOT publish and,
 on Ubuntu, the Linux and macOS self-update tests (`test-linux-self-update`, which the Windows
 job reports as skipped) in parallel jobs. `test-codebase` is the aggregate gate and requires

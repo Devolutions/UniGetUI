@@ -399,40 +399,31 @@ jobs:
             throw "Expected exactly one passing policy signer-binding test; observed $($ExecutedTests.Count)."
           }
 
-      - name: Build installer
+      - name: Prepare installer
         shell: pwsh
         run: |
-          $Platform = '${{ matrix.platform }}'
-          $OutputDir = Join-Path $PWD "output"
-          New-Item $OutputDir -ItemType Directory -ErrorAction SilentlyContinue | Out-Null
-
+          New-Item output -ItemType Directory -Force | Out-Null
           .\scripts\refresh-integrity-tree.ps1 -Path $PWD/unigetui_bin -FailOnUnexpectedFiles
 
-          # Configure Inno Setup to use AzureSignTool
-          $IssPath = "UniGetUI.iss"
+      - name: Build unsigned installer (dry run)
+        if: ${{ fromJSON(needs.preflight.outputs.dry-run) }}
+        shell: pwsh
+        run: ISCC.exe /DUnsignedInstaller /FUniGetUI.Installer.${{ matrix.platform }} /Ooutput UniGetUI.iss
 
-          # Build the installer (signing of the installer itself happens in the next step)
-          # Temporarily remove SignTool line so ISCC doesn't try to sign during build
-          $issContent = Get-Content $IssPath -Raw
-
-          try {
-            $issContentNoSign = $issContent -Replace '(?m)^SignTool=.*$', '; SignTool=azsign (disabled for CI, signed separately)'
-            $issContentNoSign = $issContentNoSign -Replace '(?m)^SignedUninstaller=yes', 'SignedUninstaller=no'
-            Set-Content $IssPath $issContentNoSign -NoNewline
-
-            $InstallerBaseName = "UniGetUI.Installer.$Platform"
-            $IsccArgs = @($IssPath, "/F$InstallerBaseName", "/O$OutputDir")
-            if ([System.Boolean]::Parse('${{ needs.preflight.outputs.dry-run }}') -eq $false) {
-              Write-Host "Using lzma/ultra64 installer compression for release build."
-              $IsccArgs = @('/DInstallerCompression=lzma/ultra64') + $IsccArgs
-            }
-
-            & ISCC.exe @IsccArgs
-            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
-          }
-          finally {
-            Set-Content $IssPath $issContent -NoNewline
-          }
+      - name: Build and sign installer
+        if: ${{ fromJSON(needs.preflight.outputs.dry-run) == false }}
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          CODE_SIGNING_KEYVAULT_URL: ${{ secrets.CODE_SIGNING_KEYVAULT_URL }}
+          CODE_SIGNING_CLIENT_ID: ${{ secrets.CODE_SIGNING_CLIENT_ID }}
+          CODE_SIGNING_CLIENT_SECRET: ${{ secrets.CODE_SIGNING_CLIENT_SECRET }}
+          CODE_SIGNING_CERTIFICATE_NAME: ${{ secrets.CODE_SIGNING_CERTIFICATE_NAME }}
+          CODE_SIGNING_TIMESTAMP_SERVER: ${{ vars.CODE_SIGNING_TIMESTAMP_SERVER }}
+        run: |
+          $adapter = (Resolve-Path .\scripts\sign-inno.ps1).Path
+          $signTool = '/Sazsign=pwsh.exe -NoProfile -NonInteractive -File $q{0}$q $f' -f $adapter
+          ISCC.exe $signTool /DInstallerCompression=lzma/ultra64 /FUniGetUI.Installer.${{ matrix.platform }} /Ooutput UniGetUI.iss
 
       - name: Stage output
         shell: pwsh
@@ -468,19 +459,13 @@ jobs:
           Write-Host "Artifact sizes saved to $SizesFile"
           Get-Content $SizesFile
 
-      - name: Code-sign installer
+      - name: Verify installer and embedded setup signatures
         if: ${{ fromJSON(needs.preflight.outputs.dry-run) == false }}
         shell: pwsh
         run: |
-          $Platform = '${{ matrix.platform }}'
-          .\scripts\sign.ps1 `
-            -InstallerPath "output/UniGetUI.Installer.$Platform.exe" `
-            -AzureTenantId '${{ secrets.AZURE_TENANT_ID }}' `
-            -KeyVaultUrl '${{ secrets.CODE_SIGNING_KEYVAULT_URL }}' `
-            -ClientId '${{ secrets.CODE_SIGNING_CLIENT_ID }}' `
-            -ClientSecret '${{ secrets.CODE_SIGNING_CLIENT_SECRET }}' `
-            -CertificateName '${{ secrets.CODE_SIGNING_CERTIFICATE_NAME }}' `
-            -TimestampServer '${{ vars.CODE_SIGNING_TIMESTAMP_SERVER }}'
+          .\scripts\verify-inno-signatures.ps1 `
+            -InstallerPath "output\UniGetUI.Installer.${{ matrix.platform }}.exe" `
+            -SignedHostPath "unigetui_bin\UniGetUI.exe"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7

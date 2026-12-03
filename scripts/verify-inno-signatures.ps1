@@ -22,8 +22,7 @@ if ((Get-EmbeddedSigner $InstallerPath) -ne $expected) {
 $temp = [IO.Directory]::CreateTempSubdirectory('unigetui-inno-')
 try {
     $engine = Join-Path $temp.FullName 'setup-engine.exe'
-    python "$PSScriptRoot\extract-inno-engine.py" $InstallerPath $engine
-    if ($LASTEXITCODE -ne 0) { throw "Could not extract setup engine from '$InstallerPath'." }
+    & "$PSScriptRoot\Extract-InnoSetupEngine.ps1" -InstallerPath $InstallerPath -DestinationPath $engine
     if ((Get-EmbeddedSigner $engine) -ne $expected) {
         throw "Embedded setup engine in '$InstallerPath' was not signed by the release signer ($expected)."
     }

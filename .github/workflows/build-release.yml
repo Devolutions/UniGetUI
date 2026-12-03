@@ -196,16 +196,19 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-nuget-
 
-      - name: Install Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.x'
-
       - name: Install Inno Setup
         shell: pwsh
         run: |
           choco install innosetup -y --no-progress
           echo "C:\Program Files (x86)\Inno Setup 6" >> $Env:GITHUB_PATH
+
+      - name: Install 7-Zip
+        shell: pwsh
+        run: |
+          choco install 7zip -y --no-progress
+          $SevenZipPath = Join-Path $env:ProgramFiles "7-Zip"
+          if (-not (Test-Path (Join-Path $SevenZipPath "7z.exe"))) { throw "7-Zip was not installed at $SevenZipPath." }
+          echo $SevenZipPath >> $Env:GITHUB_PATH
 
       - name: Install code-signing tools
         shell: pwsh

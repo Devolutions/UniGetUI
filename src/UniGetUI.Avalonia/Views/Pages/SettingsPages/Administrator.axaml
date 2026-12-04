@@ -10,6 +10,16 @@
              mc:Ignorable="d"
              x:DataType="vm:AdministratorViewModel">
 
+    <UserControl.Styles>
+        <Style Selector="TextBlock#AutoElevateUpdatesStatusText">
+            <Setter Property="Opacity" Value="0.8"/>
+        </Style>
+        <Style Selector="TextBlock#AutoElevateUpdatesStatusText.status-error">
+            <Setter Property="Opacity" Value="1"/>
+            <Setter Property="Foreground" Value="{DynamicResource StatusErrorForeground}"/>
+        </Style>
+    </UserControl.Styles>
+
     <ScrollViewer HorizontalScrollBarVisibility="Disabled">
         <StackPanel Orientation="Vertical">
 
@@ -89,7 +99,54 @@
                                        SettingName="UseAgentBroker"
                                        Text="{t:Translate Delegate package operations to the Devolutions Agent broker}"
                                        WarningText="{t:Translate Text='When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. Operations will fail unless the agent is installed and running.'}"
+                                       StateChangedCommand="{Binding RefreshUseAgentBrokerStateCommand}"
                                        CornerRadius="8"/>
+
+                <UserControl Height="16"/>
+
+                <settings:SettingsCard x:Name="AutoElevateUpdatesCard"
+                                       CornerRadius="8">
+                    <settings:SettingsCard.Header>
+                        <StackPanel Spacing="4" Orientation="Vertical">
+                            <TextBlock Text="{t:Translate Automatically elevate package updates through Devolutions Agent}"
+                                       FontSize="14"
+                                       TextWrapping="Wrap"
+                                       Opacity="{Binding AutoElevateUpdatesTitleOpacity}"/>
+                            <TextBlock Classes="setting-warning-text"
+                                       Text="{Binding AutoElevateUpdatesDescription}"
+                                       FontSize="12"
+                                       Opacity="0.7"
+                                       TextWrapping="Wrap"
+                                       automation:AutomationProperties.AccessibilityView="Raw"/>
+                            <TextBlock x:Name="AutoElevateUpdatesStatusText"
+                                       Text="{Binding AutoElevateUpdatesStatusText}"
+                                       IsVisible="{Binding HasAutoElevateUpdatesStatus}"
+                                       Classes.status-error="{Binding IsAutoElevateUpdatesError}"
+                                       FontSize="12"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </settings:SettingsCard.Header>
+                    <settings:SettingsCard.Content>
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center">
+                            <TextBlock Classes="toggle-state-label"
+                                       Text="{Binding AutoElevateUpdatesStateLabel}"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,8,0"
+                                       automation:AutomationProperties.AccessibilityView="Raw"/>
+                            <ToggleSwitch x:Name="AutoElevateUpdatesToggle"
+                                          OnContent="{x:Null}"
+                                          OffContent="{x:Null}"
+                                          VerticalAlignment="Center"
+                                          IsChecked="{Binding AutoElevateUpdatesEnabled, Mode=OneWay}"
+                                          IsEnabled="{Binding IsAutoElevateUpdatesToggleEnabled}"
+                                          automation:AutomationProperties.ControlTypeOverride="CheckBox"
+                                          automation:AutomationProperties.Name="{t:Translate Automatically elevate package updates through Devolutions Agent}"
+                                          automation:AutomationProperties.HelpText="{Binding AutoElevateUpdatesDescription}"/>
+                        </StackPanel>
+                    </settings:SettingsCard.Content>
+                </settings:SettingsCard>
 
                 <UserControl Height="16"/>
 

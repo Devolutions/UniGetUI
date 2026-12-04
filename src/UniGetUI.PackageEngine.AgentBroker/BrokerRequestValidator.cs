@@ -200,8 +200,7 @@ public static partial class BrokerRequestValidator
         bool isUninstall = role is OperationType.Uninstall;
         Scope? scope = BrokerRequestBuilder.ResolveScope(manager, package, options);
         bool architecture = BrokerRequestBuilder.ResolveArchitecture(manager, package, options, role) is not null;
-        bool perUserOnly = manager is ManagerName.Npm or ManagerName.Bun or ManagerName.Cargo or ManagerName.Scoop
-            or ManagerName.Vcpkg or ManagerName.Dotnet or ManagerName.Pip;
+        bool perUserOnly = ManagerRejectsMachineScope(manager);
         bool packageManagerPicksTheBuild = manager is ManagerName.Npm or ManagerName.Bun or ManagerName.Cargo
             or ManagerName.Pip or ManagerName.Vcpkg;
 
@@ -250,7 +249,7 @@ public static partial class BrokerRequestValidator
     }
 
     /// <summary>Managers whose broker command builder refuses elevated operations.</summary>
-    private static bool ManagerRejectsElevation(ManagerName manager) =>
+    public static bool ManagerRejectsElevation(ManagerName manager) =>
         manager
             is ManagerName.Npm
                 or ManagerName.Scoop
@@ -258,6 +257,17 @@ public static partial class BrokerRequestValidator
                 or ManagerName.Cargo
                 or ManagerName.Pip
                 or ManagerName.Vcpkg;
+
+    /// <summary>Managers whose broker command builder only allows per-user scope and refuses machine scope.</summary>
+    internal static bool ManagerRejectsMachineScope(ManagerName manager) =>
+        manager
+            is ManagerName.Npm
+                or ManagerName.Bun
+                or ManagerName.Cargo
+                or ManagerName.Scoop
+                or ManagerName.Vcpkg
+                or ManagerName.Dotnet
+                or ManagerName.Pip;
 
     private static bool HasPrePostCommands(InstallOptions options, OperationType role) => role switch
     {

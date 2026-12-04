@@ -85,6 +85,7 @@ internal sealed class FakeDataEnvironment
 
         // The Devolutions Agent broker is a real out-of-process service; never route fake operations there.
         Settings.Set(Settings.K.UseAgentBroker, false);
+        Settings.Set(Settings.K.UseAgentBrokerForUpdates, false);
 
         foreach (FakeManagerProfile profile in FakeCatalog.Managers.Where(p => !p.Found))
         {

@@ -440,7 +440,7 @@ namespace UniGetUI.PackageEngine.Operations
             if (WaitsForWindowsInstallerBeforeNextAttempt && !await WaitForWindowsInstallerAsync())
                 return OperationVeredict.Canceled;
 
-            if (IsReinstallStep && ShouldUseAgentBroker())
+            if (IsReinstallStep && IsStrictlyBrokered(Package))
             {
                 Line(
                     "The Devolutions Agent was enabled after this update was queued; the package was left installed. Retry the update to run it through the Agent.",
@@ -449,7 +449,7 @@ namespace UniGetUI.PackageEngine.Operations
                 return OperationVeredict.Failure;
             }
 
-            if (!ShouldUseAgentBroker())
+            if (!ShouldUseAgentBroker(out bool elevationApplied))
             {
                 if (!Package.Manager.Capabilities.SerializesOperations)
                     return await PerformLocalOperation();
@@ -493,7 +493,7 @@ namespace UniGetUI.PackageEngine.Operations
                 }
             }
 
-            return await PerformBrokerOperation();
+            return await PerformBrokerOperation(elevationApplied);
         }
 
         protected override void OnRunCompleted()
@@ -560,26 +560,52 @@ namespace UniGetUI.PackageEngine.Operations
 
         /// <summary>
         /// Determines whether this operation should be routed through the agent broker.
+        /// In updates-only mode (<see cref="Settings.K.UseAgentBrokerForUpdates"/>), runs
+        /// manager elevation detection before deciding eligibility.
         /// </summary>
-        private bool ShouldUseAgentBroker()
+        private bool ShouldUseAgentBroker(out bool elevationApplied)
         {
-            // NOTE: Change this condition to enable agent broker by default when ready.
-            // Currently opt-in via settings.
-            bool eligible = IsBrokerEligible(Package);
-            Logger.Info($"[AgentBroker] ShouldUseAgentBroker check: eligible={eligible}, manager={Package.Manager.Name}, virtualSource={Package.Source.IsVirtualManager}");
+            elevationApplied = false;
+            if (IsStrictlyBrokered(Package))
+            {
+                Logger.Info(
+                    $"[AgentBroker] ShouldUseAgentBroker check: eligible=True (UseAgentBroker), role={CommandRole}, manager={Package.Manager.Name}, virtualSource={Package.Source.IsVirtualManager}"
+                );
+                return true;
+            }
+
+            if (!BrokerRequestBuilder.CanRouteToBroker(Package, CommandRole, IsReinstallStep))
+            {
+                Logger.Info(
+                    $"[AgentBroker] ShouldUseAgentBroker check: eligible=False, role={CommandRole}, isReinstallStep={IsReinstallStep}, manager={Package.Manager.Name}, virtualSource={Package.Source.IsVirtualManager}"
+                );
+                return false;
+            }
+
+            // Run manager-specific elevation detection (e.g. WinGet machine-scope / elevation-requiring
+            // installers) before deciding whether updates-only broker routing applies.
+            Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
+            elevationApplied = true;
+
+            bool eligible = IsBrokerEligible(Package, Options, CommandRole, IsReinstallStep);
+            Logger.Info(
+                $"[AgentBroker] ShouldUseAgentBroker check: eligible={eligible} (UseAgentBrokerForUpdates), role={CommandRole}, manager={Package.Manager.Name}, virtualSource={Package.Source.IsVirtualManager}"
+            );
             return eligible;
         }
 
+        private static bool IsStrictlyBrokered(IPackage package) =>
+            BrokerRequestBuilder.IsStrictlyBrokered(package);
+
         /// <summary>
-        /// Whether a package operation is eligible for broker routing. The manager must be
-        /// mappable to a broker protocol manager, and virtual/local sources are excluded:
-        /// the agent command builder always emits --source from the request, while the local
-        /// path deliberately omits it for virtual sources (e.g. the Local PC source).
+        /// Whether a package operation is eligible for broker routing for the given role and options.
         /// </summary>
-        private static bool IsBrokerEligible(IPackage package) =>
-            Settings.Get(Settings.K.UseAgentBroker)
-            && BrokerRequestBuilder.SupportsManager(package.Manager.Name)
-            && !package.Source.IsVirtualManager;
+        private static bool IsBrokerEligible(
+            IPackage package,
+            InstallOptions options,
+            OperationType role,
+            bool isReinstallStep = false
+        ) => BrokerRequestBuilder.IsBrokerEligible(package, options, role, isReinstallStep);
 
         /// <summary>
         /// Raw process output streamed over the event channel of the current brokered
@@ -592,7 +618,7 @@ namespace UniGetUI.PackageEngine.Operations
         /// Perform the package operation through the Devolutions Agent broker.
         /// Sends the request over named pipe and interprets the response.
         /// </summary>
-        private async Task<OperationVeredict> PerformBrokerOperation()
+        private async Task<OperationVeredict> PerformBrokerOperation(bool elevationAlreadyApplied = false)
         {
             _brokerStreamedOutput = null;
             Line("Routing operation through Devolutions Agent broker...", LineType.Information);
@@ -611,10 +637,17 @@ namespace UniGetUI.PackageEngine.Operations
             // machine-scope or elevation-requiring installers) before deciding the requested
             // elevation, mirroring the local execution path where this runs as part of
             // building the process parameters.
-            Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
+            if (!elevationAlreadyApplied)
+            {
+                Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
+            }
             Package.Manager.OperationHelper.ApplyOperationOverrides(Package, Options, CommandRole);
 
-            bool requestElevated = RequiresAdminRights();
+            bool requestElevated = RequiresAdminRights()
+                || (!Settings.Get(Settings.K.UseAgentBroker)
+                    && Settings.Get(Settings.K.UseAgentBrokerForUpdates)
+                    && BrokerRequestBuilder.TryMapManagerName(Package.Manager.Name, out var brokerManager)
+                    && BrokerRequestBuilder.RequestsBrokerElevation(brokerManager, Package, Options));
             _ranElevated = requestElevated ? 1 : 0;
             using var client = CreateBrokerClient(requestElevated);
 
@@ -1420,7 +1453,7 @@ namespace UniGetUI.PackageEngine.Operations
             if (names.Count == 0)
                 return;
 
-            if (IsBrokerEligible(Package))
+            if (IsBrokerEligible(Package, Options, CommandRole, IsReinstallStep))
             {
                 AddBrokerKillBeforeOperation(names);
                 return;
@@ -1470,7 +1503,7 @@ namespace UniGetUI.PackageEngine.Operations
                 bool uninstalled =
                     _uninstallBeforeReinstall.Status is OperationStatus.Succeeded
                     || IsKnownToBeUninstalled(Package);
-                _reinstallsThisAttempt = uninstalled || !IsBrokerEligible(Package);
+                _reinstallsThisAttempt = uninstalled || !IsStrictlyBrokered(Package);
                 if (_reinstallsThisAttempt && !uninstalled)
                     ops.Add(new InnerOperation(_uninstallBeforeReinstall, mustSucceed: true));
             }
@@ -1765,7 +1798,10 @@ namespace UniGetUI.PackageEngine.Operations
             // For brokered operations the kill/pre/post actions are owned by the broker:
             // they are carried in the broker request so that policy is evaluated before
             // anything runs, and must not also be executed locally.
-            if (IsBrokerEligible(package))
+            OperationType effectiveRole = ReinstallsOnUpdate(package, opts, role)
+                ? OperationType.Install
+                : role;
+            if (IsBrokerEligible(package, opts, effectiveRole))
                 return l;
 
             foreach (var process in opts.KillBeforeOperation)
@@ -1795,7 +1831,7 @@ namespace UniGetUI.PackageEngine.Operations
                 !package.Manager.Capabilities.ReinstallsOnUpdateOnlyGlobalPackages
                 || package.OverridenOptions.Scope == PackageScope.Global
             )
-            && !IsBrokerEligible(package);
+            && !IsStrictlyBrokered(package);
 
         public static bool IsLeftOutOfBulkUpdates(IPackage package, InstallOptions options) =>
             package.RequiresReinstallToUpdate && !options.UninstallBeforeUpdate;
@@ -1831,7 +1867,7 @@ namespace UniGetUI.PackageEngine.Operations
                 ? _uninstallBeforeReinstall is { Status: not OperationStatus.Succeeded }
                     && !IsKnownToBeUninstalled(Package)
                 : _uninstallPrerequisite is { Status: not OperationStatus.Succeeded };
-            if (!uninstallIsScheduled || IsBrokerEligible(Package))
+            if (!uninstallIsScheduled || IsStrictlyBrokered(Package))
                 return null;
 
             string? reinstallRefusal;
@@ -1989,7 +2025,10 @@ namespace UniGetUI.PackageEngine.Operations
 
             // See _getPreInstallOps: brokered operations delegate post actions (including
             // uninstall-previous) to the broker via the request options.
-            if (IsBrokerEligible(package))
+            OperationType effectiveRole = ReinstallsOnUpdate(package, opts, role)
+                ? OperationType.Install
+                : role;
+            if (IsBrokerEligible(package, opts, effectiveRole))
                 return l;
 
             if (role is OperationType.Install && opts.PostInstallCommand.Any())

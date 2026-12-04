@@ -80,7 +80,8 @@ After a lost connection it retries with a growing delay, which starts over only 
 ### Inventory snapshot
 
 `GetInventorySnapshot` returns `managers`, `sources`, `installedPackages` and `updates` copied from the last completed installed-package and update scans; it never starts a scan or refresh and never reads the pending-reboot or manager-health stores.
-Each `managers` item reports its own `installedScan`: `Completed`, `Failed`, `TimedOut`, `NotScanned` (no completed scan listed it, for example because it was not ready), `Disabled` (which takes precedence over the scan) or `NotInstalled` (enabled, and its finished probe did not find it). While the probe is running or has failed, the manager keeps the state of the last scan that listed it.
+Each `managers` item reports its own `installedScan`, judged against the latest installed scan that finished, even when some listings in it failed: `Completed`, `Failed`, `TimedOut`, `NotScanned` (no scan has finished, or that scan did not list the manager, for example because it was not ready), `Disabled` (which takes precedence over the scan) or `NotInstalled` (enabled, and its finished probe did not find it). While the probe is running or has failed, the state is the one that scan gives the manager.
+A manager's `Failed` concerns its own listing; the request itself fails with `Failed` only when the managers cannot be listed or the scans cannot be copied, and then carries no snapshot.
 `installedCompletedAt` is the installed scan's completion time for a `Completed` manager and null otherwise, and `updatesCompletedAt` is the update scan's completion time when that scan also listed a `Completed` manager without failure, and null otherwise; both are RFC 3339 UTC strings.
 `installedPackages` holds only the rows of `Completed` managers, and `updates` and each row's `newVersion` only those of managers with an `updatesCompletedAt`, so a manager whose listing failed or timed out withholds nothing of the others.
 A normal user Reload can still display partial rows when a listing command fails or some output cannot be parsed, without those diagnostics causing repair or another listing attempt.
@@ -96,7 +97,7 @@ Safely reportable sources observed in either completed scan remain available whe
 
 `RescanInventory` takes empty arguments and reloads the installed-package and available-update lists; the Agent sends it after a remote operation finishes, then asks for a snapshot.
 The scan that answers starts after the request arrived: a load already running is waited out rather than joined, and requests that arrive while a scan is queued share it.
-UniGetUI answers `ok:true` with an empty `result` once both scans have completed for every expected manager and been published, and `Failed` otherwise.
+UniGetUI answers `ok:true` with an empty `result` once both scans have listed every enabled and installed manager without failure and been published, and `Failed` otherwise, including when a manager failed, timed out or was not ready.
 A remote rescan is the user's Reload minus recovery (Cargo), repair (`AttemptFastRepair`), automatic install or update of packages, and extension update checks.
 In this listing-only mode, command failures and parse errors fail the listing rather than keeping partial rows; PowerShell 7 also treats module-listing errors as terminating.
 Listing-only WinGet and Scoop calls bypass their short-lived installed-list caches, so a rescan immediately after an operation reads the changed installation state.

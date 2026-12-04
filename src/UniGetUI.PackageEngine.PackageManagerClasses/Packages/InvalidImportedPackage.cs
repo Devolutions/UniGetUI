@@ -246,7 +246,7 @@ namespace UniGetUI.PackageEngine.PackageClasses
         public static NullSource Instance = new(CoreTools.Translate("Unknown"));
         public IconType IconId { get; }
         public bool IsVirtualManager { get; }
-        public IPackageManager Manager { get; }
+        public IPackageManager Manager => NullPackageManager.Instance;
         public string Name { get; }
         public Uri Url { get; set; }
         public int? PackageCount { get; }
@@ -267,7 +267,6 @@ namespace UniGetUI.PackageEngine.PackageClasses
             Url = new Uri("about:blank");
             IsVirtualManager = true;
             IconId = icon;
-            Manager = (IPackageManager)NullPackageManager.Instance;
         }
 
         /// <summary>

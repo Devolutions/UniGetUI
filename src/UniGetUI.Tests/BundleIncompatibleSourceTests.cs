@@ -26,6 +26,8 @@ public sealed class BundleIncompatibleSourceTests
             Assert.Equal(name, added.Source.AsString_DisplayName);
             Assert.Equal(icon, added.Source.IconId);
             Assert.Equal(name, added.AsSerializable_Incompatible().Source);
+            // Creating a NullSource before NullSource.Instance must not leave the placeholder without a manager
+            Assert.Same(source.Manager, NullSource.Instance.Manager);
         }
         finally
         {

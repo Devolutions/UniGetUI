@@ -41,6 +41,14 @@ namespace UniGetUI.PackageEngine.PackageLoader
             return manager.GetInstalledPackages(out failed);
         }
 
+        protected override IReadOnlyList<IPackage> ListPackagesFromManager(
+            IPackageManager manager,
+            out ListingFailureKind failure
+        )
+        {
+            return manager.ListInstalledPackages(out failure);
+        }
+
         protected override async Task WhenAddingPackage(IPackage package)
         {
             if (await package.HasUpdatesIgnoredAsync(version: "*"))

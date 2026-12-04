@@ -346,7 +346,8 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
                     return;
                 }
 
-                // Find package manager executable
+                // Find package manager executable; until it answers, absence is unproven.
+                Status.Probed = false;
                 _loadManagerExecutableFile(
                     out bool found,
                     out string path,
@@ -365,6 +366,7 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
                 Status = new ManagerStatus
                 {
                     Found = found,
+                    Probed = true,
                     ExecutablePath = path,
                     ExecutableCallArgs = callArguments,
                 };
@@ -881,6 +883,13 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             ManagerListingKind kind,
             Func<ListingOutcome, IReadOnlyList<IPackage>> listing,
             out bool failed
+        ) => TrackListing(kind, listing, out failed, out _);
+
+        private IReadOnlyList<IPackage> TrackListing(
+            ManagerListingKind kind,
+            Func<ListingOutcome, IReadOnlyList<IPackage>> listing,
+            out bool failed,
+            out ListingFailureKind failure
         )
         {
             ListingOutcome outcome = new() { Started = Stopwatch.GetTimestamp() };
@@ -926,6 +935,15 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             failed =
                 outcome.Failure is not null
                 || (outcome.Skipped && kind is ManagerListingKind.Installed or ManagerListingKind.Updates);
+            // Classified from the failure the health record keeps, so the two agree: a timeout
+            // behind an unavailable source, and a timed-out first attempt, count as timeouts.
+            Exception? classified = healthFailure ?? outcome.Failure;
+            failure = !failed ? ListingFailureKind.None
+                : classified is null ? ListingFailureKind.NotRun
+                : ManagerHealthStore.IsTimeout(classified)
+                    || (outcome.FastRepairCause is not null && ManagerHealthStore.IsTimeout(outcome.FastRepairCause))
+                    ? ListingFailureKind.TimedOut
+                : ListingFailureKind.Failed;
             if (kind is ManagerListingKind.Installed)
                 LastInstalledListingFailed = failed;
             else if (kind is ManagerListingKind.Updates)
@@ -1266,11 +1284,19 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
 
         public IReadOnlyList<IPackage> GetInstalledPackages(out bool failed)
         {
+            var packages = ListInstalledPackages(out ListingFailureKind failure);
+            failed = failure is not ListingFailureKind.None;
+            return packages;
+        }
+
+        public IReadOnlyList<IPackage> ListInstalledPackages(out ListingFailureKind failure)
+        {
             LastInstalledListingFailed = false;
             return TrackListing(
                 ManagerListingKind.Installed,
                 outcome => _getInstalledPackages(false, outcome),
-                out failed
+                out _,
+                out failure
             );
         }
 

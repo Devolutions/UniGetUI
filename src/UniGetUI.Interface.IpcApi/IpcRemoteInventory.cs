@@ -1,4 +1,6 @@
+using System.Globalization;
 using UniGetUI.PackageEngine;
+using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations.Reboot;
 using UniGetUI.PackageEngine.PackageLoader;
@@ -33,6 +35,29 @@ public sealed class IpcRemoteManagerInfo
     public string ExecutableArguments => "";
     public IpcRemoteManagerCapabilitiesInfo Capabilities { get; init; } = new();
     public IpcRemoteManagerHealthInfo Health { get; } = new();
+
+    /// <summary>
+    /// The manager's state in the last completed installed scan: <c>Completed</c>, <c>Failed</c>,
+    /// <c>TimedOut</c>, <c>NotScanned</c>, <c>Disabled</c> or <c>NotInstalled</c>.
+    /// </summary>
+    public string InstalledScan { get; init; } = RemoteManagerScanState.NotScanned;
+
+    /// <summary>When that installed scan completed, set only when <see cref="InstalledScan"/> is <c>Completed</c>.</summary>
+    public string? InstalledCompletedAt { get; init; }
+
+    /// <summary>When the update scan that listed this manager completed, set only for a completed manager.</summary>
+    public string? UpdatesCompletedAt { get; init; }
+}
+
+/// <summary>The values of <see cref="IpcRemoteManagerInfo.InstalledScan"/>.</summary>
+public static class RemoteManagerScanState
+{
+    public const string Completed = "Completed";
+    public const string Failed = "Failed";
+    public const string TimedOut = "TimedOut";
+    public const string NotScanned = "NotScanned";
+    public const string Disabled = "Disabled";
+    public const string NotInstalled = "NotInstalled";
 }
 
 public sealed class IpcRemoteManagerCapabilitiesInfo
@@ -78,15 +103,25 @@ public sealed class IpcRemoteManagerListingHealthInfo
     public IReadOnlyList<long> RecentDurationsMs => [];
 }
 
-/// <summary>A copy of the last completed scans served to the Agent.</summary>
+/// <summary>
+/// A copy of the last completed scans served to the Agent. Each manager carries its own scan
+/// state and times; the packages and updates are only those of the managers whose scan completed.
+/// </summary>
 public sealed record RemoteInventorySnapshot(
-    DateTime CompletedUtc,
-    DateTime? UpdateCompletedUtc,
     IReadOnlyList<IpcRemoteManagerInfo> Managers,
     IReadOnlyList<IpcSourceInfo> Sources,
     IReadOnlyList<IpcPackageInfo> InstalledPackages,
     IReadOnlyList<IpcPackageInfo> Updates
-);
+)
+{
+    /// <summary>
+    /// Whether every enabled and installed manager completed both its installed and its update scan.
+    /// </summary>
+    public bool IsComplete =>
+        Managers.All(manager =>
+            manager.InstalledScan is RemoteManagerScanState.Disabled or RemoteManagerScanState.NotInstalled
+            || (manager.InstalledScan is RemoteManagerScanState.Completed && manager.UpdatesCompletedAt is not null));
+}
 
 /// <summary>
 /// Projections of UniGetUI's package state for the Devolutions Agent. They read finished scans
@@ -148,9 +183,9 @@ public static class IpcRemoteInventory
     }
 
     /// <summary>
-    /// A copy of the last completed installed scan, or null when it is not complete for every
-    /// enabled and installed manager. It reads only finished scan copies: it never starts or
-    /// joins a load, and never reads the pending-reboot or manager-health stores.
+    /// A copy of the last completed scans, with each manager's own scan state. It reads only
+    /// finished scan copies: it never starts or joins a load, and never reads the pending-reboot or
+    /// manager-health stores. A manager whose scan failed does not withhold the others.
     /// </summary>
     public static RemoteInventorySnapshot? TryGetInventorySnapshot() =>
         BuildSnapshot(
@@ -160,7 +195,41 @@ public static class IpcRemoteInventory
             ListManagers()
         );
 
-    internal static RemoteInventorySnapshot? BuildSnapshot(
+    /// <summary>The manager's state in the installed scan, as sent in <see cref="IpcRemoteManagerInfo.InstalledScan"/>.</summary>
+    internal static string InstalledScanState(IPackageManager manager, CompletedPackageScan? scan)
+    {
+        if (!manager.IsEnabled())
+            return RemoteManagerScanState.Disabled;
+        // Found is false until the manager's probe finishes, and stays false when the probe threw,
+        // so only a finished probe proves absence; until then the last scan's verdict stands. A
+        // probe replaces Status with a new object, so both fields are read from one instance.
+        bool initializing = manager.IsInitializing;
+        ManagerStatus status = manager.Status;
+        bool absenceKnown = !initializing && status.Probed && !status.Found;
+        if (absenceKnown)
+            return RemoteManagerScanState.NotInstalled;
+        if (scan is null)
+            return RemoteManagerScanState.NotScanned;
+        if (scan.SucceededManagers.Contains(manager))
+        {
+            // Without distinct scopes, two installations may have been merged into one row.
+            return scan.DistinguishesReportedScopes
+                ? RemoteManagerScanState.Completed
+                : RemoteManagerScanState.Failed;
+        }
+
+        if (scan.FailedManagers is null || !scan.FailedManagers.TryGetValue(manager, out var failure))
+            return RemoteManagerScanState.NotScanned;
+        return failure is ManagerScanFailure.TimedOut
+            ? RemoteManagerScanState.TimedOut
+            : RemoteManagerScanState.Failed;
+    }
+
+    /// <param name="managerInfo">
+    /// The description of each manager, matched by name; a manager it does not describe is sent
+    /// with its name, display name and state only.
+    /// </param>
+    internal static RemoteInventorySnapshot BuildSnapshot(
         IEnumerable<IPackageManager> managers,
         CompletedPackageScan? installedScan,
         CompletedPackageScan? updateScan,
@@ -168,22 +237,56 @@ public static class IpcRemoteInventory
     )
     {
         var all = managers.ToArray();
-        var expected = all.Where(manager => manager.IsEnabled() && manager.Status.Found).ToHashSet();
-        if (
-            installedScan is null
-            || expected.Any(manager => !manager.IsReady() || !installedScan.SucceededManagers.Contains(manager))
-        )
+        var described = managerInfo
+            .GroupBy(info => info.Name, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        HashSet<IPackageManager> completed = [];
+        HashSet<IPackageManager> updated = [];
+        List<IpcRemoteManagerInfo> infos = [];
+        foreach (var manager in all
+            .OrderBy(manager => manager.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(manager => manager.Id, StringComparer.Ordinal))
         {
-            return null;
+            string state = InstalledScanState(manager, installedScan);
+            string? installedAt = null;
+            string? updatesAt = null;
+            if (state is RemoteManagerScanState.Completed)
+            {
+                completed.Add(manager);
+                installedAt = FormatUtc(installedScan!.CompletedUtc);
+                if (updateScan is not null && updateScan.SucceededManagers.Contains(manager))
+                {
+                    updated.Add(manager);
+                    updatesAt = FormatUtc(updateScan.CompletedUtc);
+                }
+            }
+
+            string name = IpcManagerSettingsApi.GetPublicManagerId(manager);
+            var basis = described.GetValueOrDefault(name);
+            infos.Add(new IpcRemoteManagerInfo
+            {
+                // Package items name their manager by this identifier, so the two always agree.
+                Name = name,
+                DisplayName = basis?.DisplayName ?? manager.DisplayName,
+                // Taken from the state that chose the packages, so a concurrent toggle or probe
+                // cannot contradict it; readiness is read now rather than from the earlier description.
+                Enabled = state is not RemoteManagerScanState.Disabled,
+                Ready = state is not (RemoteManagerScanState.Disabled or RemoteManagerScanState.NotInstalled)
+                    && manager.IsReady(),
+                NotificationsSuppressed = basis?.NotificationsSuppressed ?? false,
+                Capabilities = basis?.Capabilities ?? new(),
+                InstalledScan = state,
+                InstalledCompletedAt = installedAt,
+                UpdatesCompletedAt = updatesAt,
+            });
         }
 
-        bool updatesComplete =
-            updateScan is not null && expected.All(updateScan.SucceededManagers.Contains);
-
-        var installedPackages = installedScan.Packages.Where(package => expected.Contains(package.Manager)).ToArray();
-        var updatePackages = updatesComplete
-            ? updateScan!.Packages.Where(package => expected.Contains(package.Manager)).ToArray()
-            : [];
+        var installedPackages = (installedScan?.Packages ?? [])
+            .Where(package => completed.Contains(package.Manager))
+            .ToArray();
+        var updatePackages = (updateScan?.Packages ?? [])
+            .Where(package => updated.Contains(package.Manager))
+            .ToArray();
 
         // Nothing here may read PendingRebootStore, so pass an empty set; the field is not sent.
         var noPendingKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -196,18 +299,20 @@ public static class IpcRemoteInventory
             row.IsUpgradable = row.NewVersion.Length != 0;
         }
 
-        var observed = installedScan.Packages
+        var observed = (installedScan?.Packages ?? [])
             .Concat(updateScan?.Packages ?? [])
             .Select(package => package.Source);
-        return new RemoteInventorySnapshot(
-            installedScan.CompletedUtc,
-            updatesComplete ? updateScan!.CompletedUtc : null,
-            managerInfo,
-            BuildSources(all, observed),
-            installed,
-            updates
-        );
+        return new RemoteInventorySnapshot(infos, BuildSources(all, observed), installed, updates);
     }
+
+    /// <summary>An RFC 3339 UTC timestamp with seven fractional digits.</summary>
+    internal static string FormatUtc(DateTime value) =>
+        DateTime
+            .SpecifyKind(
+                value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : value,
+                DateTimeKind.Utc
+            )
+            .ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Whether exactly one installation has this manager and package ID, and it reports exactly

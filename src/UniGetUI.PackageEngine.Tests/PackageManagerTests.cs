@@ -101,11 +101,18 @@ public sealed class PackageManagerTests : IDisposable
         Assert.True(manager.IsEnabled());
         Assert.False(manager.IsReady());
         Assert.False(manager.Status.Found);
+        Assert.True(manager.Status.Probed);
         Assert.Equal(manager.ExecutablePath, manager.Status.ExecutablePath);
         Assert.Equal(
             CoreTools.Translate("{pm} was not found!").Replace("{pm}", manager.DisplayName).Trim('!'),
             manager.Status.Version
         );
+
+        // A later lookup that throws leaves absence unproven again.
+        manager.ExecutableLookupFailure = new IOException("lookup failed");
+        manager.Initialize();
+        Assert.False(manager.Status.Found);
+        Assert.False(manager.Status.Probed);
     }
 
     [Fact]
@@ -1048,6 +1055,48 @@ public sealed class PackageManagerTests : IDisposable
         var report = ManagerHealthEvaluator.Evaluate(manager);
         Assert.Equal(ManagerHealthState.Failing, report.State);
         Assert.True(report.NeedsAttention);
+    }
+
+    [Fact]
+    public void AnInstalledListingReportsWhyItFailed()
+    {
+        var manager = CreateReadyManager();
+        manager.ExpectsInstalled = true;
+        manager.SetInstalledPackages(() => throw new InvalidOperationException("wrapped", new TimeoutException("slow")));
+        manager.ListInstalledPackages(out ListingFailureKind failure);
+        Assert.Equal(ListingFailureKind.TimedOut, failure);
+
+        // A retry that fails differently after a timed-out first attempt still timed out.
+        int attempts = 0;
+        manager.SetInstalledPackages(() =>
+            ++attempts == 1 ? throw new TimeoutException("slow") : throw new InvalidOperationException("broken"));
+        manager.ListInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.TimedOut, failure);
+
+        manager.SetInstalledPackages(() => throw new InvalidOperationException("broken"));
+        manager.ListInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.Failed, failure);
+
+        // The health record keeps the timeout behind an unavailable source, and so does this.
+        manager.SetInstalledPackages(() =>
+        {
+            PackageListingScope.ReportSourceUnavailable("catalog", "unreachable");
+            PackageListingScope.ReportIncomplete(new TimeoutException("slow"));
+            return [];
+        });
+        manager.ListInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.TimedOut, failure);
+        Assert.True(manager.GetHealthRecord().Installed.LastFailureWasTimeout);
+
+        manager.SetInstalledPackages(() => []);
+        manager.ListInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.None, failure);
+
+        var unready = CreateManager();
+        Assert.False(unready.IsReady());
+        unready.ListInstalledPackages(out failure);
+        Assert.Equal(ListingFailureKind.NotRun, failure);
+        Assert.True(unready.LastInstalledListingFailed);
     }
 
     [Fact]

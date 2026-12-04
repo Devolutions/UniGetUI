@@ -85,7 +85,7 @@ public class AgentRegistrationTests
     {
         public ManualResetEventSlim SourcesGate { get; } = new(true);
         public int Calls;
-        public RemoteInventorySnapshot? Snapshot = new(DateTime.UtcNow, null, [], [], [], []);
+        public RemoteInventorySnapshot? Snapshot = new([], [], [], []);
         public bool UniqueRow = true;
         public RemoteGrantDelivery Delivery = RemoteGrantDelivery.MaybeSent;
         public readonly List<ManagerName> FoundManagers = [];
@@ -1072,14 +1072,14 @@ public class AgentRegistrationTests
     }
 
     [Fact]
-    public async Task InventorySnapshotCarriesScanTimesAndOmitsUpdatesUntilTheirScanCompletes()
+    public async Task InventorySnapshotCarriesEachManagersScanStateAndNoTopLevelTimes()
     {
         IpcPackageInfo installed = new()
         {
             Name = "Some Package",
             Id = "Some.Pkg",
             Version = "1.0",
-            Manager = "Winget",
+            Manager = "winget",
             ReportedScope = null,
             SystemRestartPending = true,
         };
@@ -1089,26 +1089,37 @@ public class AgentRegistrationTests
             Id = "Some.Pkg",
             Version = "1.0",
             NewVersion = "2.0",
-            Manager = "Winget",
+            Manager = "winget",
             ReportedScope = "machine",
             IsUpgradable = true,
         };
-        var completed = new DateTime(2026, 11, 15, 12, 30, 45, DateTimeKind.Utc).AddTicks(1234567);
+        IpcRemoteManagerInfo winget = new()
+        {
+            Name = "winget",
+            InstalledScan = RemoteManagerScanState.Completed,
+            InstalledCompletedAt = "2026-11-15T12:30:45.1234567Z",
+            UpdatesCompletedAt = "2026-11-15T12:31:45.1234567Z",
+        };
+        IpcRemoteManagerInfo pip = new() { Name = "pip", InstalledScan = RemoteManagerScanState.TimedOut };
         var h = new Harness();
-        h.Backend.Snapshot = new RemoteInventorySnapshot(completed, null, [], [], [installed], [update]);
+        h.Backend.Snapshot = new RemoteInventorySnapshot([pip, winget], [], [installed], [update]);
         await h.WelcomeAsync();
 
         JsonElement result = Result(await h.RequestAsync(Uuid1, "GetInventorySnapshot"));
-        Assert.Equal("2026-11-15T12:30:45.1234567Z", result.GetProperty("completedAt").GetString());
-        Assert.Equal(JsonValueKind.Null, result.GetProperty("updateCompletedAt").ValueKind);
-        Assert.Equal(0, result.GetProperty("updates").GetArrayLength());
+        Assert.Equal(
+            ["managers", "sources", "installedPackages", "updates"],
+            result.EnumerateObject().Select(property => property.Name));
+        var managers = result.GetProperty("managers").EnumerateArray().ToDictionary(m => m.GetProperty("name").GetString()!);
+        Assert.Equal("Completed", managers["winget"].GetProperty("installedScan").GetString());
+        Assert.Equal("2026-11-15T12:30:45.1234567Z", managers["winget"].GetProperty("installedCompletedAt").GetString());
+        Assert.Equal("2026-11-15T12:31:45.1234567Z", managers["winget"].GetProperty("updatesCompletedAt").GetString());
+        Assert.Equal("TimedOut", managers["pip"].GetProperty("installedScan").GetString());
+        Assert.Equal(JsonValueKind.Null, managers["pip"].GetProperty("installedCompletedAt").ValueKind);
+        Assert.Equal(JsonValueKind.Null, managers["pip"].GetProperty("updatesCompletedAt").ValueKind);
+
         JsonElement row = Assert.Single(result.GetProperty("installedPackages").EnumerateArray().ToList());
         Assert.Equal(JsonValueKind.Null, row.GetProperty("reportedScope").ValueKind);
         Assert.False(row.TryGetProperty("systemRestartPending", out _));
-
-        h.Backend.Snapshot = h.Backend.Snapshot with { UpdateCompletedUtc = completed.AddMinutes(1) };
-        result = Result(await h.RequestAsync(Uuid2, "GetInventorySnapshot"));
-        Assert.Equal("2026-11-15T12:31:45.1234567Z", result.GetProperty("updateCompletedAt").GetString());
         JsonElement updateRow = Assert.Single(result.GetProperty("updates").EnumerateArray().ToList());
         Assert.Equal("2.0", updateRow.GetProperty("newVersion").GetString());
         Assert.Equal("machine", updateRow.GetProperty("reportedScope").GetString());

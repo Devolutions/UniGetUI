@@ -159,7 +159,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
             {
                 string[] matches = PyPIIndexClient.SelectSearchMatches(
                     query,
-                    PyPIIndexClient.GetProjectNames(logger)
+                    PyPIIndexClient.GetProjectNames(logger, GetConfiguredIndexUrl())
                 );
 
                 logger.Log($"Matched {matches.Length} packages for query '{query}'");
@@ -211,6 +211,11 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 _indexUpdateCheckProbed = false;
                 _indexUpdateCheckSupported = false;
                 _interpreterVersion = default;
+            }
+
+            lock (_pipConfigurationLock)
+            {
+                _pipConfiguration = null;
             }
         }
 
@@ -296,20 +301,68 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                     return true;
             }
 
-            try
+            return ReadPipConfiguration().Any(IsIndexConfigurationLine);
+        }
+
+        private readonly object _pipConfigurationLock = new();
+        private IReadOnlyList<string>? _pipConfiguration;
+
+        private IReadOnlyList<string> ReadPipConfiguration()
+        {
+            lock (_pipConfigurationLock)
             {
-                foreach (string line in RunPipCommand(" config list", LoggableTaskType.OtherTask))
+                if (_pipConfiguration is not null)
+                    return _pipConfiguration;
+
+                try
                 {
-                    if (IsIndexConfigurationLine(line))
-                        return true;
+                    _pipConfiguration = RunPipCommand(" config list", LoggableTaskType.OtherTask);
                 }
+                catch (Exception e)
+                {
+                    Logger.Warn($"Pip: the pip configuration could not be read ({e.Message})");
+                    _pipConfiguration = [];
+                }
+
+                return _pipConfiguration;
             }
-            catch (Exception e)
+        }
+
+        internal string? GetConfiguredIndexUrl() =>
+            ResolveConfiguredIndexUrl(
+                Environment.GetEnvironmentVariable("PIP_INDEX_URL"),
+                ReadPipConfiguration()
+            );
+
+        internal static string? ResolveConfiguredIndexUrl(
+            string? environmentValue,
+            IEnumerable<string> configurationLines
+        )
+        {
+            if (!string.IsNullOrWhiteSpace(environmentValue))
+                return environmentValue.Trim();
+
+            string? globalValue = null;
+            foreach (string line in configurationLines)
             {
-                Logger.Warn($"Pip: the pip configuration could not be read ({e.Message})");
+                int separator = line.IndexOf('=');
+                if (separator < 0)
+                    continue;
+
+                string key = line[..separator].Trim();
+                string value = line[(separator + 1)..].Trim();
+                if (value.Length >= 2 && (value[0] is '\'' or '"') && value[^1] == value[0])
+                    value = value[1..^1];
+                if (value.Length == 0)
+                    continue;
+
+                if (key.Equals("install.index-url", StringComparison.OrdinalIgnoreCase))
+                    return value;
+                if (key.Equals("global.index-url", StringComparison.OrdinalIgnoreCase))
+                    globalValue = value;
             }
 
-            return false;
+            return globalValue;
         }
 
         private string? DetectInterpreterVersion()
@@ -1258,7 +1311,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 EnvironmentVariableTarget.Process
             );
 
-            _ = PyPIIndexClient.PreWarmIndexAsync();
+            _ = PyPIIndexClient.PreWarmIndexAsync(GetConfiguredIndexUrl);
         }
     }
 }

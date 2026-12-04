@@ -53,8 +53,10 @@ public sealed class PipManagerTests : IDisposable
         AllowCustomManagerPaths(false);
         SecureSettings.TEST_SecureSettingsRootOverride = null;
         Settings.ResetSettings();
+        PyPIIndexClient.TEST_PendingRefresh.Wait(TimeSpan.FromSeconds(30));
         PyPIIndexClient.TEST_CacheFilePathOverride = null;
         PyPIIndexClient.TEST_IndexDownloadOverride = null;
+        PyPIIndexClient.TEST_HttpHandlerOverride = null;
         PyPIIndexClient.TEST_ResetState();
         CoreData.TEST_DataDirectoryOverride = null;
         if (Directory.Exists(_testRoot))
@@ -593,6 +595,354 @@ public sealed class PipManagerTests : IDisposable
         Assert.False(File.Exists(legacyFile));
         Assert.Equal(["requests"], File.ReadAllLines(cacheFile));
         Assert.Empty(Directory.GetFiles(cacheDirectory, "*.tmp"));
+    }
+
+    [Fact]
+    public void AStaleIndexCacheAnswersTheSearchAtOnceAndIsRefreshedInTheBackground()
+    {
+        string cacheDirectory = Path.Combine(_testRoot, "Cache");
+        string cacheFile = Path.Combine(cacheDirectory, "pypi_simple_index.cache");
+        Directory.CreateDirectory(cacheDirectory);
+        File.WriteAllLines(cacheFile, ["requests"]);
+        File.SetLastWriteTime(cacheFile, DateTime.Now.AddDays(-3));
+
+        using ManualResetEventSlim release = new();
+        PyPIIndexClient.TEST_CacheFilePathOverride = cacheFile;
+        PyPIIndexClient.TEST_IndexDownloadOverride = () =>
+        {
+            release.Wait(TimeSpan.FromSeconds(30));
+            return ["requests", "pytest"];
+        };
+
+        Task<string[]> search = Task.Run(() => PyPIIndexClient.GetProjectNames());
+        Assert.True(search.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal(["requests"], search.Result);
+
+        Task refresh = PyPIIndexClient.TEST_PendingRefresh;
+        Assert.False(refresh.IsCompleted);
+        release.Set();
+        Assert.True(refresh.Wait(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(["requests", "pytest"], File.ReadAllLines(cacheFile));
+        Assert.Equal(["requests", "pytest"], PyPIIndexClient.GetProjectNames());
+    }
+
+    [Fact]
+    public void AFailedRefreshKeepsServingTheStaleIndexCache()
+    {
+        string cacheDirectory = Path.Combine(_testRoot, "Cache");
+        string cacheFile = Path.Combine(cacheDirectory, "pypi_simple_index.cache");
+        Directory.CreateDirectory(cacheDirectory);
+        File.WriteAllLines(cacheFile, ["requests"]);
+        DateTime written = DateTime.Now.AddDays(-3);
+        File.SetLastWriteTime(cacheFile, written);
+
+        int downloads = 0;
+        PyPIIndexClient.TEST_CacheFilePathOverride = cacheFile;
+        PyPIIndexClient.TEST_IndexDownloadOverride = () =>
+        {
+            Interlocked.Increment(ref downloads);
+            throw new HttpRequestException("The download timed out");
+        };
+
+        Assert.Equal(["requests"], PyPIIndexClient.GetProjectNames());
+        Assert.True(PyPIIndexClient.TEST_PendingRefresh.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, Volatile.Read(ref downloads));
+
+        Assert.Equal(["requests"], PyPIIndexClient.GetProjectNames());
+        Assert.True(PyPIIndexClient.TEST_PendingRefresh.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Equal(["requests"], File.ReadAllLines(cacheFile));
+        Assert.Equal(written, File.GetLastWriteTime(cacheFile));
+    }
+
+    [Fact]
+    public void AStaleMirrorIndexCacheIsRefreshedFromTheMirrorNotFromPyPI()
+    {
+        const string mirror = "https://mirror.example/simple/";
+        string cacheDirectory = Path.Combine(_testRoot, "Cache");
+        string defaultCacheFile = Path.Combine(cacheDirectory, "pypi_simple_index.cache");
+        PyPIIndexClient.TEST_CacheFilePathOverride = defaultCacheFile;
+        string mirrorCacheFile = PyPIIndexClient.GetCacheFilePath(mirror);
+        Directory.CreateDirectory(cacheDirectory);
+        File.WriteAllLines(mirrorCacheFile, ["internal-tool"]);
+        File.SetLastWriteTime(mirrorCacheFile, DateTime.Now.AddDays(-3));
+
+        using var handler = new SimpleIndexHandler(request =>
+            request.RequestUri!.Host == "mirror.example"
+                ? SimpleIndexHandler.Json("internal-tool", "internal-lib")
+                : throw new HttpRequestException("pypi.org must not be downloaded")
+        );
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(["internal-tool"], PyPIIndexClient.GetProjectNames(null, mirror));
+        Assert.True(PyPIIndexClient.TEST_PendingRefresh.Wait(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(["internal-tool", "internal-lib"], File.ReadAllLines(mirrorCacheFile));
+        Assert.Equal(["internal-tool", "internal-lib"], PyPIIndexClient.GetProjectNames(null, mirror));
+        Assert.False(File.Exists(defaultCacheFile));
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData(null, "", null)]
+    [InlineData("https://env.example/simple", "global.index-url='https://config.example/simple'", "https://env.example/simple")]
+    [InlineData(null, "global.index-url='https://config.example/simple'", "https://config.example/simple")]
+    [InlineData(null, "global.index-url=\"https://config.example/simple\"", "https://config.example/simple")]
+    [InlineData(null, "install.index-url='https://install.example/simple'\nglobal.index-url='https://global.example/simple'", "https://install.example/simple")]
+    [InlineData(null, "global.index-url='https://global.example/simple'\ninstall.index-url='https://install.example/simple'", "https://install.example/simple")]
+    [InlineData(null, "global.extra-index-url='https://extra.example/simple'", null)]
+    [InlineData(null, "download.index-url='https://download.example/simple'", null)]
+    [InlineData("  ", "global.index-url='https://config.example/simple'", "https://config.example/simple")]
+    public void TheConfiguredIndexUrlFollowsPipsPrecedence(
+        string? environmentValue,
+        string configuration,
+        string? expected
+    )
+    {
+        Assert.Equal(
+            expected,
+            Pip.ResolveConfiguredIndexUrl(
+                environmentValue,
+                configuration.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData(null, PyPIIndexClient.DefaultIndexUrl)]
+    [InlineData("", PyPIIndexClient.DefaultIndexUrl)]
+    [InlineData("https://pypi.org/simple", PyPIIndexClient.DefaultIndexUrl)]
+    [InlineData("https://PyPI.org/simple/", PyPIIndexClient.DefaultIndexUrl)]
+    [InlineData("C:\\wheels", PyPIIndexClient.DefaultIndexUrl)]
+    [InlineData("file:///C:/wheels", PyPIIndexClient.DefaultIndexUrl)]
+    [InlineData("not a url", PyPIIndexClient.DefaultIndexUrl)]
+    [InlineData("https://mirror.example/simple", "https://mirror.example/simple/")]
+    [InlineData("'https://mirror.example/pypi/simple/'", "https://mirror.example/pypi/simple/")]
+    [InlineData("http://10.0.0.5:8080/simple", "http://10.0.0.5:8080/simple/")]
+    public void IndexUrlsAreNormalizedAndPyPIItselfIsTheDefaultIndex(string? configured, string expected)
+    {
+        Assert.Equal(expected, PyPIIndexClient.NormalizeIndexUrl(configured));
+    }
+
+    [Fact]
+    public void AConfiguredMirrorIsSearchedAndCachedApartFromPyPI()
+    {
+        string cacheDirectory = Path.Combine(_testRoot, "Cache");
+        string defaultCacheFile = Path.Combine(cacheDirectory, "pypi_simple_index.cache");
+        PyPIIndexClient.TEST_CacheFilePathOverride = defaultCacheFile;
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            Assert.Equal("mirror.example", request.RequestUri!.Host);
+            Assert.Contains(
+                request.Headers.Accept,
+                accept => accept.MediaType == "application/vnd.pypi.simple.v1+json"
+            );
+            return SimpleIndexHandler.Json("internal-tool", "requests");
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(
+            ["internal-tool", "requests"],
+            PyPIIndexClient.GetProjectNames(null, "https://mirror.example/simple")
+        );
+
+        string mirrorCacheFile = PyPIIndexClient.GetCacheFilePath("https://mirror.example/simple/");
+        Assert.NotEqual(defaultCacheFile, mirrorCacheFile);
+        Assert.Equal(cacheDirectory, Path.GetDirectoryName(mirrorCacheFile));
+        Assert.Equal(["internal-tool", "requests"], File.ReadAllLines(mirrorCacheFile));
+        Assert.False(File.Exists(defaultCacheFile));
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("application/octet-stream")]
+    [InlineData("application/json")]
+    [InlineData(null)]
+    public void AMirrorServingTheJsonIndexUnderAnotherContentTypeIsStillUsed(string? contentType)
+    {
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.RequestUri!.Host != "pypi.tuna.tsinghua.edu.cn")
+                throw new HttpRequestException("pypi.org must not be downloaded");
+
+            var content = new ByteArrayContent(
+                System.Text.Encoding.UTF8.GetBytes(
+                    "{\"meta\": {\"api-version\": \"1.1\", \"_last-serial\": 1}, \"projects\": [{\"name\": \"0\"}, {\"name\": \"requests\"}]}"
+                )
+            );
+            if (contentType is not null)
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(contentType);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = content };
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(
+            ["0", "requests"],
+            PyPIIndexClient.GetProjectNames(null, "https://pypi.tuna.tsinghua.edu.cn/simple")
+        );
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public void ThePyPIAndMirrorIndexCachesNeverMix()
+    {
+        string cacheDirectory = Path.Combine(_testRoot, "Cache");
+        string defaultCacheFile = Path.Combine(cacheDirectory, "pypi_simple_index.cache");
+        Directory.CreateDirectory(cacheDirectory);
+        File.WriteAllLines(defaultCacheFile, ["requests", "pytest"]);
+        PyPIIndexClient.TEST_CacheFilePathOverride = defaultCacheFile;
+
+        using var handler = new SimpleIndexHandler(request =>
+            request.RequestUri!.Host == "mirror.example"
+                ? SimpleIndexHandler.Json("internal-tool")
+                : throw new HttpRequestException("pypi.org must be read from its cache")
+        );
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(["requests", "pytest"], PyPIIndexClient.GetProjectNames());
+        Assert.Equal(["internal-tool"], PyPIIndexClient.GetProjectNames(null, "https://mirror.example/simple/"));
+        Assert.Equal(["requests", "pytest"], PyPIIndexClient.GetProjectNames(null, null));
+        Assert.Equal(["internal-tool"], PyPIIndexClient.GetProjectNames(null, "https://mirror.example/simple/"));
+
+        Assert.Equal(["requests", "pytest"], File.ReadAllLines(defaultCacheFile));
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("text/html")]
+    [InlineData("406")]
+    [InlineData("malformed-json")]
+    public void AMirrorThatDoesNotServeJsonFallsBackToPyPIAndIsNotAskedAgain(string mirrorAnswer)
+    {
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        int mirrorRequests = 0;
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.RequestUri!.Host != "mirror.example")
+                return SimpleIndexHandler.Json("requests");
+
+            Interlocked.Increment(ref mirrorRequests);
+            return mirrorAnswer switch
+            {
+                "406" => new HttpResponseMessage(System.Net.HttpStatusCode.NotAcceptable),
+                "malformed-json" => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "<html>",
+                        System.Text.Encoding.UTF8,
+                        "application/vnd.pypi.simple.v1+json"
+                    ),
+                },
+                _ => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "<html><body><a href=\"/simple/requests/\">requests</a></body></html>",
+                        System.Text.Encoding.UTF8,
+                        "text/html"
+                    ),
+                },
+            };
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(["requests"], PyPIIndexClient.GetProjectNames(null, "https://mirror.example/simple/"));
+        Assert.Equal(["requests"], PyPIIndexClient.GetProjectNames(null, "https://mirror.example/simple/"));
+
+        Assert.Equal(1, mirrorRequests);
+        Assert.False(File.Exists(PyPIIndexClient.GetCacheFilePath("https://mirror.example/simple/")));
+    }
+
+    [Fact]
+    public void AnUnreachableMirrorFallsBackToPyPIAndIsRetriedLater()
+    {
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        const string mirror = "https://mirror.example/simple/";
+        int mirrorRequests = 0;
+        bool mirrorDown = true;
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.RequestUri!.Host != "mirror.example")
+                return SimpleIndexHandler.Json("requests");
+
+            Interlocked.Increment(ref mirrorRequests);
+            return Volatile.Read(ref mirrorDown)
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable)
+                : SimpleIndexHandler.Json("internal-tool");
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(["requests"], PyPIIndexClient.GetProjectNames(null, mirror));
+        Volatile.Write(ref mirrorDown, false);
+        Assert.Equal(["requests"], PyPIIndexClient.GetProjectNames(null, mirror));
+        Assert.Equal(1, Volatile.Read(ref mirrorRequests));
+
+        TimeSpan previousDelay = PyPIIndexClient.UnreachableIndexRetryDelay;
+        try
+        {
+            PyPIIndexClient.TEST_ResetState();
+            PyPIIndexClient.UnreachableIndexRetryDelay = TimeSpan.Zero;
+            Volatile.Write(ref mirrorDown, true);
+            Assert.Equal(["requests"], PyPIIndexClient.GetProjectNames(null, mirror));
+
+            Volatile.Write(ref mirrorDown, false);
+            Assert.Equal(["internal-tool"], PyPIIndexClient.GetProjectNames(null, mirror));
+            Assert.Equal(3, Volatile.Read(ref mirrorRequests));
+        }
+        finally
+        {
+            PyPIIndexClient.UnreachableIndexRetryDelay = previousDelay;
+        }
+    }
+
+    [Fact]
+    public void MirrorCredentialsAreSentAsBasicAuthAndKeptOutOfTheRequestUrl()
+    {
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            Assert.Equal("https://mirror.example/simple/", request.RequestUri!.AbsoluteUri);
+            Assert.Equal("Basic", request.Headers.Authorization?.Scheme);
+            Assert.Equal(
+                "build user:p@ss:word",
+                System.Text.Encoding.UTF8.GetString(
+                    Convert.FromBase64String(request.Headers.Authorization!.Parameter!)
+                )
+            );
+            return SimpleIndexHandler.Json("internal-tool");
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        const string indexUrl = "https://build%20user:p%40ss%3Aword@mirror.example/simple/";
+        Assert.Equal(["internal-tool"], PyPIIndexClient.GetProjectNames(null, indexUrl));
+
+        string cacheFile = Path.GetFileName(
+            PyPIIndexClient.GetCacheFilePath(PyPIIndexClient.NormalizeIndexUrl(indexUrl))
+        );
+        Assert.DoesNotContain("build", cacheFile, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("mirror", cacheFile, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, handler.Requests);
     }
 
     [Fact]
@@ -1168,6 +1518,40 @@ public sealed class PipManagerTests : IDisposable
             response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\"");
             return Task.FromResult(response);
         }
+    }
+
+    private sealed class SimpleIndexHandler(Func<HttpRequestMessage, HttpResponseMessage> respond)
+        : HttpMessageHandler
+    {
+        private int _requests;
+
+        public int Requests => Volatile.Read(ref _requests);
+
+        public static HttpResponseMessage Json(params string[] names) =>
+            new(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"meta\":{\"api-version\":\"1.0\"},\"projects\":["
+                        + string.Join(",", names.Select(name => $"{{\"name\":\"{name}\"}}"))
+                        + "]}",
+                    System.Text.Encoding.UTF8,
+                    "application/vnd.pypi.simple.v1+json"
+                ),
+            };
+
+        protected override HttpResponseMessage Send(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            Interlocked.Increment(ref _requests);
+            return respond(request);
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        ) => Task.FromResult(Send(request, cancellationToken));
     }
 
     private sealed class StalledHandler : HttpMessageHandler

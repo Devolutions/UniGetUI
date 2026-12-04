@@ -157,14 +157,19 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
             INativeTaskLogger logger = TaskLogger.CreateNew(LoggableTaskType.FindPackages);
             try
             {
-                string[] matches = PyPIIndexClient.SelectSearchMatches(
-                    query,
-                    PyPIIndexClient.GetProjectNames(logger, GetConfiguredIndexUrl())
+                string[] names = PyPIIndexClient.GetProjectNames(
+                    logger,
+                    GetConfiguredIndexUrl(),
+                    out string servedIndexUrl
                 );
+                string[] matches = PyPIIndexClient.SelectSearchMatches(query, names);
 
                 logger.Log($"Matched {matches.Length} packages for query '{query}'");
 
-                Dictionary<string, string?> latestVersions = PyPIProjectClient.FetchLatestVersions(matches);
+                Dictionary<string, string?> latestVersions =
+                    servedIndexUrl == PyPIIndexClient.DefaultIndexUrl
+                        ? PyPIProjectClient.FetchLatestVersions(matches)
+                        : [];
 
                 List<Package> packages = [];
                 for (int i = 0; i < matches.Length; i++)
@@ -316,7 +321,11 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
 
                 try
                 {
-                    _pipConfiguration = RunPipCommand(" config list", LoggableTaskType.OtherTask);
+                    _pipConfiguration = RunPipCommand(
+                        " config list",
+                        LoggableTaskType.OtherTask,
+                        RedactUrlCredentials
+                    );
                 }
                 catch (Exception e)
                 {
@@ -328,11 +337,13 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
             }
         }
 
-        internal string? GetConfiguredIndexUrl() =>
-            ResolveConfiguredIndexUrl(
-                Environment.GetEnvironmentVariable("PIP_INDEX_URL"),
-                ReadPipConfiguration()
-            );
+        internal string? GetConfiguredIndexUrl()
+        {
+            string? environmentValue = Environment.GetEnvironmentVariable("PIP_INDEX_URL");
+            return string.IsNullOrWhiteSpace(environmentValue)
+                ? ResolveConfiguredIndexUrl(null, ReadPipConfiguration())
+                : environmentValue.Trim();
+        }
 
         internal static string? ResolveConfiguredIndexUrl(
             string? environmentValue,
@@ -809,8 +820,19 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
         private static string GetListingFormatArgument() =>
             PackageListingScope.IsListingOnly ? "--format=columns " : "";
 
-        private IReadOnlyList<string> RunPipCommand(string arguments, LoggableTaskType taskType)
+        [GeneratedRegex(@"(?<=://)[^/\s'""@]+@", RegexOptions.CultureInvariant)]
+        private static partial Regex UrlCredentialsPattern();
+
+        internal static string RedactUrlCredentials(string text) =>
+            UrlCredentialsPattern().Replace(text, "****@");
+
+        private IReadOnlyList<string> RunPipCommand(
+            string arguments,
+            LoggableTaskType taskType,
+            Func<string, string>? redactLog = null
+        )
         {
+            redactLog ??= static text => text;
             using Process p = new()
             {
                 StartInfo = new ProcessStartInfo
@@ -834,11 +856,11 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
             List<string> outputLines = [];
             while ((line = p.StandardOutput.ReadLine()) is not null)
             {
-                logger.AddToStdOut(line);
+                logger.AddToStdOut(redactLog(line));
                 outputLines.Add(line);
             }
 
-            string error = p.StandardError.ReadToEnd();
+            string error = redactLog(p.StandardError.ReadToEnd());
             logger.AddToStdErr(error);
             p.WaitForExit();
             logger.Close(p.ExitCode);

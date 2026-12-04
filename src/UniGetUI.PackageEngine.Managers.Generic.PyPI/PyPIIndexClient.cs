@@ -26,11 +26,13 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
         private const string LegacyCacheFileName = "pip_simple_index.cache";
         private const string SimpleIndexJsonMediaType = "application/vnd.pypi.simple.v1+json";
 
+        private readonly record struct IndexResult(string[] Names, string IndexUrl);
+
         private sealed class IndexState
         {
             public string[]? Names;
             public DateTime Timestamp = DateTime.MinValue;
-            public Task<string[]>? Inflight;
+            public Task<IndexResult>? Inflight;
             public Task? Refresh;
         }
 
@@ -126,14 +128,23 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
         /// </summary>
         /// <exception cref="HttpRequestException">The fresh download failed.</exception>
         /// <exception cref="InvalidDataException">The fresh download was malformed.</exception>
-        internal static string[] GetProjectNames(INativeTaskLogger? logger = null, string? indexUrl = null)
+        internal static string[] GetProjectNames(INativeTaskLogger? logger = null, string? indexUrl = null) =>
+            GetProjectNames(logger, indexUrl, out _);
+
+        internal static string[] GetProjectNames(
+            INativeTaskLogger? logger,
+            string? indexUrl,
+            out string servedIndexUrl
+        )
         {
             // A use starts here: a release scheduled by an earlier search must not drop the
             // index this search is about to read.
             lock (_cacheLock) { _cacheUseStamp++; }
             try
             {
-                return GetProjectNamesCore(NormalizeIndexUrl(indexUrl), logger);
+                IndexResult result = GetProjectNamesCore(NormalizeIndexUrl(indexUrl), logger);
+                servedIndexUrl = result.IndexUrl;
+                return result.Names;
             }
             finally
             {
@@ -163,9 +174,9 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
             });
         }
 
-        private static string[] GetProjectNamesCore(string indexUrl, INativeTaskLogger? logger)
+        private static IndexResult GetProjectNamesCore(string indexUrl, INativeTaskLogger? logger)
         {
-            Task<string[]> load;
+            Task<IndexResult> load;
             lock (_cacheLock)
             {
                 if (
@@ -182,7 +193,7 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                 {
                     if ((DateTime.Now - state.Timestamp).TotalHours >= CacheMaxAgeHours)
                         StartBackgroundRefresh(indexUrl, state);
-                    return state.Names;
+                    return new IndexResult(state.Names, indexUrl);
                 }
 
                 if (state.Inflight is null)
@@ -204,16 +215,16 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
         /// Reads the index from the file cache or downloads it, and leaves the in-flight slot
         /// empty whether it succeeded or not, so a failed load is retried by the next search.
         /// </summary>
-        private static string[] LoadProjectNames(string indexUrl, IndexState state, INativeTaskLogger? logger)
+        private static IndexResult LoadProjectNames(string indexUrl, IndexState state, INativeTaskLogger? logger)
         {
             try
             {
                 if (indexUrl == DefaultIndexUrl)
-                    return LoadIndex(indexUrl, state, logger);
+                    return new IndexResult(LoadIndex(indexUrl, state, logger), indexUrl);
 
                 try
                 {
-                    return LoadIndex(indexUrl, state, logger);
+                    return new IndexResult(LoadIndex(indexUrl, state, logger), indexUrl);
                 }
                 catch (Exception e)
                 {

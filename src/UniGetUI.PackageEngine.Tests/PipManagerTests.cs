@@ -791,6 +791,83 @@ public sealed class PipManagerTests : IDisposable
     }
 
     [Fact]
+    public void TheIndexThatServedTheNamesIsReportedSoMirrorNamesAreNotLookedUpOnPyPI()
+    {
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        using var handler = new SimpleIndexHandler(request =>
+            request.RequestUri!.Host switch
+            {
+                "private.example" => SimpleIndexHandler.Json("internal-tool"),
+                "html.example" => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent("<html></html>", System.Text.Encoding.UTF8, "text/html"),
+                },
+                _ => SimpleIndexHandler.Json("requests"),
+            }
+        );
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(
+            ["internal-tool"],
+            PyPIIndexClient.GetProjectNames(null, "https://private.example/simple", out string served)
+        );
+        Assert.Equal("https://private.example/simple/", served);
+
+        Assert.Equal(
+            ["internal-tool"],
+            PyPIIndexClient.GetProjectNames(null, "https://private.example/simple", out served)
+        );
+        Assert.Equal("https://private.example/simple/", served);
+
+        Assert.Equal(
+            ["requests"],
+            PyPIIndexClient.GetProjectNames(null, "https://html.example/simple", out served)
+        );
+        Assert.Equal(PyPIIndexClient.DefaultIndexUrl, served);
+
+        Assert.Equal(
+            ["requests"],
+            PyPIIndexClient.GetProjectNames(null, "https://html.example/simple", out served)
+        );
+        Assert.Equal(PyPIIndexClient.DefaultIndexUrl, served);
+
+        Assert.Equal(["requests"], PyPIIndexClient.GetProjectNames(null, null, out served));
+        Assert.Equal(PyPIIndexClient.DefaultIndexUrl, served);
+    }
+
+    [Theory]
+    [InlineData(
+        "global.index-url='https://build:s3cr%40t@nexus.example/simple'",
+        "global.index-url='https://****@nexus.example/simple'"
+    )]
+    [InlineData(
+        ":env:.index-url='https://token@nexus.example/simple'",
+        ":env:.index-url='https://****@nexus.example/simple'"
+    )]
+    [InlineData(
+        "install.extra-index-url='https://a:b@one.example/simple https://c:d@two.example/simple'",
+        "install.extra-index-url='https://****@one.example/simple https://****@two.example/simple'"
+    )]
+    [InlineData(
+        "global.index-url='https://mirror.example/simple'",
+        "global.index-url='https://mirror.example/simple'"
+    )]
+    [InlineData(
+        "global.find-links='https://mirror.example/wheels/@latest'",
+        "global.find-links='https://mirror.example/wheels/@latest'"
+    )]
+    [InlineData("global.timeout='60'", "global.timeout='60'")]
+    public void PipConfigurationIsLoggedWithoutUrlCredentials(string line, string expected)
+    {
+        Assert.Equal(expected, Pip.RedactUrlCredentials(line));
+    }
+
+    [Fact]
     public void ThePyPIAndMirrorIndexCachesNeverMix()
     {
         string cacheDirectory = Path.Combine(_testRoot, "Cache");

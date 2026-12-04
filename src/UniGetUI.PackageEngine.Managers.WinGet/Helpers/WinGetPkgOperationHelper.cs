@@ -661,6 +661,22 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         OperationType operation,
         IReadOnlyList<string> processOutput,
         int returnCode
+    ) => GetWinGetOperationResult(package, operation, processOutput, returnCode, null);
+
+    protected override OperationVeredict _getOperationResult(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options
+    ) => GetWinGetOperationResult(package, operation, processOutput, returnCode, options);
+
+    private OperationVeredict GetWinGetOperationResult(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? operationOptions
     )
     {
         // See https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md for reference
@@ -675,17 +691,21 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
             ReportedElevatedPerUserOperation(returnCode)
             && linkElevatedEntry is { MachineScope: false }
             && package.OverridenOptions.RunAsAdministrator is true
-            && !ProcessIsElevated()
-            && !InstallOptionsFactory.LoadApplicable(package).RunAsAdministrator
         )
         {
-            Logger.Warn(
-                $"WinGet refuses to change the per-user portable package {package.Id} with administrator rights; "
-                    + "retrying without them, so its command aliases may be replaced by a PATH entry"
-            );
             ElevatedPerUserPortablesRefused = true;
-            package.OverridenOptions.RunAsAdministrator = false;
-            return OperationVeredict.AutoRetry;
+            if (
+                !ProcessIsElevated()
+                && !(operationOptions ?? InstallOptionsFactory.LoadApplicable(package)).RunAsAdministrator
+            )
+            {
+                Logger.Warn(
+                    $"WinGet refuses to change the per-user portable package {package.Id} with administrator rights; "
+                        + "retrying without them, so its command aliases may be replaced by a PATH entry"
+                );
+                package.OverridenOptions.RunAsAdministrator = false;
+                return OperationVeredict.AutoRetry;
+            }
         }
 
         if (uintCode is 0x8A150109 or 0x8A15010B)

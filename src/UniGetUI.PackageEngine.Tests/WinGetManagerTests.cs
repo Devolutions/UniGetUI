@@ -5193,6 +5193,73 @@ public sealed class WinGetManagerTests : IDisposable
         if (CoreTools.IsAdministrator())
             return;
 
+        var (status, output, elevator, cmd) = RunPortableUpdateAgainstARefusingElevator(new InstallOptions());
+
+        var launched = output.Where(line => line.StartsWith(" - FileName:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(OperationStatus.Succeeded, status);
+        Assert.Equal(2, launched.Count);
+        Assert.Contains(elevator, launched[0]);
+        Assert.Contains(cmd, launched[1]);
+        Assert.DoesNotContain(elevator, launched[1]);
+        Assert.Contains(output, line => line.Contains("Retrying operation automatically"));
+        Assert.True(WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused);
+    }
+
+    [Fact]
+    public void WinGetDoesNotRetryAPerUserPortableUnelevatedWhenTheOperationItselfAsksForAdministratorRights()
+    {
+        if (CoreTools.IsAdministrator())
+            return;
+
+        var (status, output, elevator, _) = RunPortableUpdateAgainstARefusingElevator(
+            new InstallOptions { RunAsAdministrator = true }
+        );
+
+        var launched = output.Where(line => line.StartsWith(" - FileName:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(OperationStatus.Failed, status);
+        Assert.Single(launched);
+        Assert.Contains(elevator, launched[0]);
+        Assert.DoesNotContain(output, line => line.Contains("Retrying operation automatically"));
+        Assert.True(WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused);
+    }
+
+    [Fact]
+    public void WinGetJudgesThePortableRetryOnTheOperationsOwnOptionsRatherThanTheSavedOnes()
+    {
+        var manager = new WinGet();
+        var package = CreatePortablePackage(manager);
+        var veredicts = new List<OperationVeredict>();
+
+        WithPortableLinkSeams(
+            canElevate: true,
+            canCreateSymlinks: false,
+            () => WithProcessElevated(
+                false,
+                () =>
+                {
+                    manager.OperationHelper.ApplyElevationRequirements(package, new InstallOptions(), OperationType.Update);
+                    veredicts.Add(
+                        manager.OperationHelper.GetResult(
+                            package,
+                            OperationType.Update,
+                            [],
+                            unchecked((int)0x8A15007Du),
+                            new InstallOptions { RunAsAdministrator = true }
+                        )
+                    );
+                }
+            )
+        );
+
+        Assert.Equal([OperationVeredict.Failure], veredicts);
+        Assert.True(package.OverridenOptions.RunAsAdministrator);
+        Assert.True(WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused);
+    }
+
+    private (OperationStatus Status, List<string> Output, string Elevator, string Cmd) RunPortableUpdateAgainstARefusingElevator(
+        InstallOptions options
+    )
+    {
         string cmd = Path.Join(Environment.SystemDirectory, "cmd.exe");
         var manager = new WinGet
         {
@@ -5234,7 +5301,7 @@ public sealed class WinGetManagerTests : IDisposable
                     false,
                     () =>
                     {
-                        operation = new UpdatePackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+                        operation = new UpdatePackageOperation(package, options, IgnoreParallelInstalls: true);
                         Assert.True(Task.Run(() => operation.MainThread()).Wait(TimeSpan.FromSeconds(60)));
                     }
                 )
@@ -5247,15 +5314,7 @@ public sealed class WinGetManagerTests : IDisposable
             operation?.Dispose();
         }
 
-        var output = operation!.GetOutput().Select(line => line.Item1).ToList();
-        var launched = output.Where(line => line.StartsWith(" - FileName:", StringComparison.Ordinal)).ToList();
-        Assert.Equal(OperationStatus.Succeeded, operation.Status);
-        Assert.Equal(2, launched.Count);
-        Assert.Contains(refusingElevator, launched[0]);
-        Assert.Contains(cmd, launched[1]);
-        Assert.DoesNotContain(refusingElevator, launched[1]);
-        Assert.Contains(output, line => line.Contains("Retrying operation automatically"));
-        Assert.True(WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused);
+        return (operation!.Status, operation.GetOutput().Select(line => line.Item1).ToList(), refusingElevator, cmd);
     }
 
     private static void WithProcessElevated(bool elevated, Action run)

@@ -6,15 +6,18 @@ using UniGetUI.Core.Data;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager;
+using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Managers.WingetManager;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
+using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Assertions;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
+using UniGetUI.PackageEngine.Tests.Infrastructure.Helpers;
 
 namespace UniGetUI.PackageEngine.Tests;
 
@@ -51,6 +54,7 @@ public sealed class WinGetManagerTests : IDisposable
         SetNoPackagesHaveBeenLoaded(false);
         NativePackageHandler.Clear();
         WinGetHelper.Instance = null!;
+        WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused = false;
         CoreData.TEST_DataDirectoryOverride = null;
         if (Directory.Exists(_testRoot))
         {
@@ -5072,6 +5076,200 @@ public sealed class WinGetManagerTests : IDisposable
 
         Assert.Equal([linksDirectory], Directory.GetDirectories(Path.Combine(_testRoot, "ProbeRoot")));
         Assert.Empty(Directory.EnumerateFileSystemEntries(linksDirectory));
+    }
+
+    [Fact]
+    public void WinGetRetriesAPerUserPortableUnelevatedOnceWhenItRefusesTheLinkElevation()
+    {
+        var manager = new WinGet();
+        var package = CreatePortablePackage(manager);
+        var veredicts = new List<OperationVeredict>();
+
+        WithPortableLinkSeams(
+            canElevate: true,
+            canCreateSymlinks: false,
+            () => WithProcessElevated(
+                false,
+                () =>
+                {
+                    manager.OperationHelper.ApplyElevationRequirements(package, new InstallOptions(), OperationType.Update);
+                    Assert.True(package.OverridenOptions.RunAsAdministrator);
+
+                    veredicts.Add(
+                        manager.OperationHelper.GetResult(package, OperationType.Update, [], unchecked((int)0x8A15007Du))
+                    );
+                    Assert.False(package.OverridenOptions.RunAsAdministrator);
+
+                    manager.OperationHelper.ApplyElevationRequirements(package, new InstallOptions(), OperationType.Update);
+                    veredicts.Add(
+                        manager.OperationHelper.GetResult(package, OperationType.Update, [], unchecked((int)0x8A15007Du))
+                    );
+                }
+            )
+        );
+
+        Assert.Equal([OperationVeredict.AutoRetry, OperationVeredict.Failure], veredicts);
+        Assert.False(package.OverridenOptions.RunAsAdministrator);
+        Assert.True(WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused);
+    }
+
+    [Fact]
+    public void WinGetDoesNotRetryAnElevationItDidNotForceForPortableLinks()
+    {
+        var manager = new WinGet();
+        var package = CreatePortablePackage(manager);
+        package.OverridenOptions.RunAsAdministrator = true;
+
+        var veredict = OperationVeredict.Success;
+        WithProcessElevated(
+            false,
+            () => veredict = manager.OperationHelper.GetResult(
+                package,
+                OperationType.Update,
+                [],
+                unchecked((int)0x8A15007Du)
+            )
+        );
+
+        Assert.Equal(OperationVeredict.Failure, veredict);
+        Assert.True(package.OverridenOptions.RunAsAdministrator);
+        Assert.False(WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused);
+    }
+
+    [Fact]
+    public void WinGetDoesNotRetryAMachineScopePortableUnelevated()
+    {
+        var manager = new WinGet();
+        var package = CreatePortablePackage(manager);
+        var machineEntry = FfmpegPortableEntry with { MachineScope = true };
+
+        var veredict = OperationVeredict.Success;
+        WithPortableLinkSeams(
+            canElevate: true,
+            canCreateSymlinks: false,
+            () => WithProcessElevated(
+                false,
+                () =>
+                {
+                    WinGetPkgOperationHelper.ApplyPortableLinkElevation(package, OperationType.Update, machineEntry);
+                    veredict = manager.OperationHelper.GetResult(
+                        package,
+                        OperationType.Update,
+                        [],
+                        unchecked((int)0x8A15007Du)
+                    );
+                }
+            )
+        );
+
+        Assert.Equal(OperationVeredict.Failure, veredict);
+        Assert.True(package.OverridenOptions.RunAsAdministrator);
+    }
+
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, true)]
+    public void WinGetStopsElevatingPerUserPortablesForLinksOnceItRefusedTo(bool machineScope, bool? expected)
+    {
+        var package = CreatePortablePackage(new WinGet());
+        WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused = true;
+
+        WithPortableLinkSeams(
+            canElevate: true,
+            canCreateSymlinks: false,
+            () => WinGetPkgOperationHelper.ApplyPortableLinkElevation(
+                package,
+                OperationType.Update,
+                FfmpegPortableEntry with { MachineScope = machineScope }
+            )
+        );
+
+        Assert.Equal(expected, package.OverridenOptions.RunAsAdministrator);
+    }
+
+    [Fact]
+    public void WinGetFinishesAPerUserPortableUpdateUnelevatedAfterTheElevatedAttemptIsRefused()
+    {
+        if (CoreTools.IsAdministrator())
+            return;
+
+        string cmd = Path.Join(Environment.SystemDirectory, "cmd.exe");
+        var manager = new WinGet
+        {
+            Status = new ManagerStatus
+            {
+                Found = true,
+                ExecutablePath = cmd,
+                ExecutableCallArgs = "",
+                OperationCallArgs = ["/c", "exit", "0"],
+            },
+        };
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithName("RipGrep MSVC")
+            .WithId("BurntSushi.ripgrep.MSVC")
+            .WithVersion("15.2.0")
+            .WithNewVersion("16.0.0")
+            .Build();
+        string refusingElevator = FailingCommandScript.Create(
+            _testRoot,
+            unchecked((int)0x8A15007Du),
+            "The requested operation is not permitted from an administrator context on packages installed within the user scope."
+        );
+        _ = new DiscoverablePackagesLoader([]);
+        _ = new UpgradablePackagesLoader([]);
+        _ = new InstalledPackagesLoader([]);
+
+        string previousElevator = CoreData.ElevatorPath;
+        string previousElevatorArgs = CoreData.ElevatorArgs;
+        CoreData.ElevatorPath = refusingElevator;
+        CoreData.ElevatorArgs = "";
+        UpdatePackageOperation? operation = null;
+        try
+        {
+            WithPortableLinkSeams(
+                canElevate: true,
+                canCreateSymlinks: false,
+                () => WithProcessElevated(
+                    false,
+                    () =>
+                    {
+                        operation = new UpdatePackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+                        Assert.True(Task.Run(() => operation.MainThread()).Wait(TimeSpan.FromSeconds(60)));
+                    }
+                )
+            );
+        }
+        finally
+        {
+            CoreData.ElevatorPath = previousElevator;
+            CoreData.ElevatorArgs = previousElevatorArgs;
+            operation?.Dispose();
+        }
+
+        var output = operation!.GetOutput().Select(line => line.Item1).ToList();
+        var launched = output.Where(line => line.StartsWith(" - FileName:", StringComparison.Ordinal)).ToList();
+        Assert.Equal(OperationStatus.Succeeded, operation.Status);
+        Assert.Equal(2, launched.Count);
+        Assert.Contains(refusingElevator, launched[0]);
+        Assert.Contains(cmd, launched[1]);
+        Assert.DoesNotContain(refusingElevator, launched[1]);
+        Assert.Contains(output, line => line.Contains("Retrying operation automatically"));
+        Assert.True(WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused);
+    }
+
+    private static void WithProcessElevated(bool elevated, Action run)
+    {
+        Func<bool> previous = WinGetPkgOperationHelper.ProcessIsElevated;
+        WinGetPkgOperationHelper.ProcessIsElevated = () => elevated;
+        try
+        {
+            run();
+        }
+        finally
+        {
+            WinGetPkgOperationHelper.ProcessIsElevated = previous;
+        }
     }
 
     private static Package CreatePortablePackage(WinGet manager) =>

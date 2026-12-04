@@ -119,6 +119,41 @@ public class PolicyReplacementExecutorTests
         Assert.Equal(PolicyElevationDisposition.Rejected, disposition);
     }
 
+    [Theory]
+    [InlineData("BrokerBusy", "too many connections", "BrokerBusy")]
+    [InlineData("BrokerPaused", "package broker is busy; retry later", "BrokerBusy")]
+    [InlineData("BrokerPaused", "active policy is unavailable", "BrokerPaused")]
+    public async Task BusyOrPausedBrokerReply_IsRejectedAndForwardsTheBusyCode(
+        string code,
+        string message,
+        string expectedCode)
+    {
+        var transport = new ServiceUnavailableTransport(
+            $$"""{"ResponseKind":"ErrorResponse","ResponseVersion":"1.0","Server":{"ServerVersion":"1","Transport":"HttpNamedPipe"},"Code":"{{code}}","Message":"{{message}}"}""");
+        using var client = new BrokerClient(
+            PolicyReplacementExecutor.CreateClientOptions(@"CONTOSO\tester", transport));
+
+        BrokerClientException exception = await Assert.ThrowsAsync<BrokerClientException>(
+            () => client.GetPolicy(CancellationToken.None));
+
+        Assert.Equal(PolicyElevationDisposition.Rejected, PolicyReplacementExecutor.GetFailureDisposition(exception));
+        Assert.Equal(expectedCode, PolicyReplacementExecutor.GetBrokerErrorCode(exception));
+    }
+
+    private sealed class ServiceUnavailableTransport(string body) : IBrokerTransport
+    {
+        public Transport Kind => Transport.HttpNamedPipe;
+
+        public Task<BrokerTransportResponse> Send(
+            BrokerTransportRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BrokerTransportResponse { StatusCode = 503, Body = body });
+
+        public void Dispose()
+        {
+        }
+    }
+
     private static string FindRepositoryRoot()
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory);

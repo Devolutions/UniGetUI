@@ -206,6 +206,11 @@ public sealed partial class BrokerPolicyManagementService : IBrokerPolicyManagem
                 return BrokerPolicyManagementStatus.UnsupportedPolicyFilesystem;
         }
 
+        if (BrokerPolicyFailure.IsBusy(ex))
+        {
+            return BrokerPolicyManagementStatus.Busy;
+        }
+
         return ex.Kind switch
         {
             _ when BrokerPolicyFailure.IsTransportUnavailable(ex) => MapUnreachable(ex),
@@ -249,6 +254,11 @@ public sealed partial class BrokerPolicyManagementService : IBrokerPolicyManagem
         if (ex.BrokerError?.Code == ErrorCode.MalformedDraft)
         {
             return BrokerPolicyValidationStatus.MalformedDraft;
+        }
+
+        if (BrokerPolicyFailure.IsBusy(ex))
+        {
+            return BrokerPolicyValidationStatus.Busy;
         }
 
         return ex.Kind switch

@@ -672,6 +672,11 @@ public partial class AgentPolicyInspectorViewModel : ViewModelBase, IDisposable
                     CoreTools.Translate("Devolutions Agent supports policy management but could not provide the current state. Review the Agent configuration and try again."),
                     InfoBarSeverity.Error);
                 break;
+            case BrokerPolicyManagementStatus.Busy:
+                SetManagementStatus(
+                    BrokerFailureDescriber.DescribeBusy(),
+                    InfoBarSeverity.Warning);
+                break;
             default:
                 SetManagementStatus(
                     CoreTools.Translate("The policy management response is invalid"),

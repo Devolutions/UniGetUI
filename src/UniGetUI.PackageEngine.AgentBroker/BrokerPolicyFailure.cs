@@ -3,7 +3,7 @@ using Devolutions.Now.Policy.Client;
 
 namespace UniGetUI.PackageEngine.AgentBroker;
 
-internal static class BrokerPolicyFailure
+public static class BrokerPolicyFailure
 {
     public static bool IsTransportUnavailable(BrokerClientException exception) =>
         exception.Kind is BrokerClientErrorKind.BrokerUnavailable or BrokerClientErrorKind.Timeout
@@ -16,6 +16,18 @@ internal static class BrokerPolicyFailure
     public static bool IsClientNotAuthenticated(BrokerClientException exception) =>
         exception.StatusCode is 401
         || exception.BrokerError?.Code is ErrorCode.Unauthorized or ErrorCode.Unauthenticated;
+
+    /// <summary>
+    /// True when the broker refused the request because it is over its connection limit, a
+    /// rejection that started no work. Brokers before <see cref="ErrorCode.BrokerBusy"/> answer
+    /// it with <see cref="ErrorCode.BrokerPaused"/>, which they also use for "no valid policy";
+    /// only their busy reply says so in its message.
+    /// </summary>
+    public static bool IsBusy(BrokerClientException exception) =>
+        exception.BrokerError is { } error
+        && (error.Code is ErrorCode.BrokerBusy
+            || (error.Code is ErrorCode.BrokerPaused
+                && error.Message?.Contains("busy", StringComparison.OrdinalIgnoreCase) is true));
 
     public static bool IsAccessDenied(BrokerClientException exception) =>
         exception.BrokerError is { } error

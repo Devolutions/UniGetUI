@@ -464,6 +464,9 @@ public sealed class PolicyEditorDialogViewModel : ObservableObject, IDisposable
                 CoreTools.Translate("Communication with the elevated helper failed."),
             PolicyWriteFailureKind.HelperFailed =>
                 CoreTools.Translate("The elevated helper stopped unexpectedly."),
+            PolicyWriteFailureKind.BrokerRejected or PolicyWriteFailureKind.None
+                when errorCode == ErrorCode.BrokerBusy =>
+                CoreTools.Translate("Devolutions Agent is handling too many requests right now. No changes were saved. Wait a moment, then try again."),
             PolicyWriteFailureKind.BrokerRejected
                 when errorCode == ErrorCode.MalformedDraft =>
                 CoreTools.Translate("Devolutions Agent rejected the policy draft as malformed. Refresh policy management state, then review the policy before retrying."),

@@ -862,9 +862,41 @@ public sealed class PipManagerTests : IDisposable
         "global.find-links='https://mirror.example/wheels/@latest'"
     )]
     [InlineData("global.timeout='60'", "global.timeout='60'")]
+    [InlineData(
+        "global.index-url=\"https://build:s3'cret@nexus.example/simple/\"",
+        "global.index-url=\"https://****@nexus.example/simple/\""
+    )]
+    [InlineData(
+        "global.index-url='https://build:p@ss@nexus.example/simple/'",
+        "global.index-url='https://****@nexus.example/simple/'"
+    )]
+    [InlineData(
+        "global.index-url='https://build:s3cret@nexus.example'",
+        "global.index-url='https://****@nexus.example'"
+    )]
+    [InlineData(
+        "global.index-url='https://nexus.example/simple?token=a@b'",
+        "global.index-url='https://nexus.example/simple?token=a@b'"
+    )]
     public void PipConfigurationIsLoggedWithoutUrlCredentials(string line, string expected)
     {
         Assert.Equal(expected, Pip.RedactUrlCredentials(line));
+    }
+
+    [Fact]
+    public void SearchResultsFromACustomIndexAreRememberedSoTheirDetailsSkipPyPI()
+    {
+        var manager = new Pip();
+
+        manager.RecordSearchResultIndex(["internal-tool", "requests"], "https://private.example/simple/");
+        Assert.True(manager.CameFromCustomIndex("internal-tool"));
+        Assert.True(manager.CameFromCustomIndex("Internal-Tool"));
+        Assert.True(manager.CameFromCustomIndex("requests"));
+
+        manager.RecordSearchResultIndex(["requests"], PyPIIndexClient.DefaultIndexUrl);
+        Assert.False(manager.CameFromCustomIndex("requests"));
+        Assert.True(manager.CameFromCustomIndex("internal-tool"));
+        Assert.False(manager.CameFromCustomIndex("numpy"));
     }
 
     [Fact]

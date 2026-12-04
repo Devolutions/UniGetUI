@@ -166,6 +166,8 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
 
                 logger.Log($"Matched {matches.Length} packages for query '{query}'");
 
+                RecordSearchResultIndex(matches, servedIndexUrl);
+
                 Dictionary<string, string?> latestVersions =
                     servedIndexUrl == PyPIIndexClient.DefaultIndexUrl
                         ? PyPIProjectClient.FetchLatestVersions(matches)
@@ -195,6 +197,25 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 throw;
             }
         }
+        private readonly ConcurrentDictionary<string, byte> _customIndexSearchResults = new(
+            StringComparer.OrdinalIgnoreCase
+        );
+
+        internal void RecordSearchResultIndex(IEnumerable<string> packageIds, string servedIndexUrl)
+        {
+            bool custom = servedIndexUrl != PyPIIndexClient.DefaultIndexUrl;
+            foreach (string id in packageIds)
+            {
+                if (custom)
+                    _customIndexSearchResults[id] = 0;
+                else
+                    _customIndexSearchResults.TryRemove(id, out _);
+            }
+        }
+
+        internal bool CameFromCustomIndex(string packageId) =>
+            _customIndexSearchResults.ContainsKey(packageId);
+
         private readonly object _indexUpdateCheckLock = new();
         private bool _indexUpdateCheckProbed;
         private bool _indexUpdateCheckSupported;
@@ -820,7 +841,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
         private static string GetListingFormatArgument() =>
             PackageListingScope.IsListingOnly ? "--format=columns " : "";
 
-        [GeneratedRegex(@"(?<=://)[^/\s'""@]+@", RegexOptions.CultureInvariant)]
+        [GeneratedRegex(@"(?<=://)[^/?#\s]*@", RegexOptions.CultureInvariant)]
         private static partial Regex UrlCredentialsPattern();
 
         internal static string RedactUrlCredentials(string text) =>

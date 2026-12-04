@@ -10,14 +10,28 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
 {
     internal sealed class PipPkgDetailsHelper : BasePkgDetailsHelper
     {
+        private readonly Pip _pip;
+
         public PipPkgDetailsHelper(Pip manager)
-            : base(manager) { }
+            : base(manager)
+        {
+            _pip = manager;
+        }
 
         protected override void GetDetails_UnSafe(IPackageDetails details)
         {
             INativeTaskLogger logger = Manager.TaskLogger.CreateNew(
                 LoggableTaskType.LoadPackageDetails
             );
+
+            if (_pip.CameFromCustomIndex(details.Package.Id))
+            {
+                logger.Log(
+                    $"{details.Package.Id} was found on the configured package index, its details are not looked up on pypi.org"
+                );
+                logger.Close(0);
+                return;
+            }
 
             string json = PyPIProjectClient.FetchJson(details.Package.Id);
 

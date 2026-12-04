@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "এই কাজটি সম্পন্ন করতে Homebrew-এর প্রশাসকের অধিকার প্রয়োজন, কিন্তু macOS পাসওয়ার্ডটি গ্রহণ করেনি। আবার চেষ্টা করুন এবং এই Mac-এ সাইন ইন করার পাসওয়ার্ডটি লিখুন।",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "এই কাজটি সম্পন্ন করতে Homebrew-এর আপনার প্রশাসক পাসওয়ার্ড প্রয়োজন, কিন্তু কোনো পাসওয়ার্ড লেখা হয়নি। আবার চেষ্টা করুন এবং UniGetUI চাইলে আপনার পাসওয়ার্ড লিখুন।",
   "Homebrew needs your administrator password to finish this operation.": "এই কাজটি সম্পন্ন করতে Homebrew-এর আপনার প্রশাসক পাসওয়ার্ড প্রয়োজন।",
-  "Homebrew needs your administrator password to update {0}.": "{0} আপডেট করতে Homebrew-এর আপনার প্রশাসক পাসওয়ার্ড প্রয়োজন।"
+  "Homebrew needs your administrator password to update {0}.": "{0} আপডেট করতে Homebrew-এর আপনার প্রশাসক পাসওয়ার্ড প্রয়োজন।",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "এই প্যাকেজটির ইনস্টল করা সংস্করণ পড়া যায়নি, তাই নির্ধারিত কাজটি কেবল এখানে চিহ্নিত করা থাকলেই এটি আপডেট করবে।",
+  "Show more": "আরও দেখান",
+  "Show less": "কম দেখান"
 }

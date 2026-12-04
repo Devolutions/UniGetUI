@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew cần quyền quản trị viên để hoàn tất thao tác này, nhưng macOS không chấp nhận mật khẩu. Hãy thử lại và nhập mật khẩu bạn dùng để đăng nhập vào máy Mac này.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew cần mật khẩu quản trị viên của bạn để hoàn tất thao tác này, nhưng bạn chưa nhập mật khẩu. Hãy thử lại và nhập mật khẩu khi UniGetUI yêu cầu.",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew cần mật khẩu quản trị viên của bạn để hoàn tất thao tác này.",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew cần mật khẩu quản trị viên của bạn để cập nhật {0}."
+  "Homebrew needs your administrator password to update {0}.": "Homebrew cần mật khẩu quản trị viên của bạn để cập nhật {0}.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Không thể đọc phiên bản đã cài đặt của gói này, vì vậy tác vụ đã lên lịch chỉ cập nhật gói này khi mục này được đánh dấu.",
+  "Show more": "Hiển thị thêm",
+  "Show less": "Hiển thị ít hơn"
 }

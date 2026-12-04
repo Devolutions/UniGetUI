@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew بۆ تەواوکردنی ئەم کردارە پێویستی بە مافی بەڕێوەبەر هەیە، بەڵام macOS وشەی نهێنییەکەی قبووڵ نەکرد. دووبارە هەوڵ بدەوە و وشەی نهێنییەکەی بەکاردەهێنیت بۆ چوونەژوورەوە لەم Macە بنووسە.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew بۆ تەواوکردنی ئەم کردارە پێویستی بە وشەی نهێنیی بەڕێوەبەری تۆ هەیە، بەڵام هیچ وشەیەک نەنووسرا. دووبارە هەوڵ بدەوە و کاتێک UniGetUI داوای دەکات وشەی نهێنییەکەت بنووسە.",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew بۆ تەواوکردنی ئەم کردارە پێویستی بە وشەی نهێنیی بەڕێوەبەری تۆ هەیە.",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew بۆ نوێکردنەوەی {0} پێویستی بە وشەی نهێنیی بەڕێوەبەری تۆ هەیە."
+  "Homebrew needs your administrator password to update {0}.": "Homebrew بۆ نوێکردنەوەی {0} پێویستی بە وشەی نهێنیی بەڕێوەبەری تۆ هەیە.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "وەشانی دامەزراوی ئەم پاکێجە نەکرا بخوێندرێتەوە، بۆیە ئەرکی خشتەکراو تەنها کاتێک ئەم پاکێجە نوێ دەکاتەوە کە لێرە نیشانە کرابێت.",
+  "Show more": "زیاتر پیشان بدە",
+  "Show less": "کەمتر پیشان بدە"
 }

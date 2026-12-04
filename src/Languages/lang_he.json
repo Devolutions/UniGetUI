@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew זקוק להרשאות מנהל מערכת כדי להשלים את הפעולה הזו, ו-macOS לא קיבלה את הסיסמה. נסה שוב והזן את הסיסמה שבה אתה משתמש כדי להתחבר ל-Mac הזה.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew זקוק לסיסמת מנהל המערכת שלך כדי להשלים את הפעולה הזו, אך לא הוזנה סיסמה. נסה שוב והזן את הסיסמה שלך כש-UniGetUI יבקש זאת.",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew זקוק לסיסמת מנהל המערכת שלך כדי להשלים את הפעולה הזו.",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew זקוק לסיסמת מנהל המערכת שלך כדי לעדכן את {0}."
+  "Homebrew needs your administrator password to update {0}.": "Homebrew זקוק לסיסמת מנהל המערכת שלך כדי לעדכן את {0}.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "לא ניתן לקרוא את הגרסה המותקנת של החבילה הזו, ולכן המשימה המתוזמנת מעדכנת אותה רק כשהיא מסומנת כאן.",
+  "Show more": "הצג עוד",
+  "Show less": "הצג פחות"
 }

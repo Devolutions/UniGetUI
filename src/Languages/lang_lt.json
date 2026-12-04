@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Kad užbaigtų šią operaciją, Homebrew reikia administratoriaus teisių, tačiau macOS nepriėmė slaptažodžio. Bandykite dar kartą ir įveskite slaptažodį, kurį naudojate prisijungdami prie šio Mac.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Kad užbaigtų šią operaciją, Homebrew reikia jūsų administratoriaus slaptažodžio, tačiau jis nebuvo įvestas. Bandykite dar kartą ir, kai UniGetUI paprašys, įveskite slaptažodį.",
   "Homebrew needs your administrator password to finish this operation.": "Kad užbaigtų šią operaciją, Homebrew reikia jūsų administratoriaus slaptažodžio.",
-  "Homebrew needs your administrator password to update {0}.": "Kad atnaujintų {0}, Homebrew reikia jūsų administratoriaus slaptažodžio."
+  "Homebrew needs your administrator password to update {0}.": "Kad atnaujintų {0}, Homebrew reikia jūsų administratoriaus slaptažodžio.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Nepavyko nuskaityti įdiegtos šio paketo versijos, todėl suplanuota užduotis jį atnaujins tik tada, kai jis bus čia pažymėtas.",
+  "Show more": "Rodyti daugiau",
+  "Show less": "Rodyti mažiau"
 }

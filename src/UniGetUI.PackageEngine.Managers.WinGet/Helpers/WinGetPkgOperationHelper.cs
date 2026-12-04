@@ -530,12 +530,23 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
             )
                 return;
 
+            if (ElevatedPerUserPortablesRefused && !portableEntry!.MachineScope)
+            {
+                Logger.Info(
+                    $"WinGet portable package {package.Id} has command aliases in the WinGet Links folder, but "
+                        + "WinGet refuses to change per-user portable packages with administrator rights; "
+                        + "not forcing them"
+                );
+                return;
+            }
+
             Logger.Info(
                 $"WinGet portable package {package.Id} has command aliases in the WinGet Links folder, which "
                     + "this process cannot recreate without elevation; forcing administrator rights so the "
                     + "aliases are kept"
             );
             package.OverridenOptions.RunAsAdministrator = true;
+            _portableLinkElevations.AddOrUpdate(package, portableEntry!);
         }
         catch (Exception ex)
         {
@@ -650,6 +661,42 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         OperationType operation,
         IReadOnlyList<string> processOutput,
         int returnCode
+    ) => GetWinGetOperationResult(package, operation, processOutput, returnCode, null);
+
+    protected override OperationVeredict _getOperationResult(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options
+    ) => GetWinGetOperationResult(package, operation, processOutput, returnCode, options);
+
+    private OperationVeredict GetWinGetOperationResult(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? operationOptions
+    )
+    {
+        OperationVeredict veredict = GetWinGetOperationVeredict(
+            package,
+            operation,
+            processOutput,
+            returnCode,
+            operationOptions
+        );
+        if (veredict is not OperationVeredict.AutoRetry || package.OverridenOptions.RunAsAdministrator is not true)
+            _portableLinkElevations.Remove(package);
+        return veredict;
+    }
+
+    private OperationVeredict GetWinGetOperationVeredict(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? operationOptions
     )
     {
         // See https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md for reference
@@ -657,6 +704,28 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         _pendingInstallerTrust.TryGetValue(package, out PendingInstallerTrust? pendingTrust);
         _pendingInstallerTrust.Remove(package);
         _unconfirmedUpgradeLookups.Remove(package);
+        _portableLinkElevations.TryGetValue(package, out PortableArpEntry? linkElevatedEntry);
+
+        if (
+            ReportedElevatedPerUserOperation(returnCode)
+            && linkElevatedEntry is { MachineScope: false }
+            && package.OverridenOptions.RunAsAdministrator is true
+        )
+        {
+            ElevatedPerUserPortablesRefused = true;
+            if (
+                !ProcessIsElevated()
+                && !(operationOptions ?? InstallOptionsFactory.LoadApplicable(package)).RunAsAdministrator
+            )
+            {
+                Logger.Warn(
+                    $"WinGet refuses to change the per-user portable package {package.Id} with administrator rights; "
+                        + "retrying without them, so its command aliases may be replaced by a PATH entry"
+                );
+                package.OverridenOptions.RunAsAdministrator = false;
+                return OperationVeredict.AutoRetry;
+            }
+        }
 
         if (uintCode is 0x8A150109 or 0x8A15010B)
         {
@@ -1322,6 +1391,10 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
     internal static Func<string, bool> CanCreateSymlinksIn { get; set; } = ProbeSymlinkCreation;
 
     internal static Func<bool> CanElevateAsCurrentAccount { get; set; } = TokenElevation.CanElevateAsCurrentAccount;
+
+    internal static bool ElevatedPerUserPortablesRefused { get; set; }
+
+    private static readonly ConditionalWeakTable<IPackage, PortableArpEntry> _portableLinkElevations = new();
 
     private static IEnumerable<string> PortableLinksDirectories(bool machineScope)
     {

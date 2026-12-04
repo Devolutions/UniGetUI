@@ -114,7 +114,17 @@ internal sealed class AgentRequestDispatcher
 
     private byte[] GetInventorySnapshot(string id)
     {
-        RemoteInventorySnapshot? snapshot = _backend.TryGetInventorySnapshot();
+        RemoteInventorySnapshot? snapshot;
+        try
+        {
+            snapshot = _backend.TryGetInventorySnapshot();
+        }
+        catch (Exception)
+        {
+            // The managers could not be listed or the scans could not be copied.
+            snapshot = null;
+        }
+
         if (snapshot is null)
         {
             return Error(id, "Failed", InventoryUnavailableMessage);

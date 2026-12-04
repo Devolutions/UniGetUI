@@ -452,9 +452,10 @@ public sealed class RemoteInventorySnapshotTests
         Assert.True(snapshot.IsComplete);
     }
 
-    private sealed class SnapshotBackend(RemoteInventorySnapshot? snapshot) : IAgentRegistrationBackend
+    private sealed class SnapshotBackend(RemoteInventorySnapshot? snapshot, bool listingFails = false) : IAgentRegistrationBackend
     {
-        public RemoteInventorySnapshot? TryGetInventorySnapshot() => snapshot;
+        public RemoteInventorySnapshot? TryGetInventorySnapshot() =>
+            listingFails ? throw new InvalidOperationException("The managers could not be listed.") : snapshot;
         public string? FindManagerId(ManagerName manager) => throw new NotSupportedException();
         public RemoteSourceResolution ResolveSource(string managerId, string sourceName) =>
             throw new NotSupportedException();
@@ -531,7 +532,8 @@ public sealed class RemoteInventorySnapshotTests
         RemoteInventorySnapshot? snapshot = state == "unavailable"
             ? null
             : IpcRemoteInventory.BuildSnapshot(managers, installed, state == "no-update-scan" ? null : updates, info);
-        byte[] response = await new AgentRequestDispatcher(new SnapshotBackend(snapshot))
+        // Unavailable: listing the managers failed, the only way no snapshot is produced.
+        byte[] response = await new AgentRequestDispatcher(new SnapshotBackend(snapshot, listingFails: snapshot is null))
             .HandleAsync("11111111-2222-3333-4444-555555555555", "GetInventorySnapshot", default);
 
         AssertMatchesFixture(fixture, JsonNode.Parse(response)!);

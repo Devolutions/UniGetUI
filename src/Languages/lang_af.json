@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew benodig administrateurregte om hierdie bewerking te voltooi, en macOS het nie die wagwoord aanvaar nie. Probeer weer en voer die wagwoord in waarmee jy by hierdie Mac aanmeld.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew benodig jou administrateurwagwoord om hierdie bewerking te voltooi, maar geen wagwoord is ingevoer nie. Probeer weer en voer jou wagwoord in wanneer UniGetUI daarvoor vra.",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew benodig jou administrateurwagwoord om hierdie bewerking te voltooi.",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew benodig jou administrateurwagwoord om {0} op te dateer."
+  "Homebrew needs your administrator password to update {0}.": "Homebrew benodig jou administrateurwagwoord om {0} op te dateer.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Die geïnstalleerde weergawe van hierdie pakket kon nie gelees word nie, daarom werk die geskeduleerde taak dit slegs op wanneer dit hier gemerk is.",
+  "Show more": "Wys meer",
+  "Show less": "Wys minder"
 }

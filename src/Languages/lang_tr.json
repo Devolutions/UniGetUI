@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew'un bu işlemi tamamlamak için yönetici haklarına ihtiyacı var ancak macOS parolayı kabul etmedi. Yeniden deneyin ve bu Mac'te oturum açmak için kullandığınız parolayı girin.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew'un bu işlemi tamamlamak için yönetici parolanıza ihtiyacı var ancak parola girilmedi. Yeniden deneyin ve UniGetUI istediğinde parolanızı girin.",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew'un bu işlemi tamamlamak için yönetici parolanıza ihtiyacı var.",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew'un {0} öğesini güncellemek için yönetici parolanıza ihtiyacı var."
+  "Homebrew needs your administrator password to update {0}.": "Homebrew'un {0} öğesini güncellemek için yönetici parolanıza ihtiyacı var.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Yüklü paket sürümü okunamadı; bu nedenle zamanlanmış görev, paketi yalnızca burada işaretlendiğinde günceller.",
+  "Show more": "Daha fazlasını göster",
+  "Show less": "Daha az göster"
 }

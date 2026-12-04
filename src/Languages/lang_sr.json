@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew-у су потребна администраторска права да доврши ову операцију, али macOS није прихватио лозинку. Покушај поново и унеси лозинку којом се пријављујеш на овај Mac.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew-у је потребна твоја администраторска лозинка да доврши ову операцију, али лозинка није унета. Покушај поново и унеси лозинку када је UniGetUI затражи.",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew-у је потребна твоја администраторска лозинка да доврши ову операцију.",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew-у је потребна твоја администраторска лозинка да ажурира {0}."
+  "Homebrew needs your administrator password to update {0}.": "Homebrew-у је потребна твоја администраторска лозинка да ажурира {0}.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Инсталирана верзија овог пакета није могла да се прочита, па ће га заказани задатак ажурирати само ако је овде означен.",
+  "Show more": "Прикажи више",
+  "Show less": "Прикажи мање"
 }

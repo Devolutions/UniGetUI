@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "આ કામગીરી પૂર્ણ કરવા Homebrew ને સંચાલક અધિકારોની જરૂર છે, પરંતુ macOS એ પાસવર્ડ સ્વીકાર્યો નથી. ફરી પ્રયાસ કરો અને આ Mac માં સાઇન ઇન કરવા માટેનો પાસવર્ડ દાખલ કરો.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "આ કામગીરી પૂર્ણ કરવા Homebrew ને તમારા સંચાલક પાસવર્ડની જરૂર છે, પરંતુ કોઈ પાસવર્ડ દાખલ કરવામાં આવ્યો નથી. ફરી પ્રયાસ કરો અને UniGetUI પૂછે ત્યારે તમારો પાસવર્ડ દાખલ કરો.",
   "Homebrew needs your administrator password to finish this operation.": "આ કામગીરી પૂર્ણ કરવા Homebrew ને તમારા સંચાલક પાસવર્ડની જરૂર છે.",
-  "Homebrew needs your administrator password to update {0}.": "{0} અપડેટ કરવા Homebrew ને તમારા સંચાલક પાસવર્ડની જરૂર છે."
+  "Homebrew needs your administrator password to update {0}.": "{0} અપડેટ કરવા Homebrew ને તમારા સંચાલક પાસવર્ડની જરૂર છે.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "આ પેકેજનું સ્થાપિત સંસ્કરણ વાંચી શકાયું નથી, તેથી નિયત કાર્ય તેને અહીં ચિહ્નિત કરેલું હોય ત્યારે જ અપડેટ કરશે.",
+  "Show more": "વધુ બતાવો",
+  "Show less": "ઓછું બતાવો"
 }

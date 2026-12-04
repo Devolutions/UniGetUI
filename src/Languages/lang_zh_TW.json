@@ -3165,5 +3165,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew 需要管理員權限才能完成此操作，但 macOS 未接受此密碼。請重試並輸入您登入這部 Mac 時使用的密碼。",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew 需要您的管理員密碼才能完成此操作，但您未輸入密碼。請重試，並在 UniGetUI 提示時輸入密碼。",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew 需要您的管理員密碼才能完成此操作。",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew 需要您的管理員密碼才能更新 {0}。"
+  "Homebrew needs your administrator password to update {0}.": "Homebrew 需要您的管理員密碼才能更新 {0}。",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "無法讀取此套件的已安裝版本，因此只有在此處標記時，排程工作才會更新它。",
+  "Show more": "顯示更多",
+  "Show less": "顯示更少"
 }

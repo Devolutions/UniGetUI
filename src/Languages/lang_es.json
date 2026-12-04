@@ -3160,5 +3160,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Homebrew necesita permisos de administrador para completar esta operación, pero macOS no aceptó la contraseña. Vuelve a intentarlo e introduce la contraseña que usas para iniciar sesión en este Mac.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Homebrew necesita tu contraseña de administrador para completar esta operación, pero no se introdujo ninguna. Vuelve a intentarlo e introduce tu contraseña cuando UniGetUI te la pida.",
   "Homebrew needs your administrator password to finish this operation.": "Homebrew necesita tu contraseña de administrador para completar esta operación.",
-  "Homebrew needs your administrator password to update {0}.": "Homebrew necesita tu contraseña de administrador para actualizar {0}."
+  "Homebrew needs your administrator password to update {0}.": "Homebrew necesita tu contraseña de administrador para actualizar {0}.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "No se pudo leer la versión instalada de este paquete, por lo que la tarea programada solo lo actualizará si está marcado aquí.",
+  "Show more": "Mostrar más",
+  "Show less": "Mostrar menos"
 }

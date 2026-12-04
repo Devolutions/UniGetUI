@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "Το Homebrew χρειάζεται δικαιώματα διαχειριστή για να ολοκληρώσει αυτήν τη λειτουργία, αλλά το macOS δεν αποδέχτηκε τον κωδικό πρόσβασης. Δοκιμάστε ξανά και εισαγάγετε τον κωδικό πρόσβασης που χρησιμοποιείτε για να συνδεθείτε σε αυτό το Mac.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "Το Homebrew χρειάζεται τον κωδικό πρόσβασης διαχειριστή σας για να ολοκληρώσει αυτήν τη λειτουργία, αλλά δεν εισαγάγατε κανέναν κωδικό. Δοκιμάστε ξανά και εισαγάγετε τον κωδικό πρόσβασής σας όταν σας ζητηθεί από το UniGetUI.",
   "Homebrew needs your administrator password to finish this operation.": "Το Homebrew χρειάζεται τον κωδικό πρόσβασης διαχειριστή σας για να ολοκληρώσει αυτήν τη λειτουργία.",
-  "Homebrew needs your administrator password to update {0}.": "Το Homebrew χρειάζεται τον κωδικό πρόσβασης διαχειριστή σας για να ενημερώσει το {0}."
+  "Homebrew needs your administrator password to update {0}.": "Το Homebrew χρειάζεται τον κωδικό πρόσβασης διαχειριστή σας για να ενημερώσει το {0}.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Δεν ήταν δυνατή η ανάγνωση της εγκατεστημένης έκδοσης αυτού του πακέτου, επομένως η προγραμματισμένη εργασία ενημερώνει το πακέτο μόνο αν επισημανθεί εδώ.",
+  "Show more": "Εμφάνιση περισσότερων",
+  "Show less": "Εμφάνιση λιγότερων"
 }

@@ -3164,5 +3164,8 @@
   "Homebrew needs administrator rights to finish this operation, and macOS did not accept the password. Retry and enter the password you use to sign in to this Mac.": "A Homebrew rendszergazdai jogosultságot igényel a művelet befejezéséhez, de a macOS nem fogadta el a jelszót. Próbálja újra, és adja meg a Macre való bejelentkezéshez használt jelszavát.",
   "Homebrew needs your administrator password to finish this operation, and none was entered. Retry and enter your password when UniGetUI asks for it.": "A Homebrew rendszergazdai jelszót igényel a művelet befejezéséhez, de nem adott meg jelszót. Próbálja újra, és adja meg a jelszavát, amikor az UniGetUI kéri.",
   "Homebrew needs your administrator password to finish this operation.": "A Homebrew rendszergazdai jelszót igényel a művelet befejezéséhez.",
-  "Homebrew needs your administrator password to update {0}.": "A Homebrew rendszergazdai jelszót igényel a(z) {0} frissítéséhez."
+  "Homebrew needs your administrator password to update {0}.": "A Homebrew rendszergazdai jelszót igényel a(z) {0} frissítéséhez.",
+  "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "A csomag telepített verziója nem olvasható, ezért az ütemezett feladat csak akkor frissíti, ha itt meg van jelölve.",
+  "Show more": "Több megjelenítése",
+  "Show less": "Kevesebb megjelenítése"
 }

@@ -2273,6 +2273,40 @@ public sealed class WinGetManagerTests : IDisposable
     }
 
     [Fact]
+    public void PingetCliPackageDetailsProviderReadsPingetOutputAsUtf8()
+    {
+        ProcessStartInfo startInfo = PingetCliPackageDetailsProvider.CreatePingetStartInfo(
+            "pinget.exe",
+            ["show", "--id", "Contoso.Tool", "--output", "json"]
+        );
+
+        Assert.Equal(System.Text.Encoding.UTF8, startInfo.StandardOutputEncoding);
+        Assert.Equal(System.Text.Encoding.UTF8, startInfo.StandardErrorEncoding);
+        Assert.Equal(
+            ["show", "--id", "Contoso.Tool", "--output", "json"],
+            startInfo.ArgumentList
+        );
+    }
+
+    [Fact]
+    public void PingetCliPackageDetailsProviderDecodesUtf8ProcessOutputWithoutMojibake()
+    {
+        const string text = "Müller — Straße äö";
+        string file = Path.Combine(_testRoot, "utf8-output.txt");
+        File.WriteAllBytes(file, new System.Text.UTF8Encoding(false).GetBytes(text));
+
+        ProcessStartInfo startInfo = PingetCliPackageDetailsProvider.CreatePingetStartInfo(
+            "cmd.exe",
+            ["/d", "/c", "type", file]
+        );
+        using Process process = Process.Start(startInfo)!;
+        string output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+
+        Assert.Equal(text, output);
+    }
+
+    [Fact]
     public void PingetCliPackageDetailsProviderResolvesTheManifestRootScope()
     {
         var details = new PackageDetails(CreateContosoToolPackage());

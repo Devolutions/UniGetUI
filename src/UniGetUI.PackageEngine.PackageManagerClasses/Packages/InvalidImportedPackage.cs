@@ -118,7 +118,10 @@ namespace UniGetUI.PackageEngine.PackageClasses
             _iconSource = iconSource;
             AutomationName = data.Name;
             Manager = source.Manager;
-            Source = source;
+            // NullSource.Instance is a placeholder: show the source the entry was recorded with, if any.
+            Source = ReferenceEquals(source, NullSource.Instance) && !string.IsNullOrWhiteSpace(data.Source)
+                ? new NullSource(data.Source)
+                : source;
             Details = new PackageDetails(this);
 
             __hash = CoreTools.HashStringAsLong(identity ?? data.Name + data.Id);
@@ -314,12 +317,12 @@ namespace UniGetUI.PackageEngine.PackageClasses
             get => Name;
         }
 
-        public NullSource(string name)
+        public NullSource(string name, IconType icon = IconType.Help)
         {
             Name = name;
             Url = new Uri("about:blank");
             IsVirtualManager = true;
-            IconId = IconType.Help;
+            IconId = icon;
             Manager = (IPackageManager)NullPackageManager.Instance;
         }
 

@@ -617,7 +617,7 @@ public class PackageBundlesPage : AbstractPackagesPage
             $commands= @(
                 {{string.Join(
                     ",\n    ",
-                    commands.Select(x => $"'{x.Replace("'", "''")}'")
+                    commands.Select(x => $"'{CoreTools.EscapePowerShellSingleQuotedContent(x)}'")
                 )}}
             )
 

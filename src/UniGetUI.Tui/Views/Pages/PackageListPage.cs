@@ -92,6 +92,12 @@ internal sealed class PackageRow : INotifyPropertyChanged
         if (_detailsRequested) return;
         _detailsRequested = true;
 
+        if (Package is InvalidImportedPackage)
+        {
+            ShowColumnDetails("", "—", "—");
+            return;
+        }
+
         bool datesKnown = Package.Manager.Capabilities.KnowsPackageReleaseDate is not PackageReleaseDateSupport.No;
         if (!Settings.Get(Settings.K.ShowInstallerHostColumn) && !Settings.Get(Settings.K.ShowDownloadSizeColumn)
             && !(datesKnown && Settings.Get(Settings.K.ShowReleaseDateColumn)))

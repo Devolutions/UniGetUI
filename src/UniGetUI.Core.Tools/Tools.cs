@@ -2153,14 +2153,30 @@ namespace UniGetUI.Core.Tools
                 if (character is '"' || char.IsControl(character))
                     continue;
 
-                if (character is '\'')
-                    builder.Append('\'');
+                if (IsPowerShellSingleQuote(character))
+                    builder.Append(character);
 
                 builder.Append(character);
             }
             builder.Append('\'');
             return builder.ToString();
         }
+
+        public static string EscapePowerShellSingleQuotedContent(string value)
+        {
+            StringBuilder builder = new();
+            foreach (char character in value)
+            {
+                if (IsPowerShellSingleQuote(character))
+                    builder.Append(character);
+
+                builder.Append(character);
+            }
+            return builder.ToString();
+        }
+
+        private static bool IsPowerShellSingleQuote(char character) =>
+            character is '\'' or '‘' or '’' or '‚' or '‛';
 
         public static string EscapeCommandLineArgument(string argument)
         {

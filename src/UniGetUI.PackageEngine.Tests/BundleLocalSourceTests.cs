@@ -115,6 +115,9 @@ public class BundleLocalSourceTests
 
         var remote = new SerializableIncompatiblePackage { Id = "Contoso.App", Name = "name", Source = "contoso", ManagerName = winget.Id };
         Assert.False(InvalidImportedPackage.ResolveSource(remote, [winget]).IsVirtualManager);
+
+        var malformed = new SerializableIncompatiblePackage { Id = @"ARP\Machine\X64\", Name = "name", Source = "PC local", ManagerName = winget.Id };
+        Assert.False(InvalidImportedPackage.ResolveSource(malformed, [winget]).IsVirtualManager);
     }
 #endif
 
@@ -139,5 +142,25 @@ public class BundleLocalSourceTests
         var plan = BundleInstallScript.Plan(packages.Where(p => p is InvalidImportedPackage), forceKill: false);
         Assert.Empty(plan.Commands);
         Assert.Equal([@"Old Tool (ARP\Machine\X64\{GUID}) from WinGet: Local PC"], plan.Unsupported);
+    }
+
+    [Fact]
+    public void ManualInstallListEscapesSmartQuotesInPackageNames()
+    {
+        var winget = new TestPackageManager("Winget", "WinGet");
+        var local = new ManagerSource(winget, "Local PC", new Uri("https://example.test/local"), isVirtualManager: true);
+        var raw = new SerializableIncompatiblePackage
+        {
+            Id = "id",
+            Name = "x’; Start-Process calc; #",
+            Source = "Local PC",
+            ManagerName = "Winget",
+        };
+
+        var plan = BundleInstallScript.Plan([new InvalidImportedPackage(raw, local)], forceKill: false);
+        string block = BundleInstallScript.ManualInstallBlock(plan, afterRunning: false);
+
+        Assert.Contains("x’’; Start-Process calc; #", block);
+        Assert.DoesNotContain("x’; Start-Process", block);
     }
 }

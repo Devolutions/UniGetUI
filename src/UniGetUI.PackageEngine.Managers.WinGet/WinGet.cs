@@ -437,8 +437,10 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
             ];
             return sources.FirstOrDefault(source => source.Name == name)
                 ?? (
-                    id.StartsWith(@"MSIX\", StringComparison.Ordinal)
-                    || id.StartsWith(@"ARP\", StringComparison.Ordinal)
+                    (
+                        id.StartsWith(@"MSIX\", StringComparison.Ordinal)
+                        || id.StartsWith(@"ARP\", StringComparison.Ordinal)
+                    ) && !id.EndsWith('\\')
                         ? GetLocalSource(id)
                         : null
                 );

@@ -259,7 +259,7 @@ internal static class TuiBundleService
         string unsupportedHead = BundleInstallScript.ManualInstallBlock(plan, afterRunning: false);
         string unsupportedTail = BundleInstallScript.ManualInstallBlock(plan, afterRunning: true);
         string list = string.Join('\n', plan.Names.Select(x => $"Write-Host {CoreTools.EscapePowerShellSingleQuoted($"  - {x}")}"));
-        string commandArray = string.Join(",\n    ", plan.Commands.Select(x => $"'{x.Replace("'", "''")}'"));
+        string commandArray = string.Join(",\n    ", plan.Commands.Select(x => $"'{CoreTools.EscapePowerShellSingleQuotedContent(x)}'"));
         return $$"""
             Clear-Host
             Write-Host ""

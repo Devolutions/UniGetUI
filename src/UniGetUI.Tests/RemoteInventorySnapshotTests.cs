@@ -438,6 +438,20 @@ public sealed class RemoteInventorySnapshotTests
         Assert.False(snapshot.IsComplete);
     }
 
+    [Fact]
+    public void TheInventoryIsCompleteWhenEveryEnabledInstalledManagerCompletedBothScans()
+    {
+        var a = new SnapshotManager("a");
+        var b = new SnapshotManager("b");
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [a, b, new SnapshotManager("disabled", enabled: false), new SnapshotManager("missing", found: false)],
+            Scan(Installed, [Row(a, "p", null), Row(b, "q", null)], a, b),
+            Scan(Updated, [Row(a, "p", null, "1.0", "2.0")], a, b),
+            []);
+
+        Assert.True(snapshot.IsComplete);
+    }
+
     private sealed class SnapshotBackend(RemoteInventorySnapshot? snapshot) : IAgentRegistrationBackend
     {
         public RemoteInventorySnapshot? TryGetInventorySnapshot() => snapshot;

@@ -148,7 +148,9 @@ internal static class SoftwareCatalog
         try
         {
             // A pkgFeed fills its catalog only on macOS and Windows, where an Installer packages manager exists.
-            return File.Exists(filePath) && Parse(File.ReadAllText(filePath)).Any(c => c.Packages.Length > 0
+            // No File.Exists guard: a catalog briefly absent mid-replace is read once more, and a
+            // missing one throws FileNotFoundException, an IOException.
+            return Parse(SharedFileReader.ReadAllText(filePath)).Any(c => c.Packages.Length > 0
                 || ((OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()) && !string.IsNullOrWhiteSpace(c.PkgFeed)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
@@ -157,12 +159,9 @@ internal static class SoftwareCatalog
         }
     }
 
-    internal static async Task<CatalogDefinition[]> LoadAsync(string filePath)
-    {
-        await using var stream = File.OpenRead(filePath);
-        using var reader = new StreamReader(stream);
-        return Parse(await reader.ReadToEndAsync());
-    }
+    // Shared read: the Devolutions Agent replaces this file in place while UniGetUI may be reading it.
+    internal static async Task<CatalogDefinition[]> LoadAsync(string filePath) =>
+        Parse(await SharedFileReader.ReadAllTextAsync(filePath));
 
     internal static CatalogDefinition[] Parse(string json)
     {

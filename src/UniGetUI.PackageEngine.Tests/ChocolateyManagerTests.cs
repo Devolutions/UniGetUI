@@ -53,6 +53,20 @@ public sealed class ChocolateyManagerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(@"C:\ProgramData\chocolatey\bin\choco.exe", "git", null, @"C:\ProgramData\chocolatey\lib\git")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", "git", null, @"C:\Tools\chocolatey\lib\git")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", "git", @"D:\choco\", @"D:\choco\lib\git")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", "git", @"\\server\choco", null)]
+    [InlineData(@"C:\ProgramData\chocolatey\bin\choco.exe", "..", null, null)]
+    [InlineData(@"\\server\share\chocolatey\choco.exe", "git", null, null)]
+    [InlineData("", "git", null, null)]
+    public void InstalledPackagesLiveInTheLibFolderOfTheChocolateyRoot(
+        string executable, string id, string? configuredRoot, string? expected)
+    {
+        Assert.Equal(expected, Chocolatey.PackageFolder(executable, id, configuredRoot));
+    }
+
     [Fact]
     public void GetProxyArgumentReturnsConfiguredProxyWhenAuthenticationIsDisabled()
     {

@@ -48,6 +48,19 @@ namespace UniGetUI.PackageEngine.Interfaces
         public string? ReportedScope => null;
 
         /// <summary>
+        /// The system entry the manager's installed scan matched this installation to, or null when
+        /// it named none. Like <see cref="InstallLocation"/>, it is evidence to re-check, not a verdict.
+        /// </summary>
+        public InstalledEntry? InstalledEntry => null;
+
+        /// <summary>
+        /// The folder the manager's installed scan placed this installation in, as an absolute path,
+        /// or null when the scan did not say. It may be a root shared with other packages of the
+        /// same manager and scope.
+        /// </summary>
+        public string? InstallLocation => null;
+
+        /// <summary>
         /// Like <see cref="GetVersionedHash"/>, but keyed on the canonical source name (the display name omits
         /// it for managers without custom sources) and also distinguishing installations that differ by <see cref="ReportedScope"/>. Unknown scope has its own identity.
         /// </summary>
@@ -60,6 +73,40 @@ namespace UniGetUI.PackageEngine.Interfaces
 
         public static string? NormalizeReportedScope(string? scope) =>
             string.IsNullOrWhiteSpace(scope) ? null : scope.ToLowerInvariant();
+
+        /// <summary>
+        /// A location reported by a manager, trimmed and unquoted, or null unless it is a plain local
+        /// drive path (<c>C:\...</c>): never a UNC, device or relative path, and with no other colon.
+        /// </summary>
+        public static string? NormalizeInstallLocation(string? location)
+        {
+            string? trimmed = location?.Trim();
+            if (trimmed is { Length: >= 2 } && trimmed[0] == '"' && trimmed[^1] == '"')
+                trimmed = trimmed[1..^1].Trim();
+            return trimmed is { Length: >= 3 }
+                && char.IsAsciiLetter(trimmed[0])
+                && trimmed[1] == ':'
+                && trimmed[2] == '\\'
+                && trimmed.IndexOf(':', 2) < 0
+                && trimmed.IndexOfAny(Path.GetInvalidPathChars()) < 0
+                && !trimmed.Contains('\0')
+                && !trimmed.Contains('/')
+                ? trimmed
+                : null;
+        }
+
+        /// <summary>
+        /// Whether a registry subkey name can be sent as an Apps and Features key: 1 to 255
+        /// characters with no backslash and no NUL.
+        /// </summary>
+        public static bool IsValidArpKey(string? key) =>
+            key is { Length: >= 1 and <= 255 } && key.IndexOfAny(['\\', '\0']) < 0;
+
+        /// <summary>
+        /// Whether an MSIX package family or full name can be sent: nonempty, with no backslash and no NUL.
+        /// </summary>
+        public static bool IsValidMsixName(string? name) =>
+            !string.IsNullOrEmpty(name) && name.IndexOfAny(['\\', '\0']) < 0;
 
         public string AutomationName { get; }
 

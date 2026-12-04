@@ -5,6 +5,7 @@ using Devolutions.Now.Policy.Api;
 using UniGetUI.Interface;
 using UniGetUI.Interface.AgentRegistration;
 using UniGetUI.PackageEngine.AgentBroker;
+using UniGetUI.PackageEngine.Interfaces;
 
 namespace UniGetUI.Tests;
 
@@ -1112,5 +1113,84 @@ public class AgentRegistrationTests
         JsonElement updateRow = Assert.Single(result.GetProperty("updates").EnumerateArray().ToList());
         Assert.Equal("2.0", updateRow.GetProperty("newVersion").GetString());
         Assert.Equal("machine", updateRow.GetProperty("reportedScope").GetString());
+    }
+
+    [Fact]
+    public async Task InventoryRowsCarryInstalledEvidenceOnlyWhenTheScanNamedIt()
+    {
+        IpcPackageInfo arp = new()
+        {
+            Id = "Git.Git",
+            Version = "2.47.0",
+            Manager = "Winget",
+            InstalledEntry = new ArpInstalledEntry(ArpHive.Machine, ArpView.Registry32, "Git_is1"),
+            InstallLocation = @"C:\Program Files\Git",
+        };
+        IpcPackageInfo msix = new()
+        {
+            Id = "MSIX\\Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe",
+            Version = "1.0.140.0",
+            Manager = "Winget",
+            InstalledEntry = new MsixInstalledEntry(
+                "Microsoft.VisualStudioCode_8wekyb3d8bbwe",
+                "Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe"),
+        };
+        IpcPackageInfo bare = new() { Id = "requests", Version = "2.0", Manager = "Pip" };
+        var h = new Harness();
+        h.Backend.Snapshot = new RemoteInventorySnapshot(DateTime.UtcNow, null, [], [], [arp, msix, bare], []);
+        await h.WelcomeAsync();
+
+        var rows = Result(await h.RequestAsync(Uuid1, "GetInventorySnapshot"))
+            .GetProperty("installedPackages").EnumerateArray().ToDictionary(row => row.GetProperty("id").GetString()!);
+
+        JsonElement entry = rows["Git.Git"].GetProperty("installedEntry");
+        Assert.Equal("Arp", entry.GetProperty("kind").GetString());
+        Assert.Equal("Machine", entry.GetProperty("hive").GetString());
+        Assert.Equal("Registry32", entry.GetProperty("view").GetString());
+        Assert.Equal("Git_is1", entry.GetProperty("key").GetString());
+        Assert.Equal(@"C:\Program Files\Git", rows["Git.Git"].GetProperty("installLocation").GetString());
+
+        entry = rows[msix.Id].GetProperty("installedEntry");
+        Assert.Equal("Msix", entry.GetProperty("kind").GetString());
+        Assert.Equal("Microsoft.VisualStudioCode_8wekyb3d8bbwe", entry.GetProperty("packageFamilyName").GetString());
+        Assert.False(rows[msix.Id].TryGetProperty("installLocation", out _));
+
+        Assert.False(rows["requests"].TryGetProperty("installedEntry", out _));
+        Assert.False(rows["requests"].TryGetProperty("installLocation", out _));
+    }
+
+    [Theory]
+    // Locations alone overflow: they are dropped and the entries kept.
+    [InlineData(2000, 10, true)]
+    // Entries overflow too: both are dropped.
+    [InlineData(2500, 240, false)]
+    public async Task InventoryEvidenceIsDroppedInStagesRatherThanOverflowingTheFrame(
+        int rowCount, int keyLength, bool entriesKept)
+    {
+        string folder = @"C:\Program Files\" + new string('f', 400);
+        IpcPackageInfo[] installed = Enumerable.Range(0, rowCount)
+            .Select(i => new IpcPackageInfo
+            {
+                Id = $"Package.{i}",
+                Version = "1.0",
+                Manager = "winget",
+                InstalledEntry = new ArpInstalledEntry(
+                    ArpHive.Machine, ArpView.Registry64, $"{i}_" + new string('k', keyLength)),
+                InstallLocation = $@"{folder}\{i}",
+            })
+            .ToArray();
+        var h = new Harness();
+        h.Backend.Snapshot = new RemoteInventorySnapshot(DateTime.UtcNow, null, [], [], installed, []);
+        await h.WelcomeAsync();
+
+        var rows = Result(await h.RequestAsync(Uuid1, "GetInventorySnapshot"))
+            .GetProperty("installedPackages").EnumerateArray().ToList();
+
+        Assert.Equal(installed.Length, rows.Count);
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(entriesKept, row.TryGetProperty("installedEntry", out _));
+            Assert.False(row.TryGetProperty("installLocation", out _));
+        });
     }
 }

@@ -1023,6 +1023,10 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
                 logger.Log(
                     $"Found package {nativePackage.Name} {id} on source {source.Name}"
                 );
+                var installedEntry = WinGetInstalledEntry.FromLocalId(
+                    localIdentifier,
+                    NativeWinGetCollection.Copy(nativePackage.InstalledVersion.PackageFamilyNames)
+                );
                 var UniGetUIPackage = new Package(
                     nativePackage.Name,
                     id,
@@ -1034,6 +1038,8 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
                     InstalledVersionIsUnverified = WinGetPkgOperationHelper.IsUnknownVersion(
                         reportedVersion
                     ),
+                    InstalledEntry = installedEntry,
+                    InstallLocation = WinGetInstalledEntry.ReadInstallLocation(installedEntry),
                 };
                 NativePackageHandler.AddPackage(UniGetUIPackage, nativePackage);
                 NativePackageHandler.AddLocalIdentifier(

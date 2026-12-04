@@ -90,7 +90,8 @@ public sealed record RemoteInventorySnapshot(
 
 /// <summary>
 /// Projections of UniGetUI's package state for the Devolutions Agent. They read finished scans
-/// only and never send local paths, credentials or unproven source names.
+/// only and never send credentials or unproven source names. The only local paths sent are
+/// installed rows' install locations, which the Agent checks to classify ownership.
 /// </summary>
 public static class IpcRemoteInventory
 {
@@ -396,12 +397,32 @@ public static class IpcRemoteInventory
             {
                 var info = IpcPackageApi.ToIpcPackageInfo(package, pendingRestartKeys);
                 info.Source = SafeText(info.Source);
+                if (installed)
+                {
+                    info.InstalledEntry = SafeInstalledEntry(package);
+                    info.InstallLocation = IPackage.NormalizeInstallLocation(package.InstallLocation);
+                }
+
                 return info;
             })
             .OrderBy(package => package.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(package => package.Id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
+
+    // The Agent reads installed entries of WinGet and installer rows only.
+    private static InstalledEntry? SafeInstalledEntry(IPackage package) =>
+        package.Manager.Id is "winget" or "installer"
+            ? package.InstalledEntry switch
+            {
+                ArpInstalledEntry arp when IPackage.IsValidArpKey(arp.Key)
+                    && arp.Hive is ArpHive.Machine or ArpHive.User
+                    && arp.View is ArpView.Registry64 or ArpView.Registry32 => arp,
+                MsixInstalledEntry msix when IPackage.IsValidMsixName(msix.PackageFamilyName)
+                    && IPackage.IsValidMsixName(msix.PackageFullName) => msix,
+                _ => null,
+            }
+            : null;
 
     private static bool TryProject(
         AbstractPackageLoader? loader,

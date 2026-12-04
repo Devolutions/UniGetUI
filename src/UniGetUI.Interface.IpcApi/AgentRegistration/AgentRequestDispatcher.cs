@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using Devolutions.Now.Policy.Api;
 using UniGetUI.PackageEngine.AgentBroker;
+using UniGetUI.PackageEngine.Interfaces;
 
 namespace UniGetUI.Interface.AgentRegistration;
 
@@ -121,7 +122,25 @@ internal sealed class AgentRequestDispatcher
             return Error(id, "Failed", InventoryUnavailableMessage);
         }
 
-        return Ok(
+        // The evidence is optional: dropping it beats failing the whole snapshot. Locations go
+        // first, then installed entries.
+        byte[] response = SnapshotResponse(id, snapshot, Evidence.All);
+        if (response.Length > AgentFrameCodec.MaxFrameLength)
+            response = SnapshotResponse(id, snapshot, Evidence.EntriesOnly);
+        if (response.Length > AgentFrameCodec.MaxFrameLength)
+            response = SnapshotResponse(id, snapshot, Evidence.None);
+        return response;
+    }
+
+    private enum Evidence
+    {
+        All,
+        EntriesOnly,
+        None,
+    }
+
+    private static byte[] SnapshotResponse(string id, RemoteInventorySnapshot snapshot, Evidence evidence) =>
+        Ok(
             id,
             writer =>
             {
@@ -148,16 +167,16 @@ internal sealed class AgentRequestDispatcher
                     snapshot.Sources,
                     IpcJson.GetTypeInfo<IReadOnlyList<IpcSourceInfo>>()
                 );
-                WritePackages(writer, "installedPackages", snapshot.InstalledPackages);
+                WritePackages(writer, "installedPackages", snapshot.InstalledPackages, evidence);
                 WritePackages(
                     writer,
                     "updates",
-                    snapshot.UpdateCompletedUtc is null ? [] : snapshot.Updates
+                    snapshot.UpdateCompletedUtc is null ? [] : snapshot.Updates,
+                    Evidence.None
                 );
                 writer.WriteEndObject();
             }
         );
-    }
 
     internal static string FormatUtc(DateTime value) =>
         DateTime
@@ -171,7 +190,8 @@ internal sealed class AgentRequestDispatcher
     private static void WritePackages(
         Utf8JsonWriter writer,
         string name,
-        IReadOnlyList<IpcPackageInfo> packages
+        IReadOnlyList<IpcPackageInfo> packages,
+        Evidence evidence
     )
     {
         writer.WriteStartArray(name);
@@ -196,10 +216,47 @@ internal sealed class AgentRequestDispatcher
             }
 
             writer.WriteBoolean("isUpgradable", package.IsUpgradable);
+            if (evidence is not Evidence.None)
+            {
+                WriteInstalledEvidence(writer, package, includeLocation: evidence is Evidence.All);
+            }
+
             writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
+    }
+
+    // Both members are evidence for the Agent to re-check, omitted when the scan named none. Only
+    // values the Agent accepts are written, so a malformed entry is never sent.
+    private static void WriteInstalledEvidence(Utf8JsonWriter writer, IpcPackageInfo package, bool includeLocation)
+    {
+        switch (package.InstalledEntry)
+        {
+            case ArpInstalledEntry arp when IPackage.IsValidArpKey(arp.Key)
+                && arp.Hive is ArpHive.Machine or ArpHive.User
+                && arp.View is ArpView.Registry64 or ArpView.Registry32:
+                writer.WriteStartObject("installedEntry");
+                writer.WriteString("kind", "Arp");
+                writer.WriteString("hive", arp.Hive is ArpHive.Machine ? "Machine" : "User");
+                writer.WriteString("view", arp.View is ArpView.Registry64 ? "Registry64" : "Registry32");
+                writer.WriteString("key", arp.Key);
+                writer.WriteEndObject();
+                break;
+            case MsixInstalledEntry msix when IPackage.IsValidMsixName(msix.PackageFamilyName)
+                && IPackage.IsValidMsixName(msix.PackageFullName):
+                writer.WriteStartObject("installedEntry");
+                writer.WriteString("kind", "Msix");
+                writer.WriteString("packageFamilyName", msix.PackageFamilyName);
+                writer.WriteString("packageFullName", msix.PackageFullName);
+                writer.WriteEndObject();
+                break;
+        }
+
+        if (includeLocation && IPackage.NormalizeInstallLocation(package.InstallLocation) is { } location)
+        {
+            writer.WriteString("installLocation", location);
+        }
     }
 
     private async Task<byte[]> ExecutePackageOperationAsync(

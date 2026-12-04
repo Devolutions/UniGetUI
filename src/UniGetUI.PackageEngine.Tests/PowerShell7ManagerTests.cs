@@ -69,6 +69,32 @@ public sealed class PowerShell7ManagerTests : IDisposable
     }
 
     [Fact]
+    public void ParseInstalledPackages_KeepsEachModulesInstalledLocation()
+    {
+        var packages = PowerShell7.ParseInstalledPackages(
+            [
+                "##SCOPE:AllUsers##",
+                "Pester\t5.7.1\tPSGallery\tC:\\Program Files\\PowerShell\\Modules\\Pester\\5.7.1",
+                "Az\t12.0.0\tPSGallery\tC:\\Program Files\\PowerShell\\Az\\12.0.0",
+                "Other\t1.0\tPSGallery\tC:\\Program Files\\PowerShell\\Modules\\Pester\\1.0",
+                // PSResourceGet can report the shared root, which is completed with the module and version.
+                "Pester\t5.6.1\tPSGallery\tC:\\Users\\someone\\Documents\\PowerShell\\Modules",
+                "##SCOPE:CurrentUser##",
+                "PSReadLine\t2.2.5\tPSGallery\t",
+            ],
+            new PowerShell7()
+        );
+
+        // Only a Modules\<module>\<version> folder of the row's own module is sent.
+        Assert.Equal(
+            [
+                @"C:\Program Files\PowerShell\Modules\Pester\5.7.1", null, null,
+                @"C:\Users\someone\Documents\PowerShell\Modules\Pester\5.6.1", null,
+            ],
+            packages.Select(package => package.InstallLocation));
+    }
+
+    [Fact]
     public void ParseInstalledPackages_BuildsPackagesFromTabDelimitedOutput()
     {
         var manager = new PowerShell7();

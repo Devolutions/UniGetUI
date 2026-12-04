@@ -58,6 +58,8 @@ namespace UniGetUI.PackageEngine.Interfaces
 
         public bool CanUpdateToExactVersion { get; }
 
+        public IManagerSource? FindVirtualSource(string name, string id) => null;
+
         public IPackage? ResolveSkippedMajorUpdate(IPackage update, InstallOptions? options = null);
 
         /// <summary>

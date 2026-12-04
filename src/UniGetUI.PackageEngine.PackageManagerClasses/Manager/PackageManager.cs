@@ -67,6 +67,8 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             && Capabilities.SupportsCustomVersionsOnUpdate
             && Capabilities.CanListVersions;
 
+        public virtual IManagerSource? FindVirtualSource(string name, string id) => null;
+
         protected virtual bool? IsEligibleUpdateTarget(IPackage update, string version) => true;
 
         protected virtual bool IsUpdateSuppressed(IPackage update) => false;

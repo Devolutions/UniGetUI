@@ -83,6 +83,7 @@ namespace UniGetUI.PackageEngine.Classes.Serializable
                 Name = Name,
                 Version = Version,
                 Source = Source,
+                ManagerName = ManagerName,
             };
         }
     }

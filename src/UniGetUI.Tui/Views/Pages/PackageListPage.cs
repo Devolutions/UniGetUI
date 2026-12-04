@@ -92,6 +92,12 @@ internal sealed class PackageRow : INotifyPropertyChanged
         if (_detailsRequested) return;
         _detailsRequested = true;
 
+        if (Package is InvalidImportedPackage)
+        {
+            ShowColumnDetails("", "—", "—");
+            return;
+        }
+
         bool datesKnown = Package.Manager.Capabilities.KnowsPackageReleaseDate is not PackageReleaseDateSupport.No;
         if (!Settings.Get(Settings.K.ShowInstallerHostColumn) && !Settings.Get(Settings.K.ShowDownloadSizeColumn)
             && !(datesKnown && Settings.Get(Settings.K.ShowReleaseDateColumn)))
@@ -949,9 +955,12 @@ internal sealed class PackageListPage : UserControl, ITuiPage
     }
 
     private static string SourceKey(IPackage p)
-        => p.Manager.Capabilities.SupportsCustomSources && !p.Source.IsVirtualManager
+    {
+        bool local = p.Source.IsVirtualManager && p.Source is not UnavailableSource;
+        return p.Manager.Capabilities.SupportsCustomSources && !local
             ? $"{p.Manager.Name}|{p.Source.Name}"
-            : p.Source.IsVirtualManager ? "|Local" : $"{p.Manager.Name}|";
+            : local ? "|Local" : $"{p.Manager.Name}|";
+    }
 
     private bool MatchesSources(IPackage p) => _hiddenSources.Count == 0 || !_hiddenSources.Contains(SourceKey(p));
 

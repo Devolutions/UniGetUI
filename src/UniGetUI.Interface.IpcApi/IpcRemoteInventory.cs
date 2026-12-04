@@ -268,10 +268,11 @@ public static class IpcRemoteInventory
                 // Package items name their manager by this identifier, so the two always agree.
                 Name = name,
                 DisplayName = basis?.DisplayName ?? manager.DisplayName,
-                // Taken from the state that chose the packages, so a concurrent toggle cannot
-                // contradict it; readiness is read now rather than from the earlier description.
+                // Taken from the state that chose the packages, so a concurrent toggle or probe
+                // cannot contradict it; readiness is read now rather than from the earlier description.
                 Enabled = state is not RemoteManagerScanState.Disabled,
-                Ready = manager.IsReady(),
+                Ready = state is not (RemoteManagerScanState.Disabled or RemoteManagerScanState.NotInstalled)
+                    && manager.IsReady(),
                 NotificationsSuppressed = basis?.NotificationsSuppressed ?? false,
                 Capabilities = basis?.Capabilities ?? new(),
                 InstalledScan = state,

@@ -67,7 +67,9 @@ public sealed class RemoteInventorySnapshotTests
         public IPackage? ResolveSkippedMajorUpdate(IPackage update, UniGetUI.PackageEngine.Serializable.InstallOptions? options = null) => update;
         public void Initialize() => throw new NotSupportedException();
         public bool IsEnabled() => enabled;
-        public bool IsReady() => ready && enabled && found;
+        // Set to answer as if the manager changed after its scan state was read.
+        public bool? ReadyNow { get; set; }
+        public bool IsReady() => ReadyNow ?? (ready && enabled && found);
         public IReadOnlyList<IPackage> FindPackages(string query) => throw new NotSupportedException();
         public IReadOnlyList<IPackage> FindPackages(string query, out bool failed) => throw new NotSupportedException();
         public ManagerHealthRecord GetHealthRecord() => throw new NotSupportedException();
@@ -332,6 +334,21 @@ public sealed class RemoteInventorySnapshotTests
             (true, false, RemoteManagerScanState.Completed),
             (Manager(snapshot, "enabled").Enabled, Manager(snapshot, "enabled").Ready, Manager(snapshot, "enabled").InstalledScan));
         Assert.Equal("q", Assert.Single(snapshot.InstalledPackages).Id);
+    }
+
+    [Fact]
+    public void AManagerThatBecomesReadyAfterItsStateWasReadIsNotReportedReady()
+    {
+        var disabled = new SnapshotManager("disabled", enabled: false) { ReadyNow = true };
+        var missing = new SnapshotManager("missing", found: false) { ReadyNow = true };
+        var snapshot = IpcRemoteInventory.BuildSnapshot([disabled, missing], null, null, []);
+
+        Assert.Equal(
+            (false, false, RemoteManagerScanState.Disabled),
+            (Manager(snapshot, "disabled").Enabled, Manager(snapshot, "disabled").Ready, Manager(snapshot, "disabled").InstalledScan));
+        Assert.Equal(
+            (true, false, RemoteManagerScanState.NotInstalled),
+            (Manager(snapshot, "missing").Enabled, Manager(snapshot, "missing").Ready, Manager(snapshot, "missing").InstalledScan));
     }
 
     [Fact]

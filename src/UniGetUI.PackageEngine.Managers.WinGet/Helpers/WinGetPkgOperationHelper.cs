@@ -679,13 +679,32 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         InstallOptions? operationOptions
     )
     {
+        OperationVeredict veredict = GetWinGetOperationVeredict(
+            package,
+            operation,
+            processOutput,
+            returnCode,
+            operationOptions
+        );
+        if (veredict is not OperationVeredict.AutoRetry || package.OverridenOptions.RunAsAdministrator is not true)
+            _portableLinkElevations.Remove(package);
+        return veredict;
+    }
+
+    private OperationVeredict GetWinGetOperationVeredict(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? operationOptions
+    )
+    {
         // See https://github.com/microsoft/winget-cli/blob/master/doc/windows/package-manager/winget/returnCodes.md for reference
         uint uintCode = (uint)returnCode;
         _pendingInstallerTrust.TryGetValue(package, out PendingInstallerTrust? pendingTrust);
         _pendingInstallerTrust.Remove(package);
         _unconfirmedUpgradeLookups.Remove(package);
         _portableLinkElevations.TryGetValue(package, out PortableArpEntry? linkElevatedEntry);
-        _portableLinkElevations.Remove(package);
 
         if (
             ReportedElevatedPerUserOperation(returnCode)

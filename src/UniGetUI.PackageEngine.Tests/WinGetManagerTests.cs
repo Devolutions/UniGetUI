@@ -5113,6 +5113,42 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.True(WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused);
     }
 
+    [Theory]
+    [InlineData(0x8A150014u)]
+    [InlineData(0x8A150102u)]
+    public void WinGetStillRetriesAPerUserPortableUnelevatedAfterAnEarlierElevatedRetry(uint firstReturnCode)
+    {
+        var manager = new WinGet();
+        SetCliToolKind(manager, WinGetCliToolKind.SystemWinGet);
+        var package = CreatePortablePackage(manager);
+        NativePackageHandler.AddLocalIdentifier(package, @"ARP\User\X64\Gyan.FFmpeg");
+        var veredicts = new List<OperationVeredict>();
+
+        WithPortableLinkSeams(
+            canElevate: true,
+            canCreateSymlinks: false,
+            () => WithProcessElevated(
+                false,
+                () =>
+                {
+                    manager.OperationHelper.ApplyElevationRequirements(package, new InstallOptions(), OperationType.Update);
+                    veredicts.Add(
+                        manager.OperationHelper.GetResult(package, OperationType.Update, [], unchecked((int)firstReturnCode))
+                    );
+                    Assert.True(package.OverridenOptions.RunAsAdministrator);
+
+                    manager.OperationHelper.ApplyElevationRequirements(package, new InstallOptions(), OperationType.Update);
+                    veredicts.Add(
+                        manager.OperationHelper.GetResult(package, OperationType.Update, [], unchecked((int)0x8A15007Du))
+                    );
+                }
+            )
+        );
+
+        Assert.Equal([OperationVeredict.AutoRetry, OperationVeredict.AutoRetry], veredicts);
+        Assert.False(package.OverridenOptions.RunAsAdministrator);
+    }
+
     [Fact]
     public void WinGetDoesNotRetryAnElevationItDidNotForceForPortableLinks()
     {

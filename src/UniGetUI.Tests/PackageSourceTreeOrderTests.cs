@@ -50,6 +50,7 @@ public class PackageSourceTreeOrderTests : IDisposable
             winget.LocalPcSource,
             msstore,
             npm.DefaultSource,
+            new UnavailableSource(winget, "contoso"),
             winget.SteamSource,
         ];
         foreach (var source in arrival)
@@ -59,7 +60,7 @@ public class PackageSourceTreeOrderTests : IDisposable
             [npm.DisplayName, pip.DisplayName, scoop.DisplayName, winget.DisplayName, "Local"],
             vm.SourceNodes.Select(n => n.PackageName)
         );
-        Assert.Equal(["msstore", "winget"], vm.SourceNodes[3].Children.Select(n => n.PackageName));
+        Assert.Equal(["contoso", "msstore", "winget"], vm.SourceNodes[3].Children.Select(n => n.PackageName));
         Assert.Equal(
             [winget.LocalPcSource.Name, winget.MicrosoftStoreSource.Name, winget.SteamSource.Name],
             vm.SourceNodes[4].Children.Select(n => n.PackageName)

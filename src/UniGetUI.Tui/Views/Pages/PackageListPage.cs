@@ -955,9 +955,12 @@ internal sealed class PackageListPage : UserControl, ITuiPage
     }
 
     private static string SourceKey(IPackage p)
-        => p.Manager.Capabilities.SupportsCustomSources && !p.Source.IsVirtualManager
+    {
+        bool local = p.Source.IsVirtualManager && p.Source is not UnavailableSource;
+        return p.Manager.Capabilities.SupportsCustomSources && !local
             ? $"{p.Manager.Name}|{p.Source.Name}"
-            : p.Source.IsVirtualManager ? "|Local" : $"{p.Manager.Name}|";
+            : local ? "|Local" : $"{p.Manager.Name}|";
+    }
 
     private bool MatchesSources(IPackage p) => _hiddenSources.Count == 0 || !_hiddenSources.Contains(SourceKey(p));
 

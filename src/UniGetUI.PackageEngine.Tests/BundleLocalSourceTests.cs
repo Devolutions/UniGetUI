@@ -71,7 +71,8 @@ public class BundleLocalSourceTests
 
         Assert.Same(manager, source.Manager);
         Assert.Equal("Somewhere", source.Name);
-        Assert.False(source.IsVirtualManager);
+        Assert.IsType<UnavailableSource>(source);
+        Assert.True(source.IsVirtualManager);
         Assert.Same(source, InvalidImportedPackage.ResolveSource(raw, [manager]));
         Assert.Same(NullSource.Instance, InvalidImportedPackage.ResolveSource(raw, [new TestPackageManager("Scoop")]));
     }
@@ -114,10 +115,10 @@ public class BundleLocalSourceTests
         }
 
         var remote = new SerializableIncompatiblePackage { Id = "Contoso.App", Name = "name", Source = "contoso", ManagerName = winget.Id };
-        Assert.False(InvalidImportedPackage.ResolveSource(remote, [winget]).IsVirtualManager);
+        Assert.IsType<UnavailableSource>(InvalidImportedPackage.ResolveSource(remote, [winget]));
 
         var malformed = new SerializableIncompatiblePackage { Id = @"ARP\Machine\X64\", Name = "name", Source = "PC local", ManagerName = winget.Id };
-        Assert.False(InvalidImportedPackage.ResolveSource(malformed, [winget]).IsVirtualManager);
+        Assert.IsType<UnavailableSource>(InvalidImportedPackage.ResolveSource(malformed, [winget]));
     }
 #endif
 

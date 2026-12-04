@@ -170,7 +170,7 @@ namespace UniGetUI.PackageEngine.PackageClasses
 
             IManagerSource unavailable = _unavailableSources.GetOrAdd(
                 (manager, data.Source),
-                key => new ManagerSource(key.Manager, key.Name, new Uri("about:blank"))
+                key => new UnavailableSource(key.Manager, key.Name)
             );
             unavailable.RefreshSourceNames();
             return unavailable;
@@ -286,6 +286,12 @@ namespace UniGetUI.PackageEngine.PackageClasses
         }
 
 #pragma warning restore CS1998
+    }
+
+    public sealed class UnavailableSource : ManagerSource
+    {
+        public UnavailableSource(IPackageManager manager, string name)
+            : base(manager, name, new Uri("about:blank"), isVirtualManager: true) { }
     }
 
     public class NullSource : IManagerSource

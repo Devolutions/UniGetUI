@@ -1096,7 +1096,7 @@ public partial class PackagesPageViewModel : ViewModelBase
             };
             NodesForSources.TryAdd(source, item);
 
-            if (source.IsVirtualManager)
+            if (source.IsVirtualManager && source is not UnavailableSource)
             {
                 item.IsSelected = RememberedSelection(item.SelectionKey) ?? _localPackagesNode.IsSelected;
                 item.PropertyChanged += OnRootSourceNodePropertyChanged;

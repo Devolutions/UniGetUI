@@ -260,7 +260,7 @@ namespace UniGetUI.PackageEngine
                         );
                         package = new InvalidImportedPackage(
                             native.AsSerializable_Incompatible(),
-                            NullSource.Instance
+                            new NullSource(native.Source.Name, native.Source.IconId)
                         );
                     }
                     else

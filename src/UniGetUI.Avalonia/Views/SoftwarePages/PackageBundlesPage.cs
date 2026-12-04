@@ -467,7 +467,7 @@ public class PackageBundlesPage : AbstractPackagesPage
         }
 
         foreach (var pkg in deserializedData.incompatible_packages)
-            packages.Add(DeserializeIncompatiblePackage(pkg, NullSource.Instance));
+            packages.Add(DeserializeIncompatiblePackage(pkg));
 
         BundleImportFilter.LogReport(report, source);
 
@@ -519,13 +519,13 @@ public class PackageBundlesPage : AbstractPackagesPage
             source = manager?.DefaultSource;
 
         if (manager is null || source is null)
-            return DeserializeIncompatiblePackage(raw.GetInvalidEquivalent(), NullSource.Instance);
+            return DeserializeIncompatiblePackage(raw.GetInvalidEquivalent());
 
         return new ImportedPackage(raw, manager, source);
     }
 
-    public static IPackage DeserializeIncompatiblePackage(SerializableIncompatiblePackage raw, IManagerSource source)
-        => new InvalidImportedPackage(raw, source);
+    public static IPackage DeserializeIncompatiblePackage(SerializableIncompatiblePackage raw)
+        => new InvalidImportedPackage(raw, InvalidImportedPackage.ResolveSource(raw, PEInterface.Managers));
 
     // ─── Batch script export ──────────────────────────────────────────────────
     private async Task CreateBatchScriptAsync()
@@ -547,57 +547,10 @@ public class PackageBundlesPage : AbstractPackagesPage
             var path = file?.TryGetLocalPath();
             if (path is null) return;
 
-            var packages = new List<string>();
-            var commands = new List<string>();
+            var plan = BundleInstallScript.Plan(
+                _loader.Packages, Settings.Get(Settings.K.KillProcessesThatRefuseToDie));
 
-            bool forceKill = Settings.Get(Settings.K.KillProcessesThatRefuseToDie);
-            foreach (var p in _loader.Packages)
-            {
-                if (p is not ImportedPackage pkg) continue;
-
-                // Resolved before anything is appended: a package whose command line is refused
-                // must contribute nothing at all, or its imported pre-install command would still
-                // run from the script even though the install itself was dropped.
-                IReadOnlyList<string> param;
-                try
-                {
-                    var exported = pkg.installation_options.Copy();
-                    exported.CustomInstallLocation = InstallOptionsFactory.ExpandPackagePlaceholders(
-                        exported.CustomInstallLocation, pkg);
-                    param = pkg.Manager.OperationHelper.GetStandaloneParameters(
-                        pkg, exported, OperationType.Install);
-                }
-                catch (InvalidOperationException ex)
-                {
-                    Logger.Warn($"Skipping {pkg.Id} in the exported script: {ex.Message}");
-                    continue;
-                }
-
-                packages.Add(pkg.Name + " from " + pkg.Manager.DisplayName);
-
-                foreach (var process in pkg.installation_options.KillBeforeOperation)
-                {
-                    // Refused rather than stripped: dropping a character would silently retarget
-                    // the kill at whatever process the shortened name happens to match.
-                    if (!CoreTools.IsSafeProcessImageName(process))
-                    {
-                        Logger.Warn(
-                            $"Skipping the process \"{process}\" of {pkg.Id} in the exported script: it is not a usable process name.");
-                        continue;
-                    }
-                    commands.Add($"taskkill /im \"{process}\"" + (forceKill ? " /f" : ""));
-                }
-
-                if (pkg.installation_options.PreInstallCommand != "")
-                    commands.Add(pkg.installation_options.PreInstallCommand);
-
-                commands.Add($"{pkg.Manager.Properties.ExecutableFriendlyName} {string.Join(' ', param)}");
-
-                if (pkg.installation_options.PostInstallCommand != "")
-                    commands.Add(pkg.installation_options.PostInstallCommand);
-            }
-
-            await File.WriteAllTextAsync(path, GenerateCommandString(packages, commands));
+            await File.WriteAllTextAsync(path, GenerateCommandString(plan));
 
             MainWindow.Instance?.ShowBanner(
                 CoreTools.Translate("Success!"),
@@ -618,8 +571,12 @@ public class PackageBundlesPage : AbstractPackagesPage
         }
     }
 
-    private static string GenerateCommandString(IReadOnlyList<string> names, IReadOnlyList<string> commands)
+    private static string GenerateCommandString(BundleInstallScriptPlan plan)
     {
+        IReadOnlyList<string> names = plan.Names;
+        IReadOnlyList<string> commands = plan.Commands;
+        string unsupportedHead = BundleInstallScript.ManualInstallBlock(plan, afterRunning: false);
+        string unsupportedTail = BundleInstallScript.ManualInstallBlock(plan, afterRunning: true);
         return $$"""
             Clear-Host
             Write-Host ""
@@ -648,6 +605,7 @@ public class PackageBundlesPage : AbstractPackagesPage
             Write-Host "This script will attempt to install the following packages:"
             {{string.Join('\n', names.Select(x => $"Write-Host {CoreTools.EscapePowerShellSingleQuoted($"  - {x}")}"))}}
             Write-Host ""
+            {{unsupportedHead}}
             if ($args[0] -ne "/DisablePausePrompts") { pause }
             Clear-Host
 
@@ -664,6 +622,7 @@ public class PackageBundlesPage : AbstractPackagesPage
             )
 
             foreach ($command in $commands) {
+                {{BundleInstallScript.RefreshPathCommand}}
                 Write-Host "Running: $command" -ForegroundColor Yellow
                 cmd.exe /C $command
                 if ($LASTEXITCODE -eq 0) {
@@ -691,6 +650,7 @@ public class PackageBundlesPage : AbstractPackagesPage
             Write-Host "$results$([char]0x1b)[37m"
             Write-Host "========================================================"
 
+            {{unsupportedTail}}
             if ($failure_count -gt 0) {
                 Write-Host "Some commands failed. Please check the log above." -ForegroundColor Yellow
             }

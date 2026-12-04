@@ -424,6 +424,26 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
             return LocalPcSource;
         }
 
+        public override IManagerSource? FindVirtualSource(string name, string id)
+        {
+            LocalWinGetSource[] sources =
+            [
+                LocalPcSource,
+                AndroidSubsystemSource,
+                SteamSource,
+                UbisoftConnectSource,
+                GOGSource,
+                MicrosoftStoreSource,
+            ];
+            return sources.FirstOrDefault(source => source.Name == name)
+                ?? (
+                    id.StartsWith(@"MSIX\", StringComparison.Ordinal)
+                    || id.StartsWith(@"ARP\", StringComparison.Ordinal)
+                        ? GetLocalSource(id)
+                        : null
+                );
+        }
+
         public LocalWinGetSource? GetLauncherGameSource(string? localIdentifier)
         {
             if (string.IsNullOrEmpty(localIdentifier))

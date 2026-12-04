@@ -326,6 +326,12 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
     {
         if (!_page.InstallerHostColumnVisible) return Task.CompletedTask;
 
+        if (Package is InvalidImportedPackage)
+        {
+            if (InstallerHostText.Length == 0) ApplyInstallerHost("", "");
+            return Task.CompletedTask;
+        }
+
         lock (_installerHostLoadLock)
         {
             if (_installerHostLoadTask is { IsCompleted: false }) return _installerHostLoadTask;
@@ -522,7 +528,7 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
     {
         if (!_page.DownloadSizeColumnVisible) return Task.CompletedTask;
 
-        if (!ManagerReportsDownloadSize)
+        if (!ManagerReportsDownloadSize || Package is InvalidImportedPackage)
         {
             if (DownloadSizeText.Length == 0) ApplyDownloadSize(0);
             return Task.CompletedTask;
@@ -644,7 +650,8 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
     {
         if (!_page.ReleaseDateColumnVisible) return Task.CompletedTask;
 
-        if (Package.Manager.Capabilities.KnowsPackageReleaseDate is PackageReleaseDateSupport.No)
+        if (Package is InvalidImportedPackage
+            || Package.Manager.Capabilities.KnowsPackageReleaseDate is PackageReleaseDateSupport.No)
         {
             if (ReleaseDateText.Length == 0) ApplyReleaseDate(default);
             return Task.CompletedTask;

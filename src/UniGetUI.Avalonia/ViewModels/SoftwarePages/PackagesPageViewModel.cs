@@ -1100,7 +1100,7 @@ public partial class PackagesPageViewModel : ViewModelBase
             {
                 item.IsSelected = RememberedSelection(item.SelectionKey) ?? _localPackagesNode.IsSelected;
                 item.PropertyChanged += OnRootSourceNodePropertyChanged;
-                _localPackagesNode.Children.Add(item);
+                InsertSourceNode(_localPackagesNode.Children, item);
                 if (!GetAllSourceNodes().Contains(_localPackagesNode))
                 {
                     AddRootSourceNode(_localPackagesNode);
@@ -1112,7 +1112,7 @@ public partial class PackagesPageViewModel : ViewModelBase
                 var rootNode = RootNodeForManager[source.Manager];
                 item.IsSelected = RememberedSelection(item.SelectionKey) ?? rootNode.IsSelected;
                 item.PropertyChanged += OnRootSourceNodePropertyChanged;
-                rootNode.Children.Add(item);
+                InsertSourceNode(rootNode.Children, item);
             }
         }
     }
@@ -1148,7 +1148,24 @@ public partial class PackagesPageViewModel : ViewModelBase
     private void AddRootSourceNode(SourceTreeNode node)
     {
         node.PropertyChanged += OnRootSourceNodePropertyChanged;
-        SourceNodes.Add(node);
+        InsertSourceNode(SourceNodes, node);
+    }
+
+    private void InsertSourceNode(AvaloniaList<SourceTreeNode> nodes, SourceTreeNode node)
+    {
+        int index = 0;
+        while (index < nodes.Count && CompareSourceNodes(nodes[index], node) <= 0)
+            index++;
+        nodes.Insert(index, node);
+    }
+
+    private int CompareSourceNodes(SourceTreeNode a, SourceTreeNode b)
+    {
+        bool aIsLocal = ReferenceEquals(a, _localPackagesNode);
+        bool bIsLocal = ReferenceEquals(b, _localPackagesNode);
+        if (aIsLocal != bIsLocal)
+            return aIsLocal ? 1 : -1;
+        return string.Compare(a.PackageName, b.PackageName, StringComparison.CurrentCultureIgnoreCase);
     }
 
     private void OnRootSourceNodePropertyChanged(object? sender, PropertyChangedEventArgs e)

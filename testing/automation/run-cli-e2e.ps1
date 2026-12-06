@@ -11,7 +11,7 @@ $configuration = if ($env:CONFIGURATION) { $env:CONFIGURATION } else { 'Release'
 $defaultManifest = if ($runningOnWindows) {
     Join-Path $PSScriptRoot 'cli-e2e.manifest.windows.json'
 }
-else {
+elseif {
     Join-Path $PSScriptRoot 'cli-e2e.manifest.linux.json'
 }
 $manifestPath = if ($env:UNIGETUI_CLI_E2E_MANIFEST) {

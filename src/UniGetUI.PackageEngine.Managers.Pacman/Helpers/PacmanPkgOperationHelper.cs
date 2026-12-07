@@ -1,4 +1,6 @@
+using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
+using UniGetUI.PackageEngine.Classes.Packages.Classes;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Serializable;
@@ -31,6 +33,14 @@ internal sealed class PacmanPkgOperationHelper : BasePkgOperationHelper
             package.Id,
         ];
 
+        if (operation is OperationType.Update)
+        {
+            parameters.Add("--needed");
+            IReadOnlyList<string> heldBack = HeldBackPackages(Manager.Properties.Name, package.Id);
+            if (heldBack.Count > 0)
+                parameters.AddRange(["--ignore", string.Join(',', heldBack)]);
+        }
+
         parameters.AddRange(
             operation switch
             {
@@ -40,6 +50,27 @@ internal sealed class PacmanPkgOperationHelper : BasePkgOperationHelper
             });
 
         return parameters;
+    }
+
+    internal static IReadOnlyList<string> HeldBackPackages(string managerName, string updatedPackageId)
+    {
+        string prefix = $"{managerName.ToLowerInvariant()}\\";
+        List<string> heldBack = [];
+        foreach (var (ignoredId, ignoredVersion) in IgnoredUpdatesDatabase.GetDatabase())
+        {
+            if (!ignoredId.StartsWith(prefix, StringComparison.Ordinal))
+                continue;
+
+            string packageId = ignoredId[prefix.Length..];
+            if (packageId == updatedPackageId || !CoreTools.IsOptionSafeIdentifier(packageId) || packageId.Contains(','))
+                continue;
+
+            if (!ignoredVersion.StartsWith('<') || IgnoredUpdatesDatabase.HasUpdatesIgnored(ignoredId))
+                heldBack.Add(packageId);
+        }
+
+        heldBack.Sort(StringComparer.Ordinal);
+        return heldBack;
     }
 
     protected override OperationVeredict _getOperationResult(

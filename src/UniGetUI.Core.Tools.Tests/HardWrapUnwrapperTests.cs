@@ -397,6 +397,71 @@ public class HardWrapUnwrapperTests
         );
     }
 
+    [Fact]
+    public void KeepsAColonTerminatedHeadingBeforeAList()
+    {
+        string text =
+            "This package description was wrapped by an editor at a fixed column so that\n"
+            + "it can be displayed in a terminal window without breaking the layout\n"
+            + "Features:\n"
+            + "- Batch operations";
+
+        Assert.Equal(
+            "This package description was wrapped by an editor at a fixed column so that "
+                + "it can be displayed in a terminal window without breaking the layout\n"
+                + "Features:\n"
+                + "- Batch operations",
+            HardWrapUnwrapper.Unwrap(text)
+        );
+    }
+
+    [Fact]
+    public void JoinsTheEndOfASentenceThatIntroducesAList()
+    {
+        string text =
+            "This package description was wrapped by an editor at a fixed column and lists\n"
+            + "the following:\n"
+            + "- Batch operations";
+
+        Assert.Equal(
+            "This package description was wrapped by an editor at a fixed column and lists the following:\n"
+                + "- Batch operations",
+            HardWrapUnwrapper.Unwrap(text)
+        );
+    }
+
+    [Theory]
+    [InlineData(
+        "Setting | Default value and description\n"
+            + "--- | ---\n"
+            + "background-update-interval | six hours between checks\n"
+            + "allow-metered-connections | disabled by default"
+    )]
+    [InlineData(
+        "| Setting | Default value and description |\n"
+            + "| :--- | ---: |\n"
+            + "| background-update-interval | six hours between checks |\n"
+            + "| allow-metered-connections | disabled by default |"
+    )]
+    public void KeepsTheRowsOfATable(string table)
+    {
+        Assert.Equal(table, HardWrapUnwrapper.Unwrap(table));
+    }
+
+    [Theory]
+    [InlineData("\"Restart the application to finish.\"")]
+    [InlineData("(restart the application to finish.)")]
+    [InlineData("“Restart the application to finish.”")]
+    public void KeepsABreakAfterASentenceEndingInAClosingQuoteOrBracket(string ending)
+    {
+        string text =
+            "The setup guide ends with the message " + ending + "\n"
+            + "Troubleshooting instructions are available in the documentation for this release.\n"
+            + "Updates require a restart.";
+
+        Assert.Equal(text, HardWrapUnwrapper.Unwrap(text));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

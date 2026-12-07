@@ -10,20 +10,24 @@ public static partial class HardWrapUnwrapper
     [GeneratedRegex(@"^(?:[-*+•·]|\d{1,3}[.)])\s+")]
     private static partial Regex ListMarker();
 
+    [GeneratedRegex(@"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$")]
+    private static partial Regex TableDelimiter();
+
     public static string? Unwrap(string? text)
     {
         if (string.IsNullOrEmpty(text) || !text.Contains('\n'))
             return text;
 
         string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        bool[] fenced = FencedLines(lines);
+        bool[] kept = FencedLines(lines);
+        MarkTables(lines, kept);
         bool[] joinWithNext = new bool[lines.Length];
         bool anyJoin = false;
 
         int blockStart = 0;
         for (int i = 0; i <= lines.Length; i++)
         {
-            if (i < lines.Length && !fenced[i] && !string.IsNullOrWhiteSpace(lines[i]))
+            if (i < lines.Length && !kept[i] && !string.IsNullOrWhiteSpace(lines[i]))
                 continue;
 
             anyJoin |= MarkBlock(lines, blockStart, i, joinWithNext);
@@ -83,6 +87,21 @@ public static partial class HardWrapUnwrapper
             }
         }
         return fenced;
+    }
+
+    private static void MarkTables(string[] lines, bool[] kept)
+    {
+        for (int i = 1; i < lines.Length; i++)
+        {
+            if (kept[i] || kept[i - 1] || !lines[i - 1].Contains('|') || !TableDelimiter().IsMatch(lines[i]))
+                continue;
+
+            kept[i - 1] = true;
+            int j = i;
+            for (; j < lines.Length && !kept[j] && lines[j].Contains('|'); j++)
+                kept[j] = true;
+            i = j;
+        }
     }
 
     private static bool TryReadFence(string line, out char marker, out int length, out bool bare)
@@ -213,7 +232,8 @@ public static partial class HardWrapUnwrapper
         if (current.Length + 1 + FirstWordLength(trimmedNext) <= width - slack)
             return false;
 
-        if (after is not null && !IsListItem(trimmedCurrent) && IsListItem(after.Trim()) && !EndsSentence(trimmedNext))
+        if (after is not null && !IsListItem(trimmedCurrent) && IsListItem(after.Trim())
+            && (!EndsSentence(trimmedNext) || !IsLong(next, width) && !ContinuesTheLine(line, next)))
             return false;
 
         if (after is not null && next.TrimEnd().Length * 4 < width * 3 && !IsListItem(after.Trim()))
@@ -241,8 +261,11 @@ public static partial class HardWrapUnwrapper
 
     private static bool IsLong(string line, int width) => line.TrimEnd().Length * 4 >= width * 3;
 
-    private static bool EndsSentence(string trimmed) =>
-        trimmed.Length > 0 && trimmed[^1] is '.' or '!' or '?' or ':' or ';' or '。' or '！' or '？' or '：';
+    private static bool EndsSentence(string trimmed)
+    {
+        string text = trimmed.TrimEnd('"', '\'', ')', ']', '”', '’', '»', '」', '』', '）');
+        return text.Length > 0 && text[^1] is '.' or '!' or '?' or ':' or ';' or '。' or '！' or '？' or '：';
+    }
 
     private static int LastCodePoint(string text) =>
         text.Length >= 2 && char.IsSurrogatePair(text[^2], text[^1])

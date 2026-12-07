@@ -160,6 +160,42 @@ public class HardWrapUnwrapperTests
     }
 
     [Fact]
+    public void KeepsAnInnerFenceInsideALongerFence()
+    {
+        string text =
+            "````\n"
+            + "```\n"
+            + "choco install example --params \"/InstallDir:C:\\Tools\\Example /NoDesktopShortcut\"\n"
+            + "choco install example --params \"/NoStartMenuShortcut\"\n"
+            + "```\n"
+            + "````";
+
+        Assert.Same(text, HardWrapUnwrapper.Unwrap(text));
+    }
+
+    [Fact]
+    public void KeepsLinesInsideAnIndentedCodeBlock()
+    {
+        string text =
+            "    choco install example --params \"/InstallDir:C:\\Tools\\Example /NoDesktopShortcut\"\n"
+            + "    choco install example --params \"/NoStartMenuShortcut\"";
+
+        Assert.Same(text, HardWrapUnwrapper.Unwrap(text));
+    }
+
+    [Theory]
+    [InlineData("  ")]
+    [InlineData("\\")]
+    public void KeepsAMarkdownHardBreak(string marker)
+    {
+        string text =
+            "This package description was wrapped by an editor at a fixed column so that" + marker + "\r\n"
+            + "it fits in a terminal window.";
+
+        Assert.Same(text, HardWrapUnwrapper.Unwrap(text));
+    }
+
+    [Fact]
     public void KeepsLinesInsideAFencedCodeBlock()
     {
         string text =

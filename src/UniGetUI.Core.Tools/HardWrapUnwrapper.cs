@@ -64,21 +64,44 @@ public static partial class HardWrapUnwrapper
 
     private static bool[] FencedLines(string[] lines)
     {
-        List<int> fences = [];
+        bool[] fenced = new bool[lines.Length];
         for (int i = 0; i < lines.Length; i++)
         {
-            string trimmed = lines[i].TrimStart();
-            if (trimmed.StartsWith("```") || trimmed.StartsWith("~~~"))
-                fences.Add(i);
-        }
+            if (!TryReadFence(lines[i], out char marker, out int length, out _))
+                continue;
 
-        bool[] fenced = new bool[lines.Length];
-        for (int k = 0; k + 1 < fences.Count; k += 2)
-        {
-            for (int j = fences[k]; j <= fences[k + 1]; j++)
-                fenced[j] = true;
+            for (int j = i + 1; j < lines.Length; j++)
+            {
+                if (TryReadFence(lines[j], out char closer, out int closerLength, out bool bare)
+                    && closer == marker && closerLength >= length && bare)
+                {
+                    for (int k = i; k <= j; k++)
+                        fenced[k] = true;
+                    i = j;
+                    break;
+                }
+            }
         }
         return fenced;
+    }
+
+    private static bool TryReadFence(string line, out char marker, out int length, out bool bare)
+    {
+        string trimmed = line.TrimStart();
+        marker = trimmed.Length > 0 ? trimmed[0] : '\0';
+        length = 0;
+        bare = false;
+        if (marker is not ('`' or '~'))
+            return false;
+
+        while (length < trimmed.Length && trimmed[length] == marker)
+            length++;
+
+        if (length < 3)
+            return false;
+
+        bare = trimmed[length..].Trim().Length == 0;
+        return true;
     }
 
     private static bool MarkBlock(string[] lines, int start, int end, bool[] joinWithNext)
@@ -96,6 +119,7 @@ public static partial class HardWrapUnwrapper
         int[] paragraph = new int[end - start];
         bool[] eligible = new bool[end - start];
         bool[] twoLines = new bool[end - start];
+        bool[] inList = new bool[end - start];
         int paragraphStart = start;
         int paragraphCount = 0;
         for (int i = start; i <= end; i++)
@@ -111,11 +135,13 @@ public static partial class HardWrapUnwrapper
             }
 
             bool ok = i - paragraphStart <= 2 || longLines >= 2;
+            bool list = IsListItem(lines[paragraphStart].Trim());
             for (int j = paragraphStart; j < i; j++)
             {
                 paragraph[j - start] = paragraphCount;
                 eligible[j - start] = ok;
                 twoLines[j - start] = i - paragraphStart == 2;
+                inList[j - start] = list;
             }
             paragraphCount++;
             paragraphStart = i;
@@ -153,6 +179,9 @@ public static partial class HardWrapUnwrapper
             if (twoLines[i - start] && !ContinuesTheLine(lines[i], lines[i + 1]))
                 return false;
 
+            if (!inList[i - start] && (IndentWidth(lines[i]) >= 4 || IndentWidth(lines[i + 1]) >= 4))
+                return false;
+
             string? after = i + 2 < end ? lines[i + 2] : null;
             return LooksSoftWrapped(lines[i], lines[i + 1], after, width, slack);
         }
@@ -160,6 +189,9 @@ public static partial class HardWrapUnwrapper
 
     private static bool LooksSoftWrapped(string line, string next, string? after, int width, int slack)
     {
+        if (line.EndsWith("  ") || line.EndsWith('\\'))
+            return false;
+
         string current = line.TrimEnd();
         string trimmedCurrent = current.TrimStart();
         string trimmedNext = next.Trim();
@@ -229,6 +261,21 @@ public static partial class HardWrapUnwrapper
             or >= 0x20000 and <= 0x3FFFF;
 
     private static int Indentation(string line) => line.Length - line.TrimStart().Length;
+
+    private static int IndentWidth(string line)
+    {
+        int width = 0;
+        foreach (char c in line)
+        {
+            if (c == ' ')
+                width++;
+            else if (c == '\t')
+                width += 4 - width % 4;
+            else
+                break;
+        }
+        return width;
+    }
 
     private static int FirstWordLength(string trimmed)
     {

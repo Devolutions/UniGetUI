@@ -143,7 +143,7 @@ internal sealed class PackageDetailsDialog : TuiDialog
 
         IPackageDetails d = _package.Details;
         _content.Children.Add(new TextBlock { Text = "", });
-        Field(CoreTools.Translate("Description"), d.Description, wrap: true);
+        Field(CoreTools.Translate("Description"), HardWrapUnwrapper.Unwrap(d.Description), wrap: true);
         Field(CoreTools.Translate("Publisher"), d.Publisher);
         Field(CoreTools.Translate("Author"), d.Author);
         Field(CoreTools.Translate("Homepage"), d.HomepageUrl?.ToString());
@@ -156,7 +156,7 @@ internal sealed class PackageDetailsDialog : TuiDialog
             Field(CoreTools.Translate("Last download"), verification.Describe(), wrap: true);
         Field(CoreTools.Translate("Download size"), d.InstallerSize > 0 ? CoreTools.FormatAsSize(d.InstallerSize) : null);
         Field(CoreTools.Translate("Last updated:"), d.UpdateDate);
-        Field(CoreTools.Translate("Release notes"), d.ReleaseNotes, wrap: true);
+        Field(CoreTools.Translate("Release notes"), HardWrapUnwrapper.Unwrap(d.ReleaseNotes), wrap: true);
         Field(CoreTools.Translate("Release notes URL"), d.ReleaseNotesUrl?.ToString());
         Field(CoreTools.Translate("Tags"), d.Tags.Length > 0 ? string.Join(", ", d.Tags) : null);
         if (_package.Manager.Capabilities.CanListDependencies)

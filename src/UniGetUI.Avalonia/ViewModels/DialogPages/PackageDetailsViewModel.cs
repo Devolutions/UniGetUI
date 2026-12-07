@@ -256,7 +256,7 @@ public partial class PackageDetailsViewModel : ObservableObject
 
         IsLoading = false;
 
-        Description = details.Description ?? CoreTools.Translate("Not available");
+        Description = HardWrapUnwrapper.Unwrap(details.Description) ?? CoreTools.Translate("Not available");
         HomepageUrl = details.HomepageUrl;
         Author = details.Author ?? CoreTools.Translate("Not available");
         Publisher = details.Publisher ?? CoreTools.Translate("Not available");
@@ -280,7 +280,7 @@ public partial class PackageDetailsViewModel : ObservableObject
             : CoreTools.Translate("Unknown size");
         UpdateDate = details.UpdateDate ?? CoreTools.Translate("Not available");
 
-        ReleaseNotes = details.ReleaseNotes ?? CoreTools.Translate("Not available");
+        ReleaseNotes = HardWrapUnwrapper.Unwrap(details.ReleaseNotes) ?? CoreTools.Translate("Not available");
         ReleaseNotesUrl = details.ReleaseNotesUrl;
 
         if (!CanListDependencies)

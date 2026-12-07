@@ -31,6 +31,7 @@ public class Pacman : PackageManager
         Capabilities = new ManagerCapabilities
         {
             CanReinstallOnUpdate = true,
+            UpdateUpgradesOtherPackages = true,
             CanRunAsAdmin = true,
             CanListDependencies = true,
             CanSkipIntegrityChecks = false,

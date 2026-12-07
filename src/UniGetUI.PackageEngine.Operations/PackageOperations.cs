@@ -2227,12 +2227,64 @@ namespace UniGetUI.PackageEngine.Operations
             );
             await InstalledPackagesLoader.Instance.AddForeign(installedPackage);
 
+            if (Package.Manager.Capabilities.UpdateUpgradesOtherPackages)
+                await ReconcileOtherUpgradedPackagesAsync();
+
             if (
                 !KeepUpdatesPaused
                 && await Package.HasUpdatesIgnoredAsync()
                 && await Package.GetIgnoredUpdatesVersionAsync() != "*"
             )
                 await Package.RemoveFromIgnoredUpdatesAsync();
+        }
+
+        private async Task ReconcileOtherUpgradedPackagesAsync()
+        {
+            try
+            {
+                IPackageManager manager = Package.Manager;
+                IReadOnlyList<IPackage> installed = await Task.Run(() =>
+                    manager.GetInstalledPackages(out bool failed) is var packages && !failed ? packages : []
+                );
+                Dictionary<string, IPackage> installedById = installed
+                    .GroupBy(package => package.Id)
+                    .ToDictionary(group => group.Key, group => group.First());
+                if (installedById.Count == 0)
+                    return;
+
+                foreach (IPackage update in UpgradablePackagesLoader.Instance.Packages.ToArray())
+                {
+                    if (
+                        update.Manager == manager
+                        && update.Id != Package.Id
+                        && installedById.TryGetValue(update.Id, out IPackage? current)
+                        && (
+                            manager.CompareVersions(current.VersionString, update.NewVersionString) is >= 0
+                            || current.VersionString == update.NewVersionString
+                        )
+                    )
+                        UpgradablePackagesLoader.Instance.Remove(update);
+                }
+
+                foreach (IPackage stale in InstalledPackagesLoader.Instance.Packages.ToArray())
+                {
+                    if (
+                        stale.Manager == manager
+                        && stale.Id != Package.Id
+                        && installedById.TryGetValue(stale.Id, out IPackage? current)
+                        && current.VersionString != stale.VersionString
+                    )
+                    {
+                        InstalledPackagesLoader.Instance.Remove(stale);
+                        await InstalledPackagesLoader.Instance.AddForeign(current);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not refresh the other {Package.Manager.DisplayName} packages after updating {Package.Id}");
+                Logger.Warn(ex);
+            }
         }
 
         protected override void Initialize()

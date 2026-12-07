@@ -747,6 +747,48 @@ public sealed class PackageOperationsTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUpdateThatUpgradesOtherPackagesRefreshesTheirRows(bool upgradesOthers)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var executed = new List<string>();
+        var manager = CreateRecordingProcessManager(executed, _ => true);
+        manager.Capabilities = manager.Capabilities with { UpdateUpgradesOtherPackages = upgradesOthers };
+        Package Row(string id, string version, string? newVersion = null)
+        {
+            var builder = new PackageBuilder().WithManager(manager).WithId(id).WithVersion(version);
+            return (newVersion is null ? builder : builder.WithNewVersion(newVersion)).Build();
+        }
+        manager.SetInstalledPackages(() => [Row("Contoso.Tool", "3.0.0"), Row("Contoso.Other", "2.0.0"), Row("Contoso.Held", "1.0.0")]);
+
+        var target = Row("Contoso.Tool", "1.0.0", "3.0.0");
+        var otherUpdate = Row("Contoso.Other", "1.0.0", "2.0.0");
+        var heldUpdate = Row("Contoso.Held", "1.0.0", "2.0.0");
+        var otherInstalled = Row("Contoso.Other", "1.0.0");
+        InitializeLoaders();
+        await UpgradablePackagesLoader.Instance.AddForeign(target);
+        await UpgradablePackagesLoader.Instance.AddForeign(otherUpdate);
+        await UpgradablePackagesLoader.Instance.AddForeign(heldUpdate);
+        await InstalledPackagesLoader.Instance.AddForeign(otherInstalled);
+        using var operation = new UpdatePackageOperation(target, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+        await operation.SuccessHandled.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Succeeded, operation.Status);
+        Assert.False(UpgradablePackagesLoader.Instance.Contains(target));
+        Assert.True(UpgradablePackagesLoader.Instance.Contains(heldUpdate));
+        Assert.Equal(!upgradesOthers, UpgradablePackagesLoader.Instance.Contains(otherUpdate));
+        Assert.Equal(
+            upgradesOthers ? "2.0.0" : "1.0.0",
+            Assert.Single(InstalledPackagesLoader.Instance.Packages, p => p.Id == "Contoso.Other").VersionString
+        );
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task AMajorUpdateIsRefusedBeforeAnythingRunsWhenMajorUpdatesAreSkipped(bool reinstalls)

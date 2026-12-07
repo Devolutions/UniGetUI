@@ -841,7 +841,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
         private static string GetListingFormatArgument() =>
             PackageListingScope.IsListingOnly ? "--format=columns " : "";
 
-        [GeneratedRegex(@"(?<=://)[^/?#\s]*@", RegexOptions.CultureInvariant)]
+        [GeneratedRegex(@"(?<=://)[^/?#\r\n]*@", RegexOptions.CultureInvariant)]
         private static partial Regex UrlCredentialsPattern();
 
         internal static string RedactUrlCredentials(string text) =>

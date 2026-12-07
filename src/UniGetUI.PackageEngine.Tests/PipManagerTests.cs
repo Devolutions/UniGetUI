@@ -970,6 +970,10 @@ public sealed class PipManagerTests : IDisposable
     )]
     [InlineData("global.timeout='60'", "global.timeout='60'")]
     [InlineData(
+        "global.index-url='https://build:two words@nexus.example/simple/'",
+        "global.index-url='https://****@nexus.example/simple/'"
+    )]
+    [InlineData(
         "global.index-url=\"https://build:s3'cret@nexus.example/simple/\"",
         "global.index-url=\"https://****@nexus.example/simple/\""
     )]

@@ -11,6 +11,7 @@ namespace UniGetUI.PackageEngine.Classes.Serializable
         public string Name { get; set; } = "";
         public string Version { get; set; } = "";
         public string Source { get; set; } = "";
+        public string ManagerName { get; set; } = "";
 
         public override SerializableIncompatiblePackage Copy()
         {
@@ -20,6 +21,7 @@ namespace UniGetUI.PackageEngine.Classes.Serializable
                 Name = this.Name,
                 Version = this.Version,
                 Source = this.Source,
+                ManagerName = this.ManagerName,
             };
         }
 
@@ -29,6 +31,7 @@ namespace UniGetUI.PackageEngine.Classes.Serializable
             this.Name = data[nameof(Name)]?.GetVal<string>() ?? "";
             this.Version = data[nameof(Version)]?.GetVal<string>() ?? "";
             this.Source = data[nameof(Source)]?.GetVal<string>() ?? "";
+            this.ManagerName = data[nameof(ManagerName)]?.GetVal<string>() ?? "";
         }
 
         public override JsonObject AsJsonNode()
@@ -38,6 +41,8 @@ namespace UniGetUI.PackageEngine.Classes.Serializable
             obj.Add(nameof(Name), Name);
             obj.Add(nameof(Version), Version);
             obj.Add(nameof(Source), Source);
+            if (ManagerName.Length > 0)
+                obj.Add(nameof(ManagerName), ManagerName);
             return obj;
         }
 

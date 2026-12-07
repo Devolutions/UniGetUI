@@ -258,10 +258,7 @@ namespace UniGetUI.PackageEngine
                         Logger.Debug(
                             $"Adding native package with id={native.Id} to bundle as an INVALID package..."
                         );
-                        package = new InvalidImportedPackage(
-                            native.AsSerializable_Incompatible(),
-                            NullSource.Instance
-                        );
+                        package = new InvalidImportedPackage(native);
                     }
                     else
                     {

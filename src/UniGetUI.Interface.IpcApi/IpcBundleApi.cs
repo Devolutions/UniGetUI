@@ -418,7 +418,9 @@ public static class IpcBundleApi
 
         if (package.Source.IsVirtualManager)
         {
-            return new InvalidImportedPackage(package.AsSerializable_Incompatible(), NullSource.Instance);
+            return package is Package native
+                ? new InvalidImportedPackage(native)
+                : new InvalidImportedPackage(package.AsSerializable_Incompatible(), package.Source);
         }
 
         var serialized = await package.AsSerializableAsync();
@@ -649,7 +651,10 @@ public static class IpcBundleApi
 
         foreach (var incompatiblePackage in deserializedData.incompatible_packages)
         {
-            packages.Add(new InvalidImportedPackage(incompatiblePackage, NullSource.Instance));
+            packages.Add(new InvalidImportedPackage(
+                incompatiblePackage,
+                InvalidImportedPackage.ResolveSource(incompatiblePackage, PEInterface.Managers)
+            ));
         }
 
         BundleImportFilter.LogReport(report, "IPC bundle import");
@@ -679,7 +684,11 @@ public static class IpcBundleApi
 
         if (manager is null || source is null)
         {
-            return new InvalidImportedPackage(raw.GetInvalidEquivalent(), NullSource.Instance);
+            SerializableIncompatiblePackage invalid = raw.GetInvalidEquivalent();
+            return new InvalidImportedPackage(
+                invalid,
+                InvalidImportedPackage.ResolveSource(invalid, PEInterface.Managers)
+            );
         }
 
         return new ImportedPackage(raw, manager, source);

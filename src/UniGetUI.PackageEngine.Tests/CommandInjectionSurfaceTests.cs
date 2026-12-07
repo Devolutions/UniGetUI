@@ -442,6 +442,8 @@ public sealed class CommandInjectionSurfaceTests
     [InlineData("a'; calc; '", "'a''; calc; '''")]
     [InlineData("a\"b", "'ab'")]
     [InlineData("a\nb", "'ab'")]
+    [InlineData("a’; calc; #", "'a’’; calc; #'")]
+    [InlineData("a‘b‚c‛d", "'a‘‘b‚‚c‛‛d'")]
     public void EscapePowerShellSingleQuoted_NeutralizesSearchQueries(
         string query,
         string expected
@@ -464,5 +466,17 @@ public sealed class CommandInjectionSurfaceTests
             Assert.DoesNotContain("\r", escaped);
             Assert.Equal(0, escaped[1..^1].Count(character => character == '\'') % 2);
         }
+    }
+
+    [Theory]
+    [InlineData("winget.exe install --id \"A.B\"", "winget.exe install --id \"A.B\"")]
+    [InlineData("echo 'x'", "echo ''x''")]
+    [InlineData("echo x’; calc", "echo x’’; calc")]
+    public void EscapePowerShellSingleQuotedContent_DoublesEveryQuoteAndKeepsTheRest(
+        string command,
+        string expected
+    )
+    {
+        Assert.Equal(expected, CoreTools.EscapePowerShellSingleQuotedContent(command));
     }
 }

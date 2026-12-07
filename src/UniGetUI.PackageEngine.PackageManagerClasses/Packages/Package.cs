@@ -505,6 +505,7 @@ namespace UniGetUI.PackageEngine.PackageClasses
                 Name = Name,
                 Version = VersionString,
                 Source = Source.Name,
+                ManagerName = Manager.Id,
             };
         }
 

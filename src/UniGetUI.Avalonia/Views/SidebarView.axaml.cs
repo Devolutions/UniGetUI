@@ -6,6 +6,7 @@ using Avalonia.Animation.Easings;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -63,6 +64,10 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
     private readonly ProgressBar _xcodeProgress;
 #endif
 
+    private readonly Dictionary<PageType, MenuItem> _showHideItems = [];
+    private readonly Dictionary<PageType, bool> _showHideShown = [];
+    private ContextMenu? _showHideMenu;
+
     private const double DragThreshold = 6d;
     private const double PillHeight = 16d;
     private static readonly TimeSpan PillAnimationDuration = TimeSpan.FromMilliseconds(300);
@@ -111,12 +116,13 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
         SidebarLayout.SizeChanged += (_, _) => QueueSelectionPillUpdate(animate: false);
 
         MoreNavBtn.AddHandler(KeyDownEvent, MoreNavBtn_KeyDown, RoutingStrategies.Tunnel);
-        AttachMoveToMoreMenus();
+        AttachShowHideMenu();
 
         NavListBox.AddHandler(PointerPressedEvent, NavListBox_PointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         NavListBox.AddHandler(PointerMovedEvent, NavListBox_PointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
         NavListBox.AddHandler(PointerReleasedEvent, NavListBox_PointerReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         NavListBox.AddHandler(KeyDownEvent, NavListBox_KeyDown, RoutingStrategies.Tunnel);
+        FooterNavListBox.AddHandler(PointerPressedEvent, FooterNavListBox_PointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         NavListBox.PointerCaptureLost += (_, _) => EndDrag(commit: false);
     }
 
@@ -179,7 +185,10 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
         {
             ApplyNavigationOrder(vm.NavigationPages);
             SyncListBoxSelection(vm.SelectedPageType);
+            RefreshShowHideMenu();
         }
+        else if (args.PropertyName == nameof(SidebarViewModel.MorePages))
+            RefreshShowHideMenu();
 #if UNIGETUI_XCODE_EXTENSION
         else if (args.PropertyName is nameof(SidebarViewModel.XcodeBadgeCount)
                  or nameof(SidebarViewModel.XcodeBadgeVisible)
@@ -223,6 +232,14 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
 
         _dragCandidate = item;
         _dragStart = e.GetPosition(DragSurface);
+    }
+
+    private void FooterNavListBox_PointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(FooterNavListBox).Properties.IsRightButtonPressed
+            && (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true) is { } pressed
+            && FooterNavListBox.Items.Contains(pressed))
+            e.Handled = true;
     }
 
     private Visual DragSurface => NavListBox.ItemsPanelRoot ?? (Visual)NavListBox;
@@ -520,17 +537,126 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
         return true;
     }
 
-    private void AttachMoveToMoreMenus()
+    private void AttachShowHideMenu()
     {
-        foreach (PageType page in Enum.GetValues<PageType>().Where(NavigationPageOrder.IsMovable))
+        var menu = new ContextMenu();
+        _showHideMenu = menu;
+        SidebarLayout.AddHandler(ContextRequestedEvent, SidebarLayout_ContextRequested);
+        SidebarLayout.ContextMenu = menu;
+    }
+
+    private void SidebarLayout_ContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (e.Handled || _showHideMenu is not { } menu)
+            return;
+
+        e.Handled = true;
+        if (menu.IsOpen || _isDragging || !FillShowHideMenu(menu))
+            return;
+
+        if (e.TryGetPosition(SidebarLayout, out Point point))
+        {
+            menu.Placement = PlacementMode.AnchorAndGravity;
+            menu.PlacementAnchor = PopupAnchor.TopLeft;
+            menu.PlacementGravity = PopupGravity.BottomRight;
+            menu.PlacementRect = new Rect(point, new Size(1, 1));
+        }
+        else
+        {
+            menu.Placement = PlacementMode.Bottom;
+            menu.PlacementRect = e.Source is Visual source
+                && source.TranslatePoint(default, SidebarLayout) is { } origin
+                    ? new Rect(origin, source.Bounds.Size)
+                    : null;
+        }
+        menu.PlacementTarget = SidebarLayout;
+        menu.Open(SidebarLayout);
+    }
+
+    private bool FillShowHideMenu(ContextMenu menu)
+    {
+        menu.Items.Clear();
+        _showHideItems.Clear();
+        _showHideShown.Clear();
+        if (ViewModel is not { } vm)
+            return false;
+
+        foreach (PageType page in NavigationPageOrder.InDefaultOrder([.. vm.NavigationPages, .. vm.MorePages]))
         {
             if (NavButtonFor(page) is not { } button)
                 continue;
 
-            var move = new MenuItem { Header = CoreTools.Translate("Move to the More page") };
-            move.Click += (_, _) => MoveNavItemToMore(button, null);
-            button.ContextMenu = new ContextMenu { Items = { move } };
+            var item = new MenuItem
+            {
+                Header = AutomationProperties.GetName(button) ?? page.ToString(),
+                ToggleType = MenuItemToggleType.CheckBox,
+                StaysOpenOnClick = true,
+            };
+            item.Click += (_, _) =>
+            {
+                SetPageShown(page, button, show: !_showHideShown.GetValueOrDefault(page));
+                Dispatcher.UIThread.Post(RefreshShowHideMenu);
+            };
+            _showHideItems[page] = item;
+            menu.Items.Add(item);
         }
+        UpdateShowHideItems(vm);
+
+        menu.Items.Add(new Separator());
+        var reset = new MenuItem { Header = CoreTools.Translate("Reset the navigation menu") };
+        reset.Click += (_, _) =>
+        {
+            menu.Close();
+            vm.ResetNavigationPages();
+        };
+        menu.Items.Add(reset);
+        return true;
+    }
+
+    private void RefreshShowHideMenu()
+    {
+        if (_showHideMenu is not { IsOpen: true } menu || ViewModel is not { } vm)
+            return;
+
+        PageType[] pages = NavigationPageOrder.InDefaultOrder([.. vm.NavigationPages, .. vm.MorePages])
+            .Where(page => NavButtonFor(page) is not null)
+            .ToArray();
+        if (pages.SequenceEqual(_showHideItems.Keys))
+            UpdateShowHideItems(vm);
+        else
+            FillShowHideMenu(menu);
+    }
+
+    private void UpdateShowHideItems(SidebarViewModel vm)
+    {
+        foreach (var (page, item) in _showHideItems)
+        {
+            bool shown = vm.NavigationPages.Contains(page);
+            _showHideShown[page] = shown;
+            item.IsChecked = shown;
+            item.IsEnabled = !shown || vm.NavigationPages.Length > 1;
+        }
+    }
+
+    private void SetPageShown(PageType page, ListBoxItem button, bool show)
+    {
+        if (ViewModel is not { } vm || !NavigationPageOrder.IsMovable(page))
+            return;
+
+        if (!show)
+        {
+            if (vm.NavigationPages.Contains(page) && vm.NavigationPages.Length > 1)
+                MoveNavItemToMore(button);
+            return;
+        }
+
+        if (!vm.MorePages.Contains(page))
+            return;
+
+        vm.PinPageToSidebar(page);
+        AccessibilityAnnouncementService.Announce(CoreTools.Translate(
+            "{0} pinned to the navigation menu",
+            AutomationProperties.GetName(button) ?? page.ToString()));
     }
 
     private static PageType? PageFor(ListBoxItem item)

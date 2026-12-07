@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
 using Devolutions.Pinget.Core;
 using UniGetUI.Core.Data;
@@ -158,25 +159,36 @@ internal sealed class PingetCliPackageDetailsProvider(string cliExecutablePath)
         return arguments;
     }
 
-    private string RunPinget(IReadOnlyList<string> arguments, INativeTaskLogger logger)
+    // Pinget writes UTF-8. Without explicit encodings, the redirected streams are decoded
+    // with the console code page, which turns UTF-8 bytes into characters like "Ã¤".
+    internal static ProcessStartInfo CreatePingetStartInfo(
+        string executablePath,
+        IReadOnlyList<string> arguments
+    )
     {
-        using var _cliLock = WinGet.AcquireCliLock();
-        using Process process = new()
+        ProcessStartInfo startInfo = new()
         {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = cliExecutablePath,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            },
+            FileName = executablePath,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            UseShellExecute = false,
+            CreateNoWindow = true,
         };
 
         foreach (string argument in arguments)
         {
-            process.StartInfo.ArgumentList.Add(argument);
+            startInfo.ArgumentList.Add(argument);
         }
+
+        return startInfo;
+    }
+
+    private string RunPinget(IReadOnlyList<string> arguments, INativeTaskLogger logger)
+    {
+        using var _cliLock = WinGet.AcquireCliLock();
+        using Process process = new() { StartInfo = CreatePingetStartInfo(cliExecutablePath, arguments) };
 
         if (CoreTools.IsAdministrator())
         {

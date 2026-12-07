@@ -286,14 +286,16 @@ internal sealed partial class WinGetCliHelper : IWinGetManagerHelper
 
                     bool versionUnknown = WinGetPkgOperationHelper.IsUnknownVersion(version);
                     version = WinGetPkgOperationHelper.ResolveReportedInstalledVersion(id, version);
+                    // The table names the local entry only for rows no catalog claimed.
+                    InstalledEntry? installedEntry = sourceName.Length == 0 && !id.EndsWith('…')
+                        ? WinGetInstalledEntry.FromLocalId(id)
+                        : null;
                     packages.Add(
                         new Package(name, id, version, source, manager)
                         {
                             InstalledVersionIsUnverified = versionUnknown,
-                            // The table names the local entry only for rows no catalog claimed.
-                            InstalledEntry = sourceName.Length == 0 && !id.EndsWith('…')
-                                ? WinGetInstalledEntry.FromLocalId(id)
-                                : null,
+                            InstalledEntry = installedEntry,
+                            InstallLocation = WinGetInstalledEntry.ReadInstallLocation(installedEntry),
                         }
                     );
                 }

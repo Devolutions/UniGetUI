@@ -1566,6 +1566,24 @@ public sealed class WinGetManagerTests : IDisposable
     }
 
     [Fact]
+    public void WinGetAsksForFamilyNamesOnlyForMsixIdentifiers()
+    {
+        int reads = 0;
+        IReadOnlyList<string> Read() { reads++; return ["Microsoft.VisualStudioCode_8wekyb3d8bbwe"]; }
+
+        Assert.Null(NativeWinGetHelper.ReadMsixFamilyNames(@"ARP\Machine\X64\Git_is1", Read));
+        Assert.Null(NativeWinGetHelper.ReadMsixFamilyNames(null, Read));
+        Assert.Equal(0, reads);
+        Assert.Equal(
+            ["Microsoft.VisualStudioCode_8wekyb3d8bbwe"],
+            NativeWinGetHelper.ReadMsixFamilyNames(@"MSIX\Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe", Read));
+        // A failed read loses the cross-check, not the row.
+        Assert.Null(NativeWinGetHelper.ReadMsixFamilyNames(
+            @"MSIX\Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe",
+            () => throw new System.Runtime.InteropServices.COMException("server gone")));
+    }
+
+    [Fact]
     public void WinGetInstallLocationsAreReadFromTheEntryRatherThanTheComServer()
     {
         // GetMetadata(InstalledLocation) crashes WinGet's COM server before 1.11 when the value is

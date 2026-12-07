@@ -605,26 +605,29 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             string? configHome = NonEmpty(getEnvironmentVariable("XDG_CONFIG_HOME"))
                 ?? (NonEmpty(getEnvironmentVariable("USERPROFILE")) is { } profile ? $@"{profile}\.config" : null);
             string? portableConfig = installRoot is null ? null : $@"{installRoot}\config.json";
-            string? configText = (portableConfig is null ? null : readFile(portableConfig))
-                ?? (configHome is null ? null : readFile($@"{configHome}\scoop\config.json"));
 
             string? rootPath = null, globalPath = null;
+            // readFile returns null for a missing file and throws when it cannot read one.
             bool configUnreadable = false;
-            if (configText is not null)
+            try
             {
-                try
+                string? configText = (portableConfig is null ? null : readFile(portableConfig))
+                    ?? (configHome is null ? null : readFile($@"{configHome}\scoop\config.json"));
+                // Scoop reads its configuration through PowerShell, whose property names ignore case.
+                if (configText is not null && JsonNode.Parse(configText) is JsonObject config)
                 {
-                    if (JsonNode.Parse(configText) is JsonObject config)
-                    {
-                        rootPath = NonEmpty(config["root_path"]?.GetValue<string>());
-                        globalPath = NonEmpty(config["global_path"]?.GetValue<string>());
-                    }
+                    string? Property(string name) =>
+                        config.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase))
+                            .Value?.GetValue<string>();
+                    rootPath = NonEmpty(Property("root_path"));
+                    globalPath = NonEmpty(Property("global_path"));
                 }
-                catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or FormatException)
-                {
-                    // Which root the configuration names is then unknown here.
-                    configUnreadable = true;
-                }
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException
+                or FormatException or IOException or UnauthorizedAccessException)
+            {
+                // Which root the configuration names is then unknown here.
+                configUnreadable = true;
             }
 
             string? user = NonEmpty(getEnvironmentVariable("SCOOP"))
@@ -638,17 +641,9 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                 IPackage.NormalizeInstallLocation(global)?.TrimEnd('\\'));
         }
 
-        private static string? ReadFileIfExists(string path)
-        {
-            try
-            {
-                return File.Exists(path) ? File.ReadAllText(path) : null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
-        }
+        // Null only when the file does not exist; a file that exists but cannot be read throws.
+        private static string? ReadFileIfExists(string path) =>
+            File.Exists(path) ? File.ReadAllText(path) : null;
 
         /// <summary>
         /// The folder Scoop keeps an app's versions in, under the root of the scope it was listed in.

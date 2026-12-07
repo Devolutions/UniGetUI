@@ -129,6 +129,17 @@ public sealed class ScoopManagerTests : IDisposable
             """{"root_path":"E:\\scoop","global_path":"F:\\global-scoop"}""";
         Assert.Equal(new Scoop.ScoopRoots(@"E:\scoop", @"F:\global-scoop"), Resolve());
 
+        // PowerShell, which reads Scoop's configuration, ignores the case of property names.
+        files[@"C:\Users\someone\.config\scoop\config.json"] =
+            """{"ROOT_PATH":"E:\\scoop","Global_Path":"F:\\global-scoop"}""";
+        Assert.Equal(new Scoop.ScoopRoots(@"E:\scoop", @"F:\global-scoop"), Resolve());
+
+        // A configuration that exists but cannot be read names unknown roots, not the defaults.
+        Assert.Equal(
+            new Scoop.ScoopRoots(null, null),
+            Scoop.ResolveRoots(@"D:\tools\scoop\shims\scoop.ps1", env.GetValueOrDefault,
+                path => path.EndsWith(@"scoop\config.json") ? throw new IOException("locked") : null));
+
         // A portable configuration in the root Scoop is installed in comes first.
         files[@"D:\tools\scoop\config.json"] = """{"global_path":"P:\\portable-global"}""";
         Assert.Equal(new Scoop.ScoopRoots(@"D:\tools\scoop", @"P:\portable-global"), Resolve());

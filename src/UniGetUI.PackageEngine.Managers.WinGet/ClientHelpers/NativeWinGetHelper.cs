@@ -1025,7 +1025,7 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
                 );
                 var installedEntry = WinGetInstalledEntry.FromLocalId(
                     localIdentifier,
-                    NativeWinGetCollection.Copy(nativePackage.InstalledVersion.PackageFamilyNames)
+                    ReadMsixFamilyNames(localIdentifier, nativePackage.InstalledVersion)
                 );
                 var UniGetUIPackage = new Package(
                     nativePackage.Name,
@@ -1055,6 +1055,28 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
         }
         logger.Close(0);
         return packages;
+    }
+
+    private static IReadOnlyList<string>? ReadMsixFamilyNames(string? localIdentifier, PackageVersionInfo installed) =>
+        ReadMsixFamilyNames(localIdentifier, () => NativeWinGetCollection.Copy(installed.PackageFamilyNames));
+
+    /// <summary>
+    /// The family names WinGet reports, asked of its COM server only for an <c>MSIX\</c> identifier,
+    /// the only kind that uses them. A failed read loses that cross-check, not the row.
+    /// </summary>
+    internal static IReadOnlyList<string>? ReadMsixFamilyNames(string? localIdentifier, Func<IReadOnlyList<string>> read)
+    {
+        if (localIdentifier?.StartsWith(@"MSIX\", StringComparison.OrdinalIgnoreCase) != true)
+            return null;
+        try
+        {
+            return read();
+        }
+        catch (Exception ex)
+        {
+            Logger.Debug($"Could not read the package family names of {localIdentifier}: {ex.Message}");
+            return null;
+        }
     }
 
     private IReadOnlyList<CatalogPackage> GetCachedLocalWinGetPackages(int? cacheSeconds = null)

@@ -31,6 +31,9 @@ internal sealed class PacmanPkgOperationHelper : BasePkgOperationHelper
             package.Id,
         ];
 
+        if (operation is OperationType.Update)
+            parameters.Add("--needed");
+
         parameters.AddRange(
             operation switch
             {

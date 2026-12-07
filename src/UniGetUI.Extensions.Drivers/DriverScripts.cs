@@ -38,17 +38,12 @@ internal static class DriverScripts
             $result = $session.CreateUpdateSearcher().Search($Criteria)
             $devices = @{}
             if ($result.Updates.Count -gt 0) { try {
-                $signed = @{}
-                foreach ($driver in @(Get-CimInstance -ClassName Win32_PnPSignedDriver)) {
-                    if ($driver.DeviceID) { $signed[[string]$driver.DeviceID] = $driver }
-                }
-                foreach ($entity in @(Get-CimInstance -ClassName Win32_PnPEntity)) {
+                $entities = @(Get-PnpDevice)
+                foreach ($entity in @($entities | Where-Object { $_.Present }) + @($entities | Where-Object { -not $_.Present })) {
                     foreach ($hardwareId in @($entity.HardwareID) + @($entity.CompatibleID)) {
                         if (-not $hardwareId) { continue }
                         $key = ([string]$hardwareId).ToUpperInvariant()
-                        if (-not $devices.ContainsKey($key)) {
-                            $devices[$key] = @{ Entity = $entity; Driver = $signed[[string]$entity.DeviceID] }
-                        }
+                        if (-not $devices.ContainsKey($key)) { $devices[$key] = $entity }
                     }
                 }
             } catch { } }
@@ -59,11 +54,17 @@ internal static class DriverScripts
                 if ($hardwareId) { $device = $devices[$hardwareId.ToUpperInvariant()] }
                 $deviceName = $null; $installedVersion = $null; $installedDate = $null
                 if ($device) {
-                    $deviceName = [string]$device.Entity.Name
-                    if ($device.Driver) {
-                        $installedVersion = [string]$device.Driver.DriverVersion
-                        $installedDate = DateText $device.Driver.DriverDate
-                    }
+                    $deviceName = [string]$device.Name
+                    try {
+                        $driver = @{}
+                        foreach ($property in @(Get-PnpDeviceProperty -InstanceId $device.InstanceId -KeyName DEVPKEY_Device_DriverVersion, DEVPKEY_Device_DriverDate)) {
+                            $driver[[string]$property.KeyName] = $property.Data
+                        }
+                        if ($driver['DEVPKEY_Device_DriverVersion']) {
+                            $installedVersion = [string]$driver['DEVPKEY_Device_DriverVersion']
+                            $installedDate = DateText $driver['DEVPKEY_Device_DriverDate']
+                        }
+                    } catch { }
                 }
                 $updates += [ordered]@{
                     id = [string]$update.Identity.UpdateID

@@ -46,7 +46,7 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
 
         internal static TimeSpan MemoryCacheIdleLifetime { get; set; } = TimeSpan.FromMinutes(2);
 
-        internal static TimeSpan UnreachableIndexRetryDelay { get; set; } = TimeSpan.FromMinutes(10);
+        internal static TimeSpan UnsupportedIndexRetryDelay { get; set; } = TimeSpan.FromMinutes(10);
 
         private static readonly TimeSpan IndexResponseTimeout = TimeSpan.FromSeconds(100);
 
@@ -227,20 +227,15 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                     return new IndexResult(LoadIndex(indexUrl, state, logger), indexUrl);
                 }
                 catch (Exception e)
+                    when (e is SimpleIndexNotJsonException or JsonException or InvalidDataException)
                 {
-                    bool notJson = e is SimpleIndexNotJsonException or JsonException or InvalidDataException;
                     lock (_cacheLock)
                     {
-                        _unusableIndexes[indexUrl] = notJson
-                            ? DateTime.MaxValue
-                            : DateTime.Now + UnreachableIndexRetryDelay;
+                        _unusableIndexes[indexUrl] = DateTime.Now + UnsupportedIndexRetryDelay;
                     }
 
-                    string reason = notJson
-                        ? "does not serve the JSON simple index (PEP 691)"
-                        : $"could not be read ({e.Message})";
                     string message =
-                        $"The package index {WithoutCredentials(indexUrl)} {reason}, searching {DefaultIndexUrl} instead";
+                        $"The package index {WithoutCredentials(indexUrl)} does not serve the JSON simple index (PEP 691), searching {DefaultIndexUrl} instead";
                     if (logger is not null)
                         logger.Log(message);
                     else
@@ -269,7 +264,7 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                 DateTime written = File.GetLastWriteTime(cacheFile);
                 logger?.Log($"Loading PyPI index from file cache ({written:g})");
                 string[] cached = File.ReadAllLines(cacheFile);
-                if (cached.Length > 0)
+                if (cached.Length > 0 || indexUrl != DefaultIndexUrl)
                 {
                     lock (_cacheLock)
                     {
@@ -430,7 +425,7 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                     $"Downloading {displayUrl} did not finish within {IndexDownloadTimeout.TotalMinutes:0} minutes"
                 );
             }
-            return ParseSimpleIndexProjectNames(json);
+            return ParseSimpleIndexProjectNames(json, allowEmpty: indexUrl != DefaultIndexUrl);
         }
 
         private sealed class SimpleIndexNotJsonException(string message) : Exception(message);
@@ -532,17 +527,20 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
 
         /// <summary>
         /// Splits project-name entries out of a PEP 691 simple index JSON document. An index
-        /// that parses but yields zero names is malformed, not an empty feed.
+        /// that parses but yields zero names is malformed, unless <paramref name="allowEmpty"/>
+        /// is set and its project list is an empty array.
         /// </summary>
-        internal static string[] ParseSimpleIndexProjectNames(string json) =>
-            ParseSimpleIndexProjectNames(Encoding.UTF8.GetBytes(json));
+        internal static string[] ParseSimpleIndexProjectNames(string json, bool allowEmpty = false) =>
+            ParseSimpleIndexProjectNames(Encoding.UTF8.GetBytes(json), allowEmpty);
 
         // Reads {"projects": [{"name": "..."}, ...]} token by token, keeping only the names.
-        internal static string[] ParseSimpleIndexProjectNames(ReadOnlySpan<byte> utf8Json)
+        internal static string[] ParseSimpleIndexProjectNames(ReadOnlySpan<byte> utf8Json, bool allowEmpty = false)
         {
             List<string> found = [];
             var reader = new Utf8JsonReader(utf8Json);
             bool inProjects = false;
+            bool sawProjects = false;
+            int entries = 0;
             while (reader.Read())
             {
                 if (!inProjects)
@@ -552,15 +550,23 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                         bool isProjects = reader.ValueTextEquals("projects");
                         reader.Read();
                         if (isProjects && reader.TokenType is JsonTokenType.StartArray)
+                        {
                             inProjects = true;
+                            sawProjects = true;
+                        }
                         else
+                        {
                             reader.Skip();
+                        }
                     }
                     continue;
                 }
 
                 if (reader.TokenType is JsonTokenType.EndArray && reader.CurrentDepth == 1)
                     break;
+
+                if (reader.CurrentDepth == 2 && reader.TokenType is not JsonTokenType.EndObject and not JsonTokenType.EndArray)
+                    entries++;
 
                 if (reader.TokenType is JsonTokenType.PropertyName && reader.CurrentDepth == 3)
                 {
@@ -581,7 +587,7 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
 
             string[] names = found.ToArray();
 
-            if (names.Length == 0)
+            if (names.Length == 0 && !(allowEmpty && sawProjects && entries == 0))
                 throw new InvalidDataException("PyPI simple index returned 0 packages — response may be malformed");
 
             return names;

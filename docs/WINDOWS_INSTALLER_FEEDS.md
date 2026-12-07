@@ -50,7 +50,7 @@ lists every package it publishes and every file it skips, with the reason. Or de
 }
 ```
 
-When the Catalog Editor runs elevated, its first save of that file creates `%ProgramData%\Devolutions\UniGetUI` owned by Administrators, with no inherited access: SYSTEM and Administrators can change it and every user can read it, which the Devolutions Agent requires before it writes the catalog there.
+When the Catalog Editor runs elevated, its first save of that file creates `%ProgramData%\Devolutions\UniGetUI` owned by Administrators, with no inherited access: SYSTEM and Administrators can change it, and every user can open its subfolders and read its files but not execute them, which the Devolutions Agent requires before it writes the catalog there.
 A folder created any other way inherits its access from `%ProgramData%`; the Devolutions Agent sets it aside and recreates it on its first sync.
 
 Every package in the feed appears in that catalog. `packages` may stay empty; any entry listed

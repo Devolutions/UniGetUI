@@ -31,6 +31,7 @@ public class Pacman : PackageManager
         Capabilities = new ManagerCapabilities
         {
             CanReinstallOnUpdate = true,
+            UpdateUpgradesOtherPackages = true,
             CanRunAsAdmin = true,
             CanListDependencies = true,
             CanSkipIntegrityChecks = false,
@@ -52,7 +53,7 @@ public class Pacman : PackageManager
             ColorIconId = "pacman",
             ExecutableFriendlyName = "pacman",
             InstallVerb = "-S",
-            UpdateVerb = "-S",
+            UpdateVerb = "-Syu",
             UninstallVerb = "-Rs",
             DefaultSource = new ManagerSource(this, "arch", new Uri("https://archlinux.org/packages/")),
             KnownSources = [new ManagerSource(this, "arch", new Uri("https://archlinux.org/packages/"))],

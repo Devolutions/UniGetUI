@@ -39,6 +39,8 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
         public bool CanUninstall = true;
         public bool CanReinstallOnUpdate = false;
         public bool ReinstallsOnUpdateOnlyGlobalPackages = false;
+        // True when updating one package upgrades others too (pacman's full-system upgrade).
+        public bool UpdateUpgradesOtherPackages = false;
         // False when the installed inventory cannot tell which source a package came from (Chocolatey
         // assigns its default source; a macOS .pkg receipt or app records no feed).
         public bool InstalledPackagesKeepTheirSource = true;

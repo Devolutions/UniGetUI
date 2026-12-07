@@ -30,6 +30,7 @@ public sealed class IpcRemoteInventoryTests
         "health", "health.state", "health.needsAttention", "health.failingListing", "health.reason",
         "health.consecutiveFailures",
         .. ListingFields("health.search"), .. ListingFields("health.installed"), .. ListingFields("health.updates"),
+        "installedScan", "installedCompletedAt", "updatesCompletedAt",
     ];
 
     private static string[] ListingFields(string prefix) =>

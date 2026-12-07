@@ -8,6 +8,17 @@ using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Interfaces
 {
+    /// <summary>Why a package listing failed, for a caller that must tell the cases apart.</summary>
+    public enum ListingFailureKind
+    {
+        None,
+        Failed,
+        TimedOut,
+
+        /// <summary>The listing did not run, for example because the manager was not ready.</summary>
+        NotRun,
+    }
+
     public interface IPackageManager
     {
         public ManagerProperties Properties { get; }
@@ -129,6 +140,17 @@ namespace UniGetUI.PackageEngine.Interfaces
         {
             var packages = GetInstalledPackages();
             failed = LastInstalledListingFailed;
+            return packages;
+        }
+
+        /// <summary>
+        /// Like <see cref="GetInstalledPackages(out bool)"/>, and also reports why the listing
+        /// failed: it timed out, it did not run (the manager was not ready), or it failed otherwise.
+        /// </summary>
+        public IReadOnlyList<IPackage> ListInstalledPackages(out ListingFailureKind failure)
+        {
+            var packages = GetInstalledPackages(out bool failed);
+            failure = failed ? ListingFailureKind.Failed : ListingFailureKind.None;
             return packages;
         }
 

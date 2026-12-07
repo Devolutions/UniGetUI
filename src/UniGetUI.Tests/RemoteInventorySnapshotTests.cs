@@ -25,12 +25,13 @@ public sealed class RemoteInventorySnapshotTests
     private static readonly DateTime Installed = new(2026, 11, 15, 10, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Updated = Installed.AddMinutes(5);
 
-    internal sealed class SnapshotManager(string id, bool enabled = true, bool found = true, bool ready = true)
+    internal sealed class SnapshotManager(
+        string id, bool enabled = true, bool found = true, bool ready = true, bool probed = true)
         : IPackageManager
     {
         public ManagerProperties Properties { get; } = new(IsDummy: true);
         public ManagerCapabilities Capabilities { get; } = new(IsDummy: true);
-        public ManagerStatus Status { get; } = new() { Found = found };
+        public ManagerStatus Status { get; } = new() { Found = found, Probed = probed };
         public string Id => id;
         public string Name => id;
         public string DisplayName => id;
@@ -46,6 +47,17 @@ public sealed class RemoteInventorySnapshotTests
         public bool IdentifiersAreQuotedOnCommandLine => true;
         public bool LastUpdatesListingFailed => false;
         public bool LastInstalledListingFailed { get; set; }
+        public bool InstalledListingTimesOut { get; set; }
+        public bool InstalledListingSkipped { get; set; }
+        public IReadOnlyList<IPackage> ListInstalledPackages(out ListingFailureKind failure)
+        {
+            var packages = GetInstalledPackages();
+            failure = InstalledListingSkipped ? ListingFailureKind.NotRun
+                : InstalledListingTimesOut ? ListingFailureKind.TimedOut
+                : LastInstalledListingFailed ? ListingFailureKind.Failed
+                : ListingFailureKind.None;
+            return packages;
+        }
         public IReadOnlyList<IPackage> ListedPackages { get; set; } = [];
         public ManualResetEventSlim? ListingGate { get; set; }
         public long InstalledPackagesGeneration => 0;
@@ -55,12 +67,14 @@ public sealed class RemoteInventorySnapshotTests
         public IPackage? ResolveSkippedMajorUpdate(IPackage update, UniGetUI.PackageEngine.Serializable.InstallOptions? options = null) => update;
         public void Initialize() => throw new NotSupportedException();
         public bool IsEnabled() => enabled;
-        public bool IsReady() => ready && enabled && found;
+        // Set to answer as if the manager changed after its scan state was read.
+        public bool? ReadyNow { get; set; }
+        public bool IsReady() => ReadyNow ?? (ready && enabled && found);
         public IReadOnlyList<IPackage> FindPackages(string query) => throw new NotSupportedException();
         public IReadOnlyList<IPackage> FindPackages(string query, out bool failed) => throw new NotSupportedException();
         public ManagerHealthRecord GetHealthRecord() => throw new NotSupportedException();
         public bool ExpectsInstalledPackages => true;
-        public bool IsInitializing => false;
+        public bool IsInitializing { get; set; }
         public IReadOnlyList<ManagerMaintenanceAction> GetMaintenanceActions() => [];
         public IReadOnlyList<IPackage> GetAvailableUpdates() => throw new NotSupportedException();
         public IReadOnlyList<IPackage> GetInstalledPackages()
@@ -80,6 +94,9 @@ public sealed class RemoteInventorySnapshotTests
 
     private static CompletedPackageScan Scan(DateTime at, IEnumerable<IPackage> packages, params IPackageManager[] succeeded) =>
         new(packages.ToArray(), at, succeeded.ToHashSet());
+
+    private static IpcRemoteManagerInfo Manager(RemoteInventorySnapshot snapshot, string name) =>
+        Assert.Single(snapshot.Managers, manager => manager.Name == name);
 
     private sealed class TestInstalledLoader(IReadOnlyList<IPackageManager> managers) : InstalledPackagesLoader(managers)
     {
@@ -104,7 +121,24 @@ public sealed class RemoteInventorySnapshotTests
             await loader.ReloadPackages();
             Assert.Single(loader.Packages);
             Assert.False(backend.IsOnlyInstalledRow("a", "p", "user"));
-            Assert.Null(IpcRemoteInventory.BuildSnapshot([manager], loader.LastCompletedScan, null, []));
+            var snapshot = IpcRemoteInventory.BuildSnapshot([manager], loader.LastCompletedScan, null, []);
+            Assert.Equal(RemoteManagerScanState.Failed, Manager(snapshot, "a").InstalledScan);
+            Assert.Empty(snapshot.InstalledPackages);
+
+            manager.LastInstalledListingFailed = false;
+            manager.InstalledListingTimesOut = true;
+            await loader.ReloadPackages();
+            snapshot = IpcRemoteInventory.BuildSnapshot([manager], loader.LastCompletedScan, null, []);
+            Assert.Equal(RemoteManagerScanState.TimedOut, Manager(snapshot, "a").InstalledScan);
+            Assert.Empty(snapshot.InstalledPackages);
+
+            // Ready when queued, then not ready when the listing ran: it was never scanned.
+            manager.InstalledListingTimesOut = false;
+            manager.InstalledListingSkipped = true;
+            await loader.ReloadPackages();
+            snapshot = IpcRemoteInventory.BuildSnapshot([manager], loader.LastCompletedScan, null, []);
+            Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "a").InstalledScan);
+            Assert.Empty(snapshot.InstalledPackages);
         }
         finally
         {
@@ -162,16 +196,159 @@ public sealed class RemoteInventorySnapshotTests
     }
 
     [Fact]
-    public void InventoryIsUnavailableUntilEveryExpectedManagerHasACompletedScan()
+    public void EachManagerReportsItsOwnInstalledScanState()
+    {
+        var completed = new SnapshotManager("completed");
+        var failed = new SnapshotManager("failed");
+        var timedOut = new SnapshotManager("timed-out");
+        var unscanned = new SnapshotManager("unscanned");
+        var disabled = new SnapshotManager("disabled", enabled: false);
+        var missing = new SnapshotManager("missing", found: false);
+        IPackageManager[] managers = [completed, failed, timedOut, unscanned, disabled, missing];
+        var scan = new CompletedPackageScan(
+            [Row(completed, "p", null), Row(failed, "partial", null), Row(timedOut, "q", null)],
+            Installed,
+            new HashSet<IPackageManager> { completed },
+            FailedManagers: new Dictionary<IPackageManager, ManagerScanFailure>
+            {
+                [failed] = ManagerScanFailure.Failed,
+                [timedOut] = ManagerScanFailure.TimedOut,
+            });
+
+        var snapshot = IpcRemoteInventory.BuildSnapshot(managers, scan, Scan(Updated, [], completed, failed), []);
+
+        Assert.Equal(
+            [
+                ("completed", "Completed"), ("disabled", "Disabled"), ("failed", "Failed"),
+                ("missing", "NotInstalled"), ("timed-out", "TimedOut"), ("unscanned", "NotScanned"),
+            ],
+            snapshot.Managers.Select(manager => (manager.Name, manager.InstalledScan)));
+        Assert.Equal("2026-11-15T10:00:00.0000000Z", Manager(snapshot, "completed").InstalledCompletedAt);
+        Assert.Equal("2026-11-15T10:05:00.0000000Z", Manager(snapshot, "completed").UpdatesCompletedAt);
+        Assert.All(
+            snapshot.Managers.Where(manager => manager.Name != "completed"),
+            manager =>
+            {
+                Assert.Null(manager.InstalledCompletedAt);
+                Assert.Null(manager.UpdatesCompletedAt);
+            });
+        Assert.Equal("p", Assert.Single(snapshot.InstalledPackages).Id);
+        Assert.False(snapshot.IsComplete);
+    }
+
+    [Fact]
+    public void BeforeAnyScanEveryUsableManagerIsNotScanned()
     {
         var a = new SnapshotManager("a");
-        var b = new SnapshotManager("b");
-        IPackageManager[] managers = [a, b];
+        var probing = new SnapshotManager("probing", found: false) { IsInitializing = true };
+        // The probe threw: Found was never set, so the manager may well be installed.
+        var unprobed = new SnapshotManager("unprobed", found: false, probed: false);
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [a, new SnapshotManager("b", enabled: false), probing, unprobed], null, null, []);
 
-        Assert.Null(IpcRemoteInventory.BuildSnapshot(managers, null, null, []));
-        Assert.Null(IpcRemoteInventory.BuildSnapshot(managers, Scan(Installed, [Row(a, "p", null)], a), null, []));
-        Assert.Null(IpcRemoteInventory.BuildSnapshot(
-            [a, new SnapshotManager("c", ready: false)], Scan(Installed, [], a), null, []));
+        Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "a").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.Disabled, Manager(snapshot, "b").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "probing").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "unprobed").InstalledScan);
+        Assert.False(snapshot.IsComplete);
+        Assert.Empty(snapshot.InstalledPackages);
+        Assert.Empty(snapshot.Updates);
+    }
+
+    [Fact]
+    public void WhileAManagersPresenceIsUnknownTheLastScanDecidesItsState()
+    {
+        // A re-probe resets Found until it finishes; the scan that listed the manager still stands.
+        var reprobing = new SnapshotManager("reprobing", found: false) { IsInitializing = true };
+        var unprobed = new SnapshotManager("unprobed", found: false, probed: false);
+        var unlisted = new SnapshotManager("unlisted", found: false) { IsInitializing = true };
+        // Once absence is established, it wins over an older scan that listed the manager.
+        var removed = new SnapshotManager("removed", found: false);
+        var scan = new CompletedPackageScan(
+            [Row(reprobing, "p", null), Row(unprobed, "q", null), Row(removed, "r", null)],
+            Installed,
+            new HashSet<IPackageManager> { reprobing, removed },
+            FailedManagers: new Dictionary<IPackageManager, ManagerScanFailure> { [unprobed] = ManagerScanFailure.Failed });
+
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [reprobing, unprobed, unlisted, removed], scan, Scan(Updated, [], reprobing, removed), []);
+
+        Assert.Equal(RemoteManagerScanState.Completed, Manager(snapshot, "reprobing").InstalledScan);
+        Assert.Equal("2026-11-15T10:05:00.0000000Z", Manager(snapshot, "reprobing").UpdatesCompletedAt);
+        Assert.Equal(RemoteManagerScanState.Failed, Manager(snapshot, "unprobed").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.NotScanned, Manager(snapshot, "unlisted").InstalledScan);
+        Assert.Equal(RemoteManagerScanState.NotInstalled, Manager(snapshot, "removed").InstalledScan);
+        Assert.Null(Manager(snapshot, "removed").UpdatesCompletedAt);
+        Assert.Equal("p", Assert.Single(snapshot.InstalledPackages).Id);
+        Assert.False(snapshot.IsComplete);
+    }
+
+    [Fact]
+    public void AScanThatMergedScopesDoesNotCompleteItsManagers()
+    {
+        var a = new SnapshotManager("a");
+        var scan = new CompletedPackageScan(
+            [Row(a, "p", "user")], Installed, new HashSet<IPackageManager> { a }, DistinguishesReportedScopes: false);
+
+        var snapshot = IpcRemoteInventory.BuildSnapshot([a], scan, null, []);
+
+        Assert.Equal(RemoteManagerScanState.Failed, Manager(snapshot, "a").InstalledScan);
+        Assert.Empty(snapshot.InstalledPackages);
+    }
+
+    [Fact]
+    public void ManagersKeepTheirDescriptionAndAreNamedLikeTheirPackages()
+    {
+        var a = new SnapshotManager("a");
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [a],
+            Scan(Installed, [Row(a, "p", null)], a),
+            null,
+            [new IpcRemoteManagerInfo { Name = "a", DisplayName = "Described", NotificationsSuppressed = true }]);
+
+        var manager = Assert.Single(snapshot.Managers);
+        Assert.Equal("Described", manager.DisplayName);
+        Assert.True(manager.NotificationsSuppressed);
+        Assert.Equal(manager.Name, Assert.Single(snapshot.InstalledPackages).Manager);
+    }
+
+    [Fact]
+    public void EnabledAndReadyAgreeWithTheStateRatherThanAnEarlierDescription()
+    {
+        // The description was read before the managers were toggled.
+        var disabled = new SnapshotManager("disabled", enabled: false);
+        var enabled = new SnapshotManager("enabled", ready: false);
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [disabled, enabled],
+            Scan(Installed, [Row(disabled, "p", null), Row(enabled, "q", null)], disabled, enabled),
+            null,
+            [
+                new IpcRemoteManagerInfo { Name = "disabled", Enabled = true, Ready = true },
+                new IpcRemoteManagerInfo { Name = "enabled", Enabled = false, Ready = true },
+            ]);
+
+        Assert.Equal(
+            (false, RemoteManagerScanState.Disabled),
+            (Manager(snapshot, "disabled").Enabled, Manager(snapshot, "disabled").InstalledScan));
+        Assert.Equal(
+            (true, false, RemoteManagerScanState.Completed),
+            (Manager(snapshot, "enabled").Enabled, Manager(snapshot, "enabled").Ready, Manager(snapshot, "enabled").InstalledScan));
+        Assert.Equal("q", Assert.Single(snapshot.InstalledPackages).Id);
+    }
+
+    [Fact]
+    public void AManagerThatBecomesReadyAfterItsStateWasReadIsNotReportedReady()
+    {
+        var disabled = new SnapshotManager("disabled", enabled: false) { ReadyNow = true };
+        var missing = new SnapshotManager("missing", found: false) { ReadyNow = true };
+        var snapshot = IpcRemoteInventory.BuildSnapshot([disabled, missing], null, null, []);
+
+        Assert.Equal(
+            (false, false, RemoteManagerScanState.Disabled),
+            (Manager(snapshot, "disabled").Enabled, Manager(snapshot, "disabled").Ready, Manager(snapshot, "disabled").InstalledScan));
+        Assert.Equal(
+            (true, false, RemoteManagerScanState.NotInstalled),
+            (Manager(snapshot, "missing").Enabled, Manager(snapshot, "missing").Ready, Manager(snapshot, "missing").InstalledScan));
     }
 
     [Fact]
@@ -187,8 +364,7 @@ public sealed class RemoteInventorySnapshotTests
             null,
             []);
 
-        Assert.NotNull(snapshot);
-        Assert.Equal(Installed, snapshot.CompletedUtc);
+        Assert.Equal(RemoteManagerScanState.Completed, Manager(snapshot, "a").InstalledScan);
         Assert.Equal("p", Assert.Single(snapshot.InstalledPackages).Id);
     }
 
@@ -211,7 +387,7 @@ public sealed class RemoteInventorySnapshotTests
         Assert.NotNull(snapshot);
         Assert.Equal("p", Assert.Single(snapshot.InstalledPackages).Id);
         Assert.Empty(snapshot.Updates);
-        Assert.Null(snapshot.UpdateCompletedUtc);
+        Assert.Null(Manager(snapshot, "enabled").UpdatesCompletedAt);
         Assert.Contains(snapshot.Sources, source => source.Manager == "disabled" && source.Name == "observed-installed");
         Assert.Contains(snapshot.Sources, source => source.Manager == "disabled" && source.Name == "observed-updates");
         Assert.All(snapshot.Sources, source => Assert.Equal("", source.Url));
@@ -228,7 +404,7 @@ public sealed class RemoteInventorySnapshotTests
             []);
 
         Assert.NotNull(snapshot);
-        Assert.Equal(Updated, snapshot.UpdateCompletedUtc);
+        Assert.Equal(IpcRemoteInventory.FormatUtc(Updated), Manager(snapshot, "a").UpdatesCompletedAt);
         Assert.Equal(2, snapshot.InstalledPackages.Count);
         var user = snapshot.InstalledPackages.Single(row => row.ReportedScope == "user");
         var machine = snapshot.InstalledPackages.Single(row => row.ReportedScope == "machine");
@@ -261,25 +437,42 @@ public sealed class RemoteInventorySnapshotTests
     }
 
     [Fact]
-    public void IncompleteUpdateScanIsLeftOutEntirely()
+    public void UpdatesAreSentOnlyForManagersWhoseUpdateScanCompleted()
     {
         var a = new SnapshotManager("a");
         var b = new SnapshotManager("b");
         var snapshot = IpcRemoteInventory.BuildSnapshot(
             [a, b],
             Scan(Installed, [Row(a, "p", null), Row(b, "q", null)], a, b),
-            Scan(Updated, [Row(a, "p", null, "1.0", "2.0")], a),
+            Scan(Updated, [Row(a, "p", null, "1.0", "2.0"), Row(b, "q", null, "1.0", "2.0")], a),
             []);
 
-        Assert.NotNull(snapshot);
-        Assert.Null(snapshot.UpdateCompletedUtc);
-        Assert.Empty(snapshot.Updates);
-        Assert.All(snapshot.InstalledPackages, row => Assert.Equal("", row.NewVersion));
+        Assert.Equal("a", Assert.Single(snapshot.Updates).Manager);
+        Assert.Equal("2.0", snapshot.InstalledPackages.Single(row => row.Id == "p").NewVersion);
+        Assert.Equal("", snapshot.InstalledPackages.Single(row => row.Id == "q").NewVersion);
+        Assert.NotNull(Manager(snapshot, "a").UpdatesCompletedAt);
+        Assert.Null(Manager(snapshot, "b").UpdatesCompletedAt);
+        Assert.False(snapshot.IsComplete);
     }
 
-    private sealed class SnapshotBackend(RemoteInventorySnapshot? snapshot) : IAgentRegistrationBackend
+    [Fact]
+    public void TheInventoryIsCompleteWhenEveryEnabledInstalledManagerCompletedBothScans()
     {
-        public RemoteInventorySnapshot? TryGetInventorySnapshot() => snapshot;
+        var a = new SnapshotManager("a");
+        var b = new SnapshotManager("b");
+        var snapshot = IpcRemoteInventory.BuildSnapshot(
+            [a, b, new SnapshotManager("disabled", enabled: false), new SnapshotManager("missing", found: false)],
+            Scan(Installed, [Row(a, "p", null), Row(b, "q", null)], a, b),
+            Scan(Updated, [Row(a, "p", null, "1.0", "2.0")], a, b),
+            []);
+
+        Assert.True(snapshot.IsComplete);
+    }
+
+    private sealed class SnapshotBackend(RemoteInventorySnapshot? snapshot, bool listingFails = false) : IAgentRegistrationBackend
+    {
+        public RemoteInventorySnapshot? TryGetInventorySnapshot() =>
+            listingFails ? throw new InvalidOperationException("The managers could not be listed.") : snapshot;
         public string? FindManagerId(ManagerName manager) => throw new NotSupportedException();
         public RemoteSourceResolution ResolveSource(string managerId, string sourceName) =>
             throw new NotSupportedException();
@@ -301,10 +494,11 @@ public sealed class RemoteInventorySnapshotTests
     /// UNIGETUI_REGENERATE_FIXTURES=1 to rewrite them after an intended change.
     /// </summary>
     [Theory]
-    [InlineData("inventory-snapshot-response.json", true, true)]
-    [InlineData("inventory-snapshot-response-no-update-scan.json", true, false)]
-    [InlineData("inventory-snapshot-response-unavailable.json", false, false)]
-    public async Task InventorySnapshotResponsesMatchTheInteropFixtures(string fixture, bool installedScanComplete, bool updateScanComplete)
+    [InlineData("inventory-snapshot-response.json", "complete")]
+    [InlineData("inventory-snapshot-response-no-update-scan.json", "no-update-scan")]
+    [InlineData("inventory-snapshot-response-partial.json", "partial")]
+    [InlineData("inventory-snapshot-response-unavailable.json", "unavailable")]
+    public async Task InventorySnapshotResponsesMatchTheInteropFixtures(string fixture, string state)
     {
         var winget = new SnapshotManager("winget");
         var winps = new SnapshotManager("winps");
@@ -314,10 +508,12 @@ public sealed class RemoteInventorySnapshotTests
         var cargo = new SnapshotManager("cargo", enabled: false, ready: false);
         IPackageManager[] managers = [winget, winps, pwsh, dotnet, pip, cargo];
         IPackageManager[] scanned = [winget, winps, pwsh, dotnet, pip];
+        bool partial = state == "partial";
 
         var completed = new DateTime(2026, 11, 15, 13, 20, 5, DateTimeKind.Utc).AddTicks(1234567);
-        var installed = Scan(
-            completed,
+        // In the partial scan, Windows PowerShell's listing failed and pip's timed out after
+        // listing some rows, which are not sent.
+        var installed = new CompletedPackageScan(
             [
                 Row(winget, "7zip.7zip", null, "24.08"),
                 Row(dotnet, "dotnet-ef", null, "9.0.0"),
@@ -327,11 +523,19 @@ public sealed class RemoteInventorySnapshotTests
                 Row(winps, "PSReadLine", null, "2.0.0"),
                 Row(pip, "requests", "machine", "2.32.3"),
             ],
-            installedScanComplete ? scanned : [winget]);
+            completed,
+            (partial ? [winget, pwsh, dotnet] : scanned).ToHashSet(),
+            FailedManagers: partial
+                ? new Dictionary<IPackageManager, ManagerScanFailure>
+                {
+                    [winps] = ManagerScanFailure.Failed,
+                    [pip] = ManagerScanFailure.TimedOut,
+                }
+                : null);
         var updates = Scan(
             completed.AddMinutes(2),
             [Row(dotnet, "dotnet-ef", null, "9.0.0", "10.0.0"), Row(winget, "Git.Git", "machine", "2.46.0", "2.47.1")],
-            updateScanComplete ? scanned : [winget]);
+            partial ? [winget] : scanned);
         IpcRemoteManagerInfo[] info = managers
             .Select(manager => new IpcRemoteManagerInfo
             {
@@ -342,8 +546,11 @@ public sealed class RemoteInventorySnapshotTests
             })
             .ToArray();
 
-        var snapshot = IpcRemoteInventory.BuildSnapshot(managers, installed, updates, info);
-        byte[] response = await new AgentRequestDispatcher(new SnapshotBackend(snapshot))
+        RemoteInventorySnapshot? snapshot = state == "unavailable"
+            ? null
+            : IpcRemoteInventory.BuildSnapshot(managers, installed, state == "no-update-scan" ? null : updates, info);
+        // Unavailable: listing the managers failed, the only way no snapshot is produced.
+        byte[] response = await new AgentRequestDispatcher(new SnapshotBackend(snapshot, listingFails: snapshot is null))
             .HandleAsync("11111111-2222-3333-4444-555555555555", "GetInventorySnapshot", default);
 
         AssertMatchesFixture(fixture, JsonNode.Parse(response)!);

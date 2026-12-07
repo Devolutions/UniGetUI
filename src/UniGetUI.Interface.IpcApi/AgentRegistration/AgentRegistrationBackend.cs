@@ -113,7 +113,7 @@ internal sealed class IpcRemoteInventoryBackend : IAgentRegistrationBackend
             .RequestAsync(installed, updates, cancellationToken)
             .ConfigureAwait(false);
         // Complete means every expected manager succeeded in both the installed and the update scan.
-        return rescanned && TryGetInventorySnapshot() is { UpdateCompletedUtc: not null };
+        return rescanned && TryGetInventorySnapshot() is { IsComplete: true };
     }
 
     public bool RefreshInstalledInventory() =>

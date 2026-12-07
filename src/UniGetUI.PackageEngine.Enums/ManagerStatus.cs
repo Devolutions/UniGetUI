@@ -6,6 +6,12 @@ namespace UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers
     {
         public string Version = "";
         public bool Found;
+
+        /// <summary>
+        /// Whether the executable lookup that set <see cref="Found"/> finished, so that a
+        /// <see cref="Found"/> of false means the manager is absent rather than unprobed.
+        /// </summary>
+        public bool Probed;
         public string ExecutablePath = "";
         public string ExecutableCallArgs = "Unset";
 

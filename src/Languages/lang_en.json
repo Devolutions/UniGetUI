@@ -3164,5 +3164,9 @@
   "Homebrew needs your administrator password to finish this operation.": "Homebrew needs your administrator password to finish this operation.",
   "Homebrew needs your administrator password to update {0}.": "Homebrew needs your administrator password to update {0}.",
   "Show more": "Show more",
-  "Show less": "Show less"
+  "Show less": "Show less",
+  "Microsoft's official app store for Windows, managed through the native Microsoft Store CLI (store.exe).<br>Contains: <b>Microsoft Store apps and games</b>": "Microsoft's official app store for Windows, managed through the native Microsoft Store CLI (store.exe).<br>Contains: <b>Microsoft Store apps and games</b>",
+  "Microsoft Store": "Microsoft Store",
+  "{0} does not support uninstalling packages.": "{0} does not support uninstalling packages.",
+  "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages.": "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages."
 }

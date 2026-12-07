@@ -1,0 +1,58 @@
+# Microsoft Store CLI (store.exe) v22610.1401.18.0 - Preview, captured 2026-12-07 on Windows 11 (10.0.26300) with:
+#   store show XP9KHM4BK9FZ7Q
+# Exit code 0, nothing on stderr. Everything after these '#' lines is the verbatim stdout.
+Getting product XP9KHM4BK9FZ7Q…
+
+Basic Information
+────────────────────
+  Name            : Visual Studio Code
+  Publisher       : Microsoft Corporation
+  Developer       : Microsoft
+  Categories      : Developer tools
+  Price           : Free
+  Age Rating      : Pegi 3
+
+User Rating
+─────────────
+  Average Rating   : 4,6 out of 5
+  Total Reviews    : 1
+
+  Rating Distribution:
+    5 stars: 11 (84,6%)
+    4 stars: 1 (7,7%)
+    3 stars: 0 (0,0%)
+    2 stars: 0 (0,0%)
+    1 star:  1 (7,7%)
+
+Description
+───────────────
+  Visual Studio Code is a free, lightweight, and extensible code editor for
+  building web, desktop, and mobile applications, using any programming
+  language and framework.
+
+  Visual Studio Code has built-in support for Git source control management
+  and powerful integrations with GitHub, an integrated debugger, and smart
+  code completion with IntelliSense and with AI-driven IntelliCode. With
+  over 30,000 extensions and themes in the Visual Studio Code Marketplace,
+  you can customize the features and the look of Visual Studio Code to fit
+  your needs, preferences, and style.
+
+  You can use Visual Studio Code to build any kind of app, for web, desktop,
+  and mobile. Visual Studio Code supports JavaScript and TypeScript natively
+  and offers extensions for coding in languages such as Python, Java, C/C++,
+  C#, Go, Rust, PHP, and many more.
+
+Additional Notes
+───────────────────
+  Free, lightweight, extensible code editor for building web, desktop, and
+  mobile applications, using any programming language and framework.
+
+Categories
+─────────────
+  • Developer tools
+
+Technical Information
+─────────────────────────
+  Product ID      : XP9KHM4BK9FZ7Q
+  Publisher ID    : 10100100
+

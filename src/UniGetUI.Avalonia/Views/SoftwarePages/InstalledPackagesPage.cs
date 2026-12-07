@@ -378,17 +378,25 @@ public class InstalledPackagesPage : AbstractPackagesPage
         await LaunchUninstall(list, elevated, interactive, remove_data);
     }
 
-    // Installer packages (.pkg) have no uninstaller: say so instead of queuing an operation that fails.
+    // Some managers (such as macOS .pkg feeds and Microsoft Store CLI) have no uninstaller:
+    // say so instead of queuing an operation that fails.
     private static List<IPackage> ExcludeNonUninstallable(IEnumerable<IPackage> packages)
     {
         var list = packages.ToList();
         var refused = list.Where(p => !p.Manager.Capabilities.CanUninstall).ToList();
         if (refused.Count > 0)
+        {
+            string names = string.Join(", ", refused.Select(p => p.Name));
+            string detail = CoreTools.Translate(
+                "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages.",
+                names
+            );
             MainWindow.Instance?.ShowBanner(
                 CoreTools.Translate("Some packages cannot be uninstalled"),
-                CoreTools.Translate("{0} cannot be uninstalled from UniGetUI. Ask your administrator to remove it.",
-                    string.Join(", ", refused.Select(p => p.Name))),
-                MainWindow.RuntimeNotificationLevel.Error);
+                detail,
+                MainWindow.RuntimeNotificationLevel.Error
+            );
+        }
         return list.Except(refused).ToList();
     }
 

@@ -192,6 +192,125 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.True(await loader.EvaluatePackageAsync(update));
     }
 
+    [Fact]
+    public void EveryInstalledAndUpdateRowIsKeptAndPublishedForTheMicrosoftStoreManager()
+    {
+        var manager = new TestableWinGet();
+        IManagerSource msstoreCatalogSource = manager.Properties.KnownSources.Single(s => s.Name == "msstore");
+        var wingetPackage = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.DefaultSource)
+            .WithName("Contoso Tool")
+            .WithId("Contoso.Tool")
+            .WithVersion("1.2.3")
+            .Build();
+        // Win32 Store app, as `winget list` shows it: its Product ID from the msstore source.
+        var discord = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(msstoreCatalogSource)
+            .WithName("Discord")
+            .WithId("XPDC2RH70K22MN")
+            .WithVersion("1.0.9271")
+            .Build();
+        var localPcPackage = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.LocalPcSource)
+            .WithName("Local App")
+            .WithId("ARP\\Machine\\X64\\LocalApp")
+            .WithVersion("1.0.0")
+            .Build();
+        // MSIX Store app, as `winget list` shows it.
+        var calculator = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.MicrosoftStoreSource)
+            .WithName("Windows Calculator")
+            .WithId("MSIX\\Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe")
+            .WithVersion("11.2607.0.0")
+            .Build();
+        var edge = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.MicrosoftStoreSource)
+            .WithName("Microsoft Edge")
+            .WithId("MSIX\\Microsoft.MicrosoftEdge.Stable_152.0.4191.66_neutral__8wekyb3d8bbwe")
+            .WithVersion("152.0.4191.66")
+            .Build();
+        var discordUpdate = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(msstoreCatalogSource)
+            .WithName("Discord")
+            .WithId("XPDC2RH70K22MN")
+            .WithVersion("1.0.9271")
+            .WithNewVersion("1.0.9280")
+            .Build();
+        var toolUpdate = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.DefaultSource)
+            .WithName("Contoso Tool")
+            .WithId("Contoso.Tool")
+            .WithVersion("1.2.3")
+            .WithNewVersion("1.3.0")
+            .Build();
+
+        WinGetHelper.Instance = new TestWinGetManagerHelper
+        {
+            GetInstalledPackagesHandler = () => [wingetPackage, discord, localPcPackage, calculator, edge],
+            GetAvailableUpdatesHandler = () => [toolUpdate, discordUpdate],
+        };
+
+        // WinGet comes first: it keeps every row, Store apps included, so they keep WinGet's uninstall.
+        Assert.Equal(
+            [wingetPackage.Id, discord.Id, localPcPackage.Id, calculator.Id, edge.Id],
+            manager.InvokeGetInstalledPackages().Select(p => p.Id)
+        );
+        Assert.Equal([toolUpdate.Id, discordUpdate.Id], manager.InvokeGetAvailableUpdates().Select(p => p.Id));
+
+        // The rows are published for the Microsoft Store manager, which leaves out what WinGet lists.
+        Assert.Equal(
+            [wingetPackage.Id, discord.Id, localPcPackage.Id, calculator.Id, edge.Id],
+            manager.PeekInstalledRows(TimeSpan.Zero)!.Select(p => p.Id)
+        );
+        Assert.Equal([toolUpdate.Id, discordUpdate.Id], manager.PeekUpdateRows(TimeSpan.Zero)!.Select(p => p.Id));
+
+        // A failed listing publishes no rows, so the Microsoft Store manager hides nothing.
+        WinGetHelper.Instance = new TestWinGetManagerHelper
+        {
+            GetInstalledPackagesHandler = () => throw new InvalidOperationException("winget failed"),
+        };
+        Assert.Throws<InvalidOperationException>(manager.InvokeGetInstalledPackages);
+        Assert.Null(manager.PeekInstalledRows(TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void PublishedRowsWaitForAListingInProgress()
+    {
+        var manager = new TestableWinGet();
+        var row = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        using var release = new ManualResetEventSlim();
+        using var started = new ManualResetEventSlim();
+        WinGetHelper.Instance = new TestWinGetManagerHelper
+        {
+            GetInstalledPackagesHandler = () =>
+            {
+                started.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                return [row];
+            },
+        };
+
+        // Nothing listed yet: no rows, without waiting.
+        Assert.Null(manager.PeekInstalledRows(TimeSpan.FromSeconds(30)));
+
+        Task listing = Task.Run(manager.InvokeGetInstalledPackages);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(30)));
+
+        // While it runs, a short wait gives up, and a longer one gets the rows it finds.
+        Assert.Null(manager.PeekInstalledRows(TimeSpan.FromMilliseconds(50)));
+        Task<IReadOnlyList<IPackage>?> waiting = Task.Run(() => manager.PeekInstalledRows(TimeSpan.FromSeconds(30)));
+        release.Set();
+        Assert.Equal([row.Id], waiting.GetAwaiter().GetResult()!.Select(p => p.Id));
+        listing.GetAwaiter().GetResult();
+    }
+
     [Theory]
     [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevatesSelf, Microsoft.Management.Deployment.PackageInstallerScope.User)]
     [InlineData(Microsoft.Management.Deployment.ElevationRequirement.ElevatesSelf, Microsoft.Management.Deployment.PackageInstallerScope.System)]
@@ -5937,6 +6056,8 @@ public sealed class WinGetManagerTests : IDisposable
     private sealed class TestableWinGet : WinGet
     {
         public IReadOnlyList<Package> InvokeGetInstalledPackages() => base.GetInstalledPackages_UnSafe();
+
+        public IReadOnlyList<Package> InvokeGetAvailableUpdates() => base.GetAvailableUpdates_UnSafe();
     }
 
     private static IManagerSource GetExpectedSource(WinGet manager, LocalSourceKind expectedSourceKind) =>

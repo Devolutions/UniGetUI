@@ -23,6 +23,7 @@ using UniGetUI.PackageEngine.Structs;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
 #if WINDOWS
 using UniGetUI.PackageEngine.Managers.ChocolateyManager;
+using UniGetUI.PackageEngine.Managers.MicrosoftStoreManager;
 using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
 using UniGetUI.PackageEngine.Managers.ScoopManager;
@@ -57,6 +58,7 @@ public class ReinstallOnUpdateManagerTests
         };
 #if WINDOWS
         data.Add(nameof(WinGet), true);
+        data.Add(nameof(MicrosoftStore), false);
         data.Add(nameof(Scoop), true);
         data.Add(nameof(Chocolatey), true);
         data.Add(nameof(WinInstaller), true);
@@ -87,6 +89,7 @@ public class ReinstallOnUpdateManagerTests
             nameof(MacPorts) => new MacPorts(),
 #if WINDOWS
             nameof(WinGet) => new WinGet(),
+            nameof(MicrosoftStore) => new MicrosoftStore(),
             nameof(Scoop) => new Scoop(),
             nameof(Chocolatey) => new Chocolatey(),
             nameof(WinInstaller) => new WinInstaller(),

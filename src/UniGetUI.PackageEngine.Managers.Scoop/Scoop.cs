@@ -654,7 +654,8 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                 return null;
 
             string? root = scope is PackageScope.Global ? roots.Global : roots.User;
-            return root is { Length: > 2 } ? IPackage.NormalizeInstallLocation($@"{root}\apps\{id}") : null;
+            // A drive root such as E:\ is trimmed to E:, which still forms E:\apps\<id>.
+            return root is { Length: >= 2 } ? IPackage.NormalizeInstallLocation($@"{root}\apps\{id}") : null;
         }
 
         protected override IReadOnlyList<Package> FindPackages_UnSafe(string query)

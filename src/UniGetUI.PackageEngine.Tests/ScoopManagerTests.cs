@@ -150,6 +150,8 @@ public sealed class ScoopManagerTests : IDisposable
         Assert.Equal(new Scoop.ScoopRoots(@"G:\scoop", @"H:\scoop"), Resolve());
         Assert.Equal(@"G:\scoop\apps\git", Scoop.AppLocation("git", PackageScope.User, Resolve()));
         Assert.Equal(@"H:\scoop\apps\git", Scoop.AppLocation("git", PackageScope.Global, Resolve()));
+        Assert.Equal(@"E:\apps\git", Scoop.AppLocation("git", PackageScope.User,
+            Scoop.ResolveRoots(null, name => name == "SCOOP" ? @"E:\" : null, _ => null)));
 
         files[@"C:\Users\someone\.config\scoop\config.json"] = "{ not json";
         Assert.Equal(new Scoop.ScoopRoots(@"G:\scoop", @"H:\scoop"), Resolve());

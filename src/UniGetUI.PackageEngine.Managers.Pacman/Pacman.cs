@@ -52,7 +52,7 @@ public class Pacman : PackageManager
             ColorIconId = "pacman",
             ExecutableFriendlyName = "pacman",
             InstallVerb = "-S",
-            UpdateVerb = "-S",
+            UpdateVerb = "-Sy",
             UninstallVerb = "-Rs",
             DefaultSource = new ManagerSource(this, "arch", new Uri("https://archlinux.org/packages/")),
             KnownSources = [new ManagerSource(this, "arch", new Uri("https://archlinux.org/packages/"))],

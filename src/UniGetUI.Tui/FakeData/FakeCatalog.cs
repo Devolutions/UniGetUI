@@ -169,7 +169,7 @@ internal static class FakeCatalog
             "A password manager with end-to-end encrypted vaults.",
             ["7.3.0", "7.4.1"], ["security", "passwords"], "GPL-3.0", "msi", 58_000_000);
         Add("Winget", "Contoso.PhotoStudio", "Contoso Photo Studio", "Contoso Ltd.",
-            "Edit, retouch and organise your photo library.",
+            "Edit, retouch and organise your photo library\nwith layers, masks and non-destructive\nadjustments, then share straight from the app.",
             ["2023.1", "2024.2", "2025.1"], ["photo", "graphics", "editor"], "Proprietary", "exe", 812_000_000,
             ["Contoso.Runtime"]);
         Add("Winget", "Contoso.Runtime", "Contoso Runtime", "Contoso Ltd.",

@@ -533,6 +533,24 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task DetailsDialog_ReflowsAHardWrappedDescription()
+    {
+        await ResetAsync(TuiPageIds.Discover);
+        await EnterPage();
+        await Type("photo");
+        await Key(K.Enter);
+        await WaitUntilAsync(() => Page(TuiPageIds.Discover).VisibleRows.Count == 1, "the search result");
+        await Key(K.Down);
+        await Key(K.Enter);
+        await WaitForDialogAsync("Package details");
+        await WaitForTextAsync("organise your photo library with layers", "What's new in 2025.1:");
+        string screen = await ScreenAsync();
+        NAssert.That(screen, Does.Match(@"What's new in 2025\.1:[^\n]*\n[^\n]*- Fake improvement one"));
+        await Key(K.Escape);
+        await WaitForNoDialogAsync();
+    }
+
+    [Test]
     public async Task DetailsDialog_MainActionInstalls()
     {
         await ResetAsync(TuiPageIds.Discover);

@@ -1148,7 +1148,7 @@ public class AgentRegistrationTests
         };
         IpcPackageInfo bare = new() { Id = "requests", Version = "2.0", Manager = "Pip" };
         var h = new Harness();
-        h.Backend.Snapshot = new RemoteInventorySnapshot(DateTime.UtcNow, null, [], [], [arp, msix, bare], []);
+        h.Backend.Snapshot = new RemoteInventorySnapshot([], [], [arp, msix, bare], []);
         await h.WelcomeAsync();
 
         var rows = Result(await h.RequestAsync(Uuid1, "GetInventorySnapshot"))
@@ -1191,7 +1191,7 @@ public class AgentRegistrationTests
             })
             .ToArray();
         var h = new Harness();
-        h.Backend.Snapshot = new RemoteInventorySnapshot(DateTime.UtcNow, null, [], [], installed, []);
+        h.Backend.Snapshot = new RemoteInventorySnapshot([], [], installed, []);
         await h.WelcomeAsync();
 
         var rows = Result(await h.RequestAsync(Uuid1, "GetInventorySnapshot"))

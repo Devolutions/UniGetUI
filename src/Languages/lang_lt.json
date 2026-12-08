@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Kad atnaujintų {0}, Homebrew reikia jūsų administratoriaus slaptažodžio.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Nepavyko nuskaityti įdiegtos šio paketo versijos, todėl suplanuota užduotis jį atnaujins tik tada, kai jis bus čia pažymėtas.",
   "Show more": "Rodyti daugiau",
-  "Show less": "Rodyti mažiau"
+  "Show less": "Rodyti mažiau",
+  "The following packages cannot be installed by this script and must be installed manually:": "Šių paketų negalima įdiegti naudojant šį scenarijų; juos reikia įdiegti rankiniu būdu:",
+  "These packages were not installed by this script and must be installed manually:": "Šie paketai nebuvo įdiegti naudojant šį scenarijų; juos reikia įdiegti rankiniu būdu:",
+  "{0} ({1}) from {2}": "{0} ({1}) iš {2}"
 }

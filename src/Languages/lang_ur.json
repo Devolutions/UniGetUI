@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "{0} کو اپ ڈیٹ کرنے کے لیے Homebrew کو آپ کے منتظم پاس ورڈ کی ضرورت ہے۔",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "اس پیکیج کا انسٹال شدہ ورژن پڑھا نہیں جا سکا، اس لیے شیڈول کردہ ٹاسک اسے صرف اسی صورت میں اپ ڈیٹ کرے گا جب اسے یہاں نشان زد کیا گیا ہو۔",
   "Show more": "مزید دکھائیں",
-  "Show less": "کم دکھائیں"
+  "Show less": "کم دکھائیں",
+  "The following packages cannot be installed by this script and must be installed manually:": "درج ذیل پیکیجز اس اسکرپٹ کے ذریعے انسٹال نہیں کیے جا سکتے اور انہیں دستی طور پر انسٹال کرنا ہوگا:",
+  "These packages were not installed by this script and must be installed manually:": "یہ پیکیجز اس اسکرپٹ کے ذریعے انسٹال نہیں ہوئے اور انہیں دستی طور پر انسٹال کرنا ہوگا:",
+  "{0} ({1}) from {2}": "{2} سے {0} ({1})"
 }

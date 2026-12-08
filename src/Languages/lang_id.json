@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew memerlukan kata sandi administrator Anda untuk memperbarui {0}.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Versi terpasang paket ini tidak dapat dibaca, sehingga tugas terjadwal hanya memperbaruinya jika ditandai di sini.",
   "Show more": "Tampilkan lebih banyak",
-  "Show less": "Tampilkan lebih sedikit"
+  "Show less": "Tampilkan lebih sedikit",
+  "The following packages cannot be installed by this script and must be installed manually:": "Paket berikut tidak dapat diinstal oleh skrip ini dan harus diinstal secara manual:",
+  "These packages were not installed by this script and must be installed manually:": "Paket berikut tidak diinstal oleh skrip ini dan harus diinstal secara manual:",
+  "{0} ({1}) from {2}": "{0} ({1}) dari {2}"
 }

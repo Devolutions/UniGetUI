@@ -3198,5 +3198,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew 需要您的管理员密码才能更新 {0}。",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "无法读取此软件包的已安装版本，因此计划任务仅会在此处标记该软件包时更新它。",
   "Show more": "显示更多",
-  "Show less": "显示更少"
+  "Show less": "显示更少",
+  "The following packages cannot be installed by this script and must be installed manually:": "以下软件包无法通过此脚本安装，必须手动安装：",
+  "These packages were not installed by this script and must be installed manually:": "这些软件包未通过此脚本安装，必须手动安装：",
+  "{0} ({1}) from {2}": "{0}（{1}），来自 {2}"
 }

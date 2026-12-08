@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew cần mật khẩu quản trị viên của bạn để cập nhật {0}.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Không thể đọc phiên bản đã cài đặt của gói này, vì vậy tác vụ đã lên lịch chỉ cập nhật gói này khi mục này được đánh dấu.",
   "Show more": "Hiển thị thêm",
-  "Show less": "Hiển thị ít hơn"
+  "Show less": "Hiển thị ít hơn",
+  "The following packages cannot be installed by this script and must be installed manually:": "Các gói sau đây không thể được cài đặt bằng tập lệnh này và phải được cài đặt thủ công:",
+  "These packages were not installed by this script and must be installed manually:": "Các gói sau đây không được cài đặt bằng tập lệnh này và phải được cài đặt thủ công:",
+  "{0} ({1}) from {2}": "{0} ({1}) từ {2}"
 }

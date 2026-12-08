@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew treng administratorpassordet ditt for å oppdatere {0}.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Den installerte versjonen av denne pakken kunne ikkje lesast, så den planlagde oppgåva oppdaterer pakken berre dersom han er merkt her.",
   "Show more": "Vis meir",
-  "Show less": "Vis mindre"
+  "Show less": "Vis mindre",
+  "The following packages cannot be installed by this script and must be installed manually:": "Desse pakkane kan ikkje installerast av dette skriptet og må installerast manuelt:",
+  "These packages were not installed by this script and must be installed manually:": "Desse pakkane vart ikkje installerte av dette skriptet og må installerast manuelt:",
+  "{0} ({1}) from {2}": "{0} ({1}) frå {2}"
 }

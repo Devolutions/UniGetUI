@@ -143,6 +143,8 @@ public sealed class ScoopManagerTests : IDisposable
         Assert.Equal(@"C:\Users\someone\scoop", Resolve(script: null).User);
         // A manager path may name Scoop's own script rather than its shim.
         Assert.Equal(@"D:\tools\scoop", Resolve(@"D:\tools\scoop\apps\scoop\current\bin\scoop.ps1").User);
+        // Scoop installed at a drive root.
+        Assert.Equal(@"E:\apps\git", Scoop.AppLocation("git", PackageScope.User, Resolve(@"E:\shims\scoop.ps1")));
 
         files[@"C:\Users\someone\.config\scoop\config.json"] =
             """{"root_path":"E:\\scoop","global_path":"F:\\global-scoop"}""";

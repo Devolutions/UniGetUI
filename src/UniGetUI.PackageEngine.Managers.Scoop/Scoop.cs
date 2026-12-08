@@ -649,9 +649,11 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             string? global = NonEmpty(getEnvironmentVariable("SCOOP_GLOBAL"))
                 ?? (configUnreadable ? null : globalPath
                     ?? (NonEmpty(getFolderPath(Environment.SpecialFolder.CommonApplicationData)) is { } data ? $@"{data}\scoop" : null));
-            return new ScoopRoots(
-                IPackage.NormalizeInstallLocation(user)?.TrimEnd('\\'),
-                IPackage.NormalizeInstallLocation(global)?.TrimEnd('\\'));
+            return new ScoopRoots(Root(user), Root(global));
+
+            // A drive root may arrive as E:\ or, from the folder above Scoop's shims, as E:.
+            static string? Root(string? path) =>
+                IPackage.NormalizeInstallLocation(path is [_, ':'] ? path + @"\" : path)?.TrimEnd('\\');
         }
 
         // Null only when the file does not exist; a file that exists but cannot be read throws.

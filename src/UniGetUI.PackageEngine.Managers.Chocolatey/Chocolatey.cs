@@ -492,16 +492,17 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
             {
                 if (
                     IPackage.NormalizeInstallLocation(executablePath) is not { } executable
-                    || executable.LastIndexOf('\\') is not (> 2 and var separator)
+                    || executable.LastIndexOf('\\') is not (>= 2 and var separator)
                 )
                     return null;
 
+                // A drive root such as E:\ leaves E:, which still forms E:\lib\<id>.
                 root = executable[..separator];
-                if (root.EndsWith(@"\bin", StringComparison.OrdinalIgnoreCase) && root.Length > 6)
+                if (root.EndsWith(@"\bin", StringComparison.OrdinalIgnoreCase) && root.Length >= 6)
                     root = root[..^4];
             }
 
-            return root is { Length: > 2 } ? IPackage.NormalizeInstallLocation($@"{root}\lib\{packageId}") : null;
+            return root is { Length: >= 2 } ? IPackage.NormalizeInstallLocation($@"{root}\lib\{packageId}") : null;
         }
 
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()

@@ -3,6 +3,8 @@ using System.Diagnostics;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
+using UniGetUI.PackageEngine.Classes.Manager.Providers;
+using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
@@ -11,6 +13,266 @@ namespace UniGetUI.PackageEngine.Tests;
 
 public sealed class PowerShellManagerTests
 {
+    [Fact]
+    public void UnresolvedRepositoriesReportFailureUntilTheirSourceIsLoaded()
+    {
+        var manager = new TestPowerShell([]);
+        var placeholder = manager.SourcesHelper.Factory.GetSourceOrDefault("PSGallery");
+        var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+        List<Exception> failures = [];
+        using var tracking = PackageListingScope.TrackFailures(failures.Add);
+        using var listingOnly = PackageListingScope.EnterListingOnly();
+
+        // An empty batch keeps this test offline even if the placeholder guard is removed.
+        Assert.Empty(manager.GetAvailableUpdatesFromSource(placeholder, [], false, logger, out int errors));
+        logger.Close(errors);
+
+        Assert.Equal(1, errors);
+        var failure = Assert.IsType<ListingSourceUnavailableException>(Assert.Single(failures));
+        Assert.Equal("PSGallery", failure.SourceName);
+        Assert.Contains("unresolved repository PSGallery", failure.Message);
+        Assert.Contains(logger.AsColoredString(), line => line.Contains("unresolved repository PSGallery"));
+
+        placeholder = manager.SourcesHelper.Factory.GetSourceOrDefault("PSGallery");
+        manager.TestSourceHelper.Sources = [manager.Properties.DefaultSource];
+        logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+        Assert.Empty(manager.GetAvailableUpdatesFromSource(
+            placeholder,
+            [],
+            false,
+            logger,
+            out errors
+        ));
+        logger.Close(errors);
+
+        Assert.Equal(0, errors);
+        Assert.Single(manager.SourcesHelper.Factory.GetAvailableSources());
+        Assert.False(manager.SourcesHelper.Factory.IsPlaceholder(placeholder));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task SourceListingReportsCaughtRepositoryErrors(bool emitError, bool empty)
+    {
+        string command =
+            "function Get-PSRepository {"
+            + (emitError ? " try { throw 'unreadable repository configuration' } catch { Write-Warning $_ };" : "")
+            + (empty || emitError ? "" : " [pscustomobject]@{Name='PSGallery';SourceLocation='https://www.powershellgallery.com/api/v2'};")
+            + " };" + PowerShellSourceHelper.SourceListingCommand;
+
+        var result = await RunPreparedPowerShell(command);
+
+        Assert.Equal(emitError ? 1 : 0, result.ExitCode);
+        if (emitError)
+            Assert.Contains("unreadable repository configuration", result.Error);
+        else
+            Assert.Equal("", result.Error);
+        var helper = Assert.IsType<PowerShellSourceHelper>(new PowerShell().SourcesHelper);
+        var sources = helper.ParseSources(result.Output.Split('\n'));
+        if (empty || emitError)
+            Assert.Empty(sources);
+        else
+            Assert.Equal("https://www.powershellgallery.com/api/v2", Assert.Single(sources).Url.ToString());
+    }
+
+    [Fact]
+    public async Task SourceListingReadsUriFromPowerShellGetThreeRepositoryObjects()
+    {
+        string command =
+            "function Get-PSRepository {"
+            + " [pscustomobject]@{Name='PSGallery';Uri=[uri]'https://www.powershellgallery.com/api/v2'}"
+            + " }; function Get-PSResourceRepository { throw 'wrong repository store was queried' };"
+            + PowerShellSourceHelper.SourceListingCommand;
+
+        var result = await RunPreparedPowerShell(command);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("", result.Error);
+        var helper = Assert.IsType<PowerShellSourceHelper>(new PowerShell().SourcesHelper);
+        var source = Assert.Single(helper.ParseSources(result.Output.Split('\n')));
+        Assert.Equal("PSGallery", source.Name);
+        Assert.Equal("https://www.powershellgallery.com/api/v2", source.Url.ToString());
+    }
+
+    private sealed class TestPowerShell : PowerShell
+    {
+        public TestPowerShell(IReadOnlyList<IManagerSource> sources)
+        {
+            TestSourceHelper = new TestPowerShellSourceHelper(this, sources);
+            SourcesHelper = TestSourceHelper;
+        }
+
+        public TestPowerShellSourceHelper TestSourceHelper { get; }
+    }
+
+    private sealed class TestPowerShellSourceHelper(
+        PowerShell manager,
+        IReadOnlyList<IManagerSource> sources
+    ) : BaseSourceHelper(manager)
+    {
+        public IReadOnlyList<IManagerSource> Sources { get; set; } = sources;
+
+        public override string[] GetAddSourceParameters(IManagerSource source) => [];
+
+        public override string[] GetRemoveSourceParameters(IManagerSource source) => [];
+
+        protected override OperationVeredict _getAddSourceOperationVeredict(
+            IManagerSource source,
+            int ReturnCode,
+            string[] Output
+        ) => ReturnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure;
+
+        protected override OperationVeredict _getRemoveSourceOperationVeredict(
+            IManagerSource source,
+            int ReturnCode,
+            string[] Output
+        ) => ReturnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure;
+
+        protected override IReadOnlyList<IManagerSource> GetSources_UnSafe() => Sources;
+    }
+
+    [Theory]
+    [InlineData("TEMP", "TMP")]
+    [InlineData("TMP", "TEMP")]
+    public void ProcessEnvironmentReplacesOnlyInheritedSystemTemp(string inherited, string custom)
+    {
+        string systemTemp = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+        string customTemp = @"D:\Custom Temp";
+        var environment = new Dictionary<string, string?>
+        {
+            [inherited] = systemTemp.ToUpperInvariant() + @"\",
+            [custom] = customTemp,
+        };
+
+        new PowerShell().PrepareProcessEnvironment(environment);
+
+        Assert.Equal(
+            Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp"),
+            environment[inherited]
+        );
+        Assert.Equal(customTemp, environment[custom]);
+    }
+
+    [Fact]
+    public async Task PreparedPowerShellCompilesTypesWithInheritedSystemTemp()
+    {
+        var result = await RunPreparedPowerShell(
+            "$ErrorActionPreference = 'Stop';"
+            + " Add-Type -TypeDefinition 'public static class UniGetUITempProbe { public static int Value() { return 42; } }';"
+            + " [UniGetUITempProbe]::Value()",
+            inheritSystemTemp: true
+        );
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("42", result.Output.Trim());
+        Assert.Equal("", result.Error);
+    }
+
+    [PowerShellModuleFact]
+    public void InstalledListingDrainsLargeErrorsWithoutLosingPartialResults()
+    {
+        DirectoryInfo moduleRoot = Directory.CreateTempSubdirectory("unigetui-noisy-powershell-");
+        try
+        {
+            DirectoryInfo module = moduleRoot.CreateSubdirectory("UniGetUINoisyModule");
+            File.WriteAllText(
+                Path.Join(module.FullName, "UniGetUINoisyModule.psm1"),
+                """
+                function Get-PSRepository {
+                    [pscustomobject]@{Name='PSGallery';SourceLocation='https://www.powershellgallery.com/api/v2'}
+                }
+                function Get-InstalledModule {
+                    Write-Error ('unreadable repository configuration ' * 4096)
+                    [pscustomobject]@{Name='Fixture';Version='1.2.3';Repository='PSGallery'}
+                }
+                Export-ModuleMember -Function Get-PSRepository,Get-InstalledModule
+                """
+            );
+            var manager = new NoisyListingPowerShell(moduleRoot.FullName);
+            manager.Initialize();
+            Assert.True(manager.IsReady());
+
+            var packages = manager.GetInstalledPackages(out bool failed);
+
+            Assert.True(failed);
+            Assert.Equal("Fixture", Assert.Single(packages).Id);
+        }
+        finally
+        {
+            moduleRoot.Delete(recursive: true);
+        }
+    }
+
+    private sealed class NoisyListingPowerShell(string modulePath) : PowerShell
+    {
+        protected override TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(15);
+        protected override bool RetryListingTasksOnTimeout => false;
+
+        public override void PrepareProcessEnvironment(IDictionary<string, string?> environment)
+        {
+            base.PrepareProcessEnvironment(environment);
+            environment["PSModulePath"] = string.Join(
+                Path.PathSeparator,
+                modulePath,
+                Path.Join(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules")
+            );
+        }
+
+        protected override void _loadManagerExecutableFile(out bool found, out string path, out string callArguments)
+        {
+            found = true;
+            path = Path.Join(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            callArguments = " -NoProfile -NonInteractive -Command";
+        }
+
+        protected override void _loadManagerVersion(out string version) => version = "fixture";
+
+        protected override IReadOnlyList<string> _getOperationCallArgs(string executablePath, string callArguments) => [];
+    }
+
+    private static async Task<(int ExitCode, string Output, string Error)> RunPreparedPowerShell(
+        string command,
+        bool inheritSystemTemp = false
+    )
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo("powershell.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            },
+        };
+        if (inheritSystemTemp)
+        {
+            string systemTemp = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp");
+            process.StartInfo.Environment["TEMP"] = systemTemp;
+            process.StartInfo.Environment["TMP"] = systemTemp;
+        }
+        new PowerShell().PrepareProcessEnvironment(process.StartInfo.Environment);
+        process.StartInfo.ArgumentList.Add("-NoProfile");
+        process.StartInfo.ArgumentList.Add("-NonInteractive");
+        process.StartInfo.ArgumentList.Add("-Command");
+        process.StartInfo.ArgumentList.Add(command);
+        process.Start();
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill();
+        }
+        return (process.ExitCode, await stdout, await stderr);
+    }
+
     [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 1)]

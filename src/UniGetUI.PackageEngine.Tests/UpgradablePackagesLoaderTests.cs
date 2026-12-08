@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.SettingsEngine.SecureSettings;
 using UniGetUI.Interface.Enums;
 using UniGetUI.PackageEngine.Classes.Packages.Classes;
+using UniGetUI.PackageEngine.Classes.Serializable;
+using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Managers.MacPortsManager;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
@@ -292,6 +295,57 @@ public sealed class UpgradablePackagesLoaderTests : IDisposable
         Assert.True(await installed.HasUpdatesIgnoredAsync("2.0.0"));
         Assert.False(await installed.HasUpdatesIgnoredAsync("3.0.0"));
     }
+
+    // A bundle or backup stores an ignore rule as Updates.IgnoredVersion, but sets
+    // Updates.UpdatesIgnored only when every version is ignored or updates are paused, so a
+    // skipped version was lost when the bundle was imported.
+    [Theory]
+    [InlineData("2.0.0")]
+    [InlineData("*")]
+    public async Task IgnoreRuleSurvivesABundleRoundTrip(string ignoredVersion)
+    {
+        var (manager, installed) = InstalledPackageWithIgnoreRule();
+        await installed.AddToIgnoredUpdatesAsync(ignoredVersion);
+        string bundleEntry = (await installed.AsSerializableAsync()).AsJsonString();
+        await installed.RemoveFromIgnoredUpdatesAsync();
+
+        var registered = await ImportBundleEntry(bundleEntry, manager, installed);
+
+        Assert.Equal(ignoredVersion, await registered.GetIgnoredUpdatesVersionAsync());
+    }
+
+    [Fact]
+    public async Task ExpiredPauseIsNotRestoredFromABundle()
+    {
+        var (manager, installed) = InstalledPackageWithIgnoreRule();
+        await installed.AddToIgnoredUpdatesAsync($"<{DateTime.Today.AddDays(-5):yyyy-MM-dd}");
+        string bundleEntry = (await installed.AsSerializableAsync()).AsJsonString();
+
+        var registered = await ImportBundleEntry(bundleEntry, manager, installed);
+
+        Assert.Equal("", await registered.GetIgnoredUpdatesVersionAsync());
+    }
+
+    private static (IPackageManager Manager, IPackage Installed) InstalledPackageWithIgnoreRule()
+    {
+        var manager = new PackageManagerBuilder().Build();
+        _ = new InstalledPackagesLoader([manager]);
+        _ = new DiscoverablePackagesLoader([manager]);
+        _ = new TestUpgradablePackagesLoader([manager]);
+        var installed = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Tool")
+            .WithVersion("1.0.0")
+            .Build();
+        return (manager, installed);
+    }
+
+    private static Task<Package> ImportBundleEntry(string bundleEntry, IPackageManager manager, IPackage installed) =>
+        new ImportedPackage(
+            new SerializablePackage(JsonNode.Parse(bundleEntry)!),
+            manager,
+            installed.Source
+        ).RegisterAndGetPackageAsync();
 
     // Regression test for issue #5293: the installed version carried a Homebrew build revision
     // ("18.4_1"), which the version parser read as 18.41. That compared as greater than the

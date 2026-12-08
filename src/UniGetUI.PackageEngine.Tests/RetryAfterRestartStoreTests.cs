@@ -1,0 +1,157 @@
+using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Operations;
+using UniGetUI.PackageEngine.Operations.Reboot;
+using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Tests.Infrastructure;
+using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
+
+namespace UniGetUI.PackageEngine.Tests;
+
+[Collection(nameof(OperationOrchestrationTestCollection))]
+public sealed class RetryAfterRestartStoreTests : IDisposable
+{
+    private static readonly long TwoHours = TimeSpan.FromHours(2).Ticks;
+    private const string BootA = "boot-a";
+    private const string BootB = "boot-b";
+
+    private readonly string _tempFile;
+
+    public RetryAfterRestartStoreTests()
+    {
+        _tempFile = Path.Combine(Path.GetTempPath(), $"unigetui-retry-after-restart-{Guid.NewGuid():N}.json");
+        RetryAfterRestartStore.TestFilePathOverride = _tempFile;
+        BootSession.TestUptimeOverride = TwoHours;
+        BootSession.TestIdOverride = BootA;
+    }
+
+    public void Dispose()
+    {
+        BootSession.TestUptimeOverride = null;
+        BootSession.TestIdOverride = null;
+        RetryAfterRestartStore.TestFilePathOverride = null;
+        try
+        {
+            File.Delete(_tempFile);
+        }
+        catch
+        {
+        }
+    }
+
+    [Fact]
+    public void AQueuedOperationWaitsWhileTheComputerHasNotRestarted()
+    {
+        using var operation = Update("Git.Git");
+
+        RetryAfterRestartStore.Queue(operation);
+        BootSession.TestUptimeOverride = TwoHours * 3;
+
+        Assert.True(RetryAfterRestartStore.IsQueued(operation.Package.Manager.Id, "Git.Git"));
+        Assert.Equal(1, RetryAfterRestartStore.Count);
+        Assert.Empty(RetryAfterRestartStore.GetDue());
+        Assert.Equal(1, RetryAfterRestartStore.Count);
+    }
+
+    [Fact]
+    public void AQueuedOperationIsHandedBackAfterARestartUntilItIsRemoved()
+    {
+        using var operation = Update("Git.Git", new InstallOptions { RunAsAdministrator = true });
+        RetryAfterRestartStore.Queue(operation);
+
+        BootSession.TestIdOverride = BootB;
+        BootSession.TestUptimeOverride = TimeSpan.FromMinutes(3).Ticks;
+        var record = Assert.Single(RetryAfterRestartStore.GetDue());
+        Assert.Equal("update-package", record.Kind);
+        Assert.Equal("Git.Git", record.PackageId);
+        Assert.Equal("2.51.0", record.VersionAfter);
+        Assert.Contains("RunAsAdministrator", record.OptionsJson);
+        Assert.Empty(record.Output);
+        Assert.Single(RetryAfterRestartStore.GetDue());
+
+        RetryAfterRestartStore.Remove(record);
+
+        Assert.Empty(RetryAfterRestartStore.GetDue());
+        Assert.Equal(0, RetryAfterRestartStore.Count);
+    }
+
+    [Fact]
+    public void ARestartIsDetectedFromUptimeWhenThereIsNoBootId()
+    {
+        BootSession.TestIdOverride = "";
+        using var operation = Update("Git.Git");
+        RetryAfterRestartStore.Queue(operation);
+
+        BootSession.TestUptimeOverride = TimeSpan.FromMinutes(3).Ticks;
+
+        Assert.Single(RetryAfterRestartStore.GetDue());
+    }
+
+    [Fact]
+    public void QueueingTheSamePackageAgainKeepsOneEntry()
+    {
+        using var first = Update("Git.Git");
+        using var second = Update("Git.Git");
+
+        RetryAfterRestartStore.Queue(first);
+        RetryAfterRestartStore.Queue(second);
+
+        Assert.Equal(1, RetryAfterRestartStore.Count);
+    }
+
+    [Fact]
+    public void ACanceledRetryIsNotRunAfterTheRestart()
+    {
+        using var git = Update("Git.Git");
+        using var code = Update("Microsoft.VisualStudioCode");
+        RetryAfterRestartStore.Queue(git);
+        RetryAfterRestartStore.Queue(code);
+
+        RetryAfterRestartStore.Cancel(git.Package.Manager.Id, "Git.Git");
+        BootSession.TestIdOverride = BootB;
+
+        var record = Assert.Single(RetryAfterRestartStore.GetDue());
+        Assert.Equal("Microsoft.VisualStudioCode", record.PackageId);
+    }
+
+    [Fact]
+    public void AnOperationThatHasNotFailedCannotBeQueued()
+    {
+        using var operation = Update("Git.Git");
+
+        Assert.False(RetryAfterRestartStore.CanQueue(operation));
+    }
+
+    [Fact]
+    public void AnUnreadableFileStartsEmpty()
+    {
+        File.WriteAllText(_tempFile, "{ not json");
+
+        Assert.Equal(0, RetryAfterRestartStore.Count);
+        Assert.Empty(RetryAfterRestartStore.GetDue());
+    }
+
+    [Fact]
+    public void AnEditMadeOutsideTheAppIsPickedUp()
+    {
+        using var operation = Update("Git.Git");
+        RetryAfterRestartStore.Queue(operation);
+        Assert.Equal(1, RetryAfterRestartStore.Count);
+
+        File.WriteAllText(_tempFile, "[]");
+        File.SetLastWriteTimeUtc(_tempFile, DateTime.UtcNow.AddMinutes(1));
+
+        Assert.Equal(0, RetryAfterRestartStore.Count);
+    }
+
+    private static UpdatePackageOperation Update(string id, InstallOptions? options = null)
+    {
+        IPackage package = new PackageBuilder()
+            .WithId(id)
+            .WithName(id)
+            .WithVersion("2.50.0")
+            .WithNewVersion("2.51.0")
+            .Build();
+        return new UpdatePackageOperation(package, options ?? new InstallOptions(), IgnoreParallelInstalls: true);
+    }
+}

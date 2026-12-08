@@ -305,6 +305,10 @@ public sealed partial class OperationViewModel : ViewModelBase
             {
                 var caps = pkgOp.Package.Manager.Capabilities;
 
+                if (PackageOperation.CanRetryClosingLockingApps(pkgOp))
+                    OpMenu.Items.Add(Item("Close the programs using its files and retry", "close_round.svg", true,
+                        () => Operation.Retry(AbstractOperation.RetryMode.Retry_CloseLockingApps)));
+
                 if (OperatingSystem.IsWindows() && !pkgOp.Options.RunAsAdministrator && caps.CanRunAsAdmin)
                     OpMenu.Items.Add(Item("Retry as administrator", "uac.svg", true,
                         () => Operation.Retry(AbstractOperation.RetryMode.Retry_AsAdmin)));
@@ -317,6 +321,13 @@ public sealed partial class OperationViewModel : ViewModelBase
                         pkgOp.Package.Manager, pkgOp.Options, pkgOp.Role, pkgOp.WillRunElevated))
                     OpMenu.Items.Add(Item("Retry skipping integrity checks", "checksum.svg", true,
                         () => Operation.Retry(AbstractOperation.RetryMode.Retry_SkipIntegrity)));
+
+                if (RetryAfterRestartService.CanQueue(pkgOp))
+                    OpMenu.Items.Add(Item("Retry after the next restart", "reload.svg", true,
+                        () => RetryAfterRestartService.Queue(pkgOp)));
+                else if (RetryAfterRestartService.IsQueued(pkgOp))
+                    OpMenu.Items.Add(Item("Don't retry after the restart", "cross.svg", true,
+                        () => RetryAfterRestartService.Cancel(pkgOp)));
             }
             else if (Operation is DownloadOperation { HashMismatched: true })
             {

@@ -12,6 +12,7 @@ using UniGetUI.PackageEngine.Classes.Packages.Classes;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
+using UniGetUI.PackageEngine.Operations.LockedFiles;
 using UniGetUI.PackageEngine.Operations.Reboot;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
@@ -109,6 +110,9 @@ namespace UniGetUI.PackageEngine.Operations
         }
         internal bool IsReinstallStep { get; init; }
         public bool FailedBecauseApplicationRunning { get; private set; }
+        public IReadOnlyList<LockingProcess> LockingProcesses { get; private set; } = [];
+        private bool _failedBecauseFileInUse;
+        private IReadOnlyList<LockingProcess> _lockingProcessesToClose = [];
         public bool FailedBecauseUpdateNotSupported { get; private set; }
         protected bool FailureChangedPackage { get; private set; }
         internal bool FailedBecauseWindowsInstallerBusy { get; private set; }
@@ -301,6 +305,9 @@ namespace UniGetUI.PackageEngine.Operations
                     break;
                 case RetryMode.Retry_CloseRunningApp:
                     QueueCloseRunningAppAttempt();
+                    break;
+                case RetryMode.Retry_CloseLockingApps:
+                    _lockingProcessesToClose = LockingProcesses.Where(process => process.CanBeClosed).ToArray();
                     break;
                 case RetryMode.Retry:
                     break;
@@ -1285,6 +1292,8 @@ namespace UniGetUI.PackageEngine.Operations
             );
 
             FailedBecauseApplicationRunning = false;
+            LockingProcesses = [];
+            _failedBecauseFileInUse = false;
             FailedBecauseUpdateNotSupported = false;
             FailureChangedPackage = false;
             WaitsForWindowsInstallerBeforeNextAttempt = false;
@@ -1343,12 +1352,16 @@ namespace UniGetUI.PackageEngine.Operations
                 ExplainInstallerHashMismatch(ReturnCode);
                 ExplainApplicationCurrentlyRunning(Output, ReturnCode);
                 ExplainFileInUse(Output);
+                ExplainLockingProcesses();
                 if (!FailureChangedPackage)
                     ExplainUninstalledByTheReinstall();
             }
 
             return Task.FromResult(veredict);
         }
+
+        public static bool CanRetryClosingLockingApps(PackageOperation operation)
+            => operation.LockingProcesses.Any(process => process.CanBeClosed);
 
         public static bool CanRetryClosingRunningApp(PackageOperation operation)
         {
@@ -1448,6 +1461,7 @@ namespace UniGetUI.PackageEngine.Operations
         private void ClearCloseRunningAppAttempt()
         {
             _closeRunningAppProcessNames = [];
+            _lockingProcessesToClose = [];
             foreach (var processName in _brokerKillBeforeOperationAdded)
                 Options.KillBeforeOperation.Remove(processName);
             _brokerKillBeforeOperationAdded.Clear();
@@ -1455,7 +1469,16 @@ namespace UniGetUI.PackageEngine.Operations
 
         protected override IReadOnlyList<InnerOperation> GetAttemptPreOperations()
         {
-            var ops = new List<InnerOperation>(_closeRunningAppProcessNames.Count);
+            var ops = new List<InnerOperation>(_closeRunningAppProcessNames.Count + 1);
+            if (_lockingProcessesToClose.Count > 0)
+            {
+                ops.Add(
+                    new InnerOperation(
+                        new CloseLockingProcessesOperation(_lockingProcessesToClose),
+                        mustSucceed: false
+                    )
+                );
+            }
             foreach (var processName in _closeRunningAppProcessNames)
             {
                 ops.Add(
@@ -1524,9 +1547,55 @@ namespace UniGetUI.PackageEngine.Operations
             if (!output.Any(line => line.Contains("[WinError 32]", StringComparison.Ordinal)))
                 return;
 
+            _failedBecauseFileInUse = true;
             Metadata.FailureMessage = CoreTools.Translate(
                 "A file of {package} is in use by another program. Close any program that may be using it, then try again",
                 new Dictionary<string, object?> { { "package", Package.Name } }
+            );
+        }
+
+        private void ExplainLockingProcesses()
+        {
+            bool explainable =
+                Metadata.FailureMessage == _genericFailureMessage
+                || FailedBecauseApplicationRunning
+                || _failedBecauseFileInUse;
+            if (!explainable || !LockingProcessFinder.IsAvailable)
+                return;
+
+            string? installLocation;
+            try
+            {
+                installLocation = Package.Manager.DetailsHelper.GetInstallLocation(Package);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not read the install location of {Package.Id} to find the programs using it");
+                Logger.Warn(ex);
+                return;
+            }
+            var lockingProcesses = LockingProcessFinder.FindInFolder(installLocation);
+            if (lockingProcesses.Count == 0)
+                return;
+
+            Logger.Warn(
+                $"The {CommandRole} of {Package.Id} failed while these programs were using files in \"{installLocation}\": "
+                + string.Join(", ", lockingProcesses.Select(process => $"{process.DisplayName} (pid={process.ProcessId}, {process.Kind})"))
+            );
+
+            var closable = lockingProcesses.Where(process => process.CanBeClosed).ToArray();
+            if (closable.Length == 0)
+                return;
+
+            LockingProcesses = closable;
+            Metadata.FailureMessage = string.Join(
+                "\n",
+                CoreTools.Translate(
+                    "{package} is in use by these programs:",
+                    new Dictionary<string, object?> { { "package", Package.Name } }
+                ),
+                LockingProcessNames.BulletList(closable),
+                CoreTools.Translate("Close them, then try again")
             );
         }
 

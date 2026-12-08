@@ -43,6 +43,23 @@ internal static class OperationHistoryActionService
         Launch(BuildSameKindOperation(record, manager, source, LoadOptions(record)));
     }
 
+    public static bool RunQueuedRetry(OperationHistoryRecord record)
+    {
+        if (!_packageKinds.Contains(record.Kind))
+            return false;
+
+        var (manager, source) = BuildContext(record);
+        if (manager is null || source is null)
+            return false;
+
+        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record));
+        if (operation is null)
+            return false;
+
+        Launch(operation);
+        return true;
+    }
+
     /// <summary>Retry modes offered for a failed package operation, mirroring the live-operations retry menu.</summary>
     public static (bool AsAdmin, bool Interactive, bool SkipHash) GetRetryModes(OperationHistoryRecord record)
     {

@@ -83,6 +83,12 @@ namespace UniGetUI.PackageEngine.Classes.Manager.Providers
         public virtual IReadOnlyList<IManagerSource> GetSources() =>
             TaskRecycler<IReadOnlyList<IManagerSource>>.RunOrAttach(_getSources, 15);
 
+        public IReadOnlyList<IManagerSource> RefreshSources()
+        {
+            TaskRecycler<IReadOnlyList<IManagerSource>>.RemoveFromCache(_getSources);
+            return GetSources();
+        }
+
         public virtual IReadOnlyList<IManagerSource> _getSources() =>
             _getSources(secondAttempt: false);
 

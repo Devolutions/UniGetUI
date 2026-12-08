@@ -13,6 +13,12 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
         public PowerShellSourceHelper(PowerShell manager)
             : base(manager) { }
 
+        internal const string SourceListingCommand =
+            "$null = Get-Command Get-PSRepository -ErrorAction Stop; $Error.Clear();"
+            + " Get-PSRepository | Format-Table -Property Name,@{N='SourceLocation';E={If ($_.Uri) {$_.Uri.AbsoluteUri} Else {$_.SourceLocation}}}"
+            + ManagerTable.UntruncatedTableTail
+            + "; if ($Error.Count -gt 0) { [Console]::Error.WriteLine(($Error | Out-String)); exit 1 }";
+
         public override string[] GetAddSourceParameters(IManagerSource source)
         {
             if (source.Url.ToString() == "https://www.powershellgallery.com/api/v2")
@@ -62,9 +68,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     FileName = Manager.Status.ExecutablePath,
                     Arguments =
                         Manager.Status.ExecutableCallArgs
-                        + " \"Get-PSRepository | Format-Table -Property Name,SourceLocation"
-                        + ManagerTable.UntruncatedTableTail
-                        + "\"",
+                        + " \"" + SourceListingCommand + "\"",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     RedirectStandardInput = true,
@@ -81,6 +85,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
 
             Manager.PrepareProcessEnvironment(p.StartInfo.Environment);
             p.Start();
+            Task<string> stderr = p.StandardError.ReadToEndAsync();
 
             string? line;
             List<string> lines = [];
@@ -90,9 +95,16 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 lines.Add(line);
             }
 
-            logger.AddToStdErr(p.StandardError.ReadToEnd());
+            string error = stderr.GetAwaiter().GetResult();
+            logger.AddToStdErr(error);
             p.WaitForExit();
             logger.Close(p.ExitCode);
+
+            if (p.ExitCode != 0)
+                throw new InvalidOperationException(
+                    $"{Manager.Name} exited with code {p.ExitCode} while listing repositories: {error.Trim()}"
+                    + " Run Get-PSRepository in Windows PowerShell to diagnose the repository configuration."
+                );
 
             return ParseSources(lines);
         }

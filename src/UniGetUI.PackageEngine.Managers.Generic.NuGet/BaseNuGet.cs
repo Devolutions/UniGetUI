@@ -6,6 +6,7 @@ using System.Web;
 using UniGetUI.Core.Classes;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Tools;
+using UniGetUI.PackageEngine.Classes.Manager.Providers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
@@ -530,6 +531,32 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
         {
             errors = 0;
             List<Package> packages = [];
+            if (Capabilities.SupportsCustomSources && SourcesHelper.Factory.IsPlaceholder(source))
+            {
+                if (SourcesHelper is BaseSourceHelper sourceHelper)
+                    sourceHelper.RefreshSources();
+                else
+                    SourcesHelper.GetSources();
+                if (SourcesHelper.Factory.IsPlaceholder(source))
+                {
+                    string message =
+                        $"Cannot check updates for unresolved repository {source.Name} on {Name}."
+                        + " Reload the manager's sources and repair its repository configuration before checking updates.";
+                    logger.Error(message);
+                    errors++;
+                    try
+                    {
+                        PackageListingScope.ReportSourceUnavailable(source.Name, message);
+                    }
+                    catch (ListingSourceUnavailableException)
+                    {
+                        // Keep checking other sources in listing-only refreshes.
+                    }
+
+                    return packages;
+                }
+            }
+
             try
             {
                 if (NuGetLocalFeed.TryGetDirectory(source, out string localDirectory))
@@ -579,22 +606,30 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
 
                 int requestErrors = 0;
-                string sourceKey = source.Url.AbsoluteUri;
-                bool servedByArtifactory = IsKnownArtifactory(sourceKey);
-                string? Fetch(string url)
+                string sourceUrl = source.Url.AbsoluteUri;
+                string sourceKey = $"{source.Manager.Properties.Id}\n{source.Name}\n{sourceUrl}";
+                bool servedByArtifactory = IsKnownArtifactory(sourceUrl);
+                bool requiresIdLookup = IsKnownV2SourceRequiringIdLookup(sourceKey);
+                bool fallbackProbeWasRecentlyUnproductive = IsKnownV2SourceNotRequiringIdLookup(sourceKey);
+                string? Fetch(string url, bool optionalProbe = false)
                 {
                     V2Response response = FetchV2(client, source, url);
                     if (response.Error is not null)
                     {
-                        logger.Error(response.Error);
-                        requestErrors++;
+                        if (optionalProbe)
+                            logger.Log($"Optional GetUpdates fallback probe failed: {response.Error}");
+                        else
+                        {
+                            logger.Error(response.Error);
+                            requestErrors++;
+                        }
                         return null;
                     }
 
                     if (response.FromArtifactory && !servedByArtifactory)
                     {
                         servedByArtifactory = true;
-                        ArtifactorySources[sourceKey] = DateTime.UtcNow;
+                        ArtifactorySources[sourceUrl] = DateTime.UtcNow;
                     }
 
                     return response.Content;
@@ -611,7 +646,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     );
 
                 bool foundAny = false;
-                if (!servedByArtifactory)
+                if (!servedByArtifactory && !requiresIdLookup)
                 {
                     foreach (
                         string SearchUrl in BuildV2UpdateUrls(source, installedPackages, canPrerelease)
@@ -712,23 +747,56 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     );
                     LookUpEachId();
                 }
+                else if (requiresIdLookup)
+                {
+                    logger.Log(
+                        $"Source {source.Name} previously returned no updates from GetUpdates() "
+                            + "despite newer versions, so each package is looked up by id instead"
+                    );
+                    LookUpEachId();
+                }
                 else if (
                     !foundAny
                     && requestErrors is 0
-                    && BuildV2UpdateUrls(
+                    && !fallbackProbeWasRecentlyUnproductive
+                )
+                {
+                    bool foundWithAllVersions = false;
+                    foreach (
+                        string url in BuildV2UpdateUrls(
                             source,
                             installedPackages,
                             canPrerelease,
                             includeAllVersions: true
                         )
-                        .Any(url => Fetch(url) is { } content && HasV2Entries(content))
-                )
-                {
-                    logger.Log(
-                        $"GetUpdates() on source {source.Name} returned no update although newer versions "
-                            + "exist, so each package is looked up by id instead"
-                    );
-                    LookUpEachId();
+                    )
+                    {
+                        if (Fetch(url, optionalProbe: true) is not { } content)
+                        {
+                            continue;
+                        }
+
+                        if (HasV2Entries(content))
+                        {
+                            foundWithAllVersions = true;
+                            break;
+                        }
+                    }
+
+                    if (servedByArtifactory || foundWithAllVersions)
+                    {
+                        if (!servedByArtifactory)
+                            V2SourcesRequiringIdLookup[sourceKey] = DateTime.UtcNow;
+                        logger.Log(
+                            $"GetUpdates() on source {source.Name} returned no update although newer versions "
+                                + "exist, so each package is looked up by id instead"
+                        );
+                        LookUpEachId();
+                    }
+                    else
+                    {
+                        V2SourcesNotRequiringIdLookup[sourceKey] = DateTime.UtcNow;
+                    }
                 }
 
                 errors += requestErrors;
@@ -765,11 +833,14 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             return [.. newest.Values];
         }
 
-        internal const int MaxV2UpdateUrlLength = 8000;
+        // PowerShell Gallery returns 404 for otherwise valid GetUpdates queries around 2.6 KB.
+        internal const int MaxV2UpdateUrlLength = 1800;
 
         internal const int MaxV2VersionPages = 50;
 
         private static readonly ConcurrentDictionary<string, DateTime> ArtifactorySources = new();
+        private static readonly ConcurrentDictionary<string, DateTime> V2SourcesNotRequiringIdLookup = new();
+        private static readonly ConcurrentDictionary<string, DateTime> V2SourcesRequiringIdLookup = new();
 
         private static readonly Regex V2Entry = new("<entry(?:\\s[^>]*)?>[\\s\\S]*?</entry>");
         private static readonly Regex V2IdElement = V2PropertyElement("Id");
@@ -857,7 +928,17 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             ArtifactorySources.TryGetValue(sourceKey, out DateTime seen)
             && DateTime.UtcNow - seen < ArtifactoryMemoLifetime;
 
+        private static bool IsKnownV2SourceNotRequiringIdLookup(string sourceKey) =>
+            V2SourcesNotRequiringIdLookup.TryGetValue(sourceKey, out DateTime seen)
+            && DateTime.UtcNow - seen < V2NoFallbackMemoLifetime;
+
+        private static bool IsKnownV2SourceRequiringIdLookup(string sourceKey) =>
+            V2SourcesRequiringIdLookup.TryGetValue(sourceKey, out DateTime seen)
+            && DateTime.UtcNow - seen < V2UpdateModeMemoLifetime;
+
         private static readonly TimeSpan ArtifactoryMemoLifetime = TimeSpan.FromHours(1);
+        private static readonly TimeSpan V2UpdateModeMemoLifetime = TimeSpan.FromHours(1);
+        private static readonly TimeSpan V2NoFallbackMemoLifetime = TimeSpan.FromMinutes(5);
 
         private sealed record V2IdLookup(
             string? NewestEntry,

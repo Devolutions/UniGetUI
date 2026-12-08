@@ -5,6 +5,7 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Managers.Chocolatey;
 using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
 using UniGetUI.PackageEngine.Operations;
@@ -844,6 +845,28 @@ public sealed class PowerShell7ManagerTests : IDisposable
         );
 
         Assert.Equal([msiPath, windowsAppsAlias.ToLowerInvariant()], candidates);
+    }
+
+    [Fact]
+    public void TheInstallLocationOfAModuleWithAKnownScopeIsLookedUpOnlyInThatScope()
+    {
+        string sandbox = Path.Combine(Path.GetTempPath(), $"unigetui-ps7-scope-{Guid.NewGuid():N}");
+        string userPath = Path.Combine(sandbox, "user", "Pester");
+        string systemPath = Path.Combine(sandbox, "system", "Pester");
+        Directory.CreateDirectory(userPath);
+        Directory.CreateDirectory(systemPath);
+        try
+        {
+            Assert.Equal(systemPath, PowerShell7DetailsHelper.GetInstallLocation(PackageScope.Machine, userPath, systemPath));
+            Assert.Equal(userPath, PowerShell7DetailsHelper.GetInstallLocation(PackageScope.User, userPath, systemPath));
+            Assert.Equal(userPath, PowerShell7DetailsHelper.GetInstallLocation(null, userPath, systemPath));
+            Directory.Delete(systemPath);
+            Assert.Null(PowerShell7DetailsHelper.GetInstallLocation(PackageScope.Machine, userPath, systemPath));
+        }
+        finally
+        {
+            Directory.Delete(sandbox, recursive: true);
+        }
     }
 }
 #endif

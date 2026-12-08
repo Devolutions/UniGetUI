@@ -4,6 +4,7 @@ using UniGetUI.Core.IconEngine;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
+using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 
@@ -285,26 +286,42 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             throw new NotImplementedException();
         }
 
-        protected override string? GetInstallLocation_UnSafe(IPackage package)
+        protected override string? GetInstallLocation_UnSafe(IPackage package) =>
+            GetInstallLocation(
+                package.Id,
+                package.OverridenOptions.Scope,
+                [
+                    Environment.GetEnvironmentVariable("SCOOP"),
+                    Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "scoop"),
+                ],
+                [
+                    Environment.GetEnvironmentVariable("SCOOP_GLOBAL"),
+                    Path.Join(
+                        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                        "scoop"
+                    ),
+                ]
+            );
+
+        internal static string? GetInstallLocation(
+            string packageId,
+            string? scope,
+            IReadOnlyList<string?> userRoots,
+            IReadOnlyList<string?> globalRoots
+        )
         {
-            // Honor custom Scoop roots (SCOOP / SCOOP_GLOBAL) and both user and global installs,
-            // returning the first that actually exists.
-            string?[] roots =
-            [
-                Environment.GetEnvironmentVariable("SCOOP"),
-                Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "scoop"),
-                Environment.GetEnvironmentVariable("SCOOP_GLOBAL"),
-                Path.Join(
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                    "scoop"
-                ),
-            ];
+            IEnumerable<string?> roots = scope switch
+            {
+                PackageScope.Global => globalRoots,
+                PackageScope.User => userRoots,
+                _ => userRoots.Concat(globalRoots),
+            };
 
             foreach (var root in roots)
             {
                 if (string.IsNullOrEmpty(root))
                     continue;
-                var path = Path.Join(root, "apps", package.Id, "current");
+                var path = Path.Join(root, "apps", packageId, "current");
                 if (Directory.Exists(path))
                     return path;
             }

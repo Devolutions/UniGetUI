@@ -127,6 +127,7 @@ public static class LockingProcessFinder
         try
         {
             using var process = Process.GetProcessById(locking.ProcessId);
+            _ = process.SafeHandle;
             if (process.HasExited || process.StartTime.ToFileTime() != locking.StartTime)
                 return;
             process.Kill();

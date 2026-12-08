@@ -968,5 +968,32 @@ public sealed class ScoopManagerTests : IDisposable
         manager.Status = ScoopListingStatus(17, "broken bucket", "3.0");
         Assert.Throws<InvalidOperationException>(manager.ListInstalled);
     }
+
+    [Fact]
+    public void TheInstallLocationOfAPackageWithAKnownScopeIsLookedUpOnlyInThatScope()
+    {
+        string sandbox = Path.Combine(Path.GetTempPath(), $"unigetui-scoop-scope-{Guid.NewGuid():N}");
+        string userRoot = Path.Combine(sandbox, "user");
+        string globalRoot = Path.Combine(sandbox, "global");
+        Directory.CreateDirectory(Path.Combine(userRoot, "apps", "git", "current"));
+        Directory.CreateDirectory(Path.Combine(globalRoot, "apps", "git", "current"));
+        try
+        {
+            Assert.Equal(
+                Path.Join(globalRoot, "apps", "git", "current"),
+                ScoopPkgDetailsHelper.GetInstallLocation("git", PackageScope.Global, [userRoot], [globalRoot]));
+            Assert.Equal(
+                Path.Join(userRoot, "apps", "git", "current"),
+                ScoopPkgDetailsHelper.GetInstallLocation("git", PackageScope.User, [userRoot], [globalRoot]));
+            Assert.Equal(
+                Path.Join(userRoot, "apps", "git", "current"),
+                ScoopPkgDetailsHelper.GetInstallLocation("git", null, [userRoot], [globalRoot]));
+            Assert.Null(ScoopPkgDetailsHelper.GetInstallLocation("git", PackageScope.Global, [userRoot], [null]));
+        }
+        finally
+        {
+            Directory.Delete(sandbox, recursive: true);
+        }
+    }
 }
 #endif

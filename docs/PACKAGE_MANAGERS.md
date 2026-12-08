@@ -127,6 +127,14 @@ Windows PowerShell ships with version 1.0.0.1 of PowerShellGet, which Microsoft 
 to update it, follow
 <https://learn.microsoft.com/powershell/gallery/powershellget/install-powershellget>.
 
+Some Windows builds ship Windows PowerShell without PowerShellGet: its `PowerShellGet\1.0.0.1` folder
+is empty, PackageManagement is missing, and the manager reports that `Get-InstalledModule` is not
+recognized. UniGetUI then offers to install PowerShellGet. It downloads PackageManagement 1.4.8.1
+and PowerShellGet 2.2.5 from the PowerShell Gallery, checks each against the hash the gallery
+publishes for it, and extracts both into `Documents\WindowsPowerShell\Modules`, following
+<https://learn.microsoft.com/powershell/gallery/how-to/working-with-packages/manual-download>.
+No administrator rights are needed.
+
 Check: run `$PSVersionTable.PSVersion` in a Windows PowerShell window.
 
 If the manager reports `Deserialize`, `Keys`, or `Values` errors, run `Get-PSRepository` in

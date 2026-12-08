@@ -2,6 +2,7 @@ using System.Text.Json;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Logging;
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations.History;
 using UniGetUI.PackageOperations;
 
@@ -23,7 +24,7 @@ public static class RetryAfterRestartStore
     public static bool CanQueue(PackageOperation operation)
         => operation.Status is OperationStatus.Failed
            && operation.Role is OperationType.Install or OperationType.Update or OperationType.Uninstall
-           && !IsQueued(operation.Package.Manager.Id, operation.Package.Id);
+           && !IsQueued(operation.Package);
 
     public static void Queue(PackageOperation operation)
     {
@@ -41,7 +42,7 @@ public static class RetryAfterRestartStore
         lock (_lock)
         {
             var entries = Load();
-            entries.RemoveAll(existing => Matches(existing, record.ManagerName, record.PackageId));
+            entries.RemoveAll(existing => Matches(existing, record.ManagerName, record.SourceName, record.PackageId));
             entries.Add(entry);
             if (entries.Count > MaxEntries)
                 entries.RemoveRange(0, entries.Count - MaxEntries);
@@ -52,10 +53,10 @@ public static class RetryAfterRestartStore
         Changed?.Invoke(null, EventArgs.Empty);
     }
 
-    public static bool IsQueued(string managerName, string packageId)
+    public static bool IsQueued(IPackage package)
     {
         lock (_lock)
-            return Load().Any(entry => Matches(entry, managerName, packageId));
+            return Load().Any(entry => Matches(entry, package));
     }
 
     public static IReadOnlyList<RetryAfterRestartEntry> GetQueued()
@@ -73,13 +74,13 @@ public static class RetryAfterRestartStore
         }
     }
 
-    public static void Cancel(string managerName, string packageId)
+    public static void Cancel(IPackage package)
     {
         bool changed;
         lock (_lock)
         {
             var entries = Load();
-            changed = entries.RemoveAll(entry => Matches(entry, managerName, packageId)) > 0;
+            changed = entries.RemoveAll(entry => Matches(entry, package)) > 0;
             if (changed)
                 Save(entries);
         }
@@ -117,9 +118,13 @@ public static class RetryAfterRestartStore
             Changed?.Invoke(null, EventArgs.Empty);
     }
 
-    private static bool Matches(RetryAfterRestartEntry entry, string managerName, string packageId)
+    private static bool Matches(RetryAfterRestartEntry entry, IPackage package)
+        => Matches(entry, package.Manager.Id, package.Source.Name, package.Id);
+
+    private static bool Matches(RetryAfterRestartEntry entry, string managerName, string sourceName, string packageId)
         => entry.Record.PackageId.Equals(packageId, StringComparison.OrdinalIgnoreCase)
-           && entry.Record.ManagerName.Equals(managerName, StringComparison.OrdinalIgnoreCase);
+           && entry.Record.ManagerName.Equals(managerName, StringComparison.OrdinalIgnoreCase)
+           && (entry.Record.SourceName ?? "").Equals(sourceName, StringComparison.OrdinalIgnoreCase);
 
     private static List<RetryAfterRestartEntry> Load()
     {

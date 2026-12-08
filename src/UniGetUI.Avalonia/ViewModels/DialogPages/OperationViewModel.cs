@@ -88,6 +88,12 @@ public sealed partial class OperationViewModel : ViewModelBase
 
         _ = LoadIconAsync();
 
+        OpMenu.Opening += (_, _) =>
+        {
+            _menuState = null;
+            RebuildMenu(Operation.Status);
+        };
+
         // Route all background-thread events to the UI thread
         operation.LogLineAdded += (_, ev) =>
             Dispatcher.UIThread.Post(() =>

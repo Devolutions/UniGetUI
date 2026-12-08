@@ -18,6 +18,7 @@ using UniGetUI.PackageEngine.Managers.BunManager;
 using UniGetUI.PackageEngine.Managers.NpmManager;
 using UniGetUI.PackageEngine.Managers.PipManager;
 using UniGetUI.PackageEngine.Operations;
+using UniGetUI.PackageEngine.Operations.LockedFiles;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
@@ -1822,6 +1823,72 @@ public sealed class PackageOperationsTests
         Assert.False(operation.FailedBecauseApplicationRunning);
         Assert.NotEqual(defaultMessage, operation.Metadata.FailureMessage);
         Assert.Equal("Another installation was still in progress", operation.Metadata.FailureMessage);
+    }
+
+    [Fact]
+    public void ProgramsBlockingTheReinstallUninstallAreOfferedToBeClosedOnTheUpdate()
+    {
+        var manager = CreateManager();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Tool")
+            .WithVersion("1.0.0")
+            .WithNewVersion("3.0.0")
+            .Build();
+        using var operation = new InspectableUpdatePackageOperation(
+            package,
+            new InstallOptions { UninstallBeforeUpdate = true }
+        );
+        var uninstall = Assert.IsType<UninstallPackageOperation>(
+            Assert.Single(operation.AttemptPreOperationsForTests()).Operation
+        );
+        IReadOnlyList<LockingProcess> blockers =
+        [
+            new LockingProcess(101, 0, "Contoso Tool", "tool.exe", LockingProcessKind.Window),
+        ];
+        typeof(PackageOperation)
+            .GetProperty(nameof(PackageOperation.LockingProcesses))!
+            .SetValue(uninstall, blockers);
+        uninstall.Metadata.FailureMessage = "Contoso Tool is in use by these programs:";
+
+        operation.AdoptReinstallStepFailure();
+
+        Assert.Equal(blockers, operation.LockingProcesses);
+        Assert.Equal("Contoso Tool is in use by these programs:", operation.Metadata.FailureMessage);
+        Assert.True(PackageOperation.CanRetryClosingLockingApps(operation));
+    }
+
+    [Fact]
+    public void ProgramsBlockingABrokeredOperationAreNotClosedLocally()
+    {
+        bool originalSetting = Settings.Get(Settings.K.UseAgentBroker);
+        var manager = new PackageManagerBuilder().WithName("Chocolatey").Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Tool")
+            .WithVersion("1.0.0")
+            .WithNewVersion("3.0.0")
+            .Build();
+        try
+        {
+            Settings.Set(Settings.K.UseAgentBroker, false);
+            using var operation = new InspectableUpdatePackageOperation(package, new InstallOptions());
+            typeof(PackageOperation)
+                .GetProperty(nameof(PackageOperation.LockingProcesses))!
+                .SetValue(
+                    operation,
+                    new[] { new LockingProcess(101, 0, "Contoso Tool", "tool.exe", LockingProcessKind.Window) }
+                );
+            Assert.True(PackageOperation.CanRetryClosingLockingApps(operation));
+
+            Settings.Set(Settings.K.UseAgentBroker, true);
+
+            Assert.False(PackageOperation.CanRetryClosingLockingApps(operation));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalSetting);
+        }
     }
 
     [Fact]

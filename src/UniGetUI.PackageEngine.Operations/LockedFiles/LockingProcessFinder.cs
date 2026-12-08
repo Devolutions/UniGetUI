@@ -7,6 +7,7 @@ namespace UniGetUI.PackageEngine.Operations.LockedFiles;
 public static class LockingProcessFinder
 {
     internal const int MaxScannedFiles = 4096;
+    private const int MaxExaminedFiles = 100_000;
     private const int MaxScanDepth = 12;
     private const int MaxParallelSessions = 8;
     private const int FilesPerSession = 64;
@@ -18,6 +19,19 @@ public static class LockingProcessFinder
         ".dll",
         ".pyd",
         ".node",
+    };
+
+    private static readonly HashSet<string> SharedFolderNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bin",
+        "sbin",
+        "lib",
+        "tools",
+        "shims",
+        "Scripts",
+        "site-packages",
+        "dist-packages",
+        "node_modules",
     };
 
     internal static Func<string, IReadOnlyList<LockingProcess>>? FindOverride { get; set; }
@@ -37,12 +51,12 @@ public static class LockingProcessFinder
 
         try
         {
-            var files = CollectFiles(folder);
+            var stopwatch = Stopwatch.StartNew();
+            var files = CollectFiles(folder, stopwatch);
             if (files.Count == 0)
                 return [];
 
             int currentProcessId = Environment.ProcessId;
-            var stopwatch = Stopwatch.StartNew();
             int skippedFiles = 0;
             var found = new ConcurrentBag<LockingProcess>();
             var chunks = files
@@ -172,6 +186,9 @@ public static class LockingProcessFinder
         if (!Directory.Exists(fullPath))
             return false;
 
+        if (SharedFolderNames.Contains(Path.GetFileName(fullPath)))
+            return false;
+
         string? root = Path.GetPathRoot(fullPath);
         if (string.IsNullOrEmpty(root) || PathsEqual(Path.TrimEndingDirectorySeparator(root), fullPath))
             return false;
@@ -237,7 +254,7 @@ public static class LockingProcessFinder
     private static bool PathsEqual(string first, string second)
         => string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
 
-    private static List<string> CollectFiles(string folder)
+    private static List<string> CollectFiles(string folder, Stopwatch stopwatch)
     {
         var options = new EnumerationOptions
         {
@@ -248,8 +265,14 @@ public static class LockingProcessFinder
         };
 
         var files = new List<string>();
+        int examined = 0;
         foreach (var file in Directory.EnumerateFiles(folder, "*", options))
         {
+            if (++examined > MaxExaminedFiles || stopwatch.Elapsed >= ScanBudget)
+            {
+                Logger.Warn($"Stopped listing the files of \"{folder}\" after {examined - 1} files");
+                break;
+            }
             if (!ScannedExtensions.Contains(Path.GetExtension(file)))
                 continue;
             files.Add(file);

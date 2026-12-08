@@ -15,7 +15,7 @@ internal static class RetryAfterRestartService
     public static bool CanQueue(PackageOperation operation) => RetryAfterRestartStore.CanQueue(operation);
 
     public static bool IsQueued(PackageOperation operation)
-        => RetryAfterRestartStore.IsQueued(operation.Package.Manager.Id, operation.Package.Id);
+        => RetryAfterRestartStore.IsQueued(operation.Package);
 
     public static void Queue(PackageOperation operation)
     {
@@ -36,7 +36,7 @@ internal static class RetryAfterRestartService
 
     public static void Cancel(PackageOperation operation)
     {
-        RetryAfterRestartStore.Cancel(operation.Package.Manager.Id, operation.Package.Id);
+        RetryAfterRestartStore.Cancel(operation.Package);
         MainWindow.Instance?.UpdateSystemTrayStatus();
     }
 

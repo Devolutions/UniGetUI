@@ -47,7 +47,7 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
         RetryAfterRestartStore.Queue(operation);
         BootSession.TestUptimeOverride = TwoHours * 3;
 
-        Assert.True(RetryAfterRestartStore.IsQueued(operation.Package.Manager.Id, "Git.Git"));
+        Assert.True(RetryAfterRestartStore.IsQueued(operation.Package));
         Assert.Equal(1, RetryAfterRestartStore.Count);
         Assert.Empty(RetryAfterRestartStore.GetDue());
         Assert.Equal(1, RetryAfterRestartStore.Count);
@@ -100,6 +100,23 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
     }
 
     [Fact]
+    public void TheSamePackageOnAnotherSourceIsQueuedAndCanceledSeparately()
+    {
+        var manager = new PackageManagerBuilder().Build();
+        using var fromFeedA = Update("Contoso.Tool", source: new SourceBuilder().WithManager(manager).WithName("feed-a").Build(), manager: manager);
+        using var fromFeedB = Update("Contoso.Tool", source: new SourceBuilder().WithManager(manager).WithName("feed-b").Build(), manager: manager);
+
+        RetryAfterRestartStore.Queue(fromFeedA);
+        RetryAfterRestartStore.Queue(fromFeedB);
+        Assert.Equal(2, RetryAfterRestartStore.Count);
+
+        RetryAfterRestartStore.Cancel(fromFeedA.Package);
+
+        Assert.False(RetryAfterRestartStore.IsQueued(fromFeedA.Package));
+        Assert.True(RetryAfterRestartStore.IsQueued(fromFeedB.Package));
+    }
+
+    [Fact]
     public void ACanceledRetryIsNotRunAfterTheRestart()
     {
         using var git = Update("Git.Git");
@@ -107,7 +124,7 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
         RetryAfterRestartStore.Queue(git);
         RetryAfterRestartStore.Queue(code);
 
-        RetryAfterRestartStore.Cancel(git.Package.Manager.Id, "Git.Git");
+        RetryAfterRestartStore.Cancel(git.Package);
         BootSession.TestIdOverride = BootB;
 
         var record = Assert.Single(RetryAfterRestartStore.GetDue());
@@ -144,14 +161,22 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
         Assert.Equal(0, RetryAfterRestartStore.Count);
     }
 
-    private static UpdatePackageOperation Update(string id, InstallOptions? options = null)
+    private static UpdatePackageOperation Update(
+        string id,
+        InstallOptions? options = null,
+        IManagerSource? source = null,
+        IPackageManager? manager = null)
     {
-        IPackage package = new PackageBuilder()
+        var builder = new PackageBuilder()
             .WithId(id)
             .WithName(id)
             .WithVersion("2.50.0")
-            .WithNewVersion("2.51.0")
-            .Build();
+            .WithNewVersion("2.51.0");
+        if (manager is not null)
+            builder = builder.WithManager(manager);
+        if (source is not null)
+            builder = builder.WithSource(source);
+        IPackage package = builder.Build();
         return new UpdatePackageOperation(package, options ?? new InstallOptions(), IgnoreParallelInstalls: true);
     }
 }

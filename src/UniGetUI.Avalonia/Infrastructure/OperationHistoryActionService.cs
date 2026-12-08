@@ -49,7 +49,7 @@ internal static class OperationHistoryActionService
             return false;
 
         var (manager, source) = BuildContext(record);
-        if (manager is null || source is null)
+        if (manager is null || source is null || !manager.IsReady())
             return false;
 
         var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record));

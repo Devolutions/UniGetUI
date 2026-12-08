@@ -100,6 +100,12 @@ namespace UniGetUI.PackageEngine.Operations
         {
             if (_uninstallBeforeReinstall is null)
                 return;
+            if (_uninstallBeforeReinstall.LockingProcesses.Count > 0)
+            {
+                LockingProcesses = _uninstallBeforeReinstall.LockingProcesses;
+                Metadata.FailureMessage = _uninstallBeforeReinstall.Metadata.FailureMessage;
+                return;
+            }
             if (_uninstallBeforeReinstall.FailedBecauseApplicationRunning)
                 FailedBecauseApplicationRunning = true;
             else if (_uninstallBeforeReinstall.FailedBecauseWindowsInstallerBusy)
@@ -307,7 +313,8 @@ namespace UniGetUI.PackageEngine.Operations
                     QueueCloseRunningAppAttempt();
                     break;
                 case RetryMode.Retry_CloseLockingApps:
-                    _lockingProcessesToClose = LockingProcesses.Where(process => process.CanBeClosed).ToArray();
+                    if (CanRetryClosingLockingApps(this))
+                        _lockingProcessesToClose = LockingProcesses.Where(process => process.CanBeClosed).ToArray();
                     break;
                 case RetryMode.Retry:
                     break;
@@ -1361,7 +1368,8 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         public static bool CanRetryClosingLockingApps(PackageOperation operation)
-            => operation.LockingProcesses.Any(process => process.CanBeClosed);
+            => operation.LockingProcesses.Any(process => process.CanBeClosed)
+               && !IsBrokerEligible(operation.Package);
 
         public static bool CanRetryClosingRunningApp(PackageOperation operation)
         {
@@ -1469,6 +1477,7 @@ namespace UniGetUI.PackageEngine.Operations
 
         protected override IReadOnlyList<InnerOperation> GetAttemptPreOperations()
         {
+            LockingProcesses = [];
             var ops = new List<InnerOperation>(_closeRunningAppProcessNames.Count + 1);
             if (_lockingProcessesToClose.Count > 0)
             {

@@ -285,6 +285,21 @@ public sealed class LockingProcessesTests : IDisposable
         Assert.True(LockingProcessFinder.IsScannableFolder(_installFolder));
     }
 
+    [Theory]
+    [InlineData("venv", "site-packages")]
+    [InlineData(".cargo", "bin")]
+    [InlineData(".dotnet", "tools")]
+    [InlineData("chocolatey", "bin")]
+    [InlineData("npm", "node_modules")]
+    public void FoldersSharedByManyPackagesAreNeverScanned(string parent, string shared)
+    {
+        string folder = Path.Join(_installFolder, parent, shared);
+        Directory.CreateDirectory(folder);
+
+        Assert.False(LockingProcessFinder.IsScannableFolder(folder));
+        Assert.True(LockingProcessFinder.IsScannableFolder(Path.Join(_installFolder, parent)));
+    }
+
     [Fact]
     public void RestartManagerFindsAndEndsAConsoleProgramHoldingAFileOfTheFolder()
     {

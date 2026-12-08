@@ -73,9 +73,7 @@ public static class AvaloniaOperationRegistry
                 Interlocked.Add(ref _errorsOccurred, -errCount);
 
             if (op is PackageOperation succeededPackageOperation)
-                RetryAfterRestartStore.Cancel(
-                    succeededPackageOperation.Package.Manager.Id,
-                    succeededPackageOperation.Package.Id);
+                RetryAfterRestartStore.Cancel(succeededPackageOperation.Package);
 
             if (!Settings.Get(Settings.K.MaintainSuccessfulInstalls))
                 _ = RemoveAfterDelayAsync(op, milliseconds: 4000);

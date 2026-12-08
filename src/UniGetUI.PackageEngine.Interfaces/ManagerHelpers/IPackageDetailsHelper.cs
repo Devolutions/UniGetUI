@@ -46,5 +46,7 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// <param name="package">The package for which to get the location</param>
         /// <returns>A valid path in the form of a string or a null object</returns>
         public string? GetInstallLocation(IPackage package);
+
+        public string? GetOwnedInstallLocation(IPackage package);
     }
 }

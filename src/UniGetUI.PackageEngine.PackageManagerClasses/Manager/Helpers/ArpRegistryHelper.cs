@@ -18,6 +18,7 @@ namespace UniGetUI.PackageEngine.Classes.Manager.BaseProviders
         private const long CacheTtlMs = 30_000;
         private static readonly Lock _lock = new();
         private static Dictionary<string, string>? _index; // normalized DisplayName -> install folder
+        private static HashSet<string> _ambiguousNames = [];
         private static long _indexBuiltAt = long.MinValue;
 
         private const string UninstallSubKey =
@@ -69,6 +70,21 @@ namespace UniGetUI.PackageEngine.Classes.Manager.BaseProviders
             return null;
         }
 
+        public static string? ResolveUniqueExactName(string? name)
+        {
+            var target = Normalize(name);
+            if (target.Length < 3)
+                return null;
+
+            var index = GetIndex();
+            lock (_lock)
+            {
+                if (_ambiguousNames.Contains(target))
+                    return null;
+            }
+            return index.GetValueOrDefault(target);
+        }
+
         /// <summary>
         /// Resolves the install folder for a package whose Id encodes its registry location (as
         /// produced by the WinGet LocalPC source), e.g. "ARP\Machine\X64\{key}".
@@ -101,16 +117,17 @@ namespace UniGetUI.PackageEngine.Classes.Manager.BaseProviders
                 var now = Environment.TickCount64;
                 if (_index is null || now - _indexBuiltAt > CacheTtlMs)
                 {
-                    _index = BuildIndex();
+                    (_index, _ambiguousNames) = BuildIndex();
                     _indexBuiltAt = now;
                 }
                 return _index;
             }
         }
 
-        private static Dictionary<string, string> BuildIndex()
+        private static (Dictionary<string, string>, HashSet<string>) BuildIndex()
         {
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            var ambiguous = new HashSet<string>(StringComparer.Ordinal);
 
             foreach (var (hive, view) in UninstallRoots)
             {
@@ -132,12 +149,17 @@ namespace UniGetUI.PackageEngine.Classes.Manager.BaseProviders
                                 continue;
 
                             var normalized = Normalize(displayName);
-                            if (normalized.Length < 3 || map.ContainsKey(normalized))
+                            if (normalized.Length < 3)
                                 continue;
 
                             var location = ReadLocation(entry);
-                            if (location is not null)
+                            if (location is null)
+                                continue;
+
+                            if (!map.TryGetValue(normalized, out var known))
                                 map[normalized] = location;
+                            else if (!known.Equals(location, StringComparison.OrdinalIgnoreCase))
+                                ambiguous.Add(normalized);
                         }
                         catch
                         {
@@ -151,7 +173,7 @@ namespace UniGetUI.PackageEngine.Classes.Manager.BaseProviders
                 }
             }
 
-            return map;
+            return (map, ambiguous);
         }
 
         /// <summary>
@@ -251,6 +273,8 @@ namespace UniGetUI.PackageEngine.Classes.Manager.BaseProviders
         private static partial Regex NonAlphanumericRegex();
 #else
         public static string? ResolveByName(params string?[] candidateNames) => null;
+
+        public static string? ResolveUniqueExactName(string? name) => null;
 
         public static string? GetLocationFromEncodedId(string packageId) => null;
 #endif

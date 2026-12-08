@@ -1594,7 +1594,7 @@ namespace UniGetUI.PackageEngine.Operations
             string? installLocation;
             try
             {
-                installLocation = Package.Manager.DetailsHelper.GetInstallLocation(Package);
+                installLocation = Package.Manager.DetailsHelper.GetOwnedInstallLocation(Package);
             }
             catch (Exception ex)
             {

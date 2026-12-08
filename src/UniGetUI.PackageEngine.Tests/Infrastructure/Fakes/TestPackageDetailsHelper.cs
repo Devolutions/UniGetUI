@@ -18,6 +18,8 @@ public sealed class TestPackageDetailsHelper(TestPackageManager manager) : BaseP
 
     public Func<IPackage, string?> InstallLocationFactory { get; set; } = static _ => null;
 
+    public bool OwnsInstallLocation { get; set; } = true;
+
     protected override void GetDetails_UnSafe(IPackageDetails details)
     {
         if (DetailsFactory?.Invoke(details.Package) is { } source)
@@ -46,6 +48,11 @@ public sealed class TestPackageDetailsHelper(TestPackageManager manager) : BaseP
     protected override string? GetInstallLocation_UnSafe(IPackage package)
     {
         return InstallLocationFactory(package);
+    }
+
+    protected override string? GetOwnedInstallLocation_UnSafe(IPackage package)
+    {
+        return OwnsInstallLocation ? InstallLocationFactory(package) : null;
     }
 
     private static void Copy(IPackageDetails source, IPackageDetails target)

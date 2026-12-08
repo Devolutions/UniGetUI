@@ -8,6 +8,9 @@ namespace UniGetUI.PackageEngine.Managers.Chocolatey
         public PowerShell7DetailsHelper(BaseNuGet manager)
             : base(manager) { }
 
+        protected override string? GetOwnedInstallLocation_UnSafe(IPackage package) =>
+            GetInstallLocation_UnSafe(package);
+
         protected override string? GetInstallLocation_UnSafe(IPackage package) =>
             GetScopedInstallLocation(
                 package.OverridenOptions.Scope,

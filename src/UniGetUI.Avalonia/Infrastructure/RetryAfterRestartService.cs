@@ -136,28 +136,33 @@ internal static class RetryAfterRestartService
 
     private static void RunDueWhenFinished(PackageOperation blocker)
     {
-        void Detach()
+        int fired = 0;
+        bool started = blocker.Status is OperationStatus.Running;
+
+        void Fire()
         {
+            if (Interlocked.Exchange(ref fired, 1) != 0)
+                return;
             blocker.OperationFinished -= OnFinished;
             blocker.StatusChanged -= OnStatusChanged;
-        }
-
-        void OnFinished(object? sender, EventArgs e)
-        {
-            Detach();
             _ = RunDueAsync();
         }
+
+        void OnFinished(object? sender, EventArgs e) => Fire();
 
         void OnStatusChanged(object? sender, OperationStatus status)
         {
-            if (status is not OperationStatus.Canceled)
-                return;
-            Detach();
-            _ = RunDueAsync();
+            if (status is OperationStatus.Running)
+                started = true;
+            else if (status is OperationStatus.Canceled && !started)
+                Fire();
         }
 
         blocker.OperationFinished += OnFinished;
         blocker.StatusChanged += OnStatusChanged;
+
+        if (blocker.Status is not (OperationStatus.InQueue or OperationStatus.Running))
+            Dispatcher.UIThread.Post(Fire, DispatcherPriority.Background);
     }
 
     private static async Task WaitForInstalledPackagesAsync()

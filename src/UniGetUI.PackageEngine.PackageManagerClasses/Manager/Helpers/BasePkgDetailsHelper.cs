@@ -220,6 +220,26 @@ namespace UniGetUI.PackageEngine.Classes.Manager.BaseProviders
         protected abstract IReadOnlyList<Uri> GetScreenshots_UnSafe(IPackage package);
         protected abstract string? GetInstallLocation_UnSafe(IPackage package);
 
+        protected virtual string? GetOwnedInstallLocation_UnSafe(IPackage package) => null;
+
+        public string? GetOwnedInstallLocation(IPackage package)
+        {
+            try
+            {
+                RequireShellSafeId(package);
+                string? path = GetOwnedInstallLocation_UnSafe(package);
+                return path is not null && Directory.Exists(path) ? path : null;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn(
+                    $"Could not find the folder owned by package Id={package.Id} with Manager={package.Manager.Name}"
+                );
+                Logger.Warn(ex);
+                return null;
+            }
+        }
+
         public string? GetInstallLocation(IPackage package)
         {
             try

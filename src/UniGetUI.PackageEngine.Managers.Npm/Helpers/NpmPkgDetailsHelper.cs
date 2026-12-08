@@ -172,6 +172,9 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
             throw new NotImplementedException();
         }
 
+        protected override string? GetOwnedInstallLocation_UnSafe(IPackage package) =>
+            GetInstallLocation_UnSafe(package);
+
         protected override string? GetInstallLocation_UnSafe(IPackage package)
         {
             var identifier = NpmPackageIdentifier.Parse(package.Id);

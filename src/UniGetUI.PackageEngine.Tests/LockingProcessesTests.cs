@@ -337,6 +337,26 @@ public sealed class LockingProcessesTests : IDisposable
         Assert.False((Locking(42, "Terminal", "bash.exe", kind) with { InAnotherSession = true }).CanBeClosed);
     }
 
+    [Fact]
+    public void AFolderTheManagerOnlyGuessesIsNotScanned()
+    {
+        UseLockingProcesses(Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window));
+        string folder = _installFolder;
+        var manager = new PackageManagerBuilder()
+            .ConfigureDetails(helper =>
+            {
+                helper.InstallLocationFactory = _ => folder;
+                helper.OwnsInstallLocation = false;
+            })
+            .Build();
+        using var operation = new InspectableUpdateOperation(CreatePackage(manager), new InstallOptions());
+
+        Assert.Equal(OperationVeredict.Failure, operation.GetProcessVeredictForTests(1, []));
+
+        Assert.Equal(folder, manager.DetailsHelper.GetInstallLocation(operation.Package));
+        Assert.Empty(operation.LockingProcesses);
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData(PackageScope.User, true)]

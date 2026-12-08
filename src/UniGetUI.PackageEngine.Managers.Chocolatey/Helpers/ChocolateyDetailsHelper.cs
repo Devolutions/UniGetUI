@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
@@ -67,6 +68,9 @@ namespace UniGetUI.PackageEngine.Managers.Choco
 
             return ParseInstallableVersions(lines);
         }
+
+        protected override string? GetOwnedInstallLocation_UnSafe(IPackage package) =>
+            ArpRegistryHelper.ResolveUniqueExactName(package.Name);
 
         protected override string? GetInstallLocation_UnSafe(IPackage package)
         {

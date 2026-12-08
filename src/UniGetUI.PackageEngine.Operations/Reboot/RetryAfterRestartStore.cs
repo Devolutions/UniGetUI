@@ -53,7 +53,7 @@ public static class RetryAfterRestartStore
         lock (_lock)
         {
             var entries = Load();
-            entries.RemoveAll(existing => Matches(existing, record.ManagerName, record.SourceName, record.PackageId, entry.PackageScope));
+            entries.RemoveAll(existing => Matches(existing, record.ManagerName, record.SourceName, record.PackageId));
             entries.Add(entry);
             if (entries.Count > MaxEntries)
                 entries.RemoveRange(0, entries.Count - MaxEntries);
@@ -124,20 +124,12 @@ public static class RetryAfterRestartStore
     }
 
     public static bool Matches(RetryAfterRestartEntry entry, IPackage package)
-        => Matches(entry, package.Manager.Id, package.Source.Name, package.Id, package.OverridenOptions.Scope);
+        => Matches(entry, package.Manager.Id, package.Source.Name, package.Id);
 
-    private static bool Matches(
-        RetryAfterRestartEntry entry,
-        string managerName,
-        string sourceName,
-        string packageId,
-        string? scope)
+    private static bool Matches(RetryAfterRestartEntry entry, string managerName, string sourceName, string packageId)
         => entry.Record.PackageId.Equals(packageId, StringComparison.OrdinalIgnoreCase)
            && entry.Record.ManagerName.Equals(managerName, StringComparison.OrdinalIgnoreCase)
-           && (entry.Record.SourceName ?? "").Equals(sourceName, StringComparison.OrdinalIgnoreCase)
-           && (string.IsNullOrEmpty(entry.PackageScope)
-               || string.IsNullOrEmpty(scope)
-               || entry.PackageScope.Equals(scope, StringComparison.OrdinalIgnoreCase));
+           && (entry.Record.SourceName ?? "").Equals(sourceName, StringComparison.OrdinalIgnoreCase);
 
     private static List<RetryAfterRestartEntry> Load()
     {

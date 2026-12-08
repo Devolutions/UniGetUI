@@ -40,6 +40,9 @@ internal sealed class UvPkgDetailsHelper : BasePkgDetailsHelper
         throw new NotImplementedException();
     }
 
+    protected override string? GetOwnedInstallLocation_UnSafe(IPackage package) =>
+        GetInstallLocation_UnSafe(package);
+
     protected override string? GetInstallLocation_UnSafe(IPackage package)
     {
         IReadOnlyList<UvTool> tools = _manager.ListTools(

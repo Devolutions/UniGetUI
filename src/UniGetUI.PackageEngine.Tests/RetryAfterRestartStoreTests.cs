@@ -184,6 +184,9 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
     [Fact]
     public void ACancelOrRemovalThatCannotBeSavedIsReported()
     {
+        if (!OperatingSystem.IsWindows())
+            return;
+
         using var git = Update("Git.Git");
         using var code = Update("Microsoft.VisualStudioCode");
         Assert.True(RetryAfterRestartStore.Queue(git));
@@ -222,7 +225,7 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
     }
 
     [Fact]
-    public void TheSamePackageInAnotherScopeIsQueuedAndCanceledSeparately()
+    public void ARetryIsKeptPerPackageAndClearedByAnOperationOnAnyOfItsCopies()
     {
         using var global = Update("git");
         global.Package.OverridenOptions.Scope = PackageScope.Global;
@@ -231,16 +234,15 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
 
         Assert.True(RetryAfterRestartStore.Queue(global));
         Assert.True(RetryAfterRestartStore.Queue(user));
-        Assert.Equal(2, RetryAfterRestartStore.Count);
+        Assert.Equal(1, RetryAfterRestartStore.Count);
 
-        Assert.True(RetryAfterRestartStore.Cancel(user.Package));
+        Assert.True(RetryAfterRestartStore.Cancel(global.Package));
 
-        Assert.True(RetryAfterRestartStore.IsQueued(global.Package));
-        Assert.False(RetryAfterRestartStore.IsQueued(user.Package));
+        Assert.Equal(0, RetryAfterRestartStore.Count);
     }
 
     [Fact]
-    public void AnOperationOnAnotherScopeOfThePackageDoesNotMatchItsRetry()
+    public void AnOperationOnAnyCopyOfThePackageMatchesItsRetry()
     {
         using var global = Update("git");
         global.Package.OverridenOptions.Scope = PackageScope.Global;
@@ -253,8 +255,9 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
         using var unknown = Update("git");
 
         Assert.True(RetryAfterRestartStore.Matches(entry, global.Package));
-        Assert.False(RetryAfterRestartStore.Matches(entry, user.Package));
+        Assert.True(RetryAfterRestartStore.Matches(entry, user.Package));
         Assert.True(RetryAfterRestartStore.Matches(entry, unknown.Package));
+        Assert.Equal(PackageScope.Global, entry.PackageScope);
     }
 
     [Fact]

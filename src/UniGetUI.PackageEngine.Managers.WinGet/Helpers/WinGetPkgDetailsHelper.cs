@@ -40,6 +40,15 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
             return WinGetIconsHelper.GetWinGetPackageIcon(package);
         }
 
+        protected override string? GetOwnedInstallLocation_UnSafe(IPackage package)
+        {
+            if (package.Source is LocalWinGetSource { Type: LocalWinGetSource.Type_t.LocalPC })
+                return ArpRegistryHelper.GetLocationFromEncodedId(package.Id);
+
+            return WinGetIconsHelper.GetMsixLocationFromId(package)
+                ?? ArpRegistryHelper.ResolveUniqueExactName(package.Name);
+        }
+
         protected override string? GetInstallLocation_UnSafe(IPackage package)
         {
             // Packages from the local "Add/Remove programs" source encode their exact registry key

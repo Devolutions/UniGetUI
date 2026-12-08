@@ -181,6 +181,8 @@ namespace UniGetUI.PackageEngine.Classes.Manager
             throw new NotImplementedException();
 
         public string? GetInstallLocation(IPackage package) => throw new NotImplementedException();
+
+        public string? GetOwnedInstallLocation(IPackage package) => null;
     }
 
     internal sealed class NullPkgOperationHelper : IPackageOperationHelper

@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew ha bisogno della password di amministratore per aggiornare {0}.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Non è stato possibile leggere la versione installata di questo pacchetto, quindi l'attività pianificata lo aggiorna solo se viene contrassegnato qui.",
   "Show more": "Mostra di più",
-  "Show less": "Mostra di meno"
+  "Show less": "Mostra di meno",
+  "The following packages cannot be installed by this script and must be installed manually:": "I seguenti pacchetti non possono essere installati da questo script e devono essere installati manualmente:",
+  "These packages were not installed by this script and must be installed manually:": "I seguenti pacchetti non sono stati installati da questo script e devono essere installati manualmente:",
+  "{0} ({1}) from {2}": "{0} ({1}) da {2}"
 }

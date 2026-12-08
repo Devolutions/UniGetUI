@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "{0} ಅನ್ನು ನವೀಕರಿಸಲು Homebrew ಗೆ ನಿಮ್ಮ ನಿರ್ವಾಹಕ ಪಾಸ್‌ವರ್ಡ್ ಅಗತ್ಯವಿದೆ.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "ಈ ಪ್ಯಾಕೇಜ್‌ನ ಸ್ಥಾಪಿತ ಆವೃತ್ತಿಯನ್ನು ಓದಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ, ಆದ್ದರಿಂದ ಇಲ್ಲಿ ಗುರುತಿಸಿದಾಗ ಮಾತ್ರ ನಿಗದಿತ ಕಾರ್ಯವು ಇದನ್ನು ನವೀಕರಿಸುತ್ತದೆ.",
   "Show more": "ಇನ್ನಷ್ಟು ತೋರಿಸಿ",
-  "Show less": "ಕಡಿಮೆ ತೋರಿಸಿ"
+  "Show less": "ಕಡಿಮೆ ತೋರಿಸಿ",
+  "The following packages cannot be installed by this script and must be installed manually:": "ಈ ಸ್ಕ್ರಿಪ್ಟ್ ಮೂಲಕ ಕೆಳಗಿನ ಪ್ಯಾಕೇಜ್‌ಗಳನ್ನು install ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ; ಅವುಗಳನ್ನು ಕೈಯಾರೆ install ಮಾಡಬೇಕು:",
+  "These packages were not installed by this script and must be installed manually:": "ಈ ಸ್ಕ್ರಿಪ್ಟ್ ಮೂಲಕ ಈ ಪ್ಯಾಕೇಜ್‌ಗಳನ್ನು install ಮಾಡಿಲ್ಲ; ಅವುಗಳನ್ನು ಕೈಯಾರೆ install ಮಾಡಬೇಕು:",
+  "{0} ({1}) from {2}": "{0} ({1}) — {2} ಇಂದ"
 }

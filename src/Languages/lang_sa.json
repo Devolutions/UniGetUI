@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "{0} अद्यतनीकर्तुं Homebrew इत्यस्मै भवतः administrator password आवश्यकम्।",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "अस्य पुटकस्य स्थापितं संस्करणं पठितुं न शक्यते, अतः निर्धारितं कार्यं केवलम् अत्र चिह्निते सति तस्य अद्यतनं करोति।",
   "Show more": "अधिकं दर्शय",
-  "Show less": "न्यूनं दर्शय"
+  "Show less": "न्यूनं दर्शय",
+  "The following packages cannot be installed by this script and must be installed manually:": "अधोलिखितानि पुटकानि अनेन script-द्वारा संस्थापयितुं न शक्यन्ते, हस्तेन संस्थापनीयानि:",
+  "These packages were not installed by this script and must be installed manually:": "एतानि पुटकानि अनेन script-द्वारा संस्थापितानि न, हस्तेन संस्थापनीयानि:",
+  "{0} ({1}) from {2}": "{2} तः {0} ({1})"
 }

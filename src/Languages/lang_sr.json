@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew-у је потребна твоја администраторска лозинка да ажурира {0}.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Инсталирана верзија овог пакета није могла да се прочита, па ће га заказани задатак ажурирати само ако је овде означен.",
   "Show more": "Прикажи више",
-  "Show less": "Прикажи мање"
+  "Show less": "Прикажи мање",
+  "The following packages cannot be installed by this script and must be installed manually:": "Sledeći paketi ne mogu da se instaliraju ovom skriptom i moraju da se instaliraju ručno:",
+  "These packages were not installed by this script and must be installed manually:": "Ovi paketi nisu instalirani ovom skriptom i moraju da se instaliraju ručno:",
+  "{0} ({1}) from {2}": "{0} ({1}) iz {2}"
 }

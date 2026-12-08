@@ -3163,5 +3163,8 @@
   "Homebrew needs your administrator password to update {0}.": "{0}을(를) 업데이트하려면 Homebrew에 관리자 암호가 필요합니다.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "이 패키지의 설치된 버전을 읽을 수 없어, 여기에서 표시된 경우에만 예약된 작업이 패키지를 업데이트합니다.",
   "Show more": "더 보기",
-  "Show less": "더 적게 보기"
+  "Show less": "더 적게 보기",
+  "The following packages cannot be installed by this script and must be installed manually:": "다음 패키지는 이 스크립트로 설치할 수 없으므로 수동으로 설치해야 합니다:",
+  "These packages were not installed by this script and must be installed manually:": "다음 패키지는 이 스크립트에서 설치되지 않았으므로 수동으로 설치해야 합니다:",
+  "{0} ({1}) from {2}": "{2}에서 {0} ({1})"
 }

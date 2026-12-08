@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "{0}-ის განახლებისთვის Homebrew-ს თქვენი ადმინისტრატორის პაროლი სჭირდება.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "ამ პაკეტის დაინსტალირებული ვერსიის წაკითხვა ვერ მოხერხდა, ამიტომ დაგეგმილი ამოცანა ამ პაკეტს მხოლოდ აქ მონიშვნის შემთხვევაში განაახლებს.",
   "Show more": "მეტის ჩვენება",
-  "Show less": "ნაკლების ჩვენება"
+  "Show less": "ნაკლების ჩვენება",
+  "The following packages cannot be installed by this script and must be installed manually:": "შემდეგი პაკეტების ამ სკრიპტით დაყენება შეუძლებელია და მათი ხელით დაყენებაა საჭირო:",
+  "These packages were not installed by this script and must be installed manually:": "ეს პაკეტები ამ სკრიპტით არ დაინსტალირებულა და მათი ხელით დაყენებაა საჭირო:",
+  "{0} ({1}) from {2}": "{0} ({1}) {2}-დან"
 }

@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew tarvitsee järjestelmänvalvojan salasanasi kohteen {0} päivittämiseen.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Asennetun paketin versiota ei voitu lukea, joten ajoitettu tehtävä päivittää sen vain, jos se on merkitty tässä.",
   "Show more": "Näytä lisää",
-  "Show less": "Näytä vähemmän"
+  "Show less": "Näytä vähemmän",
+  "The following packages cannot be installed by this script and must be installed manually:": "Seuraavia paketteja ei voi asentaa tällä asennusskriptillä, vaan ne on asennettava manuaalisesti:",
+  "These packages were not installed by this script and must be installed manually:": "Näitä paketteja ei asennettu tällä asennusskriptillä, ja ne on asennettava manuaalisesti:",
+  "{0} ({1}) from {2}": "{0} ({1}) lähteestä {2}"
 }

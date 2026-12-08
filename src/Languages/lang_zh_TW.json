@@ -3168,5 +3168,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew 需要您的管理員密碼才能更新 {0}。",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "無法讀取此套件的已安裝版本，因此只有在此處標記時，排程工作才會更新它。",
   "Show more": "顯示更多",
-  "Show less": "顯示更少"
+  "Show less": "顯示更少",
+  "The following packages cannot be installed by this script and must be installed manually:": "以下套件無法透過此指令碼安裝，必須手動安裝：",
+  "These packages were not installed by this script and must be installed manually:": "這些套件未透過此指令碼安裝，必須手動安裝：",
+  "{0} ({1}) from {2}": "來自 {2} 的 {0}（{1}）"
 }

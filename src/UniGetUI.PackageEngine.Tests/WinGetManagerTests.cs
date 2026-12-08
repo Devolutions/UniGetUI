@@ -17,6 +17,7 @@ using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Assertions;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
+using UniGetUI.PackageEngine.Tests.Infrastructure.Fakes;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Helpers;
 
 namespace UniGetUI.PackageEngine.Tests;
@@ -144,6 +145,51 @@ public sealed class WinGetManagerTests : IDisposable
 
         Assert.False(WinGet.NO_PACKAGES_HAVE_BEEN_LOADED);
         PackageAssert.Matches(Assert.Single(packages), "Contoso Tool", "Contoso.Tool", "1.2.3");
+    }
+
+    // Issue #3889: WinGet reports an installed version outside every range its manifests map as
+    // "< X" or "> X", and orders it by X first, then "< X" < "X" < "> X".
+    [Theory]
+    [InlineData("< 3.15.2", "3.15.2", -1)]
+    [InlineData("3.15.2", "< 3.15.2", 1)]
+    [InlineData("> 3.15.2", "3.15.2", 1)]
+    [InlineData("3.15.2", "> 3.15.2", -1)]
+    [InlineData("< 3.15.2", "> 3.15.2", -1)]
+    [InlineData("< 3.15.2", "< 3.15.2", 0)]
+    [InlineData("< 3.15.2", "3.16.0", -1)]
+    [InlineData("> 3.15.2", "3.14.0", 1)]
+    [InlineData("< 12.11.0.7065", "12.11.0.7065", -1)]
+    [InlineData("1.2.3", "1.2.4", -1)]
+    public void CompareVersionsOrdersApproximateVersionsAsWinGetDoes(string a, string b, int expected)
+    {
+        var comparison = new WinGet().CompareVersions(a, b);
+
+        Assert.NotNull(comparison);
+        Assert.Equal(expected, Math.Sign(comparison.Value));
+    }
+
+    [Fact]
+    public async Task UpdateFromAnApproximateInstalledVersionToItsBaseVersionIsListed()
+    {
+        var manager = new WinGet();
+        var installed = new InstalledPackagesLoader([manager]);
+        _ = new DiscoverablePackagesLoader([manager]);
+        var loader = new TestUpgradablePackagesLoader([manager]);
+        await installed.AddForeign(
+            new PackageBuilder()
+                .WithManager(manager)
+                .WithId("Python.Launcher")
+                .WithVersion("< 3.15.2")
+                .Build()
+        );
+        var update = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Python.Launcher")
+            .WithVersion("< 3.15.2")
+            .WithNewVersion("3.15.2")
+            .Build();
+
+        Assert.True(await loader.EvaluatePackageAsync(update));
     }
 
     [Theory]

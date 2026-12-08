@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Logging;
 using UniGetUI.PackageEngine.Enums;
@@ -16,6 +17,9 @@ public static class RetryAfterRestartStore
     public static event EventHandler? Changed;
 
     public static string? TestFilePathOverride { get; set; }
+
+    private static JsonTypeInfo<List<RetryAfterRestartEntry>> EntriesJsonTypeInfo
+        => RetryAfterRestartJsonContext.Default.ListRetryAfterRestartEntry;
 
     private static string FilePath
         => TestFilePathOverride ?? Path.Join(CoreData.UniGetUIUserConfigurationDirectory, "RetryAfterRestart.json");
@@ -150,7 +154,7 @@ public static class RetryAfterRestartStore
         try
         {
             string json = File.ReadAllText(path);
-            var entries = JsonSerializer.Deserialize(json, RetryAfterRestartJsonContext.Default.ListRetryAfterRestartEntry) ?? [];
+            var entries = JsonSerializer.Deserialize(json, EntriesJsonTypeInfo) ?? [];
             entries.RemoveAll(entry =>
                 entry?.Record is null
                 || string.IsNullOrEmpty(entry.Record.PackageId)
@@ -171,7 +175,7 @@ public static class RetryAfterRestartStore
     {
         try
         {
-            string json = JsonSerializer.Serialize(entries, RetryAfterRestartJsonContext.Default.ListRetryAfterRestartEntry);
+            string json = JsonSerializer.Serialize(entries, EntriesJsonTypeInfo);
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             string temporaryPath = FilePath + ".tmp";
             File.WriteAllText(temporaryPath, json);

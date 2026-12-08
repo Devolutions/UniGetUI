@@ -515,7 +515,8 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             List<Package> packages = [];
             Dictionary<string, string> pinnedInstalls = [];
             IReadOnlyList<int>? columns = null;
-            ScoopRoots roots = ResolveRoots(_scoopScript, Environment.GetEnvironmentVariable, ReadFileIfExists);
+            ScoopRoots roots = ResolveRoots(_scoopScript, Environment.GetEnvironmentVariable, ReadFileIfExists,
+                Environment.GetFolderPath);
             foreach (string rawLine in lines)
             {
                 string line = ScoopTable.StripAnsiSequences(rawLine);
@@ -585,22 +586,34 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
 
         /// <summary>
         /// Scoop's own precedence: <c>SCOOP</c>, then the configuration's <c>root_path</c>, then the
-        /// root Scoop is installed in; <c>SCOOP_GLOBAL</c>, then <c>global_path</c>, then ProgramData.
+        /// root Scoop is installed in, then the user profile folder; <c>SCOOP_GLOBAL</c>, then
+        /// <c>global_path</c>, then the common application data folder.
         /// </summary>
         internal static ScoopRoots ResolveRoots(
             string? scoopScript,
             Func<string, string?> getEnvironmentVariable,
-            Func<string, string?> readFile
+            Func<string, string?> readFile,
+            Func<Environment.SpecialFolder, string?> getFolderPath
         )
         {
             static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-            // <root>\shims\scoop.ps1, as Scoop's own installer lays it out.
+            // The root Scoop is installed in, from <root>\shims\scoop.ps1 or the script itself,
+            // <root>\apps\scoop\current\bin\scoop.ps1, as Scoop's own installer lays them out.
             string? installRoot = null;
             if (IPackage.NormalizeInstallLocation(scoopScript) is { } script
-                && script.LastIndexOf('\\') is > 2 and var file
-                && script[..file].EndsWith(@"\shims", StringComparison.OrdinalIgnoreCase))
-                installRoot = script[..(file - @"\shims".Length)];
+                && script.LastIndexOf('\\') is > 2 and var file)
+            {
+                string folder = script[..file];
+                foreach (string layout in new[] { @"\shims", @"\apps\scoop\current\bin" })
+                {
+                    if (folder.EndsWith(layout, StringComparison.OrdinalIgnoreCase) && folder.Length > layout.Length)
+                    {
+                        installRoot = folder[..^layout.Length];
+                        break;
+                    }
+                }
+            }
 
             string? configHome = NonEmpty(getEnvironmentVariable("XDG_CONFIG_HOME"))
                 ?? (NonEmpty(getEnvironmentVariable("USERPROFILE")) is { } profile ? $@"{profile}\.config" : null);
@@ -632,18 +645,27 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
 
             string? user = NonEmpty(getEnvironmentVariable("SCOOP"))
                 ?? (configUnreadable ? null : rootPath ?? installRoot
-                    ?? (NonEmpty(getEnvironmentVariable("USERPROFILE")) is { } home ? $@"{home}\scoop" : null));
+                    ?? (NonEmpty(getFolderPath(Environment.SpecialFolder.UserProfile)) is { } home ? $@"{home}\scoop" : null));
             string? global = NonEmpty(getEnvironmentVariable("SCOOP_GLOBAL"))
                 ?? (configUnreadable ? null : globalPath
-                    ?? (NonEmpty(getEnvironmentVariable("ProgramData")) is { } data ? $@"{data}\scoop" : null));
+                    ?? (NonEmpty(getFolderPath(Environment.SpecialFolder.CommonApplicationData)) is { } data ? $@"{data}\scoop" : null));
             return new ScoopRoots(
                 IPackage.NormalizeInstallLocation(user)?.TrimEnd('\\'),
                 IPackage.NormalizeInstallLocation(global)?.TrimEnd('\\'));
         }
 
         // Null only when the file does not exist; a file that exists but cannot be read throws.
-        private static string? ReadFileIfExists(string path) =>
-            File.Exists(path) ? File.ReadAllText(path) : null;
+        internal static string? ReadFileIfExists(string path)
+        {
+            try
+            {
+                return File.ReadAllText(path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+        }
 
         /// <summary>
         /// The folder Scoop keeps an app's versions in, under the root of the scope it was listed in.

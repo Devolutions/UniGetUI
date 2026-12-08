@@ -52,4 +52,44 @@ public sealed class LogTextEditorTests
         );
         window.Close();
     }, CancellationToken.None);
+
+    [Fact]
+    public Task ScrollingToTheBottomReachesTheEndWhenLinesWrap() => _session.Dispatch(() =>
+    {
+        var window = new Window { Width = 600, Height = 200 };
+        if (!window.Styles.OfType<StyleInclude>().Any())
+        {
+            window.Styles.Add(
+                new StyleInclude(new Uri("avares://UniGetUI.Tests"))
+                {
+                    Source = new Uri("avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"),
+                }
+            );
+        }
+
+        const int LineCount = 40;
+        var editor = new LogTextEditor { Height = 200, Width = 600 };
+        window.Content = editor;
+        window.Show();
+        editor.SetLines(Enumerable.Range(1, LineCount).Select(i => new LogLineItem(
+            i % 2 == 0 ? string.Concat(Enumerable.Repeat($"line {i} wraps across the view ", 8)) : $"line {i}",
+            Brushes.Gray)));
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+
+        editor.ScrollToBottom();
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+
+        var view = editor.TextArea.TextView;
+        double lastLineBottom = view.GetVisualTopByDocumentLine(LineCount)
+            + view.GetOrConstructVisualLine(editor.Document.GetLineByNumber(LineCount)).Height;
+        double viewBottom = view.VerticalOffset + editor.ViewportHeight;
+        Assert.True(
+            Math.Abs(lastLineBottom - viewBottom) <= 1.0,
+            $"Last line bottom={lastLineBottom}, view bottom={viewBottom}, "
+                + $"extent={editor.ExtentHeight}, viewport={editor.ViewportHeight}, offset={view.VerticalOffset}"
+        );
+        window.Close();
+    }, CancellationToken.None);
 }

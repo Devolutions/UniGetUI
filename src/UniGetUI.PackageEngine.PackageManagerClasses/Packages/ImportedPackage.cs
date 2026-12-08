@@ -48,8 +48,15 @@ namespace UniGetUI.PackageEngine.PackageClasses
             savedOptions.BundleScopeIsExplicit = false;
             await InstallOptionsFactory.SaveForPackageAsync(savedOptions, package);
 
-            if (updates_options.UpdatesIgnored)
-                await AddToIgnoredUpdatesAsync(updates_options.IgnoredVersion);
+            // UpdatesIgnored is only set when every version is ignored or updates are paused, so
+            // a skipped version is recorded by its IgnoredVersion alone. An expired pause, whose
+            // IgnoredVersion starts with '<', must not come back.
+            string ignoredVersion = updates_options.IgnoredVersion;
+            if (
+                updates_options.UpdatesIgnored
+                || (ignoredVersion.Length > 0 && !ignoredVersion.StartsWith('<'))
+            )
+                await AddToIgnoredUpdatesAsync(ignoredVersion);
 
             return package;
         }

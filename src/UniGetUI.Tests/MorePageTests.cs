@@ -372,32 +372,281 @@ public sealed class MorePageTests : IDisposable
     }, CancellationToken.None);
 
     [Fact]
-    public Task RightClickingASidebarPageOffersToMoveItWithoutOpeningIt() => _session.Dispatch(() =>
+    public Task RightClickingASidebarPageListsEveryPageToShowOrHideWithoutOpeningIt() => _session.Dispatch(() =>
     {
         var (window, vm, view) = ShowSidebar();
         var list = view.FindControl<ListBox>("NavListBox")!;
         var requests = new List<PageType>();
         vm.NavigationRequested += (_, page) => requests.Add(page);
         ListBoxItem installed = Item(list, "Installed");
-        Point point = Center(window, installed);
 
-        window.MouseDown(point, MouseButton.Right);
-        window.MouseUp(point, MouseButton.Right);
-        Dispatcher.UIThread.RunJobs();
+        ContextMenu menu = OpenSidebarMenu(window, view, installed);
 
         Assert.Empty(requests);
         Assert.Null(list.SelectedItem);
-        ContextMenu menu = Assert.IsType<ContextMenu>(installed.ContextMenu);
-        Assert.True(menu.IsOpen);
+        Assert.Equal(
+            [(Name(PageType.Discover), true), (Name(PageType.Updates), true), (Name(PageType.Installed), true), (Name(PageType.Bundles), true)],
+            PageToggles(menu));
 
-        menu.Items.OfType<MenuItem>().Single().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        menu.Close();
-        Dispatcher.UIThread.RunJobs();
+        ClickMenuItem(menu, Name(PageType.Installed));
 
         Assert.Equal([PageType.Installed], vm.MorePages);
         Assert.DoesNotContain(PageType.Installed, vm.NavigationPages);
         Assert.Empty(requests);
     }, CancellationToken.None);
+
+    [Fact]
+    public Task RightClickingMoreListsHiddenPagesUncheckedAndShowsThemAgain() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var more = view.FindControl<ListBoxItem>("MoreNavBtn")!;
+        var requests = new List<PageType>();
+        vm.NavigationRequested += (_, page) => requests.Add(page);
+        vm.MovePageToMore(PageType.Updates);
+        Dispatcher.UIThread.RunJobs();
+
+        ContextMenu menu = OpenSidebarMenu(window, view, more);
+
+        Assert.Empty(requests);
+        Assert.Null(view.FindControl<ListBox>("FooterNavListBox")!.SelectedItem);
+
+        Assert.Equal(
+            [(Name(PageType.Discover), true), (Name(PageType.Updates), false), (Name(PageType.Installed), true), (Name(PageType.Bundles), true)],
+            PageToggles(menu));
+
+        ClickMenuItem(menu, Name(PageType.Updates));
+
+        Assert.Empty(vm.MorePages);
+        Assert.Equal([PageType.Discover, PageType.Installed, PageType.Bundles, PageType.Updates], vm.NavigationPages);
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task TheSidebarMenuStaysOpenToShowAndHideSeveralPages() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var more = view.FindControl<ListBoxItem>("MoreNavBtn")!;
+        vm.MovePageToMore(PageType.Updates);
+        Dispatcher.UIThread.RunJobs();
+        ContextMenu menu = OpenSidebarMenu(window, view, more);
+
+        Assert.All(
+            menu.Items.OfType<MenuItem>().Where(item => item.ToggleType == MenuItemToggleType.CheckBox),
+            item => Assert.True(item.StaysOpenOnClick));
+        Assert.False(menu.Items.OfType<MenuItem>().Single(item => item.ToggleType == MenuItemToggleType.None).StaysOpenOnClick);
+
+        ToggleMenuItem(menu, Name(PageType.Installed));
+        ToggleMenuItem(menu, Name(PageType.Updates));
+        ToggleMenuItem(menu, Name(PageType.Bundles));
+
+        Assert.True(menu.IsOpen);
+        Assert.Equal([PageType.Installed, PageType.Bundles], vm.MorePages);
+        Assert.Equal([PageType.Discover, PageType.Updates], vm.NavigationPages);
+        Assert.Equal(
+            [(Name(PageType.Discover), true), (Name(PageType.Updates), true), (Name(PageType.Installed), false), (Name(PageType.Bundles), false)],
+            PageToggles(menu));
+
+        ToggleMenuItem(menu, Name(PageType.Updates));
+
+        Assert.Equal([PageType.Discover], vm.NavigationPages);
+        Assert.False(menu.Items.OfType<MenuItem>().Single(item => (string?)item.Header == Name(PageType.Discover)).IsEnabled);
+        menu.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task TheSidebarMenuOpenedOnAPageStaysOpenWhenThatPageMoves() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var list = view.FindControl<ListBox>("NavListBox")!;
+        var layout = view.FindControl<Grid>("SidebarLayout")!;
+        ListBoxItem installed = Item(list, "Installed");
+        Point clicked = installed.TranslatePoint(new Point(installed.Bounds.Width / 2d, installed.Bounds.Height / 2d), layout)!.Value;
+        ContextMenu menu = OpenSidebarMenu(window, view, installed);
+
+        Assert.Equal(PlacementMode.AnchorAndGravity, menu.Placement);
+        Assert.Equal(new Rect(clicked, new Size(1, 1)), menu.PlacementRect);
+
+        ToggleMenuItem(menu, Name(PageType.Bundles));
+        Assert.True(menu.IsOpen);
+        Assert.Equal(new Rect(clicked, new Size(1, 1)), menu.PlacementRect);
+
+        ToggleMenuItem(menu, Name(PageType.Installed));
+        Assert.True(menu.IsOpen);
+        Assert.Equal([PageType.Bundles, PageType.Installed], vm.MorePages);
+        menu.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task TheSidebarMenuOpensFromTheKeyboardBelowThePageAndStaysOpen() => _session.Dispatch(() =>
+    {
+        var (_, vm, view) = ShowSidebar();
+        var list = view.FindControl<ListBox>("NavListBox")!;
+        var layout = view.FindControl<Grid>("SidebarLayout")!;
+        ListBoxItem installed = Item(list, "Installed");
+
+        installed.RaiseEvent(new ContextRequestedEventArgs());
+        Dispatcher.UIThread.RunJobs();
+
+        ContextMenu menu = Assert.IsType<ContextMenu>(layout.ContextMenu);
+        Assert.True(menu.IsOpen);
+        Assert.Equal(PlacementMode.Bottom, menu.Placement);
+        Assert.Equal(new Rect(installed.TranslatePoint(default, layout)!.Value, installed.Bounds.Size), menu.PlacementRect);
+
+        ToggleMenuItem(menu, Name(PageType.Installed));
+
+        Assert.True(menu.IsOpen);
+        Assert.Equal([PageType.Installed], vm.MorePages);
+        menu.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task ShowingAHiddenPageKeepsItsMenuEntryAndFocus() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var more = view.FindControl<ListBoxItem>("MoreNavBtn")!;
+        vm.MovePageToMore(PageType.Updates);
+        Dispatcher.UIThread.RunJobs();
+        ContextMenu menu = OpenSidebarMenu(window, view, more);
+        MenuItem[] entries = [.. menu.Items.OfType<MenuItem>()];
+        MenuItem updates = entries.Single(item => (string?)item.Header == Name(PageType.Updates));
+        updates.Focus(NavigationMethod.Directional);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(updates.IsFocused);
+
+        ToggleMenuItem(menu, Name(PageType.Updates));
+
+        Assert.Equal([PageType.Discover, PageType.Installed, PageType.Bundles, PageType.Updates], vm.NavigationPages);
+        Assert.Equal(entries, menu.Items.OfType<MenuItem>());
+        Assert.True(updates.IsChecked);
+        Assert.True(updates.IsFocused);
+        menu.Close();
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task TheSidebarMenuResetRestoresTheDefaultPages() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var more = view.FindControl<ListBoxItem>("MoreNavBtn")!;
+        vm.MovePageToMore(PageType.Discover);
+        vm.ReorderNavigationPages([PageType.Bundles, PageType.Installed, PageType.Updates]);
+        Dispatcher.UIThread.RunJobs();
+
+        ContextMenu menu = OpenSidebarMenu(window, view, more);
+        ToggleMenuItem(menu, CoreTools.Translate("Reset the navigation menu"));
+
+        Assert.False(menu.IsOpen);
+
+        Assert.Empty(vm.MorePages);
+        Assert.Equal([PageType.Discover, PageType.Updates, PageType.Installed, PageType.Bundles], vm.NavigationPages);
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task RightClickingTheEmptySpaceBelowThePagesOpensTheMenu() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var list = view.FindControl<ListBox>("NavListBox")!;
+        ListBoxItem last = list.Items.OfType<ListBoxItem>().Last();
+        Point belowLast = last.TranslatePoint(new Point(last.Bounds.Width / 2d, last.Bounds.Height + 40d), window)!.Value;
+        Assert.True(list.TranslatePoint(new Point(0, list.Bounds.Height), window)!.Value.Y > belowLast.Y);
+
+        ContextMenu menu = OpenSidebarMenu(window, view, belowLast);
+
+        Assert.Equal(vm.NavigationPages.Length, PageToggles(menu).Length);
+        Assert.Null(list.SelectedItem);
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task RightClickingSettingsOpensTheMenuWithoutOpeningSettings() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var requests = new List<PageType>();
+        vm.NavigationRequested += (_, page) => requests.Add(page);
+
+        OpenSidebarMenu(window, view, view.FindControl<ListBoxItem>("SettingsNavBtn")!);
+
+        Assert.Empty(requests);
+        Assert.Null(view.FindControl<ListBox>("FooterNavListBox")!.SelectedItem);
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task TheLastPageLeftInTheSidebarCannotBeHidden() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var more = view.FindControl<ListBoxItem>("MoreNavBtn")!;
+        foreach (PageType page in new[] { PageType.Discover, PageType.Updates, PageType.Installed })
+            vm.MovePageToMore(page);
+        Dispatcher.UIThread.RunJobs();
+
+        ContextMenu menu = OpenSidebarMenu(window, view, more);
+        MenuItem bundles = menu.Items.OfType<MenuItem>().Single(item => (string?)item.Header == Name(PageType.Bundles));
+
+        Assert.False(bundles.IsEnabled);
+        Assert.All(
+            menu.Items.OfType<MenuItem>().Where(item => item.ToggleType == MenuItemToggleType.CheckBox && item != bundles),
+            item => Assert.True(item.IsEnabled));
+
+        ClickMenuItem(menu, Name(PageType.Bundles));
+
+        Assert.Equal([PageType.Bundles], vm.NavigationPages);
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task TheOpenMenuFollowsPagesMovedElsewhere() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var more = view.FindControl<ListBoxItem>("MoreNavBtn")!;
+        vm.MovePageToMore(PageType.Bundles);
+        Dispatcher.UIThread.RunJobs();
+
+        ContextMenu menu = OpenSidebarMenu(window, view, more);
+        vm.MovePageToMore(PageType.Updates, 0);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(
+            [(Name(PageType.Discover), true), (Name(PageType.Updates), false), (Name(PageType.Installed), true), (Name(PageType.Bundles), false)],
+            PageToggles(menu));
+
+        ClickMenuItem(menu, Name(PageType.Updates));
+
+        Assert.Equal([PageType.Bundles], vm.MorePages);
+        Assert.Equal([PageType.Discover, PageType.Installed, PageType.Updates], vm.NavigationPages);
+    }, CancellationToken.None);
+
+    private static ContextMenu OpenSidebarMenu(Window window, SidebarView view, Control target)
+        => OpenSidebarMenu(window, view, Center(window, target));
+
+    private static ContextMenu OpenSidebarMenu(Window window, SidebarView view, Point point)
+    {
+        window.MouseDown(point, MouseButton.Right);
+        window.MouseUp(point, MouseButton.Right);
+        Dispatcher.UIThread.RunJobs();
+
+        ContextMenu menu = Assert.IsType<ContextMenu>(view.FindControl<Grid>("SidebarLayout")!.ContextMenu);
+        Assert.True(menu.IsOpen);
+        return menu;
+    }
+
+    private static string Name(PageType page) => PageTitles.For(page)!;
+
+    private static (string, bool)[] PageToggles(ContextMenu menu)
+        => menu.Items.OfType<MenuItem>()
+            .Where(item => item.ToggleType == MenuItemToggleType.CheckBox)
+            .Select(item => ((string)item.Header!, item.IsChecked))
+            .ToArray();
+
+    private static void ToggleMenuItem(ContextMenu menu, string header)
+    {
+        menu.Items.OfType<MenuItem>().Single(item => (string?)item.Header == header)
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void ClickMenuItem(ContextMenu menu, string header)
+    {
+        menu.Items.OfType<MenuItem>().Single(item => (string?)item.Header == header)
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        Dispatcher.UIThread.RunJobs();
+    }
 
     [Fact]
     public Task MoreStaysSelectedOnEveryPageItLeadsTo() => _session.Dispatch(() =>

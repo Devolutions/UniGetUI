@@ -40,6 +40,12 @@ internal static class NavigationPageOrder
 
     public static bool IsMovable(PageType page) => AllPages.Contains(page);
 
+    public static PageType[] InDefaultOrder(IEnumerable<PageType> pages)
+    {
+        HashSet<PageType> wanted = [.. pages];
+        return AllPages.Where(wanted.Contains).ToArray();
+    }
+
     public static PageType[] Get(
         bool catalogEnabled,
         bool gitRepositoriesEnabled = false,

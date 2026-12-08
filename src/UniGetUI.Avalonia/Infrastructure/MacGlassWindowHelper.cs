@@ -186,21 +186,29 @@ internal static partial class MacGlassWindowHelper
         root.Background = Brushes.Transparent;
 
         // Avalonia (re)creates its blur view while applying the hint, so style it once that settled.
-        Dispatcher.UIThread.Post(() =>
+        Dispatcher.UIThread.Post(() => StylePopupWindow(root));
+        Dispatcher.UIThread.Post(() => StylePopupWindow(root), DispatcherPriority.Background);
+        root.PropertyChanged += (_, e) =>
         {
-            try
-            {
-                double radius = root.TryFindResource("MacGlassMenuCornerRadius", out object? r) && r is CornerRadius cr
-                    ? cr.TopLeft
-                    : 10;
-                StyleBehindWindowEffectViews(GetNSWindow(root), NSVisualEffectMaterialMenu, radius);
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn("Could not apply the macOS menu material to a popup");
-                Logger.Warn(ex);
-            }
-        });
+            if (e.Property == TopLevel.ClientSizeProperty)
+                Dispatcher.UIThread.Post(() => StylePopupWindow(root), DispatcherPriority.Background);
+        };
+    }
+
+    private static void StylePopupWindow(PopupRoot root)
+    {
+        try
+        {
+            double radius = root.TryFindResource("MacGlassMenuCornerRadius", out object? r) && r is CornerRadius cr
+                ? cr.TopLeft
+                : 10;
+            StyleBehindWindowEffectViews(GetNSWindow(root), NSVisualEffectMaterialMenu, radius);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Could not apply the macOS menu material to a popup");
+            Logger.Warn(ex);
+        }
     }
 
     // Avalonia creates its behind-window NSVisualEffectView with the deprecated, always-light

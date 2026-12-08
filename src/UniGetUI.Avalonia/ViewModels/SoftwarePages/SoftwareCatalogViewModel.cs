@@ -866,8 +866,8 @@ public partial class CatalogTileViewModel(CatalogEntry entry, CatalogDefinition?
     public string PinnedVersionText => HasPinnedVersion ? CoreTools.Translate("Version {0}", Entry.Version) : "";
 
     // Views that show no status line surface it, with the source and pin, in the tooltip.
-    public string ToolTipText => string.Join("\n",
-        new[] { SourceDisplay, PinnedVersionText, StatusText }.Where(line => line.Length > 0));
+    public string? ToolTipText => NullIfEmpty(string.Join("\n",
+        new[] { SourceDisplay, PinnedVersionText, StatusText }.Where(line => line.Length > 0)));
 
     internal bool IconRequested { get; set; }
 
@@ -923,18 +923,21 @@ public partial class CatalogTileViewModel(CatalogEntry entry, CatalogDefinition?
     [NotifyPropertyChangedFor(nameof(TitleOpacity))]
     [NotifyPropertyChangedFor(nameof(CanInstall))]
     [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(StatusTip))]
     [NotifyPropertyChangedFor(nameof(ToolTipText))]
     private string? _unavailableReason;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanInstall))]
     [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(StatusTip))]
     [NotifyPropertyChangedFor(nameof(ToolTipText))]
     private bool _inventoryKnown;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanInstall))]
     [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(StatusTip))]
     [NotifyPropertyChangedFor(nameof(ToolTipText))]
     [NotifyPropertyChangedFor(nameof(ShowUpdate))]
     [NotifyPropertyChangedFor(nameof(ShowInstalledLabel))]
@@ -943,6 +946,7 @@ public partial class CatalogTileViewModel(CatalogEntry entry, CatalogDefinition?
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanInstall))]
     [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(StatusTip))]
     [NotifyPropertyChangedFor(nameof(ToolTipText))]
     private bool _isBusy;
 
@@ -954,6 +958,10 @@ public partial class CatalogTileViewModel(CatalogEntry entry, CatalogDefinition?
             : IsPending ? CoreTools.Translate("Installing")
             : !InventoryKnown ? CoreTools.Translate("Waiting for installed package information. Refresh Installed Packages if this persists.")
             : "");
+
+    public string? StatusTip => NullIfEmpty(StatusText);
+
+    private static string? NullIfEmpty(string text) => text.Length > 0 ? text : null;
 
     public void UpdateState(bool installed, string? unavailableReason, bool inventoryKnown, bool pending)
     {

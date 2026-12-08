@@ -119,12 +119,28 @@ Check: `choco --version`
 **Nothing to install.** UniGetUI uses Windows PowerShell (`powershell.exe` on `PATH`, else
 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) and manages modules from the
 PowerShell Gallery through PowerShellGet (`Install-Module`, `Get-InstalledModule`).
+UniGetUI reads sources through `Get-PSRepository` so discovery uses the same repository store as
+`Register-PSRepository` and the PowerShellGet package commands. It accepts both the legacy
+`SourceLocation` property and the `Uri` property returned by PowerShellGet 3.
 
 Windows PowerShell ships with version 1.0.0.1 of PowerShellGet, which Microsoft no longer supports;
 to update it, follow
 <https://learn.microsoft.com/powershell/gallery/powershellget/install-powershellget>.
 
 Check: run `$PSVersionTable.PSVersion` in a Windows PowerShell window.
+
+If the manager reports `Deserialize`, `Keys`, or `Values` errors, run `Get-PSRepository` in
+Windows PowerShell. PowerShellGet stores the repository configuration in
+`%LOCALAPPDATA%\Microsoft\Windows\PowerShell\PowerShellGet\PSRepositories.xml`; an empty or damaged
+file can break both repository and installed-module listings. Preserve a backup before repairing
+it. If it is empty, move it aside and run `Get-PSRepository` again so PowerShellGet can recreate
+its default configuration; if PSGallery is still missing, run `Register-PSRepository -Default`.
+Re-add any private repositories separately, then reload the manager's sources and packages.
+UniGetUI does not reset this file automatically or check updates against an unresolved repository.
+
+UniGetUI uses the per-user temp directory for Windows PowerShell when it inherits
+`%SystemRoot%\Temp`, where PowerShellGet's `Add-Type` compilation can fail with
+`No source files specified`. Explicit custom `TEMP` and `TMP` locations are preserved.
 
 ## PowerShell 7.x
 

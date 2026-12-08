@@ -596,6 +596,7 @@ public sealed class SoftwareCatalogTests : IDisposable
         Assert.True(tile.CanInstall);
         Assert.Equal(1, tile.TitleOpacity);
         Assert.Equal("", tile.StatusText);
+        Assert.Null(tile.StatusTip);
         Assert.Null(tile.IconBitmap);
         Assert.False(tile.HasCustomIcon);
     }

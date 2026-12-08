@@ -348,6 +348,32 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
             && Capabilities.SupportsCustomVersions
             && Capabilities.CanListVersions;
 
+        // When an installed program's version falls outside every version range its manifests map
+        // to Apps & Features, WinGet reports it as an approximate version: "< 3.15.2" (older than
+        // the oldest known release) or "> 3.15.2" (newer than the newest). The default comparison
+        // drops the prefix, so "< 3.15.2" read as 3.15.2 and the update to 3.15.2 was hidden as
+        // already installed (#3889). Order them as WinGet's own Version does: by the base version,
+        // then "< X" < "X" < "> X".
+        public override int? CompareVersions(string versionA, string versionB)
+        {
+            var (baseA, boundA) = SplitApproximateVersion(versionA);
+            var (baseB, boundB) = SplitApproximateVersion(versionB);
+            return base.CompareVersions(baseA, baseB) switch
+            {
+                0 => boundA.CompareTo(boundB),
+                var comparison => comparison,
+            };
+        }
+
+        private static (string BaseVersion, int Bound) SplitApproximateVersion(string version)
+        {
+            if (version.StartsWith("< ", StringComparison.Ordinal))
+                return (version[2..], -1);
+            if (version.StartsWith("> ", StringComparison.Ordinal))
+                return (version[2..], 1);
+            return (version, 0);
+        }
+
         protected override IReadOnlyList<Package> FindPackages_UnSafe(string query)
         {
             return WinGetHelper.Instance.FindPackages_UnSafe(query);

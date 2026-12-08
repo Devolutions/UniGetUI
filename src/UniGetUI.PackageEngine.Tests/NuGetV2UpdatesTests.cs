@@ -31,6 +31,111 @@ public sealed class NuGetV2UpdatesTests
     }
 
     [Fact]
+    public void GetAvailableUpdatesBatchesPowerShellGalleryRequestsBelowItsUrlLimit()
+    {
+        using var feed = new V2UpdatesFeed { MaxUrlLength = 1800 };
+        var manager = feed.CreateManager(InstalledModules(107, duplicatedVersions: 0));
+
+        var updates = manager.GetAvailableUpdates();
+
+        Assert.Equal(107, updates.Count);
+        Assert.All(updates, update => Assert.Equal("99.0.0", update.NewVersionString));
+        Assert.True(feed.Server.RequestPaths.Count(path => path.Contains("/GetUpdates()")) > 1);
+        Assert.All(feed.RequestedUrlLengths, length => Assert.True(length <= 1800));
+    }
+
+    [Fact]
+    public void UpToDateBatchedFeedOnlyProbesAllVersionsOncePerCacheWindow()
+    {
+        using var feed = new V2UpdatesFeed { UpToDate = true, MaxUrlLength = 1800 };
+        var manager = feed.CreateManager(InstalledModules(107, duplicatedVersions: 0));
+        var source = manager.Properties.DefaultSource;
+        var installed = manager.GetInstalledPackages();
+        int batches = manager.BuildV2UpdateUrls(source, installed, canPrerelease: false).Count;
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+            Assert.Empty(
+                manager.GetAvailableUpdatesFromSource(source, installed, false, logger, out int errors)
+            );
+            logger.Close(errors);
+            Assert.Equal(0, errors);
+
+            Assert.Equal(
+                batches * (attempt + 2),
+                feed.Server.RequestPaths.Count(path => path.Contains("/GetUpdates()"))
+            );
+        }
+
+        Assert.All(feed.RequestedUrlLengths, length => Assert.True(length <= 1800));
+    }
+
+    [Fact]
+    public void OptionalAllVersionsProbeFailureDoesNotFailSuccessfulPrimaryUpdateCheck()
+    {
+        using var feed = new V2UpdatesFeed { UpToDate = true, FailingAllVersions = true };
+        var manager = feed.CreateManager(InstalledModules(3, duplicatedVersions: 0));
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+
+            Assert.Empty(
+                manager.GetAvailableUpdatesFromSource(
+                    manager.Properties.DefaultSource,
+                    manager.GetInstalledPackages(),
+                    false,
+                    logger,
+                    out int errors
+                )
+            );
+            logger.Close(errors);
+
+            Assert.Equal(0, errors);
+            Assert.DoesNotContain(logger.AsColoredString(), line => line.Contains("Task errors"));
+            if (attempt == 0)
+                Assert.Contains(
+                    logger.AsColoredString(verbose: true),
+                    line => line.Contains("Optional GetUpdates fallback probe failed")
+                );
+        }
+
+        Assert.Single(
+            feed.Server.RequestPaths,
+            path => path.Contains("includeAllVersions=true")
+        );
+    }
+
+    [Fact]
+    public void AFeedThatNeedsAllVersionsFallbackIsMemoizedForIdLookups()
+    {
+        using var feed = new V2UpdatesFeed { IgnoresLatestOnlyGetUpdates = true };
+        var manager = feed.CreateManager(InstalledModules(3, duplicatedVersions: 0));
+        var source = manager.Properties.DefaultSource;
+        IReadOnlyList<Package> updates = [];
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+            updates = manager.GetAvailableUpdatesFromSource(
+                source,
+                manager.GetInstalledPackages(),
+                false,
+                logger,
+                out int errors
+            );
+            logger.Close(errors);
+
+            Assert.Equal(0, errors);
+            Assert.Equal(3, updates.Count);
+        }
+
+        Assert.Equal(2, feed.Server.RequestPaths.Count(path => path.Contains("/GetUpdates()")));
+        Assert.Equal(6, feed.Server.RequestPaths.Count(path => path.Contains("/FindPackagesById()")));
+    }
+
+    [Fact]
     public void GetAvailableUpdatesKeepsTheOtherChunksWhenOneRequestFails()
     {
         using var feed = new V2UpdatesFeed { FailingPackageId = "Microsoft.Graph.Beta.Module000" };
@@ -521,6 +626,10 @@ public sealed class NuGetV2UpdatesTests
 
         public string? FailingPackageId { get; init; }
 
+        public int MaxUrlLength { get; init; } = FeedMaxUrlLength;
+
+        public bool FailingAllVersions { get; init; }
+
         public bool IgnoresLatestOnlyGetUpdates { get; init; }
 
         public bool UpToDate { get; init; }
@@ -615,6 +724,9 @@ public sealed class NuGetV2UpdatesTests
                 .Split('|', StringSplitOptions.RemoveEmptyEntries);
 
             bool allVersions = request.QueryString["includeAllVersions"] == "true";
+            if (FailingAllVersions && allVersions)
+                return (404, string.Empty, "application/xml");
+
             if (
                 UpToDate
                 || (IgnoresLatestOnlyGetUpdates && !allVersions)
@@ -622,7 +734,7 @@ public sealed class NuGetV2UpdatesTests
             )
                 return (200, $"{FeedOpen}</feed>", "application/atom+xml");
 
-            if (rawUrl.Length > FeedMaxUrlLength)
+            if (rawUrl.Length > MaxUrlLength)
                 return (404, string.Empty, "application/xml");
 
             if (FailingPackageId is not null && ids.Contains(FailingPackageId))

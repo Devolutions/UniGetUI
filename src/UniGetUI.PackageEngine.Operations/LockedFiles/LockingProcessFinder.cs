@@ -20,6 +20,12 @@ public static class LockingProcessFinder
         ".node",
     };
 
+    private static readonly HashSet<string> SharedPackageFolderNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "site-packages",
+        "dist-packages",
+    };
+
     internal static Func<string, IReadOnlyList<LockingProcess>>? FindOverride { get; set; }
 
     internal static Func<IReadOnlyList<LockingProcess>, IReadOnlyList<LockingProcess>>? CloseOverride { get; set; }
@@ -174,6 +180,9 @@ public static class LockingProcessFinder
 
         string? root = Path.GetPathRoot(fullPath);
         if (string.IsNullOrEmpty(root) || PathsEqual(Path.TrimEndingDirectorySeparator(root), fullPath))
+            return false;
+
+        if (SharedPackageFolderNames.Contains(Path.GetFileName(fullPath)))
             return false;
 
         return !BroadFolders().Any(broad => IsSameOrInside(broad, fullPath));

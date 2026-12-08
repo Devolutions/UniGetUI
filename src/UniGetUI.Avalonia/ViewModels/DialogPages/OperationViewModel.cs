@@ -116,6 +116,12 @@ public sealed partial class OperationViewModel : ViewModelBase
         operation.StatusChanged += (_, status) =>
             Dispatcher.UIThread.Post(() => ApplyStatus(status));
 
+        OpMenu.Opening += (_, _) =>
+        {
+            _menuState = null;
+            RebuildMenu(Operation.Status);
+        };
+
         operation.BadgesChanged += (_, badges) =>
             Dispatcher.UIThread.Post(() =>
             {

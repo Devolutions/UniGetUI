@@ -286,6 +286,19 @@ public sealed class LockingProcessesTests : IDisposable
     }
 
     [Fact]
+    public void AFolderSharedByEveryPythonPackageIsNeverScanned()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string sitePackages = Directory.CreateDirectory(Path.Join(_installFolder, "Lib", "site-packages")).FullName;
+        string package = Directory.CreateDirectory(Path.Join(sitePackages, "numpy")).FullName;
+
+        Assert.False(LockingProcessFinder.IsScannableFolder(sitePackages));
+        Assert.True(LockingProcessFinder.IsScannableFolder(package));
+    }
+
+    [Fact]
     public void RestartManagerFindsAndEndsAConsoleProgramHoldingAFileOfTheFolder()
     {
         if (!OperatingSystem.IsWindows())

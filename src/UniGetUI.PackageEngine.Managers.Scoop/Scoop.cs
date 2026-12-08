@@ -643,11 +643,15 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                 configUnreadable = true;
             }
 
+            // A Scoop whose own root cannot be told from its script path, such as one on a share,
+            // may have a portable configuration this cannot read, so its defaults are not trusted.
+            bool rootsUnknown = configUnreadable || (!string.IsNullOrWhiteSpace(scoopScript) && installRoot is null);
+
             string? user = NonEmpty(getEnvironmentVariable("SCOOP"))
-                ?? (configUnreadable ? null : rootPath ?? installRoot
+                ?? (rootsUnknown ? null : rootPath ?? installRoot
                     ?? (NonEmpty(getFolderPath(Environment.SpecialFolder.UserProfile)) is { } home ? $@"{home}\scoop" : null));
             string? global = NonEmpty(getEnvironmentVariable("SCOOP_GLOBAL"))
-                ?? (configUnreadable ? null : globalPath
+                ?? (rootsUnknown ? null : globalPath
                     ?? (NonEmpty(getFolderPath(Environment.SpecialFolder.CommonApplicationData)) is { } data ? $@"{data}\scoop" : null));
             return new ScoopRoots(Root(user), Root(global));
 

@@ -145,6 +145,8 @@ public sealed class ScoopManagerTests : IDisposable
         Assert.Equal(@"D:\tools\scoop", Resolve(@"D:\tools\scoop\apps\scoop\current\bin\scoop.ps1").User);
         // Scoop installed at a drive root.
         Assert.Equal(@"E:\apps\git", Scoop.AppLocation("git", PackageScope.User, Resolve(@"E:\shims\scoop.ps1")));
+        // Scoop on a share may have a portable configuration that is not read here.
+        Assert.Equal(new Scoop.ScoopRoots(null, null), Resolve(@"\\server\scoop\shims\scoop.ps1"));
 
         files[@"C:\Users\someone\.config\scoop\config.json"] =
             """{"root_path":"E:\\scoop","global_path":"F:\\global-scoop"}""";

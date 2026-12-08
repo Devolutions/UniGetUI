@@ -297,7 +297,9 @@ So the comparison is per-manager, not global. `IPackageManager.CompareVersions(a
 usual negative/zero/positive, or `null` when two versions cannot be meaningfully compared:
 
 - **Default** (`PackageManager.CompareVersions`) - the numeric comparison above. Used by WinGet,
-  Apt, Dnf, Homebrew, vcpkg, Snap and Flatpak.
+  Apt, Dnf, Homebrew, vcpkg, Snap and Flatpak. WinGet adds its approximate installed versions on
+  top: `< X` and `> X` (an installed version outside every range its manifests map) order by `X`,
+  then `< X` < `X` < `> X`, as WinGet's own `Version` does.
 - **`ScoopVersion`** in the Scoop manager project - a port of Scoop's own `Compare-Version`
   (`lib/versions.ps1`), which is what `scoop status` uses to call an app outdated. A dash
   revision stays newer (`7.1.2-35` > `7.1.2`), while a part matching `alpha|beta|rc|pre` ranks

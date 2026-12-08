@@ -123,7 +123,7 @@ public static class RetryAfterRestartStore
         return true;
     }
 
-    private static bool Matches(RetryAfterRestartEntry entry, IPackage package)
+    public static bool Matches(RetryAfterRestartEntry entry, IPackage package)
         => Matches(entry, package.Manager.Id, package.Source.Name, package.Id, package.OverridenOptions.Scope);
 
     private static bool Matches(

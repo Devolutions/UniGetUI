@@ -240,6 +240,24 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
     }
 
     [Fact]
+    public void AnOperationOnAnotherScopeOfThePackageDoesNotMatchItsRetry()
+    {
+        using var global = Update("git");
+        global.Package.OverridenOptions.Scope = PackageScope.Global;
+        Assert.True(RetryAfterRestartStore.Queue(global));
+        BootSession.TestIdOverride = BootB;
+        var entry = Assert.Single(RetryAfterRestartStore.GetDue());
+
+        using var user = Update("git");
+        user.Package.OverridenOptions.Scope = PackageScope.User;
+        using var unknown = Update("git");
+
+        Assert.True(RetryAfterRestartStore.Matches(entry, global.Package));
+        Assert.False(RetryAfterRestartStore.Matches(entry, user.Package));
+        Assert.True(RetryAfterRestartStore.Matches(entry, unknown.Package));
+    }
+
+    [Fact]
     public void AnExplicitCustomInstallLocationIsKeptForTheRetry()
     {
         using var operation = Update("Git.Git", new InstallOptions

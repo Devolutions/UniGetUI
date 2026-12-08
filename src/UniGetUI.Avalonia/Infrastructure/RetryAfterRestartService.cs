@@ -78,9 +78,10 @@ internal static class RetryAfterRestartService
                 foreach (var entry in due)
                 {
                     var record = entry.Record;
-                    if (IsInProgress(record))
+                    if (FindOperationInProgress(entry) is { } blocker)
                     {
-                        Logger.Info($"Not retrying the {record.Kind} of {record.PackageId} after the restart yet: another operation on it is in progress");
+                        Logger.Info($"Retrying the {record.Kind} of {record.PackageId} once the operation already in progress on it has finished");
+                        RunDueWhenFinished(blocker);
                         continue;
                     }
 
@@ -126,12 +127,38 @@ internal static class RetryAfterRestartService
         }
     }
 
-    private static bool IsInProgress(OperationHistoryRecord record)
-        => AvaloniaOperationRegistry.Operations.Any(operation =>
-            operation is PackageOperation { Status: OperationStatus.InQueue or OperationStatus.Running } running
-            && running.Package.Id.Equals(record.PackageId, StringComparison.OrdinalIgnoreCase)
-            && running.Package.Manager.Id.Equals(record.ManagerName, StringComparison.OrdinalIgnoreCase)
-            && running.Package.Source.Name.Equals(record.SourceName ?? "", StringComparison.OrdinalIgnoreCase));
+    private static PackageOperation? FindOperationInProgress(RetryAfterRestartEntry entry)
+        => AvaloniaOperationRegistry.Operations
+            .OfType<PackageOperation>()
+            .FirstOrDefault(operation =>
+                operation.Status is OperationStatus.InQueue or OperationStatus.Running
+                && RetryAfterRestartStore.Matches(entry, operation.Package));
+
+    private static void RunDueWhenFinished(PackageOperation blocker)
+    {
+        void Detach()
+        {
+            blocker.OperationFinished -= OnFinished;
+            blocker.StatusChanged -= OnStatusChanged;
+        }
+
+        void OnFinished(object? sender, EventArgs e)
+        {
+            Detach();
+            _ = RunDueAsync();
+        }
+
+        void OnStatusChanged(object? sender, OperationStatus status)
+        {
+            if (status is not OperationStatus.Canceled)
+                return;
+            Detach();
+            _ = RunDueAsync();
+        }
+
+        blocker.OperationFinished += OnFinished;
+        blocker.StatusChanged += OnStatusChanged;
+    }
 
     private static async Task WaitForInstalledPackagesAsync()
     {

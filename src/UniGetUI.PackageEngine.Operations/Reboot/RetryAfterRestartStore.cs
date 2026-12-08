@@ -4,6 +4,7 @@ using UniGetUI.Core.Logging;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations.History;
+using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageOperations;
 
 namespace UniGetUI.PackageEngine.Operations.Reboot;
@@ -35,6 +36,7 @@ public static class RetryAfterRestartStore
         {
             Record = record,
             PackageScope = operation.Package.OverridenOptions.Scope,
+            VersionIsExplicit = UpdateVersionPin.HasExplicitVersion(operation.Options),
             QueuedAtUtc = DateTime.UtcNow.ToString("O"),
             BootId = BootSession.GetId(),
             UptimeTicks = BootSession.GetUptimeTicks(),

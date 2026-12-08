@@ -56,11 +56,13 @@ internal static class RetryAfterRestartService
         try
         {
             await PEInterface.WhenManagersLoaded;
-            var due = await Task.Run(RetryAfterRestartStore.GetDue);
-            if (due.Count == 0)
+            if ((await Task.Run(RetryAfterRestartStore.GetDue)).Count == 0)
                 return;
 
             await WaitForInstalledPackagesAsync();
+            var due = await Task.Run(RetryAfterRestartStore.GetDue);
+            if (due.Count == 0)
+                return;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -68,7 +70,7 @@ internal static class RetryAfterRestartService
                 foreach (var entry in due)
                 {
                     var record = entry.Record;
-                    if (OperationHistoryActionService.RunQueuedRetry(record, entry.PackageScope))
+                    if (OperationHistoryActionService.RunQueuedRetry(entry))
                     {
                         RetryAfterRestartStore.Remove(entry);
                         started.Add(record);
@@ -111,7 +113,9 @@ internal static class RetryAfterRestartService
         var deadline = DateTime.UtcNow + InstalledPackagesWaitLimit;
         while (!installed.IsLoaded && DateTime.UtcNow < deadline)
         {
-            await installed.WaitForCurrentLoadAsync();
+            var remaining = deadline - DateTime.UtcNow;
+            if (remaining > TimeSpan.Zero)
+                await Task.WhenAny(installed.WaitForCurrentLoadAsync(), Task.Delay(remaining));
             if (!installed.IsLoaded)
                 await Task.Delay(500);
         }

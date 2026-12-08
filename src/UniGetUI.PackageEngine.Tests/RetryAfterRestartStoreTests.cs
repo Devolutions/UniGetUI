@@ -145,6 +145,23 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
     }
 
     [Fact]
+    public void AnExplicitlyRequestedVersionIsKeptForTheRetry()
+    {
+        using var requested = Update("Git.Git", new InstallOptions { Version = "2.50.1", VersionIsExplicit = true });
+        using var saved = Update("Microsoft.VisualStudioCode", new InstallOptions { Version = "1.90.0" });
+
+        Assert.True(RetryAfterRestartStore.Queue(requested));
+        Assert.True(RetryAfterRestartStore.Queue(saved));
+        BootSession.TestIdOverride = BootB;
+
+        var due = RetryAfterRestartStore.GetDue();
+        var requestedEntry = Assert.Single(due, entry => entry.Record.PackageId == "Git.Git");
+        Assert.True(requestedEntry.VersionIsExplicit);
+        Assert.Contains("2.50.1", requestedEntry.Record.OptionsJson);
+        Assert.False(Assert.Single(due, entry => entry.Record.PackageId == "Microsoft.VisualStudioCode").VersionIsExplicit);
+    }
+
+    [Fact]
     public void ARetryThatCannotBeSavedIsReportedAsNotQueued()
     {
         string blockingFile = Path.Combine(Path.GetTempPath(), $"unigetui-retry-blocker-{Guid.NewGuid():N}");

@@ -6,6 +6,7 @@ using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
+using UniGetUI.PackageEngine.Operations.Reboot;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Structs;
@@ -44,8 +45,9 @@ internal static class OperationHistoryActionService
         Launch(BuildSameKindOperation(record, manager, source, LoadOptions(record)));
     }
 
-    public static bool RunQueuedRetry(OperationHistoryRecord record, string? packageScope)
+    public static bool RunQueuedRetry(RetryAfterRestartEntry entry)
     {
+        var record = entry.Record;
         if (!_packageKinds.Contains(record.Kind))
             return false;
 
@@ -53,7 +55,9 @@ internal static class OperationHistoryActionService
         if (manager is null || source is null || !manager.IsReady())
             return false;
 
-        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record), packageScope);
+        var options = LoadOptions(record);
+        options.VersionIsExplicit = entry.VersionIsExplicit && options.Version.Length > 0;
+        var operation = BuildSameKindOperation(record, manager, source, options, entry.PackageScope);
         if (operation is null)
             return false;
 

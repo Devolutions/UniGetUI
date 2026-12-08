@@ -1,7 +1,7 @@
 {
   "format": "devolutions-third-party-notices/1",
   "appName": "pinget",
-  "appVersion": "0.14.0",
+  "appVersion": "0.15.0",
   "components": [
     {
       "name": "adler2",

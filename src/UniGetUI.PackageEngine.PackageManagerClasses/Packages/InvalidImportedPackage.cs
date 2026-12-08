@@ -317,12 +317,12 @@ namespace UniGetUI.PackageEngine.PackageClasses
             get => Name;
         }
 
-        public NullSource(string name, IconType icon = IconType.Help)
+        public NullSource(string name)
         {
             Name = name;
             Url = new Uri("about:blank");
             IsVirtualManager = true;
-            IconId = icon;
+            IconId = IconType.Help;
         }
 
         /// <summary>

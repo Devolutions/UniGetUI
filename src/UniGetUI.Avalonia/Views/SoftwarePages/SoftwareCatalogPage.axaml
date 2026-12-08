@@ -133,7 +133,7 @@
                 <Panel>
                     <Button Content="{t:Translate Install}" IsVisible="{Binding ShowInstall}" IsEnabled="{Binding CanInstall}"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            ToolTip.Tip="{Binding StatusText}" ToolTip.ShowOnDisabled="True"
+                            ToolTip.Tip="{Binding StatusTip}" ToolTip.ShowOnDisabled="True"
                             Command="{Binding $parent[UserControl].((vm:SoftwareCatalogViewModel)DataContext).InstallCommand}"
                             CommandParameter="{Binding}"/>
                     <Button Content="{t:Translate Update}" IsVisible="{Binding ShowUpdate}" Classes="accent"

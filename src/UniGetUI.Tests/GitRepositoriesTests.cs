@@ -560,6 +560,21 @@ public sealed class GitRepositoriesTests : IDisposable
             double repoRight = repoLabel.TranslatePoint(new Point(repoLabel.Bounds.Width, 0), window)!.Value.X;
             double worktreeRight = worktreeLabel.TranslatePoint(new Point(worktreeLabel.Bounds.Width, 0), window)!.Value.X;
 
+            double Center(Control control) =>
+                control.TranslatePoint(new Point(control.Bounds.Width / 2, 0), window)!.Value.X;
+            double TextCenter(TextBlock text) =>
+                text.TranslatePoint(new Point(text.Bounds.Width - text.DesiredSize.Width / 2, 0), window)!.Value.X;
+            foreach ((Button header, TextBlock label) in new[]
+            {
+                (repoHeader, repoLabel),
+                (worktreeHeader, worktreeLabel),
+                (view.FindControl<Button>("RepositoryNameSort")!, view.FindControl<TextBlock>("RepositoryNameLabel")!),
+                (view.FindControl<Button>("WorktreeNameSort")!, view.FindControl<TextBlock>("WorktreeNameLabel")!),
+            })
+            {
+                Assert.InRange(Math.Abs(Center(header) - TextCenter(label)), 0, 0.75);
+            }
+
             void Click(Button button)
             {
                 Point point = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;

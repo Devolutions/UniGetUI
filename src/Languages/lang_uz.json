@@ -3162,5 +3162,8 @@
     "Homebrew needs your administrator password to update {0}.": "Homebrew'ga {0} ni yangilash uchun administrator parolingiz kerak.",
     "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Bu paketning o‘rnatilgan versiyasini o‘qib bo‘lmadi, shu sababli rejalashtirilgan vazifa uni faqat shu yerda belgilangan bo‘lsa yangilaydi.",
     "Show more": "Ko‘proq ko‘rsatish",
-    "Show less": "Kamroq ko‘rsatish"
+    "Show less": "Kamroq ko‘rsatish",
+    "The following packages cannot be installed by this script and must be installed manually:": "Quyidagi paketlarni ushbu skript orqali o‘rnatib bo‘lmaydi va ularni qo‘lda o‘rnatish kerak:",
+    "These packages were not installed by this script and must be installed manually:": "Quyidagi paketlar ushbu skript orqali o‘rnatilmadi va ularni qo‘lda o‘rnatish kerak:",
+    "{0} ({1}) from {2}": "{0} ({1}), {2} dan"
 }

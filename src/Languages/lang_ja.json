@@ -3160,5 +3160,8 @@
   "Homebrew needs your administrator password to update {0}.": "{0}をアップデートするにはHomebrewに管理者パスワードが必要です。",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "このパッケージのインストール済みバージョンを読み取れなかったため、ここでマークされている場合に限り、スケジュールされたタスクで更新されます。",
   "Show more": "もっと見る",
-  "Show less": "表示を減らす"
+  "Show less": "表示を減らす",
+  "The following packages cannot be installed by this script and must be installed manually:": "以下のパッケージはこのスクリプトではインストールできないため、手動でインストールする必要があります：",
+  "These packages were not installed by this script and must be installed manually:": "以下のパッケージはこのスクリプトではインストールされなかったため、手動でインストールする必要があります：",
+  "{0} ({1}) from {2}": "{2} の {0}（{1}）"
 }

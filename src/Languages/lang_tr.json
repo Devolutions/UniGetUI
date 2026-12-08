@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew'un {0} öğesini güncellemek için yönetici parolanıza ihtiyacı var.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Yüklü paket sürümü okunamadı; bu nedenle zamanlanmış görev, paketi yalnızca burada işaretlendiğinde günceller.",
   "Show more": "Daha fazlasını göster",
-  "Show less": "Daha az göster"
+  "Show less": "Daha az göster",
+  "The following packages cannot be installed by this script and must be installed manually:": "Aşağıdaki paketler bu betik aracılığıyla yüklenemez ve el ile yüklenmeleri gerekir:",
+  "These packages were not installed by this script and must be installed manually:": "Bu paketler bu betik aracılığıyla yüklenmedi ve el ile yüklenmeleri gerekir:",
+  "{0} ({1}) from {2}": "{2} kaynağından {0} ({1})"
 }

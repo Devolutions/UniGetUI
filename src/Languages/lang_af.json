@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew benodig jou administrateurwagwoord om {0} op te dateer.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "Die geïnstalleerde weergawe van hierdie pakket kon nie gelees word nie, daarom werk die geskeduleerde taak dit slegs op wanneer dit hier gemerk is.",
   "Show more": "Wys meer",
-  "Show less": "Wys minder"
+  "Show less": "Wys minder",
+  "The following packages cannot be installed by this script and must be installed manually:": "Die volgende pakkette kan nie deur hierdie skrip geïnstalleer word nie en moet met die hand geïnstalleer word:",
+  "These packages were not installed by this script and must be installed manually:": "Hierdie pakkette is nie deur hierdie skrip geïnstalleer nie en moet met die hand geïnstalleer word:",
+  "{0} ({1}) from {2}": "{0} ({1}) vanaf {2}"
 }

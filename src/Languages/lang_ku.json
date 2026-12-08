@@ -3167,5 +3167,8 @@
   "Homebrew needs your administrator password to update {0}.": "Homebrew بۆ نوێکردنەوەی {0} پێویستی بە وشەی نهێنیی بەڕێوەبەری تۆ هەیە.",
   "The installed version of this package could not be read, so the scheduled task updates it only when it is marked here.": "وەشانی دامەزراوی ئەم پاکێجە نەکرا بخوێندرێتەوە، بۆیە ئەرکی خشتەکراو تەنها کاتێک ئەم پاکێجە نوێ دەکاتەوە کە لێرە نیشانە کرابێت.",
   "Show more": "زیاتر پیشان بدە",
-  "Show less": "کەمتر پیشان بدە"
+  "Show less": "کەمتر پیشان بدە",
+  "The following packages cannot be installed by this script and must be installed manually:": "پاکێجەکانی خوارەوە ناتوانرێت لەلایەن ئەم سکریپتەوە دابمەزرێن و دەبێت بە دەستی دابمەزرێن:",
+  "These packages were not installed by this script and must be installed manually:": "ئەم پاکێجانە لەلایەن ئەم سکریپتەوە دامەزراونە و دەبێت بە دەستی دابمەزرێن:",
+  "{0} ({1}) from {2}": "{0} ({1}) لە {2}"
 }

@@ -177,6 +177,7 @@ public sealed class LockingProcessesTests : IDisposable
     [InlineData(LockingProcessKind.Console, "app.exe", true)]
     [InlineData(LockingProcessKind.Unknown, "git-bash.exe", true)]
     [InlineData(LockingProcessKind.Unknown, "", false)]
+    [InlineData(LockingProcessKind.Window, "", true)]
     [InlineData(LockingProcessKind.Service, "app.exe", false)]
     [InlineData(LockingProcessKind.Explorer, "explorer.exe", false)]
     [InlineData(LockingProcessKind.Critical, "System.exe", false)]
@@ -267,6 +268,15 @@ public sealed class LockingProcessesTests : IDisposable
         string list = LockingProcessNames.BulletList(processes);
 
         Assert.Equal(["• tool1.exe", "• tool2.exe", "• tool3.exe", "• tool4.exe"], list.Split('\n'));
+    }
+
+    [Theory]
+    [InlineData(LockingProcessKind.Window)]
+    [InlineData(LockingProcessKind.Console)]
+    [InlineData(LockingProcessKind.Unknown)]
+    public void AProgramWithNoNameIsNeverClosed(LockingProcessKind kind)
+    {
+        Assert.False(Locking(42, "", "", kind).CanBeClosed);
     }
 
     [Fact]

@@ -7,6 +7,7 @@ using UniGetUI.PackageEngine;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
 using UniGetUI.PackageEngine.Operations.Reboot;
+using UniGetUI.PackageEngine.PackageLoader;
 
 namespace UniGetUI.Avalonia.Infrastructure;
 
@@ -19,11 +20,21 @@ internal static class RetryAfterRestartService
 
     public static void Queue(PackageOperation operation)
     {
-        RetryAfterRestartStore.Queue(operation);
+        bool queued = RetryAfterRestartStore.Queue(operation);
         MainWindow.Instance?.UpdateSystemTrayStatus();
 
         if (MainWindow.Instance is not { } mainWindow)
             return;
+
+        if (!queued)
+        {
+            mainWindow.ShowRuntimeNotification(
+                CoreTools.Translate("{0} could not be scheduled for after the restart", operation.Package.Name),
+                CoreTools.Translate("UniGetUI could not save it. Retry it once your computer has restarted."),
+                MainWindow.RuntimeNotificationLevel.Error
+            );
+            return;
+        }
 
         mainWindow.ShowActionToast(
             CoreTools.Translate("{0} will be retried after the next restart", operation.Package.Name),
@@ -49,14 +60,17 @@ internal static class RetryAfterRestartService
             if (due.Count == 0)
                 return;
 
+            await WaitForInstalledPackagesAsync();
+
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 var started = new List<OperationHistoryRecord>();
-                foreach (var record in due)
+                foreach (var entry in due)
                 {
-                    if (OperationHistoryActionService.RunQueuedRetry(record))
+                    var record = entry.Record;
+                    if (OperationHistoryActionService.RunQueuedRetry(record, entry.PackageScope))
                     {
-                        RetryAfterRestartStore.Remove(record);
+                        RetryAfterRestartStore.Remove(entry);
                         started.Add(record);
                     }
                     else
@@ -88,4 +102,23 @@ internal static class RetryAfterRestartService
             Logger.Error(ex);
         }
     }
+
+    private static async Task WaitForInstalledPackagesAsync()
+    {
+        if (InstalledPackagesLoader.Instance is not { } installed)
+            return;
+
+        var deadline = DateTime.UtcNow + InstalledPackagesWaitLimit;
+        while (!installed.IsLoaded && DateTime.UtcNow < deadline)
+        {
+            await installed.WaitForCurrentLoadAsync();
+            if (!installed.IsLoaded)
+                await Task.Delay(500);
+        }
+
+        if (!installed.IsLoaded)
+            Logger.Warn("The installed packages were still loading; retrying the operations that were waiting for a restart anyway");
+    }
+
+    private static readonly TimeSpan InstalledPackagesWaitLimit = TimeSpan.FromMinutes(3);
 }

@@ -8,6 +8,7 @@ using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
 using UniGetUI.PackageOperations;
 
 namespace UniGetUI.Avalonia.Infrastructure;
@@ -43,7 +44,7 @@ internal static class OperationHistoryActionService
         Launch(BuildSameKindOperation(record, manager, source, LoadOptions(record)));
     }
 
-    public static bool RunQueuedRetry(OperationHistoryRecord record)
+    public static bool RunQueuedRetry(OperationHistoryRecord record, string? packageScope)
     {
         if (!_packageKinds.Contains(record.Kind))
             return false;
@@ -52,7 +53,7 @@ internal static class OperationHistoryActionService
         if (manager is null || source is null || !manager.IsReady())
             return false;
 
-        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record));
+        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record), packageScope);
         if (operation is null)
             return false;
 
@@ -98,18 +99,23 @@ internal static class OperationHistoryActionService
     }
 
     private static AbstractOperation? BuildSameKindOperation(
-        OperationHistoryRecord record, IPackageManager manager, IManagerSource source, InstallOptions options)
+        OperationHistoryRecord record,
+        IPackageManager manager,
+        IManagerSource source,
+        InstallOptions options,
+        string? packageScope = null)
     {
         string name = DisplayName(record);
+        var overrides = new OverridenInstallationOptions(packageScope);
         return record.Kind switch
         {
             "install-package" => new InstallPackageOperation(
-                new Package(name, record.PackageId, InstalledVersion(record), source, manager), options),
+                new Package(name, record.PackageId, InstalledVersion(record), source, manager, overrides), options),
             "uninstall-package" => new UninstallPackageOperation(
-                new Package(name, record.PackageId, InstalledVersion(record), source, manager), options),
+                new Package(name, record.PackageId, InstalledVersion(record), source, manager, overrides), options),
             "update-package" => new UpdatePackageOperation(
                 UpdateVersionPin.KeepRecordedTarget(
-                    new Package(name, record.PackageId, record.VersionBefore, record.VersionAfter, source, manager)
+                    new Package(name, record.PackageId, record.VersionBefore, record.VersionAfter, source, manager, overrides)
                     {
                         RequiresReinstallToUpdate = record.RequiresReinstallToUpdate is true,
                     },
@@ -201,7 +207,8 @@ internal static class OperationHistoryActionService
                 return (null, null);
             }
 
-            var source = manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName);
+            var source = manager.FindVirtualSource(record.SourceName, record.PackageId)
+                ?? manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName);
             return (manager, source);
         }
         catch (Exception ex)

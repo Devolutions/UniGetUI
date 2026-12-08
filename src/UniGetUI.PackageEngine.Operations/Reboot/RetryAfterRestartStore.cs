@@ -26,7 +26,7 @@ public static class RetryAfterRestartStore
            && operation.Role is OperationType.Install or OperationType.Update or OperationType.Uninstall
            && !IsQueued(operation.Package);
 
-    public static void Queue(PackageOperation operation)
+    public static bool Queue(PackageOperation operation)
     {
         var record = OperationHistoryRecord.FromOperation(operation, OperationHistoryRecord.StatusFailed);
         record.Output = [];
@@ -34,11 +34,13 @@ public static class RetryAfterRestartStore
         var entry = new RetryAfterRestartEntry
         {
             Record = record,
+            PackageScope = operation.Package.OverridenOptions.Scope,
             QueuedAtUtc = DateTime.UtcNow.ToString("O"),
             BootId = BootSession.GetId(),
             UptimeTicks = BootSession.GetUptimeTicks(),
         };
 
+        bool saved;
         lock (_lock)
         {
             var entries = Load();
@@ -46,11 +48,15 @@ public static class RetryAfterRestartStore
             entries.Add(entry);
             if (entries.Count > MaxEntries)
                 entries.RemoveRange(0, entries.Count - MaxEntries);
-            Save(entries);
+            saved = Save(entries);
         }
+
+        if (!saved)
+            return false;
 
         Logger.Info($"The {operation.Role} of {record.PackageId} will be retried after the next restart");
         Changed?.Invoke(null, EventArgs.Empty);
+        return true;
     }
 
     public static bool IsQueued(IPackage package)
@@ -89,7 +95,7 @@ public static class RetryAfterRestartStore
             Changed?.Invoke(null, EventArgs.Empty);
     }
 
-    public static IReadOnlyList<OperationHistoryRecord> GetDue()
+    public static IReadOnlyList<RetryAfterRestartEntry> GetDue()
     {
         lock (_lock)
         {
@@ -98,18 +104,17 @@ public static class RetryAfterRestartStore
             return Load()
                 .Where(entry => BootSession.RecordedBeforeCurrentBoot(
                     entry.BootId, entry.UptimeTicks, currentBootId, currentUptime))
-                .Select(entry => entry.Record)
                 .ToArray();
         }
     }
 
-    public static void Remove(OperationHistoryRecord record)
+    public static void Remove(RetryAfterRestartEntry due)
     {
         bool changed;
         lock (_lock)
         {
             var entries = Load();
-            changed = entries.RemoveAll(entry => entry.Record.Id == record.Id) > 0;
+            changed = entries.RemoveAll(entry => entry.Record.Id == due.Record.Id) > 0;
             if (changed)
                 Save(entries);
         }
@@ -172,7 +177,7 @@ public static class RetryAfterRestartStore
         }
     }
 
-    private static void Save(List<RetryAfterRestartEntry> entries)
+    private static bool Save(List<RetryAfterRestartEntry> entries)
     {
         try
         {
@@ -182,11 +187,13 @@ public static class RetryAfterRestartStore
             File.WriteAllText(temporaryPath, json);
             File.Move(temporaryPath, FilePath, overwrite: true);
             _cache = (FilePath, File.GetLastWriteTimeUtc(FilePath), [.. entries]);
+            return true;
         }
         catch (Exception ex)
         {
             Logger.Warn("Failed to save the list of operations to retry after a restart");
             Logger.Warn(ex);
+            return false;
         }
     }
 }

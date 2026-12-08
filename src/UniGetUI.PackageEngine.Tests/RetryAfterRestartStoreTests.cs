@@ -61,7 +61,8 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
 
         BootSession.TestIdOverride = BootB;
         BootSession.TestUptimeOverride = TimeSpan.FromMinutes(3).Ticks;
-        var record = Assert.Single(RetryAfterRestartStore.GetDue());
+        var entry = Assert.Single(RetryAfterRestartStore.GetDue());
+        var record = entry.Record;
         Assert.Equal("update-package", record.Kind);
         Assert.Equal("Git.Git", record.PackageId);
         Assert.Equal("2.51.0", record.VersionAfter);
@@ -69,7 +70,7 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
         Assert.Empty(record.Output);
         Assert.Single(RetryAfterRestartStore.GetDue());
 
-        RetryAfterRestartStore.Remove(record);
+        RetryAfterRestartStore.Remove(entry);
 
         Assert.Empty(RetryAfterRestartStore.GetDue());
         Assert.Equal(0, RetryAfterRestartStore.Count);
@@ -127,8 +128,40 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
         RetryAfterRestartStore.Cancel(git.Package);
         BootSession.TestIdOverride = BootB;
 
-        var record = Assert.Single(RetryAfterRestartStore.GetDue());
-        Assert.Equal("Microsoft.VisualStudioCode", record.PackageId);
+        var entry = Assert.Single(RetryAfterRestartStore.GetDue());
+        Assert.Equal("Microsoft.VisualStudioCode", entry.Record.PackageId);
+    }
+
+    [Fact]
+    public void ThePackageScopeIsKeptForTheRetry()
+    {
+        using var operation = Update("extras/git");
+        operation.Package.OverridenOptions.Scope = PackageScope.Global;
+
+        Assert.True(RetryAfterRestartStore.Queue(operation));
+        BootSession.TestIdOverride = BootB;
+
+        Assert.Equal(PackageScope.Global, Assert.Single(RetryAfterRestartStore.GetDue()).PackageScope);
+    }
+
+    [Fact]
+    public void ARetryThatCannotBeSavedIsReportedAsNotQueued()
+    {
+        string blockingFile = Path.Combine(Path.GetTempPath(), $"unigetui-retry-blocker-{Guid.NewGuid():N}");
+        File.WriteAllText(blockingFile, "");
+        try
+        {
+            RetryAfterRestartStore.TestFilePathOverride = Path.Combine(blockingFile, "RetryAfterRestart.json");
+            using var operation = Update("Git.Git");
+
+            Assert.False(RetryAfterRestartStore.Queue(operation));
+            Assert.Equal(0, RetryAfterRestartStore.Count);
+        }
+        finally
+        {
+            RetryAfterRestartStore.TestFilePathOverride = _tempFile;
+            File.Delete(blockingFile);
+        }
     }
 
     [Fact]

@@ -16,7 +16,6 @@ using UniGetUI.PackageEngine.Classes.Packages.Classes;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
-using UniGetUI.PackageEngine.Operations.Reboot;
 using UniGetUI.PackageOperations;
 
 namespace UniGetUI.Avalonia.Infrastructure;
@@ -71,9 +70,6 @@ public static class AvaloniaOperationRegistry
         {
             if (_errorCounts.TryRemove(op, out int errCount) && errCount > 0)
                 Interlocked.Add(ref _errorsOccurred, -errCount);
-
-            if (op is PackageOperation succeededPackageOperation)
-                RetryAfterRestartStore.Cancel(succeededPackageOperation.Package);
 
             if (!Settings.Get(Settings.K.MaintainSuccessfulInstalls))
                 _ = RemoveAfterDelayAsync(op, milliseconds: 4000);

@@ -19,8 +19,9 @@ public sealed record LockingProcess(
 )
 {
     public bool CanBeClosed =>
-        Kind is LockingProcessKind.Window or LockingProcessKind.Console
-        || (Kind is LockingProcessKind.Unknown && ExecutableName.Length > 0);
+        ExecutableName.Length > 0
+            ? Kind is LockingProcessKind.Window or LockingProcessKind.Console or LockingProcessKind.Unknown
+            : AppName.Length > 0 && Kind is LockingProcessKind.Window or LockingProcessKind.Console;
 
     public string DisplayName
     {

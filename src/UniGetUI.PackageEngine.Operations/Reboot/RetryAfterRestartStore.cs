@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Logging;
 using UniGetUI.PackageEngine.Enums;
@@ -15,6 +16,9 @@ public static class RetryAfterRestartStore
     private static readonly object _lock = new();
     private static (string Path, DateTime WriteTime, List<RetryAfterRestartEntry> Entries)? _cache;
 
+    private static JsonTypeInfo<List<RetryAfterRestartEntry>> EntriesJsonTypeInfo
+        => RetryAfterRestartJsonContext.Default.ListRetryAfterRestartEntry;
+
     public static event EventHandler? Changed;
 
     public static string? TestFilePathOverride { get; set; }
@@ -30,13 +34,16 @@ public static class RetryAfterRestartStore
     public static bool Queue(PackageOperation operation)
     {
         var record = OperationHistoryRecord.FromOperation(operation, OperationHistoryRecord.StatusFailed);
+        var options = operation.OptionsToRetryLater();
+        record.OptionsJson = options.AsJsonString();
         record.Output = [];
         record.FailureSummary = "";
         var entry = new RetryAfterRestartEntry
         {
             Record = record,
             PackageScope = operation.Package.OverridenOptions.Scope,
-            VersionIsExplicit = UpdateVersionPin.HasExplicitVersion(operation.Options),
+            VersionIsExplicit = UpdateVersionPin.HasExplicitVersion(options),
+            CustomInstallLocationIsExplicit = options.CustomInstallLocationIsExplicit,
             QueuedAtUtc = DateTime.UtcNow.ToString("O"),
             BootId = BootSession.GetId(),
             UptimeTicks = BootSession.GetUptimeTicks(),
@@ -46,7 +53,7 @@ public static class RetryAfterRestartStore
         lock (_lock)
         {
             var entries = Load();
-            entries.RemoveAll(existing => Matches(existing, record.ManagerName, record.SourceName, record.PackageId));
+            entries.RemoveAll(existing => Matches(existing, record.ManagerName, record.SourceName, record.PackageId, entry.PackageScope));
             entries.Add(entry);
             if (entries.Count > MaxEntries)
                 entries.RemoveRange(0, entries.Count - MaxEntries);
@@ -82,20 +89,8 @@ public static class RetryAfterRestartStore
         }
     }
 
-    public static void Cancel(IPackage package)
-    {
-        bool changed;
-        lock (_lock)
-        {
-            var entries = Load();
-            changed = entries.RemoveAll(entry => Matches(entry, package)) > 0;
-            if (changed)
-                Save(entries);
-        }
-
-        if (changed)
-            Changed?.Invoke(null, EventArgs.Empty);
-    }
+    public static bool Cancel(IPackage package)
+        => RemoveWhere(entry => Matches(entry, package), nothingToRemove: true);
 
     public static IReadOnlyList<RetryAfterRestartEntry> GetDue()
     {
@@ -110,28 +105,39 @@ public static class RetryAfterRestartStore
         }
     }
 
-    public static void Remove(RetryAfterRestartEntry due)
+    public static bool Remove(RetryAfterRestartEntry due)
+        => RemoveWhere(entry => entry.Record.Id == due.Record.Id, nothingToRemove: false);
+
+    private static bool RemoveWhere(Predicate<RetryAfterRestartEntry> match, bool nothingToRemove)
     {
-        bool changed;
         lock (_lock)
         {
             var entries = Load();
-            changed = entries.RemoveAll(entry => entry.Record.Id == due.Record.Id) > 0;
-            if (changed)
-                Save(entries);
+            if (entries.RemoveAll(match) == 0)
+                return nothingToRemove;
+            if (!Save(entries))
+                return false;
         }
 
-        if (changed)
-            Changed?.Invoke(null, EventArgs.Empty);
+        Changed?.Invoke(null, EventArgs.Empty);
+        return true;
     }
 
     private static bool Matches(RetryAfterRestartEntry entry, IPackage package)
-        => Matches(entry, package.Manager.Id, package.Source.Name, package.Id);
+        => Matches(entry, package.Manager.Id, package.Source.Name, package.Id, package.OverridenOptions.Scope);
 
-    private static bool Matches(RetryAfterRestartEntry entry, string managerName, string sourceName, string packageId)
+    private static bool Matches(
+        RetryAfterRestartEntry entry,
+        string managerName,
+        string sourceName,
+        string packageId,
+        string? scope)
         => entry.Record.PackageId.Equals(packageId, StringComparison.OrdinalIgnoreCase)
            && entry.Record.ManagerName.Equals(managerName, StringComparison.OrdinalIgnoreCase)
-           && (entry.Record.SourceName ?? "").Equals(sourceName, StringComparison.OrdinalIgnoreCase);
+           && (entry.Record.SourceName ?? "").Equals(sourceName, StringComparison.OrdinalIgnoreCase)
+           && (string.IsNullOrEmpty(entry.PackageScope)
+               || string.IsNullOrEmpty(scope)
+               || entry.PackageScope.Equals(scope, StringComparison.OrdinalIgnoreCase));
 
     private static List<RetryAfterRestartEntry> Load()
     {
@@ -162,7 +168,7 @@ public static class RetryAfterRestartStore
         try
         {
             string json = File.ReadAllText(path);
-            var entries = JsonSerializer.Deserialize(json, RetryAfterRestartJsonContext.Default.ListRetryAfterRestartEntry) ?? [];
+            var entries = JsonSerializer.Deserialize(json, EntriesJsonTypeInfo) ?? [];
             entries.RemoveAll(entry =>
                 entry?.Record is null
                 || string.IsNullOrEmpty(entry.Record.PackageId)
@@ -183,7 +189,7 @@ public static class RetryAfterRestartStore
     {
         try
         {
-            string json = JsonSerializer.Serialize(entries, RetryAfterRestartJsonContext.Default.ListRetryAfterRestartEntry);
+            string json = JsonSerializer.Serialize(entries, EntriesJsonTypeInfo);
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             string temporaryPath = FilePath + ".tmp";
             File.WriteAllText(temporaryPath, json);

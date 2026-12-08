@@ -57,6 +57,54 @@ public sealed class LockingProcessesTests : IDisposable
     }
 
     [Theory]
+    [InlineData(PackageScope.Machine, null)]
+    [InlineData(PackageScope.Machine, PackageScope.User)]
+    [InlineData("", "--global")]
+    [InlineData("", "-g")]
+    [InlineData("", "-Scope:AllUsers")]
+    [InlineData("", "--prefix=C:\\tools")]
+    public void AnOperationThatMayTargetAnotherInstallDoesNotLookForProgramsUsingTheFolder(
+        string requestedScope,
+        string? argumentOrDetectedScope)
+    {
+        UseLockingProcesses(Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window));
+        var package = CreatePackage();
+        var options = new InstallOptions { InstallationScope = requestedScope };
+        if (requestedScope.Length > 0)
+            package.OverridenOptions.Scope = argumentOrDetectedScope;
+        else
+            options.CustomParameters_Update = [argumentOrDetectedScope!];
+        using var operation = new InspectableUpdateOperation(package, options);
+
+        Assert.Equal(OperationVeredict.Failure, operation.GetProcessVeredictForTests(1, []));
+
+        Assert.Empty(operation.LockingProcesses);
+        Assert.False(PackageOperation.CanRetryClosingLockingApps(operation));
+    }
+
+    [Theory]
+    [InlineData(PackageScope.Machine, PackageScope.Machine, "--force")]
+    [InlineData("", PackageScope.User, "--force")]
+    [InlineData("", null, "")]
+    public void AnOperationOnTheInstallUniGetUIFoundLooksForProgramsUsingTheFolder(
+        string requestedScope,
+        string? detectedScope,
+        string argument)
+    {
+        UseLockingProcesses(Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window));
+        var package = CreatePackage();
+        package.OverridenOptions.Scope = detectedScope;
+        var options = new InstallOptions { InstallationScope = requestedScope };
+        if (argument.Length > 0)
+            options.CustomParameters_Update = [argument];
+        using var operation = new InspectableUpdateOperation(package, options);
+
+        Assert.Equal(OperationVeredict.Failure, operation.GetProcessVeredictForTests(1, []));
+
+        Assert.Equal([101], operation.LockingProcesses.Select(process => process.ProcessId));
+    }
+
+    [Theory]
     [InlineData("Terminal", "mintty.exe", "Terminal (mintty.exe)")]
     [InlineData("bash", "bash.exe", "bash.exe")]
     [InlineData("", "bash.exe", "bash.exe")]
@@ -279,6 +327,44 @@ public sealed class LockingProcessesTests : IDisposable
         Assert.False(Locking(42, "", "", kind).CanBeClosed);
     }
 
+    [Theory]
+    [InlineData(LockingProcessKind.Window)]
+    [InlineData(LockingProcessKind.Console)]
+    [InlineData(LockingProcessKind.Unknown)]
+    public void AProgramOfAnotherUserSessionIsNeverClosed(LockingProcessKind kind)
+    {
+        Assert.True(Locking(42, "Terminal", "bash.exe", kind).CanBeClosed);
+        Assert.False((Locking(42, "Terminal", "bash.exe", kind) with { InAnotherSession = true }).CanBeClosed);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(PackageScope.User, true)]
+    public void AFreshInstallLooksForProgramsOnlyWhenItsInstallIsKnown(string? detectedScope, bool scanned)
+    {
+        UseLockingProcesses(Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window));
+        var package = CreatePackage();
+        package.OverridenOptions.Scope = detectedScope;
+        using var operation = new InspectableInstallOperation(package, new InstallOptions());
+
+        Assert.Equal(OperationVeredict.Failure, operation.GetProcessVeredictForTests(1, []));
+
+        Assert.Equal(scanned, operation.LockingProcesses.Count > 0);
+    }
+
+    [Fact]
+    public void NamesTheBrokerWasToldToCloseAreNotKeptForALaterRetry()
+    {
+        using var operation = new InspectableUpdateOperation(
+            CreatePackage(),
+            new InstallOptions { KillBeforeOperation = ["code.exe"] }
+        );
+        operation.AddBrokerKillBeforeOperation(["bash.exe"]);
+
+        Assert.Equal(["code.exe", "bash.exe"], operation.Options.KillBeforeOperation);
+        Assert.Equal(["code.exe"], operation.OptionsToRetryLater().KillBeforeOperation);
+    }
+
     [Fact]
     public void BroadFoldersAreNeverScanned()
     {
@@ -413,6 +499,15 @@ public sealed class LockingProcessesTests : IDisposable
         public IReadOnlyList<InnerOperation> AttemptPreOperationsForTests() => GetAttemptPreOperations();
 
         public void ApplyRetryActionForTests(string retryMode) => ApplyRetryAction(retryMode);
+
+        public OperationVeredict GetProcessVeredictForTests(int returnCode, List<string> output)
+            => GetProcessVeredict(returnCode, output).GetAwaiter().GetResult();
+    }
+
+    private sealed class InspectableInstallOperation : InstallPackageOperation
+    {
+        public InspectableInstallOperation(IPackage package, InstallOptions options)
+            : base(package, options, IgnoreParallelInstalls: true) { }
 
         public OperationVeredict GetProcessVeredictForTests(int returnCode, List<string> output)
             => GetProcessVeredict(returnCode, output).GetAwaiter().GetResult();

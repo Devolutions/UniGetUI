@@ -182,6 +182,81 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
     }
 
     [Fact]
+    public void ACancelOrRemovalThatCannotBeSavedIsReported()
+    {
+        using var git = Update("Git.Git");
+        using var code = Update("Microsoft.VisualStudioCode");
+        Assert.True(RetryAfterRestartStore.Queue(git));
+        Assert.True(RetryAfterRestartStore.Queue(code));
+        BootSession.TestIdOverride = BootB;
+        var due = RetryAfterRestartStore.GetDue().Single(entry => entry.Record.PackageId == "Git.Git");
+
+        File.SetAttributes(_tempFile, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.False(RetryAfterRestartStore.Cancel(code.Package));
+            Assert.False(RetryAfterRestartStore.Remove(due));
+            Assert.Equal(2, RetryAfterRestartStore.Count);
+        }
+        finally
+        {
+            File.SetAttributes(_tempFile, FileAttributes.Normal);
+        }
+
+        Assert.True(RetryAfterRestartStore.Remove(due));
+        Assert.Equal(1, RetryAfterRestartStore.Count);
+    }
+
+    [Fact]
+    public void ARetryCanceledAfterItWasHandedBackIsNotClaimedAgain()
+    {
+        using var operation = Update("Git.Git");
+        Assert.True(RetryAfterRestartStore.Queue(operation));
+        BootSession.TestIdOverride = BootB;
+        var due = Assert.Single(RetryAfterRestartStore.GetDue());
+
+        Assert.True(RetryAfterRestartStore.Cancel(operation.Package));
+        Assert.True(RetryAfterRestartStore.Cancel(operation.Package));
+
+        Assert.False(RetryAfterRestartStore.Remove(due));
+    }
+
+    [Fact]
+    public void TheSamePackageInAnotherScopeIsQueuedAndCanceledSeparately()
+    {
+        using var global = Update("git");
+        global.Package.OverridenOptions.Scope = PackageScope.Global;
+        using var user = Update("git");
+        user.Package.OverridenOptions.Scope = PackageScope.User;
+
+        Assert.True(RetryAfterRestartStore.Queue(global));
+        Assert.True(RetryAfterRestartStore.Queue(user));
+        Assert.Equal(2, RetryAfterRestartStore.Count);
+
+        Assert.True(RetryAfterRestartStore.Cancel(user.Package));
+
+        Assert.True(RetryAfterRestartStore.IsQueued(global.Package));
+        Assert.False(RetryAfterRestartStore.IsQueued(user.Package));
+    }
+
+    [Fact]
+    public void AnExplicitCustomInstallLocationIsKeptForTheRetry()
+    {
+        using var operation = Update("Git.Git", new InstallOptions
+        {
+            CustomInstallLocation = @"D:\Tools\Git",
+            CustomInstallLocationIsExplicit = true,
+        });
+
+        Assert.True(RetryAfterRestartStore.Queue(operation));
+        BootSession.TestIdOverride = BootB;
+
+        var entry = Assert.Single(RetryAfterRestartStore.GetDue());
+        Assert.True(entry.CustomInstallLocationIsExplicit);
+        Assert.Contains("Tools", entry.Record.OptionsJson);
+    }
+
+    [Fact]
     public void AnOperationThatHasNotFailedCannotBeQueued()
     {
         using var operation = Update("Git.Git");

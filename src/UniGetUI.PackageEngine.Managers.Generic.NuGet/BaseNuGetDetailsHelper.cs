@@ -646,5 +646,16 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             results.Sort(StringComparer.OrdinalIgnoreCase);
             return results;
         }
+
+        public static string? GetScopedInstallLocation(string? scope, string userPath, string systemPath)
+        {
+            string[] candidates = scope switch
+            {
+                PackageScope.User => [userPath],
+                PackageScope.Machine => [systemPath],
+                _ => [userPath, systemPath],
+            };
+            return candidates.FirstOrDefault(Directory.Exists);
+        }
     }
 }

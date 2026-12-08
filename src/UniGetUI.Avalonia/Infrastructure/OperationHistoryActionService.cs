@@ -45,24 +45,20 @@ internal static class OperationHistoryActionService
         Launch(BuildSameKindOperation(record, manager, source, LoadOptions(record)));
     }
 
-    public static bool RunQueuedRetry(RetryAfterRestartEntry entry)
+    public static AbstractOperation? BuildQueuedRetry(RetryAfterRestartEntry entry)
     {
         var record = entry.Record;
         if (!_packageKinds.Contains(record.Kind))
-            return false;
+            return null;
 
         var (manager, source) = BuildContext(record);
         if (manager is null || source is null || !manager.IsReady())
-            return false;
+            return null;
 
         var options = LoadOptions(record);
         options.VersionIsExplicit = entry.VersionIsExplicit && options.Version.Length > 0;
-        var operation = BuildSameKindOperation(record, manager, source, options, entry.PackageScope);
-        if (operation is null)
-            return false;
-
-        Launch(operation);
-        return true;
+        options.CustomInstallLocationIsExplicit = entry.CustomInstallLocationIsExplicit;
+        return BuildSameKindOperation(record, manager, source, options, entry.PackageScope);
     }
 
     /// <summary>Retry modes offered for a failed package operation, mirroring the live-operations retry menu.</summary>
@@ -193,7 +189,7 @@ internal static class OperationHistoryActionService
         }
     }
 
-    private static void Launch(AbstractOperation? op)
+    public static void Launch(AbstractOperation? op)
     {
         if (op is null) return;
         AvaloniaOperationRegistry.Add(op);

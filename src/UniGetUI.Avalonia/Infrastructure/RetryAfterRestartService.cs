@@ -4,6 +4,7 @@ using UniGetUI.Avalonia.Views;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine;
+using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
 using UniGetUI.PackageEngine.Operations.Reboot;
@@ -47,8 +48,15 @@ internal static class RetryAfterRestartService
 
     public static void Cancel(PackageOperation operation)
     {
-        RetryAfterRestartStore.Cancel(operation.Package);
+        bool canceled = RetryAfterRestartStore.Cancel(operation.Package);
         MainWindow.Instance?.UpdateSystemTrayStatus();
+
+        if (!canceled)
+            MainWindow.Instance?.ShowRuntimeNotification(
+                CoreTools.Translate("{0} is still scheduled for after the restart", operation.Package.Name),
+                CoreTools.Translate("UniGetUI could not save the change, so it will still retry it after the restart."),
+                MainWindow.RuntimeNotificationLevel.Error
+            );
     }
 
     public static async Task RunDueAsync()
@@ -70,15 +78,28 @@ internal static class RetryAfterRestartService
                 foreach (var entry in due)
                 {
                     var record = entry.Record;
-                    if (OperationHistoryActionService.RunQueuedRetry(entry))
+                    if (IsInProgress(record))
                     {
-                        RetryAfterRestartStore.Remove(entry);
-                        started.Add(record);
+                        Logger.Info($"Not retrying the {record.Kind} of {record.PackageId} after the restart yet: another operation on it is in progress");
+                        continue;
                     }
-                    else
+
+                    var operation = OperationHistoryActionService.BuildQueuedRetry(entry);
+                    if (operation is null)
                     {
                         Logger.Warn($"Could not retry the {record.Kind} of {record.PackageId} after the restart: its package manager is not available. UniGetUI will try again the next time it starts");
+                        continue;
                     }
+
+                    if (!RetryAfterRestartStore.Remove(entry))
+                    {
+                        operation.Dispose();
+                        Logger.Warn($"Did not retry the {record.Kind} of {record.PackageId} after the restart: it was canceled meanwhile, or could not be removed from the list of operations to retry");
+                        continue;
+                    }
+
+                    OperationHistoryActionService.Launch(operation);
+                    started.Add(record);
                 }
 
                 if (started.Count == 0)
@@ -104,6 +125,13 @@ internal static class RetryAfterRestartService
             Logger.Error(ex);
         }
     }
+
+    private static bool IsInProgress(OperationHistoryRecord record)
+        => AvaloniaOperationRegistry.Operations.Any(operation =>
+            operation is PackageOperation { Status: OperationStatus.InQueue or OperationStatus.Running } running
+            && running.Package.Id.Equals(record.PackageId, StringComparison.OrdinalIgnoreCase)
+            && running.Package.Manager.Id.Equals(record.ManagerName, StringComparison.OrdinalIgnoreCase)
+            && running.Package.Source.Name.Equals(record.SourceName ?? "", StringComparison.OrdinalIgnoreCase));
 
     private static async Task WaitForInstalledPackagesAsync()
     {

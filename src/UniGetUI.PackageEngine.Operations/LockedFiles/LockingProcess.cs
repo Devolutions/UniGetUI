@@ -18,10 +18,15 @@ public sealed record LockingProcess(
     LockingProcessKind Kind
 )
 {
+    public bool InAnotherSession { get; init; }
+
     public bool CanBeClosed =>
-        ExecutableName.Length > 0
-            ? Kind is LockingProcessKind.Window or LockingProcessKind.Console or LockingProcessKind.Unknown
-            : AppName.Length > 0 && Kind is LockingProcessKind.Window or LockingProcessKind.Console;
+        !InAnotherSession
+        && (
+            ExecutableName.Length > 0
+                ? Kind is LockingProcessKind.Window or LockingProcessKind.Console or LockingProcessKind.Unknown
+                : AppName.Length > 0 && Kind is LockingProcessKind.Window or LockingProcessKind.Console
+        );
 
     public string DisplayName
     {

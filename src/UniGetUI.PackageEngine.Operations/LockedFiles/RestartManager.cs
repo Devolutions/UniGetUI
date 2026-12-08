@@ -168,6 +168,7 @@ internal static unsafe partial class RestartManager
     private static IReadOnlyList<LockingProcess> ReadProcesses(RmProcessInfo* infos, int count)
     {
         var processes = new List<LockingProcess>(count);
+        int currentSession = Process.GetCurrentProcess().SessionId;
         for (int i = 0; i < count; i++)
         {
             RmProcessInfo* info = infos + i;
@@ -179,7 +180,10 @@ internal static unsafe partial class RestartManager
                 new string(info->AppName).Trim(),
                 ReadExecutableName(processId),
                 KindFor(info->ApplicationType)
-            ));
+            )
+            {
+                InAnotherSession = info->TsSessionId != (uint)currentSession,
+            });
         }
         return processes;
     }

@@ -226,8 +226,8 @@ namespace UniGetUI.PackageEngine.Operations
             OperationSucceeded += (_, _) => RecordPendingRebootState();
             OperationSucceeded += (_, _) =>
             {
-                if (!IsReinstallStep)
-                    RetryAfterRestartStore.Cancel(Package);
+                if (!IsReinstallStep && !RetryAfterRestartStore.Cancel(Package))
+                    Logger.Error($"The {CommandRole} of {Package.Id} succeeded, but its retry after the next restart could not be removed and may run again");
             };
             OperationSucceeded += (_, _) => SuccessHandled = HandleSuccess();
             OperationFailed += (_, _) => HandleFailure();
@@ -1455,7 +1455,15 @@ namespace UniGetUI.PackageEngine.Operations
             _closeRunningAppProcessNames = names;
         }
 
-        private void AddBrokerKillBeforeOperation(IReadOnlyList<string> names)
+        internal InstallOptions OptionsToRetryLater()
+        {
+            var options = Options.Copy();
+            foreach (var processName in _brokerKillBeforeOperationAdded)
+                options.KillBeforeOperation.Remove(processName);
+            return options;
+        }
+
+        internal void AddBrokerKillBeforeOperation(IReadOnlyList<string> names)
         {
             foreach (var processName in names)
             {
@@ -1577,6 +1585,12 @@ namespace UniGetUI.PackageEngine.Operations
             if (!explainable || !LockingProcessFinder.IsAvailable)
                 return;
 
+            if (!TargetsTheDetectedInstall())
+            {
+                Logger.Info($"Not looking for programs using the files of {Package.Id}: the {CommandRole} may target another installation than the one UniGetUI found");
+                return;
+            }
+
             string? installLocation;
             try
             {
@@ -1612,6 +1626,42 @@ namespace UniGetUI.PackageEngine.Operations
                 CoreTools.Translate("Close them, then try again")
             );
         }
+
+        private bool TargetsTheDetectedInstall()
+        {
+            if (!Package.Manager.Capabilities.SupportsCustomScopes)
+                return true;
+
+            if (Role is OperationType.Install && string.IsNullOrEmpty(Package.OverridenOptions.Scope))
+                return false;
+
+            if (
+                Options.InstallationScope.Length > 0
+                && !Options.InstallationScope.Equals(Package.OverridenOptions.Scope, StringComparison.OrdinalIgnoreCase)
+            )
+                return false;
+
+            List<string> customParameters = CommandRole switch
+            {
+                OperationType.Update => Options.CustomParameters_Update,
+                OperationType.Uninstall => Options.CustomParameters_Uninstall,
+                _ => Options.CustomParameters_Install,
+            };
+            return !customParameters.Any(ChangesInstallScope);
+        }
+
+        private static bool ChangesInstallScope(string argument)
+        {
+            if (!argument.StartsWith('-'))
+                return false;
+
+            string name = argument.TrimStart('-').Split([':', '='], 2)[0];
+            return name.Equals("g", StringComparison.OrdinalIgnoreCase)
+                || ScopeArgumentWords.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static readonly string[] ScopeArgumentWords =
+            ["scope", "global", "user", "system", "machine", "prefix", "root", "target", "location", "path"];
 
         private void ExplainNotApplicableUpdate(List<string> output, int returnCode)
         {

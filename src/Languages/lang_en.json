@@ -3180,5 +3180,7 @@
   "Retry after the next restart": "Retry after the next restart",
   "Don't retry after the restart": "Don't retry after the restart",
   "{0} could not be scheduled for after the restart": "{0} could not be scheduled for after the restart",
-  "UniGetUI could not save it. Retry it once your computer has restarted.": "UniGetUI could not save it. Retry it once your computer has restarted."
+  "UniGetUI could not save it. Retry it once your computer has restarted.": "UniGetUI could not save it. Retry it once your computer has restarted.",
+  "{0} is still scheduled for after the restart": "{0} is still scheduled for after the restart",
+  "UniGetUI could not save the change, so it will still retry it after the restart.": "UniGetUI could not save the change, so it will still retry it after the restart."
 }

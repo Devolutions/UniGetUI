@@ -5,7 +5,6 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
-using UniGetUI.PackageEngine.Managers.Chocolatey;
 using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
 using UniGetUI.PackageEngine.Operations;
@@ -857,11 +856,11 @@ public sealed class PowerShell7ManagerTests : IDisposable
         Directory.CreateDirectory(systemPath);
         try
         {
-            Assert.Equal(systemPath, PowerShell7DetailsHelper.GetInstallLocation(PackageScope.Machine, userPath, systemPath));
-            Assert.Equal(userPath, PowerShell7DetailsHelper.GetInstallLocation(PackageScope.User, userPath, systemPath));
-            Assert.Equal(userPath, PowerShell7DetailsHelper.GetInstallLocation(null, userPath, systemPath));
+            Assert.Equal(systemPath, BaseNuGetDetailsHelper.GetScopedInstallLocation(PackageScope.Machine, userPath, systemPath));
+            Assert.Equal(userPath, BaseNuGetDetailsHelper.GetScopedInstallLocation(PackageScope.User, userPath, systemPath));
+            Assert.Equal(userPath, BaseNuGetDetailsHelper.GetScopedInstallLocation(null, userPath, systemPath));
             Directory.Delete(systemPath);
-            Assert.Null(PowerShell7DetailsHelper.GetInstallLocation(PackageScope.Machine, userPath, systemPath));
+            Assert.Null(BaseNuGetDetailsHelper.GetScopedInstallLocation(PackageScope.Machine, userPath, systemPath));
         }
         finally
         {

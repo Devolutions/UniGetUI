@@ -499,6 +499,29 @@ public sealed class MorePageTests : IDisposable
     }, CancellationToken.None);
 
     [Fact]
+    public Task ShowingAHiddenPageKeepsItsMenuEntryAndFocus() => _session.Dispatch(() =>
+    {
+        var (window, vm, view) = ShowSidebar();
+        var more = view.FindControl<ListBoxItem>("MoreNavBtn")!;
+        vm.MovePageToMore(PageType.Updates);
+        Dispatcher.UIThread.RunJobs();
+        ContextMenu menu = OpenSidebarMenu(window, view, more);
+        MenuItem[] entries = [.. menu.Items.OfType<MenuItem>()];
+        MenuItem updates = entries.Single(item => (string?)item.Header == Name(PageType.Updates));
+        updates.Focus(NavigationMethod.Directional);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(updates.IsFocused);
+
+        ToggleMenuItem(menu, Name(PageType.Updates));
+
+        Assert.Equal([PageType.Discover, PageType.Installed, PageType.Bundles, PageType.Updates], vm.NavigationPages);
+        Assert.Equal(entries, menu.Items.OfType<MenuItem>());
+        Assert.True(updates.IsChecked);
+        Assert.True(updates.IsFocused);
+        menu.Close();
+    }, CancellationToken.None);
+
+    [Fact]
     public Task TheSidebarMenuResetRestoresTheDefaultPages() => _session.Dispatch(() =>
     {
         var (window, vm, view) = ShowSidebar();

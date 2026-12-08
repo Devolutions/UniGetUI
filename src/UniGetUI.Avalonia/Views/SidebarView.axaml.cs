@@ -67,6 +67,7 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
     private readonly Dictionary<PageType, MenuItem> _showHideItems = [];
     private readonly Dictionary<PageType, bool> _showHideShown = [];
     private ContextMenu? _showHideMenu;
+    private bool _showHideRefreshQueued;
 
     private const double DragThreshold = 6d;
     private const double PillHeight = 16d;
@@ -185,10 +186,10 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
         {
             ApplyNavigationOrder(vm.NavigationPages);
             SyncListBoxSelection(vm.SelectedPageType);
-            RefreshShowHideMenu();
+            QueueShowHideMenuRefresh();
         }
         else if (args.PropertyName == nameof(SidebarViewModel.MorePages))
-            RefreshShowHideMenu();
+            QueueShowHideMenuRefresh();
 #if UNIGETUI_XCODE_EXTENSION
         else if (args.PropertyName is nameof(SidebarViewModel.XcodeBadgeCount)
                  or nameof(SidebarViewModel.XcodeBadgeVisible)
@@ -595,7 +596,7 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
             item.Click += (_, _) =>
             {
                 SetPageShown(page, button, show: !_showHideShown.GetValueOrDefault(page));
-                Dispatcher.UIThread.Post(RefreshShowHideMenu);
+                QueueShowHideMenuRefresh();
             };
             _showHideItems[page] = item;
             menu.Items.Add(item);
@@ -611,6 +612,19 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
         };
         menu.Items.Add(reset);
         return true;
+    }
+
+    private void QueueShowHideMenuRefresh()
+    {
+        if (_showHideRefreshQueued)
+            return;
+
+        _showHideRefreshQueued = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _showHideRefreshQueued = false;
+            RefreshShowHideMenu();
+        });
     }
 
     private void RefreshShowHideMenu()

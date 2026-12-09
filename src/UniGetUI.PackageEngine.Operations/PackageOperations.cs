@@ -2266,10 +2266,17 @@ namespace UniGetUI.PackageEngine.Operations
                 options,
                 OperationType.Update,
                 GetBrokerInstallLocation(package, options, OperationType.Update));
-            using var client = CreateBrokerClient(requestedElevation: true);
-            await client.GetCapabilities(cancellationToken);
-            BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
-            return decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision);
+            // An update that starts unelevated (Chocolatey) is retried elevated: both are asked.
+            bool[] elevations = BrokerRequestValidator.RequestsElevation(package, options) ? [true] : [false, true];
+            foreach (bool elevated in elevations)
+            {
+                using var client = CreateBrokerClient(requestedElevation: elevated);
+                await client.GetCapabilities(cancellationToken);
+                BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
+                if (decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision))
+                    return true;
+            }
+            return false;
         }
 
         private static BrokerClient CreateBrokerClient(bool requestedElevation) =>

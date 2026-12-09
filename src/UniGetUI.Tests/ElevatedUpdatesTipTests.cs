@@ -64,6 +64,17 @@ public sealed class ElevatedUpdatesTipTests
     }
 
     [Fact]
+    public void AnUpdateThatNeededWinGetsLocalIdentifierIsNotOne()
+    {
+        // The Agent cannot retry with the installed entry's identifier.
+        var package = Update();
+        package.OverridenOptions.WinGet_UseLocalIdentifier = true;
+        using var operation = new UpdatePackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        Assert.False(ElevatedUpdatesTip.IsPlainUpdate(operation));
+    }
+
+    [Fact]
     public void AnUpdateThatUninstallsFirstIsNotOne()
     {
         // The Agent never uninstalls before updating, so delegating changes what this update does.

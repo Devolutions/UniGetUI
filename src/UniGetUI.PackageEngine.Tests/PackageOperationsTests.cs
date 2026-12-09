@@ -4803,12 +4803,42 @@ public sealed class PackageOperationsTests
         try
         {
             bool result = await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
-                package, new InstallOptions(), CancellationToken.None);
+                package, new InstallOptions { RunAsAdministrator = true }, CancellationToken.None);
 
             Assert.Equal(denied, result);
             var request = Assert.Single(transport.EvaluatedRequests);
             Assert.Equal(BrokerApiElevation.Elevated, request.Client?.RequestedElevation);
             Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task AnUpdateThatStartsUnelevatedIsAskedAboutBothItsRequests(bool runsAsAdministrator, bool denied)
+    {
+        // Chocolatey starts unelevated and retries elevated: a rule denying the first request
+        // refuses the update before its retry.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                ? null
+                : RuleDenial("no-standard-contoso"),
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.Equal(denied, await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions { RunAsAdministrator = runsAsAdministrator }, CancellationToken.None));
         }
         finally
         {

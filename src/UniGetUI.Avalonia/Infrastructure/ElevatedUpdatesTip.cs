@@ -62,6 +62,11 @@ internal static class ElevatedUpdatesTip
         if (operation.Options.UninstallBeforeUpdate || operation.Package.RequiresReinstallToUpdate)
             return false;
 
+        // WinGet's retry with the installed entry's identifier exists only here: the Agent would
+        // select the catalog package, which is what failed.
+        if (operation.Package.OverridenOptions.WinGet_UseLocalIdentifier)
+            return false;
+
         try
         {
             var options = BrokerRequestBuilder.Build(

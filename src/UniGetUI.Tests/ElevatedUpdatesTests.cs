@@ -369,6 +369,23 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task TurningOffRemovesADisabledManagedRuleAndStopsDelegating()
+    {
+        // The managed rule was disabled after the page was read: nothing allows the updates, but
+        // the rule is still there and delegation still on.
+        PolicyEditorDraftDocument draft = ElevatedUpdatesRule.WithRule(Draft(DenyRule("block-contoso")));
+        draft.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Enabled = false;
+        var harness = new Harness(Active(draft)) { Delegation = true };
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOffAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        PolicyDraftDocument written = PolicyDraftDocument.ParseJson(harness.Write.LastRequest!.Draft.GetRawText());
+        Assert.Equal(["block-contoso"], written.Rules.Select(rule => rule.Id));
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
     public async Task TurningOffKeepsDelegatingWhenThePolicyDefaultStillAllows()
     {
         // A Deny rule hides the managed rule, so turning off removes it; the Allow default still

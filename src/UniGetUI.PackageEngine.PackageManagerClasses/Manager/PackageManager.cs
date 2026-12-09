@@ -348,6 +348,13 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
                     return;
                 }
 
+                if (!IsEnabledByDefault && _recordOptInDisabledState())
+                {
+                    Status = new() { Version = CoreTools.Translate("{0} is disabled", DisplayName) };
+                    Logger.ImportantInfo($"{Name} is off until it is enabled in Settings");
+                    return;
+                }
+
                 // Find package manager executable; until it answers, absence is unproven.
                 Status.Probed = false;
                 _loadManagerExecutableFile(
@@ -654,6 +661,13 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
             return !Settings.GetDictionaryItem<string, bool>(Settings.K.DisabledManagers, Name);
         }
 
+        /// <summary>
+        /// Whether the manager turns itself on the first time it is found. A manager that returns
+        /// false is recorded as disabled on its first initialization, before its executable is
+        /// looked for, and stays off until the user enables it.
+        /// </summary>
+        protected virtual bool IsEnabledByDefault => true;
+
         private static readonly object _defaultEnabledStateLock = new();
 
         private bool _recordDefaultEnabledState(bool found)
@@ -665,6 +679,18 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
 
                 Settings.SetDictionaryItem(Settings.K.DisabledManagers, Name, !found);
                 return !found;
+            }
+        }
+
+        private bool _recordOptInDisabledState()
+        {
+            lock (_defaultEnabledStateLock)
+            {
+                if (Settings.DictionaryContainsKey<string, bool>(Settings.K.DisabledManagers, Name))
+                    return false;
+
+                Settings.SetDictionaryItem(Settings.K.DisabledManagers, Name, true);
+                return true;
             }
         }
 

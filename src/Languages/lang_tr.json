@@ -3170,5 +3170,6 @@
   "Show less": "Daha az göster",
   "The following packages cannot be installed by this script and must be installed manually:": "Aşağıdaki paketler bu betik aracılığıyla yüklenemez ve el ile yüklenmeleri gerekir:",
   "These packages were not installed by this script and must be installed manually:": "Bu paketler bu betik aracılığıyla yüklenmedi ve el ile yüklenmeleri gerekir:",
-  "{0} ({1}) from {2}": "{2} kaynağından {0} ({1})"
+  "{0} ({1}) from {2}": "{2} kaynağından {0} ({1})",
+  "Reset the navigation menu": "Gezinme menüsünü sıfırla"
 }

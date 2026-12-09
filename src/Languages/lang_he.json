@@ -3170,5 +3170,6 @@
   "Show less": "הצג פחות",
   "The following packages cannot be installed by this script and must be installed manually:": "לא ניתן להתקין את החבילות הבאות באמצעות סקריפט זה, ויש להתקין אותן באופן ידני:",
   "These packages were not installed by this script and must be installed manually:": "החבילות הבאות לא הותקנו באמצעות סקריפט זה, ויש להתקין אותן באופן ידני:",
-  "{0} ({1}) from {2}": "{0} ({1}) מ-{2}"
+  "{0} ({1}) from {2}": "{0} ({1}) מ-{2}",
+  "Reset the navigation menu": "אפס את תפריט הניווט"
 }

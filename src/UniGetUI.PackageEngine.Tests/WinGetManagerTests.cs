@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Devolutions.Pinget.Core;
+using Microsoft.Win32;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
@@ -15,6 +16,7 @@ using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Assertions;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Fakes;
@@ -190,6 +192,133 @@ public sealed class WinGetManagerTests : IDisposable
             .Build();
 
         Assert.True(await loader.EvaluatePackageAsync(update));
+    }
+
+    [Fact]
+    public void EveryInstalledAndUpdateRowIsKeptAndPublishedForTheMicrosoftStoreManager()
+    {
+        var manager = new TestableWinGet();
+        IManagerSource msstoreCatalogSource = manager.Properties.KnownSources.Single(s => s.Name == "msstore");
+        var wingetPackage = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.DefaultSource)
+            .WithName("Contoso Tool")
+            .WithId("Contoso.Tool")
+            .WithVersion("1.2.3")
+            .Build();
+        // Win32 Store app, as `winget list` shows it: its Product ID from the msstore source.
+        var discord = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(msstoreCatalogSource)
+            .WithName("Discord")
+            .WithId("XPDC2RH70K22MN")
+            .WithVersion("1.0.9271")
+            .Build();
+        var localPcPackage = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.LocalPcSource)
+            .WithName("Local App")
+            .WithId("ARP\\Machine\\X64\\LocalApp")
+            .WithVersion("1.0.0")
+            .Build();
+        // MSIX Store app, as `winget list` shows it.
+        var calculator = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.MicrosoftStoreSource)
+            .WithName("Windows Calculator")
+            .WithId("MSIX\\Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe")
+            .WithVersion("11.2607.0.0")
+            .Build();
+        var edge = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.MicrosoftStoreSource)
+            .WithName("Microsoft Edge")
+            .WithId("MSIX\\Microsoft.MicrosoftEdge.Stable_152.0.4191.66_neutral__8wekyb3d8bbwe")
+            .WithVersion("152.0.4191.66")
+            .Build();
+        var discordUpdate = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(msstoreCatalogSource)
+            .WithName("Discord")
+            .WithId("XPDC2RH70K22MN")
+            .WithVersion("1.0.9271")
+            .WithNewVersion("1.0.9280")
+            .Build();
+        var toolUpdate = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(manager.DefaultSource)
+            .WithName("Contoso Tool")
+            .WithId("Contoso.Tool")
+            .WithVersion("1.2.3")
+            .WithNewVersion("1.3.0")
+            .Build();
+
+        WinGetHelper.Instance = new TestWinGetManagerHelper
+        {
+            GetInstalledPackagesHandler = () => [wingetPackage, discord, localPcPackage, calculator, edge],
+            GetAvailableUpdatesHandler = () => [toolUpdate, discordUpdate],
+        };
+
+        // WinGet comes first: it keeps every row, Store apps included, so they keep WinGet's uninstall.
+        Assert.Equal(
+            [wingetPackage.Id, discord.Id, localPcPackage.Id, calculator.Id, edge.Id],
+            manager.InvokeGetInstalledPackages().Select(p => p.Id)
+        );
+        Assert.Equal([toolUpdate.Id, discordUpdate.Id], manager.InvokeGetAvailableUpdates().Select(p => p.Id));
+
+        // The rows are published for the Microsoft Store manager, which leaves out what WinGet lists.
+        Assert.Equal(
+            [wingetPackage.Id, discord.Id, localPcPackage.Id, calculator.Id, edge.Id],
+            manager.PeekInstalledRows(TimeSpan.Zero)!.Select(p => p.Id)
+        );
+        Assert.Equal([toolUpdate.Id, discordUpdate.Id], manager.PeekUpdateRows(TimeSpan.Zero)!.Select(p => p.Id));
+
+        // A failed listing publishes no rows, so the Microsoft Store manager hides nothing.
+        WinGetHelper.Instance = new TestWinGetManagerHelper
+        {
+            GetInstalledPackagesHandler = () => throw new InvalidOperationException("winget failed"),
+        };
+        Assert.Throws<InvalidOperationException>(manager.InvokeGetInstalledPackages);
+        Assert.Null(manager.PeekInstalledRows(TimeSpan.Zero));
+    }
+
+    [Fact]
+    public void PublishedRowsWaitForAListingInProgress()
+    {
+        var manager = new TestableWinGet();
+        var row = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        using var release = new ManualResetEventSlim();
+        using var started = new ManualResetEventSlim();
+        WinGetHelper.Instance = new TestWinGetManagerHelper
+        {
+            GetInstalledPackagesHandler = () =>
+            {
+                started.Set();
+                release.Wait(TimeSpan.FromSeconds(30));
+                return [row];
+            },
+        };
+
+        // Nothing listed yet, and no listing started: at startup the first one may still be on its
+        // way, so a reader waits for it too. A short wait gives up with no rows.
+        Assert.Null(manager.PeekInstalledRows(TimeSpan.FromMilliseconds(50)));
+        Task<IReadOnlyList<IPackage>?> early = Task.Run(() => manager.PeekInstalledRows(TimeSpan.FromSeconds(30)));
+
+        Task listing = Task.Run(manager.InvokeGetInstalledPackages);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(30)));
+
+        // While it runs, a short wait gives up, and a longer one gets the rows it finds.
+        Assert.Null(manager.PeekInstalledRows(TimeSpan.FromMilliseconds(50)));
+        Task<IReadOnlyList<IPackage>?> waiting = Task.Run(() => manager.PeekInstalledRows(TimeSpan.FromSeconds(30)));
+        release.Set();
+        Assert.Equal([row.Id], waiting.GetAwaiter().GetResult()!.Select(p => p.Id));
+        Assert.Equal([row.Id], early.GetAwaiter().GetResult()!.Select(p => p.Id));
+        listing.GetAwaiter().GetResult();
+
+        // Once a listing has been published, a reader with nothing running gets it at once.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal([row.Id], manager.PeekInstalledRows(TimeSpan.FromSeconds(30))!.Select(p => p.Id));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
     }
 
     [Theory]
@@ -1545,6 +1674,129 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal("Valve.Steam", installed.Id);
         Assert.Equal("winget", installed.Source.Name);
         Assert.Equal("Valve.Steam", Assert.Single(helper.BuildUpdatePackages(response)).Id);
+    }
+
+    [Fact]
+    public void PingetCliHelperKeepsTheInstalledEntryOfACatalogLinkedRow()
+    {
+        var helper = new PingetCliHelper(new WinGet(), @"C:\Program Files\UniGetUI\pinget.exe");
+        ListResponse response = PingetCorrelatedListResponse("OpenTTD.OpenTTD", @"ARP\Machine\X86\OpenTTD");
+
+        Package installed = Assert.Single(helper.BuildInstalledPackages(response));
+        Assert.Equal("OpenTTD.OpenTTD", installed.Id);
+        Assert.Equal(new ArpInstalledEntry(ArpHive.Machine, ArpView.Registry32, "OpenTTD"), installed.InstalledEntry);
+        Assert.Equal(@"D:\SteamLibrary\steamapps\common\OpenTTD", installed.InstallLocation);
+    }
+
+    [Fact]
+    public void PingetCliHelperNamesTheEntryOfAnUncorrelatedRowFromItsId()
+    {
+        var helper = new PingetCliHelper(new WinGet(), @"C:\Program Files\UniGetUI\pinget.exe");
+        ListResponse response = PingetCliHelper.DeserializeJson<ListResponse>(
+            """
+            {
+                "Matches": [
+                    {
+                        "Name": "Some Tool",
+                        "Id": "ARP\\User\\X64\\SomeTool",
+                        "LocalId": null,
+                        "InstalledVersion": "1.0",
+                        "AvailableVersion": null,
+                        "SourceName": null,
+                        "PackageFamilyNames": [],
+                        "ProductCodes": [],
+                        "UpgradeCodes": []
+                    }
+                ],
+                "Warnings": [],
+                "Truncated": false
+            }
+            """);
+
+        Package installed = Assert.Single(helper.BuildInstalledPackages(response));
+        Assert.Equal(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "SomeTool"), installed.InstalledEntry);
+    }
+
+    [Theory]
+    [InlineData(@"ARP\Machine\X64\Git_is1", ArpHive.Machine, ArpView.Registry64, "Git_is1")]
+    [InlineData(@"ARP\User\X64\{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1", ArpHive.User, ArpView.Registry64, "{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1")]
+    [InlineData(@"ARP\Machine\X86\Mozilla Firefox 133.0 (x86 en-US)", ArpHive.Machine, ArpView.Registry32, "Mozilla Firefox 133.0 (x86 en-US)")]
+    [InlineData(@"ARP\Machine\Arm64\7-Zip", ArpHive.Machine, ArpView.Registry64, "7-Zip")]
+    public void WinGetLocalIdentifiersNameTheirAppsAndFeaturesEntry(string localId, ArpHive hive, ArpView view, string key)
+    {
+        Assert.Equal(new ArpInstalledEntry(hive, view, key), WinGetInstalledEntry.FromLocalId(localId));
+    }
+
+    [Fact]
+    public void WinGetMsixLocalIdentifiersNameTheirPackageFamily()
+    {
+        const string fullName = "Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe";
+        var expected = new MsixInstalledEntry("Microsoft.VisualStudioCode_8wekyb3d8bbwe", fullName);
+
+        Assert.Equal(expected, WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName));
+        Assert.Equal(expected, WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName, ["Microsoft.VisualStudioCode_8wekyb3d8bbwe"]));
+        Assert.Null(WinGetInstalledEntry.FromLocalId(@"MSIX\" + fullName, ["Contoso.Other_8wekyb3d8bbwe"]));
+        Assert.Null(WinGetInstalledEntry.FromLocalId("MSIX\\Contoso.App_1.0.0.0_neutral__8we\0kyb3d8bbwe"));
+    }
+
+    [Fact]
+    public void WinGetAsksForFamilyNamesOnlyForMsixIdentifiers()
+    {
+        int reads = 0;
+        IReadOnlyList<string> Read() { reads++; return ["Microsoft.VisualStudioCode_8wekyb3d8bbwe"]; }
+
+        Assert.Null(NativeWinGetHelper.ReadMsixFamilyNames(@"ARP\Machine\X64\Git_is1", Read));
+        Assert.Null(NativeWinGetHelper.ReadMsixFamilyNames(null, Read));
+        Assert.Equal(0, reads);
+        Assert.Equal(
+            ["Microsoft.VisualStudioCode_8wekyb3d8bbwe"],
+            NativeWinGetHelper.ReadMsixFamilyNames(@"MSIX\Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe", Read));
+        // A failed read loses the cross-check, not the row.
+        Assert.Null(NativeWinGetHelper.ReadMsixFamilyNames(
+            @"MSIX\Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe",
+            () => throw new System.Runtime.InteropServices.COMException("server gone")));
+    }
+
+    [Fact]
+    public void WinGetInstallLocationsAreReadFromTheEntryRatherThanTheComServer()
+    {
+        // GetMetadata(InstalledLocation) crashes WinGet's COM server before 1.11 when the value is
+        // absent (microsoft/winget-cli#5349); the entry's own key is read instead.
+        string root = $@"Software\UniGetUI.Tests\{Guid.NewGuid():N}";
+        try
+        {
+            using (var withLocation = Registry.CurrentUser.CreateSubKey($@"{root}\SomeTool_is1"))
+                withLocation.SetValue("InstallLocation", @"C:\Users\Test\AppData\Local\Programs\SomeTool");
+            using (Registry.CurrentUser.CreateSubKey($@"{root}\NoLocation_is1")) { }
+
+            Assert.Equal(
+                @"C:\Users\Test\AppData\Local\Programs\SomeTool",
+                WinGetInstalledEntry.ReadInstallLocation(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "SomeTool_is1"), root)
+            );
+            Assert.Null(WinGetInstalledEntry.ReadInstallLocation(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "NoLocation_is1"), root));
+            Assert.Null(WinGetInstalledEntry.ReadInstallLocation(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "Missing_is1"), root));
+            Assert.Null(WinGetInstalledEntry.ReadInstallLocation(
+                new MsixInstalledEntry("Microsoft.VisualStudioCode_8wekyb3d8bbwe", "Microsoft.VisualStudioCode_1.0.140.0_neutral__8wekyb3d8bbwe"), root));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(root, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Git.Git")]
+    [InlineData(@"ARP\Machine\X64\")]
+    [InlineData(@"ARP\Machine\X64\Outer\Inner")]
+    [InlineData("ARP\\Machine\\X64\\Git\0_is1")]
+    [InlineData(@"ARP\Everyone\X64\Git_is1")]
+    [InlineData(@"ARP\Machine\Neutral\Git_is1")]
+    [InlineData(@"ARP\Machine\Arm\Git_is1")]
+    [InlineData(@"MSIX\NotAFullName")]
+    public void OtherWinGetIdentifiersNameNoEntry(string? localId)
+    {
+        Assert.Null(WinGetInstalledEntry.FromLocalId(localId));
     }
 
     [Theory]
@@ -3711,6 +3963,32 @@ public sealed class WinGetManagerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public void WinGetLocalIdentifierRetryFollowsTheRunRouteRatherThanTheSetting(
+        bool delegationEnabled,
+        bool routeThroughAgent,
+        bool expectRetry)
+    {
+        var manager = new WinGet();
+        SetCliToolKind(manager, WinGetCliToolKind.SystemWinGet);
+        var package = BuildNodeJsPackage(manager, $"OpenJS.NodeJS.Route{delegationEnabled}");
+        NativePackageHandler.AddLocalIdentifier(package, NodeJsLocalIdentifier);
+        Settings.Set(Settings.K.UseAgentBroker, delegationEnabled);
+
+        OperationVeredict veredict = OperationVeredict.Failure;
+        InRun(routeThroughAgent, () => veredict = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Update,
+            [],
+            unchecked((int)0x8A150014)
+        ));
+
+        Assert.Equal(expectRetry ? OperationVeredict.AutoRetry : OperationVeredict.Failure, veredict);
+        Assert.Equal(expectRetry, package.OverridenOptions.WinGet_UseLocalIdentifier);
+    }
+
     [Fact]
     public void WinGetUpdateDoesNotRetryWhenTheLocalIdentifierWouldBeReadAsAnOption()
     {
@@ -5078,6 +5356,41 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Null(package.OverridenOptions.RunAsAdministrator);
     }
 
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public void WinGetPortableLinkElevationFollowsTheRunRouteRatherThanTheSetting(
+        bool delegationEnabled,
+        bool routeThroughAgent,
+        bool expectElevation)
+    {
+        var package = CreatePortablePackage(new WinGet());
+        Settings.Set(Settings.K.UseAgentBroker, delegationEnabled);
+
+        InRun(routeThroughAgent, () => WithPortableLinkSeams(
+            canElevate: true,
+            canCreateSymlinks: false,
+            () => WinGetPkgOperationHelper.ApplyPortableLinkElevation(
+                package,
+                OperationType.Update,
+                FfmpegPortableEntry
+            )
+        ));
+
+        Assert.Equal(expectElevation ? true : null, package.OverridenOptions.RunAsAdministrator);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="body"/> as part of an operation run whose route is decided, in a
+    /// flow of its own so that the route does not outlive it.
+    /// </summary>
+    private static void InRun(bool throughAgent, Action body) =>
+        Task.Run(() =>
+        {
+            OperationRoute.Begin().Value = throughAgent;
+            body();
+        }).GetAwaiter().GetResult();
+
     [Fact]
     public void WinGetPortableLinkElevationSurvivesAFailingLinksScan()
     {
@@ -5937,6 +6250,8 @@ public sealed class WinGetManagerTests : IDisposable
     private sealed class TestableWinGet : WinGet
     {
         public IReadOnlyList<Package> InvokeGetInstalledPackages() => base.GetInstalledPackages_UnSafe();
+
+        public IReadOnlyList<Package> InvokeGetAvailableUpdates() => base.GetAvailableUpdates_UnSafe();
     }
 
     private static IManagerSource GetExpectedSource(WinGet manager, LocalSourceKind expectedSourceKind) =>

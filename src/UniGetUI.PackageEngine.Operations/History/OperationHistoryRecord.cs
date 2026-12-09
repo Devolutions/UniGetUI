@@ -61,6 +61,7 @@ public sealed class OperationHistoryRecord
     /// </summary>
     public bool? RanThroughAgent { get; set; }
     public bool? RequiresReinstallToUpdate { get; set; }
+    public string? PackageScope { get; set; }
     public bool SystemRestartRequired { get; set; }
     /// <summary>Short human-readable reason, derived from the last error line (mainly for failures).</summary>
     public string FailureSummary { get; set; } = "";
@@ -132,6 +133,7 @@ public sealed class OperationHistoryRecord
                     record.ElevationPromptDismissed = pop.ElevationPromptDismissed ? true : null;
                     record.CompletedInProcess = pop.CompletedInProcess ? true : null;
                     record.RequiresReinstallToUpdate = pop.Package.RequiresReinstallToUpdate ? true : null;
+                    record.PackageScope = pop.Package.OverridenOptions.Scope;
                     break;
                 case DownloadOperation dop:
                     record.PackageId = dop.Package.Id;

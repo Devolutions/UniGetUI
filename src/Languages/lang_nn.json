@@ -3170,5 +3170,6 @@
   "Show less": "Vis mindre",
   "The following packages cannot be installed by this script and must be installed manually:": "Desse pakkane kan ikkje installerast av dette skriptet og må installerast manuelt:",
   "These packages were not installed by this script and must be installed manually:": "Desse pakkane vart ikkje installerte av dette skriptet og må installerast manuelt:",
-  "{0} ({1}) from {2}": "{0} ({1}) frå {2}"
+  "{0} ({1}) from {2}": "{0} ({1}) frå {2}",
+  "Reset the navigation menu": "Tilbakestill navigasjonsmenyen"
 }

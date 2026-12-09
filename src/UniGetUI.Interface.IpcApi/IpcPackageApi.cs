@@ -26,6 +26,12 @@ public sealed class IpcPackageInfo
     public string? ReportedScope { get; set; }
     public bool IsUpgradable { get; set; }
     public bool SystemRestartPending { get; set; }
+
+    /// <summary>Sent to the Devolutions Agent only; see <see cref="IPackage.InstalledEntry"/>.</summary>
+    internal InstalledEntry? InstalledEntry { get; set; }
+
+    /// <summary>Sent to the Devolutions Agent only; see <see cref="IPackage.InstallLocation"/>.</summary>
+    internal string? InstallLocation { get; set; }
 }
 
 public sealed class IpcPackageActionRequest

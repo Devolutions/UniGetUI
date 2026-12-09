@@ -3170,5 +3170,6 @@
   "Show less": "कम दिखाएँ",
   "The following packages cannot be installed by this script and must be installed manually:": "निम्नलिखित पैकेज इस स्क्रिप्ट से इंस्टॉल नहीं किए जा सकते और इन्हें मैन्युअल रूप से इंस्टॉल करना होगा:",
   "These packages were not installed by this script and must be installed manually:": "इन पैकेजों को इस स्क्रिप्ट से इंस्टॉल नहीं किया गया और इन्हें मैन्युअल रूप से इंस्टॉल करना होगा:",
-  "{0} ({1}) from {2}": "{0} ({1}), {2} से"
+  "{0} ({1}) from {2}": "{0} ({1}), {2} से",
+  "Reset the navigation menu": "नेविगेशन मेनू रीसेट करें"
 }

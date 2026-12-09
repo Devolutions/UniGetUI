@@ -32,6 +32,10 @@ public sealed class ChocolateyManagerTests : IDisposable
         Guid.NewGuid().ToString("N")
     );
 
+    private readonly Func<IPackageManager, string?> _originalFindRoot = ChocolateyPkgOperationHelper.FindChocolateyRoot;
+    private readonly Func<string, bool> _originalCanWriteTo = ChocolateyPkgOperationHelper.CanWriteTo;
+    private readonly Func<bool> _originalProcessIsElevated = ChocolateyPkgOperationHelper.ProcessIsElevated;
+
     public ChocolateyManagerTests()
     {
         Directory.CreateDirectory(_testRoot);
@@ -41,16 +45,199 @@ public sealed class ChocolateyManagerTests : IDisposable
         Settings.Set(Settings.K.EnableProxy, false);
         Settings.Set(Settings.K.EnableProxyAuth, false);
         Settings.SetValue(Settings.K.ProxyURL, "");
+        ChocolateyPkgOperationHelper.FindChocolateyRoot = _ => null;
+        ChocolateyPkgOperationHelper.ProcessIsElevated = () => false;
     }
 
     public void Dispose()
     {
+        ChocolateyPkgOperationHelper.FindChocolateyRoot = _originalFindRoot;
+        ChocolateyPkgOperationHelper.CanWriteTo = _originalCanWriteTo;
+        ChocolateyPkgOperationHelper.ProcessIsElevated = _originalProcessIsElevated;
         Settings.ResetSettings();
         CoreData.TEST_DataDirectoryOverride = null;
         if (Directory.Exists(_testRoot))
         {
             Directory.Delete(_testRoot, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData(@"C:\ProgramData\chocolatey\bin\choco.exe", "git", null, @"C:\ProgramData\chocolatey\lib\git")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", "git", null, @"C:\Tools\chocolatey\lib\git")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", "git", @"D:\choco\", @"D:\choco\lib\git")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", "git", @"\\server\choco", null)]
+    [InlineData(@"E:\bin\choco.exe", "git", null, @"E:\lib\git")]
+    [InlineData(@"E:\choco.exe", "git", null, @"E:\lib\git")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", "git", @"E:\", @"E:\lib\git")]
+    [InlineData(@"C:\ProgramData\chocolatey\bin\choco.exe", "..", null, null)]
+    [InlineData(@"\\server\share\chocolatey\choco.exe", "git", null, null)]
+    [InlineData("", "git", null, null)]
+    public void InstalledPackagesLiveInTheLibFolderOfTheChocolateyRoot(
+        string executable, string id, string? configuredRoot, string? expected)
+    {
+        Assert.Equal(expected, Chocolatey.PackageFolder(executable, id, configuredRoot));
+    }
+
+    [Theory]
+    [InlineData(@"C:\ProgramData\chocolatey\bin\choco.exe", null, @"C:\ProgramData\chocolatey")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", null, @"C:\Tools\chocolatey")]
+    [InlineData(@"C:\Tools\chocolatey\choco.exe", @"D:\choco\", @"D:\choco")]
+    [InlineData(@"E:\bin\choco.exe", null, "E:")]
+    [InlineData(@"\\server\share\chocolatey\choco.exe", null, null)]
+    [InlineData("", null, null)]
+    public void RootFolderIsTheConfiguredRootElseTheFolderOfTheExecutable(
+        string executable, string? configuredRoot, string? expected)
+    {
+        Assert.Equal(expected, Chocolatey.RootFolder(executable, configuredRoot));
+    }
+
+    [Theory]
+    [InlineData(OperationType.Install)]
+    [InlineData(OperationType.Update)]
+    [InlineData(OperationType.Uninstall)]
+    public void OperationsElevateUpFrontWhenTheChocolateyLibFolderIsNotWritable(OperationType operation)
+    {
+        string root = CreateChocolateyRoot(withLib: true);
+        List<string> probed = [];
+        UseChocolateyRoot(root, folder =>
+        {
+            probed.Add(folder);
+            return false;
+        });
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).WithId("chocolatey").Build();
+
+        manager.OperationHelper.GetParameters(package, new InstallOptions(), operation);
+
+        Assert.True(package.OverridenOptions.RunAsAdministrator);
+        Assert.Equal([$@"{root}\lib"], probed);
+    }
+
+    [Fact]
+    public void StandaloneCommandLinesDoNotProbeOrChangeElevation()
+    {
+        bool probed = false;
+        UseChocolateyRoot(CreateChocolateyRoot(withLib: true), _ =>
+        {
+            probed = true;
+            return false;
+        });
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).Build();
+
+        manager.OperationHelper.GetStandaloneParameters(package, new InstallOptions(), OperationType.Update);
+
+        Assert.Null(package.OverridenOptions.RunAsAdministrator);
+        Assert.False(probed);
+    }
+
+    [Fact]
+    public void TheRootIsProbedWhenItHasNoLibFolderYet()
+    {
+        string root = CreateChocolateyRoot(withLib: false);
+        List<string> probed = [];
+        UseChocolateyRoot(root, folder =>
+        {
+            probed.Add(folder);
+            return false;
+        });
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).Build();
+
+        manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Install);
+
+        Assert.True(package.OverridenOptions.RunAsAdministrator);
+        Assert.Equal([$@"{root}\"], probed);
+    }
+
+    [Fact]
+    public void AWritableChocolateyRootRunsUnelevatedAndLeavesNoProbeBehind()
+    {
+        string root = CreateChocolateyRoot(withLib: true);
+        UseChocolateyRoot(root, ChocolateyPkgOperationHelper.ProbeWriteAccess);
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).Build();
+
+        manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Update);
+
+        Assert.Null(package.OverridenOptions.RunAsAdministrator);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(root, "lib")));
+    }
+
+    [Fact]
+    public void AMissingChocolateyRootIsNotElevated()
+    {
+        UseChocolateyRoot(Path.Combine(_testRoot, "missing"), _ => false);
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).Build();
+
+        manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Update);
+
+        Assert.Null(package.OverridenOptions.RunAsAdministrator);
+    }
+
+    [Fact]
+    public void AnElevatedProcessIsNotAskedToElevateAgain()
+    {
+        UseChocolateyRoot(CreateChocolateyRoot(withLib: true), _ => false);
+        ChocolateyPkgOperationHelper.ProcessIsElevated = () => true;
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).Build();
+
+        manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Update);
+
+        Assert.Null(package.OverridenOptions.RunAsAdministrator);
+    }
+
+    [Theory]
+    [InlineData(Settings.K.ProhibitElevation)]
+    [InlineData(Settings.K.UseAgentBroker)]
+    public void UpFrontElevationIsSkippedWhenElevationIsProhibitedOrBrokered(Settings.K setting)
+    {
+        UseChocolateyRoot(CreateChocolateyRoot(withLib: true), _ => false);
+        Settings.Set(setting, true);
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).Build();
+
+        manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Update);
+
+        Assert.Null(package.OverridenOptions.RunAsAdministrator);
+    }
+
+    [Fact]
+    public void AnExplicitNoElevationOverrideIsKept()
+    {
+        bool probed = false;
+        UseChocolateyRoot(CreateChocolateyRoot(withLib: true), _ =>
+        {
+            probed = true;
+            return false;
+        });
+        var manager = new Chocolatey();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithOptions(new OverridenInstallationOptions(runAsAdministrator: false))
+            .Build();
+
+        manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Update);
+
+        Assert.False(package.OverridenOptions.RunAsAdministrator);
+        Assert.False(probed);
+    }
+
+    private string CreateChocolateyRoot(bool withLib)
+    {
+        string root = Path.Combine(_testRoot, "chocolatey");
+        Directory.CreateDirectory(withLib ? Path.Combine(root, "lib") : root);
+        return root;
+    }
+
+    private static void UseChocolateyRoot(string root, Func<string, bool> canWriteTo)
+    {
+        ChocolateyPkgOperationHelper.FindChocolateyRoot = _ => root;
+        ChocolateyPkgOperationHelper.CanWriteTo = canWriteTo;
+        ChocolateyPkgOperationHelper.ProcessIsElevated = () => false;
     }
 
     [Fact]

@@ -22,6 +22,7 @@ using BrokerClient = Devolutions.Now.Policy.Client.BrokerClient;
 using BrokerClientErrorKind = Devolutions.Now.Policy.Client.BrokerClientErrorKind;
 using BrokerClientException = Devolutions.Now.Policy.Client.BrokerClientException;
 using BrokerDecision = Devolutions.Now.Policy.Api.Decision;
+using BrokerDecisionInfo = Devolutions.Now.Policy.Api.DecisionInfo;
 using BrokerElevation = Devolutions.Now.Policy.Api.Elevation;
 using BrokerEventFrame = Devolutions.Now.Policy.Api.EventFrame;
 using BrokerEventFrameException = Devolutions.Now.Policy.Api.EventFrameException;
@@ -250,6 +251,12 @@ namespace UniGetUI.PackageEngine.Operations
 
         private volatile int _ranElevated = -1;
 
+        /// <summary>
+        /// Whether the last attempt of this operation was accepted and run by the Devolutions
+        /// Agent broker, rather than by UniGetUI itself.
+        /// </summary>
+        public bool RanThroughAgent { get; private set; }
+
         public virtual bool WillRunElevated =>
             _ranElevated switch
             {
@@ -437,6 +444,7 @@ namespace UniGetUI.PackageEngine.Operations
                 }
             );
 
+            RanThroughAgent = false;
             if (WaitsForWindowsInstallerBeforeNextAttempt && !await WaitForWindowsInstallerAsync())
                 return OperationVeredict.Canceled;
 
@@ -451,49 +459,58 @@ namespace UniGetUI.PackageEngine.Operations
 
             if (!ShouldUseAgentBroker())
             {
-                if (!Package.Manager.Capabilities.SerializesOperations)
-                    return await PerformLocalOperation();
-
-                SemaphoreSlim gate = ManagerOperationGates.GetOrAdd(
-                    Package.Manager.Name,
-                    _ => new SemaphoreSlim(1, 1)
-                );
-                if (!await gate.WaitAsync(0))
-                {
-                    Line(
-                        CoreTools.Translate(
-                            "Waiting for another {0} operation to finish...",
-                            Package.Manager.DisplayName
-                        ),
-                        LineType.ProgressIndicator
-                    );
-                    IsWaitingForManager = true;
-                    try
-                    {
-                        await gate.WaitAsync(CancellationToken);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        return OperationVeredict.Canceled;
-                    }
-                    finally
-                    {
-                        IsWaitingForManager = false;
-                    }
-                }
-
-                try
-                {
-                    RefreshProcessEnvironment();
-                    return await PerformLocalOperation();
-                }
-                finally
-                {
-                    gate.Release();
-                }
+                return await PerformLocalOperationInManagerTurn();
             }
 
             return await PerformBrokerOperation();
+        }
+
+        /// <summary>
+        /// Runs the operation in this process, waiting first for any other operation of a
+        /// manager that cannot run two operations at once.
+        /// </summary>
+        private async Task<OperationVeredict> PerformLocalOperationInManagerTurn()
+        {
+            if (!Package.Manager.Capabilities.SerializesOperations)
+                return await PerformLocalOperation();
+
+            SemaphoreSlim gate = ManagerOperationGates.GetOrAdd(
+                Package.Manager.Name,
+                _ => new SemaphoreSlim(1, 1)
+            );
+            if (!await gate.WaitAsync(0))
+            {
+                Line(
+                    CoreTools.Translate(
+                        "Waiting for another {0} operation to finish...",
+                        Package.Manager.DisplayName
+                    ),
+                    LineType.ProgressIndicator
+                );
+                IsWaitingForManager = true;
+                try
+                {
+                    await gate.WaitAsync(CancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return OperationVeredict.Canceled;
+                }
+                finally
+                {
+                    IsWaitingForManager = false;
+                }
+            }
+
+            try
+            {
+                RefreshProcessEnvironment();
+                return await PerformLocalOperation();
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
 
         protected override void OnRunCompleted()
@@ -618,10 +635,18 @@ namespace UniGetUI.PackageEngine.Operations
             _ranElevated = requestElevated ? 1 : 0;
             using var client = CreateBrokerClient(requestElevated);
 
-            // Check broker availability. Brokered operations must not fall back to local
-            // execution: policy evaluation and kill/pre/post actions are owned by the broker.
+            // Check broker availability. Only a user who could approve the elevation prompt
+            // runs the operation locally instead: for anyone else, policy evaluation and
+            // kill/pre/post actions are owned by the broker.
             if (!await client.IsAvailable(CancellationToken))
             {
+                if (CanRunLocallyInsteadOfBroker())
+                {
+                    return await RunLocallyInsteadOfBroker(
+                        CoreTools.Translate("Devolutions Agent is not available, so UniGetUI will run this operation itself and ask for administrator approval if it is needed."),
+                        "the broker is unavailable");
+                }
+
                 return await HandleBrokerUnavailable();
             }
 
@@ -676,6 +701,13 @@ namespace UniGetUI.PackageEngine.Operations
 
                 if (execution.Decision.Decision != BrokerDecision.Allow)
                 {
+                    if (IsDefaultDecision(execution.Decision) && CanRunLocallyInsteadOfBroker())
+                    {
+                        return await RunLocallyInsteadOfBroker(
+                            CoreTools.Translate("No rule of the Devolutions Agent policy covers this operation, so UniGetUI will run it itself and ask for administrator approval if it is needed."),
+                            "no policy rule covers the request");
+                    }
+
                     Line(
                         $"Operation denied by policy: rule={execution.Decision.RuleId}, reason={execution.Decision.Reason}",
                         LineType.Error);
@@ -691,6 +723,7 @@ namespace UniGetUI.PackageEngine.Operations
                     return OperationVeredict.Failure;
                 }
 
+                RanThroughAgent = true;
                 string operationId = execution.Operation.OperationId;
                 Line($"Broker accepted operation: {operationId}", LineType.VerboseDetails);
 
@@ -772,6 +805,14 @@ namespace UniGetUI.PackageEngine.Operations
                 Line("Broker operation was canceled.", LineType.Information);
                 return OperationVeredict.Canceled;
             }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.DescribeCapabilitiesAccessFailure(ex) is not null
+                && CanRunLocallyInsteadOfBroker())
+            {
+                Logger.Warn($"[AgentBroker] Capabilities request was refused (HTTP {ex.StatusCode}, {ex.BrokerError?.Code}): {ex.Message}");
+                return await RunLocallyInsteadOfBroker(
+                    CoreTools.Translate("Devolutions Agent did not accept this copy of UniGetUI, so UniGetUI will run this operation itself and ask for administrator approval if it is needed."),
+                    "the broker refused this client");
+            }
             catch (BrokerClientException ex) when (BrokerFailureDescriber.DescribeCapabilitiesAccessFailure(ex) is { } accessFailure)
             {
                 // The broker is running but does not accept this client: report it as
@@ -786,7 +827,22 @@ namespace UniGetUI.PackageEngine.Operations
             catch (BrokerClientException ex) when (ex.Kind is BrokerClientErrorKind.BrokerUnavailable)
             {
                 Logger.Error($"[AgentBroker] Broker became unavailable while reading its capabilities: {ex}");
+                if (CanRunLocallyInsteadOfBroker())
+                {
+                    return await RunLocallyInsteadOfBroker(
+                        CoreTools.Translate("Devolutions Agent is not available, so UniGetUI will run this operation itself and ask for administrator approval if it is needed."),
+                        "the broker is unavailable");
+                }
+
                 return await HandleBrokerUnavailable();
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsPausedWithoutPolicy(ex)
+                && CanRunLocallyInsteadOfBroker())
+            {
+                Logger.Warn($"[AgentBroker] The broker is paused: {ex.Message}");
+                return await RunLocallyInsteadOfBroker(
+                    CoreTools.Translate("Devolutions Agent has no valid package policy, so UniGetUI will run this operation itself and ask for administrator approval if it is needed."),
+                    "the broker has no valid policy");
             }
             catch (BrokerClientException ex)
             {
@@ -794,6 +850,49 @@ namespace UniGetUI.PackageEngine.Operations
                 Logger.Error($"[AgentBroker] Capabilities request failed: {ex}");
                 return FailWith(BrokerFailureDescriber.Describe(ex));
             }
+        }
+
+        /// <summary>
+        /// The rule identifier the broker reports when no enabled rule matched the request and
+        /// the policy's default decision applied.
+        /// </summary>
+        internal const string BrokerDefaultDecisionRuleId = "<default>";
+
+        /// <summary>
+        /// Test seam: substitutes the check of whether the current user could approve an
+        /// elevation prompt. Always null in production.
+        /// </summary>
+        internal static Func<bool>? LocalElevationAvailability;
+
+        private static bool IsDefaultDecision(BrokerDecisionInfo decision) =>
+            string.Equals(decision.RuleId, BrokerDefaultDecisionRuleId, StringComparison.Ordinal);
+
+        /// <summary>
+        /// Whether an operation the broker will not run may run in this process instead. Only a
+        /// user who can approve the elevation prompt qualifies: such a user could run the package
+        /// manager as administrator anyway, so the broker is a convenience for them, not a
+        /// boundary. A standard user keeps the broker's verdict, as does anyone when elevation
+        /// is prohibited.
+        /// </summary>
+        private static bool CanRunLocallyInsteadOfBroker() =>
+            !Settings.Get(Settings.K.ProhibitElevation)
+            && (LocalElevationAvailability ?? CurrentUserCanApproveElevation)();
+
+        private static bool CurrentUserCanApproveElevation() =>
+            OperatingSystem.IsWindows()
+            && (CoreTools.IsAdministrator() || TokenElevation.CanElevateAsCurrentAccount());
+
+        /// <summary>
+        /// Runs an operation the broker did not accept in this process, as UniGetUI does when
+        /// the broker is not used. Must only be called before the broker accepted the request,
+        /// so the operation never runs twice.
+        /// </summary>
+        private async Task<OperationVeredict> RunLocallyInsteadOfBroker(string explanation, string logReason)
+        {
+            Line(explanation, LineType.Information);
+            Logger.Info($"[AgentBroker] Running {Package.Id} locally because {logReason}");
+            PrepareProcessStartInfo();
+            return await PerformLocalOperationInManagerTurn();
         }
 
         private OperationVeredict FailWith(BrokerFailureDescription description)

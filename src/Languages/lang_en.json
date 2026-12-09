@@ -888,7 +888,7 @@
   "Prohibit any kind of Elevation via UniGetUI Elevator or GSudo": "Prohibit any kind of Elevation via UniGetUI Elevator or GSudo",
   "This option WILL cause issues. Any operation incapable of elevating itself WILL FAIL. Install/update/uninstall as administrator will NOT WORK.": "This option WILL cause issues. Any operation incapable of elevating itself WILL FAIL. Install/update/uninstall as administrator will NOT WORK.",
   "Delegate package operations to the Devolutions Agent broker": "Delegate package operations to the Devolutions Agent broker",
-  "When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. Operations will fail unless the agent is installed and running.": "When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. Operations will fail unless the agent is installed and running.",
+  "When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. When the Agent cannot run an operation, UniGetUI runs it itself if you can approve administrator prompts, and otherwise the operation fails.": "When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. When the Agent cannot run an operation, UniGetUI runs it itself if you can approve administrator prompts, and otherwise the operation fails.",
   "Inspect active package broker policy": "Inspect active package broker policy",
   "Check Devolutions Agent reachability and review the policy currently enforced for package operations.": "Check Devolutions Agent reachability and review the policy currently enforced for package operations.",
   "Active package broker policy": "Active package broker policy",
@@ -3164,5 +3164,9 @@
   "Homebrew needs your administrator password to finish this operation.": "Homebrew needs your administrator password to finish this operation.",
   "Homebrew needs your administrator password to update {0}.": "Homebrew needs your administrator password to update {0}.",
   "Show more": "Show more",
-  "Show less": "Show less"
+  "Show less": "Show less",
+  "Devolutions Agent is not available, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.": "Devolutions Agent is not available, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.",
+  "No rule of the Devolutions Agent policy covers this operation, so UniGetUI will run it itself and ask for administrator approval if it is needed.": "No rule of the Devolutions Agent policy covers this operation, so UniGetUI will run it itself and ask for administrator approval if it is needed.",
+  "Devolutions Agent did not accept this copy of UniGetUI, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.": "Devolutions Agent did not accept this copy of UniGetUI, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.",
+  "Devolutions Agent has no valid package policy, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.": "Devolutions Agent has no valid package policy, so UniGetUI will run this operation itself and ask for administrator approval if it is needed."
 }

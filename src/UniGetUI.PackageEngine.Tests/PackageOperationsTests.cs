@@ -4025,6 +4025,242 @@ public sealed class PackageOperationsTests
         Assert.Equal(CoreTools.Translate("Package operations are paused"), title);
     }
 
+    private sealed record LocalFallbackRunResult(
+        OperationVeredict Veredict,
+        bool RanLocally,
+        bool RanThroughAgent,
+        IReadOnlyList<(string, LineType)> Output,
+        string? FailureTitle,
+        BrokerFailureDescription? NotifiedUnavailable);
+
+    /// <summary>
+    /// Runs a brokered install whose manager performs local operations in process (so a local
+    /// run never starts a process or an elevation prompt), with the given answer to whether
+    /// the current user could approve an elevation prompt.
+    /// </summary>
+    private static async Task<LocalFallbackRunResult> RunBrokeredOperationAllowingLocalFallback(
+        IBrokerTransport transport,
+        bool userCanApproveElevation,
+        bool prohibitElevation = false)
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
+        bool ranLocally = false;
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.ExecutableArguments = "--test";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(m, (_, _) =>
+                {
+                    ranLocally = true;
+                    return Task.CompletedTask;
+                }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        BrokerFailureDescription? notified = null;
+        EventHandler<BrokerFailureDescription> onBrokerUnavailable = (_, failure) => notified = failure;
+        PackageOperation.BrokerUnavailable += onBrokerUnavailable;
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => userCanApproveElevation;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        Settings.Set(Settings.K.ProhibitElevation, prohibitElevation);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            var veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+            return new LocalFallbackRunResult(
+                veredict,
+                ranLocally,
+                operation.RanThroughAgent,
+                operation.GetOutput(),
+                operation.Metadata.FailureTitle,
+                notified);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            Settings.Set(Settings.K.ProhibitElevation, originalProhibitElevation);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+            PackageOperation.BrokerUnavailable -= onBrokerUnavailable;
+        }
+    }
+
+    private static BrokerApiDecisionInfo DefaultDenial() => new()
+    {
+        Decision = BrokerApiDecision.Deny,
+        RuleId = "<default>",
+        Reason = "No enabled rule matched; using defaultDecision 'Deny'.",
+    };
+
+    [Fact]
+    public async Task RequestNoRuleCoversRunsLocallyForAUserWhoCanApproveElevation()
+    {
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Success, result.Veredict);
+        Assert.True(result.RanLocally);
+        Assert.False(result.RanThroughAgent);
+        Assert.Contains(result.Output, line =>
+            line.Item1.Contains("No rule of the Devolutions Agent policy covers this operation", StringComparison.Ordinal)
+            && line.Item2 == LineType.Information);
+        Assert.Null(result.NotifiedUnavailable);
+    }
+
+    [Fact]
+    public async Task RequestNoRuleCoversStaysDeniedForAStandardUser()
+    {
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: false);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task RequestNoRuleCoversStaysDeniedWhenElevationIsProhibited()
+    {
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport, userCanApproveElevation: true, prohibitElevation: true);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+    }
+
+    [Fact]
+    public async Task RequestARuleDeniesNeverRunsLocally()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Denial = new BrokerApiDecisionInfo
+            {
+                Decision = BrokerApiDecision.Deny,
+                RuleId = "block-contoso",
+                Reason = "Contoso packages are blocked",
+            },
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task RequestTheBrokerRefusesBeforeAnyRuleNeverRunsLocally()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Denial = new BrokerApiDecisionInfo
+            {
+                Decision = BrokerApiDecision.Deny,
+                RuleId = "<validation-failure>",
+                Reason = "The package broker does not uninstall the Devolutions Agent.",
+            },
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+    }
+
+    [Fact]
+    public async Task UnreachableBrokerRunsLocallyForAUserWhoCanApproveElevation()
+    {
+        var transport = new FakeBrokerTransport(healthy: false);
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Success, result.Veredict);
+        Assert.True(result.RanLocally);
+        Assert.Null(result.NotifiedUnavailable);
+        Assert.DoesNotContain(transport.RequestedPaths, path => path == "/v1/package-operations/execute");
+    }
+
+    [Fact]
+    public async Task BrokerDroppingAfterTheRequestWasSentNeverRunsLocally()
+    {
+        // The request may already be running on the broker: running it again here could
+        // install the package twice.
+        var transport = new ScriptedBrokerTransport { DropConnectionOnExecute = true };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.NotNull(result.NotifiedUnavailable);
+    }
+
+    [Fact]
+    public async Task BrokerRefusingThisClientRunsLocallyForAUserWhoCanApproveElevation()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            CapabilitiesError = (403, BrokerApiErrorCode.Forbidden),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Success, result.Veredict);
+        Assert.True(result.RanLocally);
+        Assert.Null(result.NotifiedUnavailable);
+        Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+    }
+
+    [Fact]
+    public async Task BrokerWithoutAValidPolicyRunsLocallyForAUserWhoCanApproveElevation()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            CapabilitiesError = (503, BrokerApiErrorCode.BrokerPaused),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Success, result.Veredict);
+        Assert.True(result.RanLocally);
+    }
+
+    [Fact]
+    public async Task BrokerWithoutAValidPolicyStaysAFailureForAStandardUser()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            CapabilitiesError = (503, BrokerApiErrorCode.BrokerPaused),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: false);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Equal(CoreTools.Translate("Package operations are paused"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task BrokerAllowedRequestDoesNotRunLocally()
+    {
+        var transport = new ScriptedBrokerTransport();
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.False(result.RanLocally);
+        Assert.True(result.RanThroughAgent);
+        Assert.Contains("/v1/package-operations/execute", transport.RequestedPaths);
+    }
+
     [Fact]
     public async Task BrokerRequestThatTheBrokerWouldRejectIsNotSent()
     {
@@ -4086,6 +4322,7 @@ public sealed class PackageOperationsTests
         };
         PackageOperation.BrokerUnavailable += onBrokerUnavailable;
         PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => false;
         Settings.Set(Settings.K.UseAgentBroker, true);
         try
         {
@@ -4105,6 +4342,7 @@ public sealed class PackageOperationsTests
         {
             Settings.Set(Settings.K.UseAgentBroker, originalSetting);
             PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
             PackageOperation.BrokerUnavailable -= onBrokerUnavailable;
         }
     }
@@ -4157,6 +4395,7 @@ public sealed class PackageOperationsTests
             .Build();
         var package = new PackageBuilder().WithManager(manager).WithId(packageId ?? "Contoso.Test").Build();
         PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => false;
         PackageOperation.BrokerStatusPollIntervalMs = 5;
         PackageOperation.BrokerCancelRequestTimeout = TimeSpan.FromSeconds(2);
         PackageOperation.BrokerCancelConfirmTimeout = TimeSpan.FromSeconds(2);
@@ -4184,6 +4423,7 @@ public sealed class PackageOperationsTests
         {
             Settings.Set(Settings.K.UseAgentBroker, originalSetting);
             PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
             PackageOperation.BrokerStatusPollIntervalMs = originalPollInterval;
             PackageOperation.BrokerCancelRequestTimeout = originalCancelRequestTimeout;
             PackageOperation.BrokerCancelConfirmTimeout = originalCancelConfirmTimeout;
@@ -4690,6 +4930,9 @@ public sealed class PackageOperationsTests
         /// <summary>When set, the execute endpoint reports this policy decision without an operation.</summary>
         public BrokerApiDecisionInfo? Denial { get; set; }
 
+        /// <summary>When set, the connection drops while the execute request is being sent.</summary>
+        public bool DropConnectionOnExecute { get; set; }
+
         private bool cancelReceived;
 
         public BrokerTransportKind Kind => BrokerTransportKind.HttpNamedPipe;
@@ -4719,6 +4962,10 @@ public sealed class PackageOperationsTests
                         }),
                     }),
                 "/v1/capabilities" => Json(BrokerSerializer.Serialize(BuildCapabilities())),
+                "/v1/package-operations/execute" when DropConnectionOnExecute => throw new BrokerClientException(
+                    BrokerClientErrorKind.BrokerUnavailable,
+                    "Simulated broker outage",
+                    request.Path),
                 "/v1/package-operations/execute" => Json(BrokerSerializer.Serialize(BuildExecutionResponse())),
                 "/v1/package-operations/get-status" => HandleStatusQuery(),
                 "/v1/package-operations/cancel" => HandleCancelRequest(),

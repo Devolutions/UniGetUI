@@ -352,6 +352,24 @@ version (as an explicit `Version`, which WinGet passes as `--version`).
   update is launched or after its options are saved, and every update is checked again by
   `RefusalBeforeStart` before any pre-operation runs.
 
+## Devolutions Agent broker
+
+With `UseAgentBroker` on, `PackageOperation.PerformBrokerOperation` sends supported operations to
+the Devolutions Agent package broker instead of running them, so that its policy can allow
+elevated operations without a UAC prompt.
+
+When the broker will not run an operation, a user who could approve the elevation prompt (a
+member of Administrators, or UniGetUI already elevated) gets it run by UniGetUI itself, as if the
+broker were off, unless `ProhibitElevation` is set. Such a user could run the package manager as
+administrator anyway, so the broker is a convenience for them, not a boundary. This applies only
+before the broker accepted the request - the Agent is unreachable, refuses this copy of UniGetUI,
+has no valid policy, or denies the request through the policy's default decision (rule id
+`<default>`: no rule covers it). A request an explicit rule denies, or that the broker refuses
+before evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
+something for everyone. A connection that drops after the request was sent never runs it locally,
+since the broker may already be running it. Standard users keep the broker's verdict.
+`PackageOperation.RanThroughAgent` tells which way the last attempt went.
+
 ## Third-party notices
 
 Every release ships `THIRD-PARTY-NOTICES.txt` and `.json` next to the binaries, generated from the

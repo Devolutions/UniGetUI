@@ -88,7 +88,7 @@
                 <settings:CheckboxCard x:Name="UseAgentBrokerCard"
                                        SettingName="UseAgentBroker"
                                        Text="{t:Translate Delegate package operations to the Devolutions Agent broker}"
-                                       WarningText="{t:Translate Text='When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. Operations will fail unless the agent is installed and running.'}"
+                                       WarningText="{t:Translate Text='When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. When the Agent cannot run an operation, UniGetUI runs it itself if you can approve administrator prompts, and otherwise the operation fails.'}"
                                        CornerRadius="8"/>
 
                 <UserControl Height="16"/>

@@ -4307,7 +4307,8 @@ public sealed class PackageOperationsTests
         InstallOptions? options = null,
         Action<IPackage>? onParameters = null,
         Func<IPackage, OperationVeredict>? localVeredict = null,
-        int attempts = 1)
+        int attempts = 1,
+        Func<UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities, UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities>? capabilities = null)
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
         bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
@@ -4324,6 +4325,7 @@ public sealed class PackageOperationsTests
                     return Task.CompletedTask;
                 }, onParameters, localVeredict));
             })
+            .ConfigureCapabilities(capabilities ?? (c => c))
             .Build();
         var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
         BrokerFailureDescription? notified = null;
@@ -4640,6 +4642,181 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task AVersionTheManagerIgnoresIsAskedAboutAsUnknown()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Version is null
+                ? RuleDenial("listed-versions-only")
+                : DefaultDenial(),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            options: new InstallOptions { Version = "1.0.0" },
+            capabilities: c =>
+            {
+                c.SupportsCustomVersions = false;
+                return c;
+            });
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version is null);
+    }
+
+    [Fact]
+    public async Task ARetryThatChangesTheScopeIsAskedAboutAgain()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Options?.Scope is null
+                ? DefaultDenial()
+                : RuleDenial("no-machine-scope"),
+        };
+        int localAttempts = 0;
+
+        // The first attempt runs here, then retries for all users, as Pip and Scoop retries
+        // change the scope.
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            localVeredict: package =>
+            {
+                localAttempts++;
+                package.OverridenOptions.Scope = PackageScope.Global;
+                return OperationVeredict.AutoRetry;
+            },
+            attempts: 2);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.Equal(1, localAttempts);
+        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task ARetryTheAgentCannotCheckIsNotReportedAsAPolicyDenial()
+    {
+        // An elevated UniGetUI asks about the elevated command from the start.
+        if (CoreTools.IsAdministrator())
+            return;
+
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+        int localAttempts = 0;
+
+        // Elevated, the pre-install command makes a request the Agent refuses whatever its policy.
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            options: new InstallOptions { PreInstallCommand = "echo before" },
+            localVeredict: package =>
+            {
+                localAttempts++;
+                package.OverridenOptions.RunAsAdministrator = true;
+                return OperationVeredict.AutoRetry;
+            },
+            attempts: 2);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.Equal(1, localAttempts);
+        Assert.Equal(CoreTools.Translate("The policy could not be checked"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task ABrokerThatTimesOutBeforeAnythingIsSubmittedLetsTheRunGoHere()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            EvaluateException = new BrokerClientException(
+                BrokerClientErrorKind.Timeout,
+                "Simulated broker timeout",
+                "/v1/package-operations/evaluate"),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Success, result.Veredict);
+        Assert.True(result.RanLocally);
+        Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+    }
+
+    [Fact]
+    public async Task AnUninstallPreviousStepARuleDeniesDoesNotRun()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        int localRuns = 0;
+        var transport = new ScriptedBrokerTransport { Denial = RuleDenial("no-uninstalls") };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(m, (_, _) =>
+                {
+                    localRuns++;
+                    return Task.CompletedTask;
+                }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions())
+            {
+                KeepsLocalRoute = true,
+            };
+            var veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(OperationVeredict.Failure, veredict);
+            Assert.Equal(0, localRuns);
+            Assert.Equal(CoreTools.Translate("Operation denied by policy"), operation.Metadata.FailureTitle);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
+    public async Task AReinstallTheAgentRefusesStopsBeforeItsUninstall()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var transport = new ScriptedBrokerTransport { Denial = RuleDenial("no-contoso-installs") };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var uninstall = new UninstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+            using var install = new BrokerProbingInstallPackageOperation(package, new InstallOptions(), uninstall);
+
+            string? refusal = await install.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.NotNull(refusal);
+            Assert.Contains("was not uninstalled", refusal, StringComparison.Ordinal);
+            Assert.NotEqual(OperationStatus.Succeeded, uninstall.Status);
+            Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
     public async Task ARequestTheAgentCannotTakeStaysRefusedForAStandardUser()
     {
         var transport = new ScriptedBrokerTransport();
@@ -4751,7 +4928,7 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
-    public async Task AnUninstallPreviousStepRunsHereWithoutAskingTheAgent()
+    public async Task AnUninstallPreviousStepRunsHereWithoutAskingTheAgentToRunIt()
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
         int localRuns = 0;
@@ -4782,7 +4959,8 @@ public sealed class PackageOperationsTests
 
             Assert.Equal(1, localRuns);
             Assert.False(operation.RanThroughAgent);
-            Assert.Empty(transport.RequestedPaths);
+            Assert.Contains("/v1/package-operations/evaluate", transport.RequestedPaths);
+            Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
         }
         finally
         {
@@ -5935,8 +6113,9 @@ public sealed class PackageOperationsTests
 
     private sealed class BrokerProbingInstallPackageOperation : InstallPackageOperation
     {
-        public BrokerProbingInstallPackageOperation(IPackage package, InstallOptions options)
-            : base(package, options, IgnoreParallelInstalls: true) { }
+        public BrokerProbingInstallPackageOperation(
+            IPackage package, InstallOptions options, AbstractOperation? prerequisite = null)
+            : base(package, options, IgnoreParallelInstalls: true, req: prerequisite) { }
 
         public Task<OperationVeredict> InvokePerformOperationForTests() => PerformOperation();
 
@@ -6034,6 +6213,9 @@ public sealed class PackageOperationsTests
 
         public (int StatusCode, BrokerApiErrorCode Code)? EvaluateError { get; set; }
 
+        /// <summary>When set, the evaluate endpoint throws this instead of answering.</summary>
+        public Exception? EvaluateException { get; set; }
+
         /// <summary>When set, the connection drops while the execute request is being sent.</summary>
         public bool DropConnectionOnExecute { get; set; }
 
@@ -6085,6 +6267,7 @@ public sealed class PackageOperationsTests
                     "Simulated broker outage",
                     request.Path),
                 "/v1/package-operations/execute" => Json(BrokerSerializer.Serialize(BuildExecutionResponse())),
+                "/v1/package-operations/evaluate" when EvaluateException is { } evaluateException => throw evaluateException,
                 "/v1/package-operations/evaluate" when EvaluateError is { } evaluateError => Task.FromResult(
                     new BrokerTransportResponse
                     {
@@ -6190,6 +6373,7 @@ public sealed class PackageOperationsTests
                     Manager = BrokerApiManagerName.Chocolatey,
                     Operations = [BrokerApiOperation.Install, BrokerApiOperation.Update, BrokerApiOperation.Uninstall],
                     Architectures = [BrokerApiArchitecture.X86, BrokerApiArchitecture.X64],
+                    Scopes = [Devolutions.Now.Policy.Api.Scope.User, Devolutions.Now.Policy.Api.Scope.Machine],
                     SupportsCustomParameters = true,
                     SupportsCustomInstallLocation = true,
                     SupportsCaptureOutput = true,

@@ -6,6 +6,7 @@ using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
 using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
 
 namespace UniGetUI.PackageEngine.Managers.ChocolateyManager;
@@ -107,7 +108,10 @@ internal sealed partial class ChocolateyPkgOperationHelper : BasePkgOperationHel
             package.OverridenOptions.RunAsAdministrator is not null
             || options.RunAsAdministrator
             || Settings.Get(Settings.K.ProhibitElevation)
-            || (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager)
+            // The route of the running operation, which differs from the setting when an operation
+            // the Devolutions Agent will not take runs here instead.
+            || (OperationRoute.ThroughAgent
+                ?? (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager))
         )
             return;
 

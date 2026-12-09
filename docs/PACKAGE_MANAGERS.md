@@ -48,6 +48,7 @@ macOS, the first terminal emulator UniGetUI finds on Linux).
 | Manager | Windows | macOS | Linux |
 |---|---|---|---|
 | [WinGet](#winget) | Yes | | |
+| [Microsoft Store](#microsoft-store) | Yes | | |
 | [Scoop](#scoop) | Yes | | |
 | [Chocolatey](#chocolatey) | Yes | | |
 | [PowerShell 5.x](#powershell-5x) | Yes | | |
@@ -77,6 +78,68 @@ If WinGet lists no packages, try **Reset WinGet** on its page. To repair the sys
 **App Installer** from the Microsoft Store.
 
 Check: `winget --version`
+
+## Microsoft Store
+
+**Nothing to install if your Microsoft Store is recent.** The Microsoft Store CLI (`store.exe`) is a
+Preview tool (its banner reads `v22610.1401.18.0 - Preview`) that ships with recent versions of the
+**Microsoft Store** app. To get it or update it, update **Microsoft Store** from the Store app's
+Library page. It has been tested on Windows 11 only; whether it is available on Windows 10 is untested.
+
+**Off until you turn it on.** Most of what the Microsoft Store manager lists, WinGet lists too, so it
+is not enabled on its own when `store.exe` is found. Turn on **Enable Microsoft Store** on its
+Settings page.
+
+UniGetUI finds `store.exe` on `PATH`, and also checks `%LOCALAPPDATA%\Microsoft\WindowsApps\store.exe`.
+It is offered on Windows only.
+
+While the Microsoft Store manager is enabled, **Discover Packages** has a **Price** column with each
+Store app's list price (`27,99 €`, `27,99 € · Game Pass` for a game included in Game Pass, **Free**).
+It is the list price whether or not you already own the app: the Store CLI cannot tell. Hide it
+like any other column, by right-clicking a column header. The Store reports no version before an
+app is installed, so its search results show **Available once installed** as their version.
+
+Installing an app you have not bought fails with the Store's own message, "You don't own this
+product. You can purchase it from the Microsoft Store app."
+
+`store updates` does not always report an update's new version; such an update shows **Latest** as
+its new version. **Skip this version** has no version to skip there, so it pauses that app's updates
+for 30 days instead.
+
+The Store CLI supports searching the catalog, inspecting product details, listing installed Store apps,
+installing apps, and checking for and applying updates (`store update ... --apply`). It has no
+uninstall command, so UniGetUI uninstalls an MSIX Store app itself by removing its package for the
+current user (`Remove-AppxPackage`). A Win32 Store app (Discord, OBS Studio, ...) has no MSIX
+package; uninstall it from Windows Settings > Apps, or from its WinGet entry when WinGet shows it.
+
+### Apps both WinGet and the Microsoft Store list
+
+`winget install --source msstore` hands the install to the Microsoft Store's own installer, so Windows
+cannot tell which of the two installed a Store app, and both list it: WinGet as an `MSIX\...` entry
+or under one of its own manifests (`Microsoft.WindowsTerminal`) for MSIX apps, or under the app's
+Store Product ID for Win32 apps, and the Microsoft Store manager under its own name for it.
+
+WinGet comes first, and the Microsoft Store manager fills the gaps:
+
+- **Installed Packages:** an app WinGet lists is shown under **WinGet** only, which can uninstall
+  it. The Microsoft Store manager shows the Store apps WinGet does not list.
+- **Software Updates:** a Store update is shown under **Microsoft Store** unless WinGet offers an
+  update for the same app, so Store apps WinGet cannot update still get theirs. The Store's update
+  is compared with WinGet's directly as well, so this holds when the Store's installed list failed.
+- WinGet never hides anything. When WinGet is disabled or not ready, or its list failed, the
+  Microsoft Store manager hides nothing either.
+
+Apps are matched by package family name or Product ID, else by version and display name: the same
+name for an app WinGet lists under its own manifest, or one name extending the other for a Win32
+app (WinGet may append the version or a suffix, as in `CrystalDiskInfo 9.9.5`). An app whose names
+differ more than that (Epic Games Launcher in WinGet, Epic Games Store in the Store) may appear under
+both managers.
+
+The Microsoft Store manager makes this choice when it loads its own list. If WinGet's list is still
+loading, or has not been loaded yet (at startup WinGet may still be starting), it waits for it for up
+to 30 seconds; after that it hides nothing until the lists are next reloaded.
+
+Check: `store --version`
 
 ## Scoop
 

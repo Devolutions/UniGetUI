@@ -45,6 +45,7 @@ public partial class SettingsPageButton : SettingsCard
         string name = icon switch
         {
             IconType.Chocolatey => "choco",
+            IconType.MsStore => "ms_store",
             IconType.Package => "package",
             IconType.UAC => "uac",
             IconType.Update => "update",

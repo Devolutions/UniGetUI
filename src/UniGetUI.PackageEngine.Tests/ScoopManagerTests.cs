@@ -111,6 +111,80 @@ public sealed class ScoopManagerTests : IDisposable
     }
 
     [Fact]
+    public void AScoopConfigIsMissingOnlyWhenItDoesNotExist()
+    {
+        Assert.Null(Scoop.ReadFileIfExists(Path.Combine(_testRoot, "config.json")));
+        Assert.Null(Scoop.ReadFileIfExists(Path.Combine(_testRoot, "missing", "config.json")));
+        // A path that exists but cannot be read as a file is an error, not a missing configuration.
+        string unreadable = Directory.CreateDirectory(Path.Combine(_testRoot, "unreadable.json")).FullName;
+        Assert.ThrowsAny<UnauthorizedAccessException>(() => Scoop.ReadFileIfExists(unreadable));
+    }
+
+    [Fact]
+    public void ScoopRootsFollowScoopsOwnPrecedence()
+    {
+        Dictionary<string, string> env = new()
+        {
+            ["USERPROFILE"] = @"C:\Users\someone",
+            // Scoop takes its default global root from the special folder, not this variable.
+            ["ProgramData"] = @"X:\Elsewhere",
+        };
+        string? Folder(Environment.SpecialFolder folder) => folder switch
+        {
+            Environment.SpecialFolder.UserProfile => @"C:\Users\someone",
+            Environment.SpecialFolder.CommonApplicationData => @"C:\ProgramData",
+            _ => null,
+        };
+        Dictionary<string, string> files = [];
+        Scoop.ScoopRoots Resolve(string? script = @"D:\tools\scoop\shims\scoop.ps1") =>
+            Scoop.ResolveRoots(script, env.GetValueOrDefault, files.GetValueOrDefault, Folder);
+
+        Assert.Equal(new Scoop.ScoopRoots(@"D:\tools\scoop", @"C:\ProgramData\scoop"), Resolve());
+        Assert.Equal(@"C:\Users\someone\scoop", Resolve(script: null).User);
+        // A manager path may name Scoop's own script rather than its shim.
+        Assert.Equal(@"D:\tools\scoop", Resolve(@"D:\tools\scoop\apps\scoop\current\bin\scoop.ps1").User);
+        // Scoop installed at a drive root.
+        Assert.Equal(@"E:\apps\git", Scoop.AppLocation("git", PackageScope.User, Resolve(@"E:\shims\scoop.ps1")));
+        // Scoop on a share may have a portable configuration that is not read here.
+        Assert.Equal(new Scoop.ScoopRoots(null, null), Resolve(@"\\server\scoop\shims\scoop.ps1"));
+
+        files[@"C:\Users\someone\.config\scoop\config.json"] =
+            """{"root_path":"E:\\scoop","global_path":"F:\\global-scoop"}""";
+        Assert.Equal(new Scoop.ScoopRoots(@"E:\scoop", @"F:\global-scoop"), Resolve());
+
+        // PowerShell, which reads Scoop's configuration, ignores the case of property names.
+        files[@"C:\Users\someone\.config\scoop\config.json"] =
+            """{"ROOT_PATH":"E:\\scoop","Global_Path":"F:\\global-scoop"}""";
+        Assert.Equal(new Scoop.ScoopRoots(@"E:\scoop", @"F:\global-scoop"), Resolve());
+
+        // A configuration that exists but cannot be read names unknown roots, not the defaults.
+        Assert.Equal(
+            new Scoop.ScoopRoots(null, null),
+            Scoop.ResolveRoots(@"D:\tools\scoop\shims\scoop.ps1", env.GetValueOrDefault,
+                path => path.EndsWith(@"scoop\config.json") ? throw new IOException("locked") : null, Folder));
+
+        // A portable configuration in the root Scoop is installed in comes first.
+        files[@"D:\tools\scoop\config.json"] = """{"global_path":"P:\\portable-global"}""";
+        Assert.Equal(new Scoop.ScoopRoots(@"D:\tools\scoop", @"P:\portable-global"), Resolve());
+        files.Remove(@"D:\tools\scoop\config.json");
+
+        env["SCOOP"] = @"G:\scoop\";
+        env["SCOOP_GLOBAL"] = @"H:\scoop";
+        Assert.Equal(new Scoop.ScoopRoots(@"G:\scoop", @"H:\scoop"), Resolve());
+        Assert.Equal(@"G:\scoop\apps\git", Scoop.AppLocation("git", PackageScope.User, Resolve()));
+        Assert.Equal(@"H:\scoop\apps\git", Scoop.AppLocation("git", PackageScope.Global, Resolve()));
+        Assert.Equal(@"E:\apps\git", Scoop.AppLocation("git", PackageScope.User,
+            Scoop.ResolveRoots(null, name => name == "SCOOP" ? @"E:\" : null, _ => null, _ => null)));
+
+        files[@"C:\Users\someone\.config\scoop\config.json"] = "{ not json";
+        Assert.Equal(new Scoop.ScoopRoots(@"G:\scoop", @"H:\scoop"), Resolve());
+        env.Remove("SCOOP");
+        env.Remove("SCOOP_GLOBAL");
+        Assert.Equal(new Scoop.ScoopRoots(null, null), Resolve());
+        Assert.Null(Scoop.AppLocation("git", PackageScope.User, Resolve()));
+    }
+
+    [Fact]
     public void ParseAvailableUpdatesPreservesInstalledSourceAndScope()
     {
         var manager = CreateManagerWithKnownSources("main", "versions");

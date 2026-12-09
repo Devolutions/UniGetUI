@@ -370,10 +370,19 @@ UniGetUI, or has no valid policy - or through the policy's default decision (rul
 no rule covers it). A request an explicit rule denies, or that the broker refuses before
 evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
 something for everyone. Standard users keep the broker's verdict on elevated operations.
-A request the Agent cannot take whatever its policy says (`BrokerRequestValidator`: pre/post
-commands on an elevated run, custom arguments a manager's broker builder refuses, and so on) is
-treated like one no rule covers: the policy is asked about the same request without those options
-(`BuildBareBrokerRequest`), and only an explicit decision against it keeps it from running here.
+A request the Agent cannot take whatever its policy says (`BrokerRequestValidator`) runs here
+only when the policy can still be asked about it. Rules match on nearly everything the Agent
+refuses (pre/post commands, custom arguments, a custom location, processes to close,
+uninstall-previous, the privileges), so only the arm32 architecture, which the Agent cannot name,
+is left out of the request it is asked about (`BuildBareBrokerRequest`); any other such request
+stays with the Agent, which reports why it refuses it.
+
+When the policy is what lets a run go here, it is asked about what would run here
+(`PolicyLetsThisRunHereAsync`): with the privileges the command has here (an elevated UniGetUI
+passes its token on), and with an unknown version when nothing pins one, since the manager may
+install a newer release than the one listed. An explicit rule against either keeps the Agent's
+route. An attempt that later runs with other privileges is asked about again
+(`PolicyLetsThisAttemptRunHereAsync`) and fails on an explicit refusal.
 
 Whether an operation needs elevation here is asked of the command that would run here
 (`LocalAttemptNeedsElevation`), since some managers add it only while building that command

@@ -1,0 +1,191 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using UniGetUI.Core.Data;
+using UniGetUI.Core.Logging;
+using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Operations.History;
+using UniGetUI.PackageOperations;
+
+namespace UniGetUI.PackageEngine.Operations.Reboot;
+
+public static class RetryAfterRestartStore
+{
+    internal const int MaxEntries = 100;
+    private static readonly object _lock = new();
+    private static (string Path, DateTime WriteTime, List<RetryAfterRestartEntry> Entries)? _cache;
+
+    public static event EventHandler? Changed;
+
+    public static string? TestFilePathOverride { get; set; }
+
+    private static JsonTypeInfo<List<RetryAfterRestartEntry>> EntriesJsonTypeInfo
+        => RetryAfterRestartJsonContext.Default.ListRetryAfterRestartEntry;
+
+    private static string FilePath
+        => TestFilePathOverride ?? Path.Join(CoreData.UniGetUIUserConfigurationDirectory, "RetryAfterRestart.json");
+
+    public static bool CanQueue(PackageOperation operation)
+        => operation.Status is OperationStatus.Failed
+           && operation.Role is OperationType.Install or OperationType.Update or OperationType.Uninstall
+           && !IsQueued(operation.Package.Manager.Id, operation.Package.Id);
+
+    public static void Queue(PackageOperation operation)
+    {
+        var record = OperationHistoryRecord.FromOperation(operation, OperationHistoryRecord.StatusFailed);
+        record.Output = [];
+        record.FailureSummary = "";
+        var entry = new RetryAfterRestartEntry
+        {
+            Record = record,
+            QueuedAtUtc = DateTime.UtcNow.ToString("O"),
+            BootId = BootSession.GetId(),
+            UptimeTicks = BootSession.GetUptimeTicks(),
+        };
+
+        lock (_lock)
+        {
+            var entries = Load();
+            entries.RemoveAll(existing => Matches(existing, record.ManagerName, record.PackageId));
+            entries.Add(entry);
+            if (entries.Count > MaxEntries)
+                entries.RemoveRange(0, entries.Count - MaxEntries);
+            Save(entries);
+        }
+
+        Logger.Info($"The {operation.Role} of {record.PackageId} will be retried after the next restart");
+        Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    public static bool IsQueued(string managerName, string packageId)
+    {
+        lock (_lock)
+            return Load().Any(entry => Matches(entry, managerName, packageId));
+    }
+
+    public static IReadOnlyList<RetryAfterRestartEntry> GetQueued()
+    {
+        lock (_lock)
+            return Load();
+    }
+
+    public static int Count
+    {
+        get
+        {
+            lock (_lock)
+                return Load().Count;
+        }
+    }
+
+    public static void Cancel(string managerName, string packageId)
+    {
+        bool changed;
+        lock (_lock)
+        {
+            var entries = Load();
+            changed = entries.RemoveAll(entry => Matches(entry, managerName, packageId)) > 0;
+            if (changed)
+                Save(entries);
+        }
+
+        if (changed)
+            Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    public static IReadOnlyList<OperationHistoryRecord> GetDue()
+    {
+        lock (_lock)
+        {
+            string currentBootId = BootSession.GetId();
+            long currentUptime = BootSession.GetUptimeTicks();
+            return Load()
+                .Where(entry => BootSession.RecordedBeforeCurrentBoot(
+                    entry.BootId, entry.UptimeTicks, currentBootId, currentUptime))
+                .Select(entry => entry.Record)
+                .ToArray();
+        }
+    }
+
+    public static void Remove(OperationHistoryRecord record)
+    {
+        bool changed;
+        lock (_lock)
+        {
+            var entries = Load();
+            changed = entries.RemoveAll(entry => entry.Record.Id == record.Id) > 0;
+            if (changed)
+                Save(entries);
+        }
+
+        if (changed)
+            Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    private static bool Matches(RetryAfterRestartEntry entry, string managerName, string packageId)
+        => entry.Record.PackageId.Equals(packageId, StringComparison.OrdinalIgnoreCase)
+           && entry.Record.ManagerName.Equals(managerName, StringComparison.OrdinalIgnoreCase);
+
+    private static List<RetryAfterRestartEntry> Load()
+    {
+        string path = FilePath;
+        DateTime writeTime;
+        try
+        {
+            writeTime = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+        }
+        catch
+        {
+            writeTime = DateTime.MinValue;
+        }
+
+        if (_cache is { } cache && cache.Path == path && cache.WriteTime == writeTime)
+            return [.. cache.Entries];
+
+        var entries = Read(path, writeTime);
+        _cache = (path, writeTime, entries);
+        return [.. entries];
+    }
+
+    private static List<RetryAfterRestartEntry> Read(string path, DateTime writeTime)
+    {
+        if (writeTime == DateTime.MinValue)
+            return [];
+
+        try
+        {
+            string json = File.ReadAllText(path);
+            var entries = JsonSerializer.Deserialize(json, EntriesJsonTypeInfo) ?? [];
+            entries.RemoveAll(entry =>
+                entry?.Record is null
+                || string.IsNullOrEmpty(entry.Record.PackageId)
+                || string.IsNullOrEmpty(entry.Record.ManagerName));
+            foreach (var entry in entries)
+                entry.BootId ??= "";
+            return entries;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Failed to read the list of operations to retry after a restart; starting empty");
+            Logger.Warn(ex);
+            return [];
+        }
+    }
+
+    private static void Save(List<RetryAfterRestartEntry> entries)
+    {
+        try
+        {
+            string json = JsonSerializer.Serialize(entries, EntriesJsonTypeInfo);
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            string temporaryPath = FilePath + ".tmp";
+            File.WriteAllText(temporaryPath, json);
+            File.Move(temporaryPath, FilePath, overwrite: true);
+            _cache = (FilePath, File.GetLastWriteTimeUtc(FilePath), [.. entries]);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Failed to save the list of operations to retry after a restart");
+            Logger.Warn(ex);
+        }
+    }
+}

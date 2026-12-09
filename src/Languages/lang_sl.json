@@ -3170,5 +3170,6 @@
   "Show less": "Prikaži manj",
   "The following packages cannot be installed by this script and must be installed manually:": "Naslednjih paketov ni mogoče namestiti s tem skriptom, zato jih je treba namestiti ročno:",
   "These packages were not installed by this script and must be installed manually:": "Ti paketi niso bili nameščeni s tem skriptom, zato jih je treba namestiti ročno:",
-  "{0} ({1}) from {2}": "{0} ({1}) iz {2}"
+  "{0} ({1}) from {2}": "{0} ({1}) iz {2}",
+  "Reset the navigation menu": "Ponastavi navigacijski meni"
 }

@@ -76,6 +76,20 @@ public class UvManagerTests
     }
 
     [Fact]
+    public void ParsesToolEnvironmentPathsContainingParentheses()
+    {
+        UvTool tool = Assert.Single(UvToolListParser.Parse(
+        [
+            @"httpie v3.2.4 [CPython 3.13.2] (C:\Program Files (x86)\uv (shared)\tools\httpie)",
+            @"- http (C:\Program Files (x86)\uv (shared)\bin\http.exe)",
+        ]));
+
+        Assert.Equal(@"C:\Program Files (x86)\uv (shared)\tools\httpie", tool.ToolEnvironmentPath);
+        Assert.Equal("CPython 3.13.2", tool.PythonVersion);
+        Assert.Equal(["http"], tool.Executables);
+    }
+
+    [Fact]
     public void ParsesHumanNoticeAsEmptyListing()
     {
         Assert.Empty(UvToolListParser.Parse(["No tools installed", ""]));
@@ -157,6 +171,7 @@ public class UvManagerTests
         Assert.Equal(2, packages.Count);
         Assert.Equal("httpie", packages[0].Id);
         Assert.Equal("3.2.4", packages[0].VersionString);
+        Assert.Equal(@"C:\temp\uv-verify\tool-dir\httpie", packages[0].InstallLocation);
         Assert.Equal("ruff", packages[1].Id);
         Assert.Equal("0.5.0", packages[1].VersionString);
     }

@@ -3170,5 +3170,6 @@
   "Show less": "न्यूनं दर्शय",
   "The following packages cannot be installed by this script and must be installed manually:": "अधोलिखितानि पुटकानि अनेन script-द्वारा संस्थापयितुं न शक्यन्ते, हस्तेन संस्थापनीयानि:",
   "These packages were not installed by this script and must be installed manually:": "एतानि पुटकानि अनेन script-द्वारा संस्थापितानि न, हस्तेन संस्थापनीयानि:",
-  "{0} ({1}) from {2}": "{2} तः {0} ({1})"
+  "{0} ({1}) from {2}": "{2} तः {0} ({1})",
+  "Reset the navigation menu": "संचरणसूचीं पुनः स्थापयतु"
 }

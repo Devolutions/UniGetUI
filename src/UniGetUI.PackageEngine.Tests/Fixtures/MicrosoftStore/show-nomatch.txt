@@ -1,0 +1,8 @@
+# Microsoft Store CLI (store.exe) v22610.1401.18.0 - Preview, captured 2026-12-07 on Windows 11 (10.0.26300) with:
+#   store show zzqxwvnonexistentproduct
+# Exit code 0, nothing on stderr. Everything after these '#' lines is the verbatim stdout.
+Looking up product…
+
+No matches found for 'zzqxwvnonexistentproduct'
+
+No product found.

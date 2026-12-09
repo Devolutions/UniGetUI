@@ -1,0 +1,53 @@
+# Microsoft Store CLI (store.exe) v22610.1401.18.0 - Preview, captured 2026-12-07 on Windows 11 (10.0.26300) with:
+#   store search "Visual Studio Code"
+# Exit code 0, nothing on stderr. Everything after these '#' lines is the verbatim stdout.
+Searching for "Visual Studio Code"…
+
+── Search Results for "Visual Studio Code" ─────────────────────────────────────
+
+┌─────────────────┬────────────────┬─────────────────┬─────────────────┬───────┐
+│ Name            │ Product ID     │ Publisher       │ Categories      │ Price │
+├─────────────────┼────────────────┼─────────────────┼─────────────────┼───────┤
+│ Visual Studio   │ XP8LFCZM790F6B │ Microsoft       │ Developer tools │ Free  │
+│ Code - Insiders │                │ Corporation     │                 │       │
+│ Visual Studio   │ XP9KHM4BK9FZ7Q │ Microsoft       │ Developer tools │ Free  │
+│ Code            │                │ Corporation     │                 │       │
+│ Visual Studio   │ XPDCFJDKLZJLP8 │ Microsoft       │ Developer tools │ Free  │
+│ Community       │                │ Corporation     │                 │       │
+│ Docker Desktop  │ XP8CBJ40XLBWKX │ Docker, Inc     │ Developer tools │ Free  │
+│ Windows         │ 9N0DX20HK701   │ Microsoft       │ Developer tools │ Free  │
+│ Terminal        │                │ Corporation     │                 │       │
+│ Windows         │ 9N8G5RFZ9XK3   │ Microsoft       │ Developer tools │ Free  │
+│ Terminal        │                │ Corporation     │                 │       │
+│ Preview         │                │                 │                 │       │
+│ Visual Studio / │ 9MVLFK6TR4D4   │ UsefulApp       │ Developer tools │ Free  │
+│ Code for        │                │                 │                 │       │
+│ Command Palette │                │                 │                 │       │
+│ Microsoft Edge  │ 9MZBFRMZ0MNJ   │ Microsoft       │ Developer tools │ Free  │
+│ DevTools        │                │ Corporation     │                 │       │
+│ Preview         │                │                 │                 │       │
+│ ILSpy Fresh     │ XP8C26VDWLP4T4 │ ICSharpCode     │ Developer tools │ Free  │
+│                 │                │ Team            │                 │       │
+│ Code::Blocks    │ XPDM24HMT29WSS │ Martin Halle    │ Developer tools │ Free  │
+│ Microsoft       │ XP89DCGQ3K6VLD │ Microsoft       │ Developer tools │ Free  │
+│ PowerToys       │                │ Corporation     │                 │       │
+│ Microsoft Store │ 9P53PC5S0PHJ   │ Microsoft       │ Developer tools │ Free  │
+│ Developer CLI   │                │ Corporation     │                 │       │
+│ JavaScript      │ 9NBLGGH16MGK   │ Melvin Dev      │ Developer tools │ Free  │
+│ Studio          │                │                 │                 │       │
+│ DBeaver CE      │ 9PNKDR50694P   │ DBeaver Corp    │ Developer tools │ Free  │
+│ JetBrains       │ XPFPPN5PLH3BFV │ JetBrains       │ Productivity    │ Free  │
+│ Toolbox         │                │ s.r.o.          │                 │       │
+│ Microsoft       │ 9N0TN65P5BF6   │ Microsoft       │ Developer tools │ Free  │
+│ Emulator        │                │ Corporation     │                 │       │
+│ Win App         │ 9N4HKQ11V72W   │ Apppre Mobile   │ Utilities &     │ Free  │
+│ Launcher -      │                │                 │ tools           │       │
+│ Mail, File,     │                │                 │                 │       │
+│ cleaner         │                │                 │                 │       │
+│ PowerShell      │ 9P95ZZKTNRN4   │ Microsoft       │ Developer tools │ Free  │
+│ Preview         │                │ Corporation     │                 │       │
+│ He3             │ XPFFF89KR9C9VW │ Shenzhen Hesan  │ Developer tools │ Free  │
+│                 │                │ Technology Co., │                 │       │
+│                 │                │ Ltd.            │                 │       │
+│ Fluent Terminal │ 9P2KRLMFXF9T   │ FS Apps         │ Developer tools │ Free  │
+└─────────────────┴────────────────┴─────────────────┴─────────────────┴───────┘

@@ -208,6 +208,9 @@ public sealed class Uv : PackageManager
                     manager,
                     new(PackageScope.Global)
                 )
+                {
+                    InstallLocation = IPackage.NormalizeInstallLocation(tool.ToolEnvironmentPath),
+                }
             );
         }
         return packages;
@@ -219,7 +222,7 @@ public sealed class Uv : PackageManager
         try
         {
             IReadOnlyList<UvTool> tools = ListTools(
-                "--show-python --show-version-specifiers",
+                "--show-paths --show-python --show-version-specifiers",
                 LoggableTaskType.ListInstalledPackages
             );
 

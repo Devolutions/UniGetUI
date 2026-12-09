@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using UniGetUI.PackageEngine.Interfaces;
 
 namespace UniGetUI.PackageEngine.Managers.WinInstallerManager.Internal;
 
@@ -12,7 +13,9 @@ internal sealed record ArpEntry(
     string? QuietUninstallString,
     bool WindowsInstaller,
     bool Hidden,
-    IReadOnlyList<string> BundleUpgradeCodes);
+    IReadOnlyList<string> BundleUpgradeCodes,
+    ArpInstalledEntry? Location = null,
+    string? InstallLocation = null);
 
 internal static class ArpEntries
 {
@@ -70,7 +73,9 @@ internal static class ArpEntries
                             string[] codes => codes.Select(InstallerDetails.Guid).OfType<string>().ToArray(),
                             string code when InstallerDetails.Guid(code) is { } guid => [guid],
                             _ => [],
-                        }));
+                        },
+                        Evidence(hive, view, name),
+                        IPackage.NormalizeInstallLocation(Text(key, "InstallLocation"))));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -83,4 +88,17 @@ internal static class ArpEntries
 
     private static string? Text(RegistryKey key, string name) =>
         key.GetValue(name) is string value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;
+
+    /// <summary>
+    /// Where the entry is, whatever the installation's scope. A per-user Windows Installer product
+    /// registers its entry under HKLM too; the Agent checks the product's per-user registration
+    /// itself, so that entry is evidence for the user, not a claim of a machine-wide installation.
+    /// </summary>
+    internal static ArpInstalledEntry? Evidence(RegistryHive hive, RegistryView view, string name) =>
+        IPackage.IsValidArpKey(name)
+            ? new ArpInstalledEntry(
+                hive == RegistryHive.LocalMachine ? ArpHive.Machine : ArpHive.User,
+                view == RegistryView.Registry64 ? ArpView.Registry64 : ArpView.Registry32,
+                name)
+            : null;
 }

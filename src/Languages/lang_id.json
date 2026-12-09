@@ -3170,5 +3170,6 @@
   "Show less": "Tampilkan lebih sedikit",
   "The following packages cannot be installed by this script and must be installed manually:": "Paket berikut tidak dapat diinstal oleh skrip ini dan harus diinstal secara manual:",
   "These packages were not installed by this script and must be installed manually:": "Paket berikut tidak diinstal oleh skrip ini dan harus diinstal secara manual:",
-  "{0} ({1}) from {2}": "{0} ({1}) dari {2}"
+  "{0} ({1}) from {2}": "{0} ({1}) dari {2}",
+  "Reset the navigation menu": "Atur ulang menu navigasi"
 }

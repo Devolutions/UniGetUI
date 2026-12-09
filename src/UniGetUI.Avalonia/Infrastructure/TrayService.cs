@@ -46,6 +46,7 @@ internal sealed class TrayService : IDisposable
         }
 
         PendingRebootStore.Changed += OnPendingRebootStoreChanged;
+        RetryAfterRestartStore.Changed += OnPendingRebootStoreChanged;
         if (Application.Current?.PlatformSettings is { } platformSettings)
         {
             platformSettings.ColorValuesChanged += OnPlatformColorValuesChanged;
@@ -73,10 +74,10 @@ internal sealed class TrayService : IDisposable
 
             int updatesCount = UpgradablePackagesLoader.Instance?.Count() ?? 0;
 
-            int rebootPendingCount = PendingRebootStore.PendingCount;
+            int rebootPendingCount = PendingRebootStore.PendingCount + RetryAfterRestartStore.Count;
             bool appRestartRequired = AvaloniaOperationRegistry.AppRestartRequired;
 
-            _restartComputerItem.IsVisible = rebootPendingCount > 0;
+            _restartComputerItem.IsVisible = rebootPendingCount > 0 && SystemRestartService.CanShutDown;
             _restartComputerItem.Header = rebootPendingCount switch
             {
                 0 => CoreTools.Translate("Restart computer"),
@@ -219,6 +220,7 @@ internal sealed class TrayService : IDisposable
     public void Dispose()
     {
         PendingRebootStore.Changed -= OnPendingRebootStoreChanged;
+        RetryAfterRestartStore.Changed -= OnPendingRebootStoreChanged;
         var app = Application.Current;
         if (app?.PlatformSettings is { } platformSettings)
         {

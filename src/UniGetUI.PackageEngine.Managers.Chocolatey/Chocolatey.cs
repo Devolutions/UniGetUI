@@ -460,10 +460,49 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
                         DefaultSource,
                         this
                     )
+                    {
+                        InstallLocation = PackageFolder(
+                            Status?.ExecutablePath,
+                            elements[0],
+                            Environment.GetEnvironmentVariable(LegacyInstallVariable)
+                        ),
+                    }
                 );
             }
 
             return packages;
+        }
+
+        /// <summary>
+        /// The folder `choco list` read a package from: the lib folder of the Chocolatey root, which
+        /// is <c>ChocolateyInstall</c> when set (as Chocolatey resolves it), else the folder holding
+        /// the executable (either the root itself or its bin folder).
+        /// </summary>
+        internal static string? PackageFolder(string? executablePath, string packageId, string? configuredRoot)
+        {
+            if (
+                packageId.Length == 0
+                || packageId is "." or ".."
+                || packageId.IndexOfAny(['/', '\\', ':', '\0']) >= 0
+            )
+                return null;
+
+            string? root = IPackage.NormalizeInstallLocation(configuredRoot)?.TrimEnd('\\');
+            if (string.IsNullOrWhiteSpace(configuredRoot))
+            {
+                if (
+                    IPackage.NormalizeInstallLocation(executablePath) is not { } executable
+                    || executable.LastIndexOf('\\') is not (>= 2 and var separator)
+                )
+                    return null;
+
+                // A drive root such as E:\ leaves E:, which still forms E:\lib\<id>.
+                root = executable[..separator];
+                if (root.EndsWith(@"\bin", StringComparison.OrdinalIgnoreCase) && root.Length >= 6)
+                    root = root[..^4];
+            }
+
+            return root is { Length: >= 2 } ? IPackage.NormalizeInstallLocation($@"{root}\lib\{packageId}") : null;
         }
 
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()

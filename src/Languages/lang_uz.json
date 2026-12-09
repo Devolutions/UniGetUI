@@ -3165,5 +3165,6 @@
     "Show less": "Kamroq ko‘rsatish",
     "The following packages cannot be installed by this script and must be installed manually:": "Quyidagi paketlarni ushbu skript orqali o‘rnatib bo‘lmaydi va ularni qo‘lda o‘rnatish kerak:",
     "These packages were not installed by this script and must be installed manually:": "Quyidagi paketlar ushbu skript orqali o‘rnatilmadi va ularni qo‘lda o‘rnatish kerak:",
-    "{0} ({1}) from {2}": "{0} ({1}), {2} dan"
+    "{0} ({1}) from {2}": "{0} ({1}), {2} dan",
+    "Reset the navigation menu": "Navigatsiya menyusini tiklash"
 }

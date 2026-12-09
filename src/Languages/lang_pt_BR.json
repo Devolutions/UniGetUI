@@ -3170,5 +3170,6 @@
   "Show less": "Mostrar menos",
   "The following packages cannot be installed by this script and must be installed manually:": "Os seguintes pacotes não podem ser instalados por este script e devem ser instalados manualmente:",
   "These packages were not installed by this script and must be installed manually:": "Estes pacotes não foram instalados por este script e devem ser instalados manualmente:",
-  "{0} ({1}) from {2}": "{0} ({1}) de {2}"
+  "{0} ({1}) from {2}": "{0} ({1}) de {2}",
+  "Reset the navigation menu": "Redefinir o menu de navegação"
 }

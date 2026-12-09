@@ -15,6 +15,8 @@ public partial class InfoBarViewModel : ObservableObject
     [ObservableProperty] private bool _isClosable = true;
     [ObservableProperty] private string _actionButtonText = "";
     [ObservableProperty] private ICommand? _actionButtonCommand;
+    [ObservableProperty] private string _secondaryActionButtonText = "";
+    [ObservableProperty] private ICommand? _secondaryActionButtonCommand;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsBodyClickable))]

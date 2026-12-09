@@ -588,6 +588,7 @@ public partial class MainWindowViewModel : ViewModelBase
             SetExtensionEnabled(extension.Page, true);
 
         MaintenanceScheduler.Start();
+        _ = RetryAfterRestartService.RunDueAsync();
 
         WindowsAppNotificationBridge.NotificationActivated += action =>
             Dispatcher.UIThread.Post(() => HandleNotificationActivation(action));

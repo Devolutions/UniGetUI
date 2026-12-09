@@ -217,7 +217,7 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                         FileName = Status.ExecutablePath,
                         Arguments =
                             Status.ExecutableCallArgs
-                            + " list --json"
+                            + " list --json --long"
                             + (options.Scope == PackageScope.Global ? " --global" : ""),
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
@@ -662,6 +662,13 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                                 manager,
                                 options
                             )
+                            {
+                                // Present when the listing was made with --long.
+                                InstallLocation = packageData?["path"] is JsonValue path
+                                    && path.TryGetValue(out string? location)
+                                    ? IPackage.NormalizeInstallLocation(location)
+                                    : null,
+                            }
                         );
                     }
                 }

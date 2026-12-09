@@ -477,6 +477,11 @@ public static class IpcOperationApi
                     retryModes.Add("retry-close-running-app");
                 }
 
+                if (PackageOperation.CanRetryClosingLockingApps(packageOperation))
+                {
+                    retryModes.Add("retry-close-locking-apps");
+                }
+
                 break;
             case SourceOperation sourceOperation when !sourceOperation.ForceAsAdministrator:
                 retryModes.Add("retry-as-admin");
@@ -500,6 +505,7 @@ public static class IpcOperationApi
             "retry-interactive" => AbstractOperation.RetryMode.Retry_Interactive,
             "retry-no-hash-check" => AbstractOperation.RetryMode.Retry_SkipIntegrity,
             "retry-close-running-app" => AbstractOperation.RetryMode.Retry_CloseRunningApp,
+            "retry-close-locking-apps" => AbstractOperation.RetryMode.Retry_CloseLockingApps,
             _ => throw new InvalidOperationException(
                 $"Unsupported retry mode \"{retryMode}\"."
             ),
@@ -518,6 +524,8 @@ public static class IpcOperationApi
                 => "retry-no-hash-check",
             var mode when mode == AbstractOperation.RetryMode.Retry_CloseRunningApp
                 => "retry-close-running-app",
+            var mode when mode == AbstractOperation.RetryMode.Retry_CloseLockingApps
+                => "retry-close-locking-apps",
             _ => retryMode,
         };
     }

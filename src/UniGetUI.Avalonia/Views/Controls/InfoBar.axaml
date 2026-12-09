@@ -62,18 +62,18 @@
         <Style Selector="Window.mac-glass Border#SeverityStrip">
             <Setter Property="IsVisible" Value="False"/>
         </Style>
-        <Style Selector="Button#ActionButton">
+        <Style Selector="WrapPanel#ActionButtons">
             <Setter Property="Grid.Column" Value="3"/>
             <Setter Property="Margin" Value="8,0"/>
         </Style>
-        <Style Selector="controls|InfoBar.toast Button#ActionButton">
+        <Style Selector="controls|InfoBar.toast WrapPanel#ActionButtons">
             <Setter Property="Grid.Row" Value="1"/>
             <Setter Property="Grid.Column" Value="2"/>
             <Setter Property="HorizontalAlignment" Value="Left"/>
             <Setter Property="Margin" Value="4,0,4,12"/>
         </Style>
         <Style Selector="controls|InfoBar.toast TextBlock#MessageText">
-            <Setter Property="MaxLines" Value="5"/>
+            <Setter Property="MaxLines" Value="8"/>
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
         </Style>
     </UserControl.Styles>
@@ -123,13 +123,24 @@
             </StackPanel>
 
             <!-- Action button -->
-            <Button x:Name="ActionButton"
-                    Content="{Binding ActionButtonText}"
-                    Command="{Binding ActionButtonCommand}"
-                    IsVisible="{Binding ActionButtonText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                    automation:AutomationProperties.Name="{Binding ActionButtonText}"
-                    Padding="12,6"
-                    VerticalAlignment="Center"/>
+            <WrapPanel x:Name="ActionButtons"
+                       Orientation="Horizontal"
+                       ItemSpacing="8"
+                       LineSpacing="8"
+                       VerticalAlignment="Center">
+                <Button x:Name="ActionButton"
+                        Content="{Binding ActionButtonText}"
+                        Command="{Binding ActionButtonCommand}"
+                        IsVisible="{Binding ActionButtonText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        automation:AutomationProperties.Name="{Binding ActionButtonText}"
+                        Padding="12,6"/>
+                <Button x:Name="SecondaryActionButton"
+                        Content="{Binding SecondaryActionButtonText}"
+                        Command="{Binding SecondaryActionButtonCommand}"
+                        IsVisible="{Binding SecondaryActionButtonText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                        automation:AutomationProperties.Name="{Binding SecondaryActionButtonText}"
+                        Padding="12,6"/>
+            </WrapPanel>
 
             <!-- Close button -->
             <Button Grid.Column="4"

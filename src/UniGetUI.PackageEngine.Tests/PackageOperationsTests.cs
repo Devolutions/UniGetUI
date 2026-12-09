@@ -4110,6 +4110,29 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task BusyBrokerAtTheHealthCheckIsReportedAsBusyNotUnavailable()
+    {
+        BrokerFailureDescription? notified = null;
+        EventHandler<BrokerFailureDescription> onBrokerUnavailable = (_, failure) => notified = failure;
+        PackageOperation.BrokerUnavailable += onBrokerUnavailable;
+        try
+        {
+            var transport = new ScriptedBrokerTransport { HealthError = (503, BrokerApiErrorCode.BrokerBusy) };
+
+            var (veredict, title, _) = await RunBrokeredOperationCapturingFailure(transport);
+
+            Assert.Equal(OperationVeredict.Failure, veredict);
+            Assert.Equal(CoreTools.Translate("The Devolutions Agent is busy"), title);
+            Assert.Null(notified);
+            Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+        }
+        finally
+        {
+            PackageOperation.BrokerUnavailable -= onBrokerUnavailable;
+        }
+    }
+
+    [Fact]
     public async Task BrokerPausedWithoutPolicyIsExplained()
     {
         var transport = new ScriptedBrokerTransport
@@ -4739,7 +4762,11 @@ public sealed class PackageOperationsTests
             RequestedPaths.Add(request.Path);
             if (healthy && request.Path == "/v1/health")
             {
-                return Task.FromResult(new BrokerTransportResponse { StatusCode = 200, Body = "{}" });
+                return Task.FromResult(new BrokerTransportResponse
+                {
+                    StatusCode = 200,
+                    Body = BrokerSerializer.Serialize(ScriptedBrokerTransport.BuildHealthResponse()),
+                });
             }
 
             throw new BrokerClientException(
@@ -4787,6 +4814,9 @@ public sealed class PackageOperationsTests
         /// <summary>When set, the capabilities endpoint answers with this structured error.</summary>
         public (int StatusCode, BrokerApiErrorCode Code)? CapabilitiesError { get; set; }
 
+        /// <summary>When set, the health endpoint answers with this structured error.</summary>
+        public (int StatusCode, BrokerApiErrorCode Code)? HealthError { get; set; }
+
         /// <summary>When set, status queries fail with this client error, after the operation was accepted.</summary>
         public BrokerClientErrorKind? StatusQueryFailure { get; set; }
 
@@ -4816,6 +4846,16 @@ public sealed class PackageOperationsTests
 
             return request.Path switch
             {
+                "/v1/health" when HealthError is { } healthError => Task.FromResult(
+                    new BrokerTransportResponse
+                    {
+                        StatusCode = healthError.StatusCode,
+                        Body = BrokerSerializer.Serialize(new BrokerApiErrorResponse
+                        {
+                            Code = healthError.Code,
+                            Message = "health refused",
+                        }),
+                    }),
                 "/v1/health" => Json(BrokerSerializer.Serialize(BuildHealthResponse())),
                 "/v1/capabilities" when CapabilitiesError is { } error => Task.FromResult(
                     new BrokerTransportResponse
@@ -4903,7 +4943,7 @@ public sealed class PackageOperationsTests
             }));
         }
 
-        private static BrokerApiHealthResponse BuildHealthResponse() => new()
+        internal static BrokerApiHealthResponse BuildHealthResponse() => new()
         {
             ResponseKind = BrokerApiConstants.HealthResponseKind,
             ResponseVersion = BrokerApiConstants.Version,

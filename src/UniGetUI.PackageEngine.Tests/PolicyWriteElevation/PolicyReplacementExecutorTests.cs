@@ -91,6 +91,34 @@ public class PolicyReplacementExecutorTests
     }
 
     [Theory]
+    [InlineData(BrokerClientErrorKind.Timeout, false, "BrokerNotReached")]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable, false, "BrokerNotReached")]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed, false, "ServerVerificationFailed")]
+    [InlineData(BrokerClientErrorKind.Timeout, true, "Timeout")]
+    public void FailureCode_TellsANotReachedBrokerFromItsOwnCodes(
+        BrokerClientErrorKind kind,
+        bool authenticated,
+        string expected)
+    {
+        var exception = new BrokerClientException(kind, "failure", "/v1/policy");
+
+        Assert.Equal(expected, PolicyReplacementExecutor.GetFailureCode(exception, authenticated));
+    }
+
+    [Fact]
+    public void BrokerTimeoutRejection_KeepsTheBrokersCode()
+    {
+        var exception = new BrokerClientException(
+            BrokerClientErrorKind.BrokerError,
+            "timed out",
+            "/v1/policy",
+            statusCode: 504,
+            brokerError: new ErrorResponse { Code = ErrorCode.Timeout, Message = "timed out" });
+
+        Assert.Equal(nameof(ErrorCode.Timeout), PolicyReplacementExecutor.GetFailureCode(exception, true));
+    }
+
+    [Theory]
     [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
     [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
     public void UnverifiedBroker_IsRejectedBecauseNothingWasSent(BrokerClientErrorKind kind)

@@ -64,6 +64,13 @@ public static class PolicyElevationProtocol
     public const int MaxStoreTokenCharacters = 512;
     public const int MaxValidationReceiptCharacters = 2048;
     public const int MaxBrokerErrorCodeCharacters = 64;
+
+    /// <summary>
+    /// Error code of a rejected write whose request never reached the broker: the connection
+    /// failed or timed out before the server was authenticated. Distinct from the broker's own
+    /// error codes, such as its Timeout rejection.
+    /// </summary>
+    public const string BrokerNotReachedErrorCode = "BrokerNotReached";
     public const int MaxConflictPolicyIdCharacters = 2048;
 
     // Exact JSON byte accounting.

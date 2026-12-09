@@ -1268,19 +1268,30 @@ public class PolicyEditorStructuredInputGuardTests
         Assert.Contains("No changes were saved", message);
     }
 
-    [Theory]
-    [InlineData("Timeout")]
-    [InlineData("BrokerUnavailable")]
-    public void UnsentBrokerRejection_SaysNothingWasSavedRatherThanUnknown(string diagnosticCode)
+    [Fact]
+    public void UnsentBrokerRejection_SaysNothingWasSavedRatherThanUnknown()
     {
         string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
             PolicyWriteFailureKind.BrokerRejected,
             null,
-            diagnosticCode);
+            "BrokerNotReached");
 
         Assert.Contains("not sent", message);
         Assert.Contains("No changes were saved", message);
         Assert.DoesNotContain("unknown", message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BrokerTimeoutRejection_DoesNotClaimThePolicyWasNotSent()
+    {
+        // The broker's own Timeout rejection: the request reached it.
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
+            PolicyWriteFailureKind.BrokerRejected,
+            ErrorCode.Timeout,
+            nameof(ErrorCode.Timeout));
+
+        Assert.DoesNotContain("not sent", message);
+        Assert.Contains("rejected", message);
     }
 
     [Theory]

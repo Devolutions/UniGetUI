@@ -99,6 +99,9 @@ public static class BrokerFailureDescriber
             CoreTools.Translate(
                 "The Devolutions Agent is handling too many requests right now. Wait a moment, then try again."));
 
+    /// <summary>True when the broker refused the request as busy, a rejection that started no work.</summary>
+    public static bool IsBusy(BrokerClientException exception) => BrokerPolicyFailure.IsBusy(exception);
+
     /// <summary>
     /// True when UniGetUI refused the pipe server before sending anything, because it could not
     /// confirm that the server is the Devolutions Agent service.

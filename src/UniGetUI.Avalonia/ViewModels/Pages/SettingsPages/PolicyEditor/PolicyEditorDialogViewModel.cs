@@ -470,8 +470,7 @@ public sealed class PolicyEditorDialogViewModel : ObservableObject, IDisposable
                     or nameof(Devolutions.Now.Policy.Client.BrokerClientErrorKind.ServerAuthenticationFailed) =>
                 CoreTools.Translate("UniGetUI could not verify that the package broker is the Devolutions Agent service, so the policy was not sent. No changes were saved."),
             PolicyWriteFailureKind.BrokerRejected
-                when diagnosticCode is nameof(Devolutions.Now.Policy.Client.BrokerClientErrorKind.Timeout)
-                    or nameof(Devolutions.Now.Policy.Client.BrokerClientErrorKind.BrokerUnavailable) =>
+                when diagnosticCode == UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation.PolicyElevationProtocol.BrokerNotReachedErrorCode =>
                 CoreTools.Translate("UniGetUI could not connect to the Devolutions Agent package broker in time, so the policy was not sent. No changes were saved. Try again in a moment."),
             PolicyWriteFailureKind.BrokerRejected or PolicyWriteFailureKind.None
                 when errorCode == ErrorCode.BrokerBusy =>

@@ -50,7 +50,7 @@ internal static class PolicyReplacementExecutor
             response.Disposition = GetFailureDisposition(ex, Volatile.Read(ref authenticated) == 1);
             response.BrokerStatusCode = ex.StatusCode;
             response.BrokerErrorCode = Truncate(
-                GetBrokerErrorCode(ex),
+                GetFailureCode(ex, Volatile.Read(ref authenticated) == 1),
                 PolicyElevationProtocol.MaxBrokerErrorCodeCharacters);
             if (response.Disposition == PolicyElevationDisposition.Rejected
                 && ex.BrokerError is
@@ -73,10 +73,13 @@ internal static class PolicyReplacementExecutor
         }
         catch (OperationCanceledException)
         {
-            response.Disposition = Volatile.Read(ref authenticated) == 1
+            bool mayHaveBeenSent = Volatile.Read(ref authenticated) == 1;
+            response.Disposition = mayHaveBeenSent
                 ? PolicyElevationDisposition.Unknown
                 : PolicyElevationDisposition.Rejected;
-            response.BrokerErrorCode = BrokerClientErrorKind.Timeout.ToString();
+            response.BrokerErrorCode = mayHaveBeenSent
+                ? BrokerClientErrorKind.Timeout.ToString()
+                : PolicyElevationProtocol.BrokerNotReachedErrorCode;
             return response;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException)
@@ -107,6 +110,18 @@ internal static class PolicyReplacementExecutor
                 $"Verifying the package broker executable did not finish in time for {path}; nothing was sent.",
                 path);
     }
+
+    /// <summary>
+    /// The code reported for a failed write. A transport failure before the server was
+    /// authenticated is reported as <see cref="PolicyElevationProtocol.BrokerNotReachedErrorCode"/>,
+    /// so that it cannot be mistaken for the broker's own rejection codes.
+    /// </summary>
+    internal static string GetFailureCode(BrokerClientException exception, bool requestMayHaveBeenSent) =>
+        !requestMayHaveBeenSent
+        && exception.BrokerError is null
+        && exception.Kind is not (BrokerClientErrorKind.ServerVerificationFailed or BrokerClientErrorKind.ServerAuthenticationFailed)
+            ? PolicyElevationProtocol.BrokerNotReachedErrorCode
+            : GetBrokerErrorCode(exception);
 
     /// <summary>
     /// The code the unelevated editor receives. Only the code crosses the elevation channel, so an

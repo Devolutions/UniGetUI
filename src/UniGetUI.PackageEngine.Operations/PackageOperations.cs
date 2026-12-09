@@ -620,9 +620,9 @@ namespace UniGetUI.PackageEngine.Operations
 
             // Check broker availability. Brokered operations must not fall back to local
             // execution: policy evaluation and kill/pre/post actions are owned by the broker.
-            if (!await client.IsAvailable(CancellationToken))
+            if (await ProbeBrokerHealth(client) is { } healthFailure)
             {
-                return await HandleBrokerUnavailable();
+                return healthFailure;
             }
 
             // Fetch the capabilities up front: the broker requires an authenticated client for
@@ -778,6 +778,40 @@ namespace UniGetUI.PackageEngine.Operations
                 Line($"Broker operation failed: {ex.Message}", LineType.Error);
                 Logger.Error($"[AgentBroker] Broker operation failed: {ex}");
                 return FailWith(BrokerFailureDescriber.Describe(ex));
+            }
+        }
+
+        /// <summary>
+        /// Checks that the broker answers before anything is sent. A busy broker or a pipe server
+        /// that failed verification is reported as such, not as an unavailable broker.
+        /// </summary>
+        private async Task<OperationVeredict?> ProbeBrokerHealth(BrokerClient client)
+        {
+            try
+            {
+                await client.GetHealth(CancellationToken);
+                return null;
+            }
+            catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
+            {
+                Line("Broker operation was canceled.", LineType.Information);
+                return OperationVeredict.Canceled;
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsBusy(ex))
+            {
+                Line("The agent broker is busy. The operation was not sent.", LineType.Error);
+                Logger.Warn($"[AgentBroker] Broker is busy: {ex.Message}");
+                return FailWith(BrokerFailureDescriber.DescribeBusy());
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsServerNotVerified(ex))
+            {
+                Logger.Error($"[AgentBroker] The broker pipe server could not be verified: {ex}");
+                return HandleBrokerNotVerified();
+            }
+            catch (BrokerClientException ex)
+            {
+                Logger.Error($"[AgentBroker] Broker health check failed: {ex}");
+                return await HandleBrokerUnavailable();
             }
         }
 

@@ -370,6 +370,10 @@ UniGetUI, or has no valid policy - or through the policy's default decision (rul
 no rule covers it). A request an explicit rule denies, or that the broker refuses before
 evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
 something for everyone. Standard users keep the broker's verdict on elevated operations.
+A request the Agent cannot take whatever its policy says (`BrokerRequestValidator`: pre/post
+commands on an elevated run, custom arguments a manager's broker builder refuses, and so on) is
+treated like one no rule covers: the policy is asked about the same request without those options
+(`BuildBareBrokerRequest`), and only an explicit decision against it keeps it from running here.
 
 Whether an operation needs elevation here is asked of the command that would run here
 (`LocalAttemptNeedsElevation`), since some managers add it only while building that command

@@ -4050,7 +4050,8 @@ public sealed class PackageOperationsTests
         IBrokerTransport transport,
         bool userCanApproveElevation,
         bool prohibitElevation = false,
-        bool elevated = false)
+        bool elevated = false,
+        InstallOptions? options = null)
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
         bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
@@ -4080,7 +4081,7 @@ public sealed class PackageOperationsTests
         try
         {
             using var operation = new BrokerProbingInstallPackageOperation(
-                package, new InstallOptions { RunAsAdministrator = elevated });
+                package, options ?? new InstallOptions { RunAsAdministrator = elevated });
             var veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
             return new LocalFallbackRunResult(
                 veredict,
@@ -4159,6 +4160,62 @@ public sealed class PackageOperationsTests
 
         Assert.Equal(OperationVeredict.Success, result.Veredict);
         Assert.True(result.RanLocally);
+        Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+    }
+
+    // The Agent refuses pre/post commands on an elevated request whatever its policy says.
+    private static InstallOptions ElevatedWithPreInstallCommand() => new()
+    {
+        RunAsAdministrator = true,
+        PreInstallCommand = "echo before",
+    };
+
+    [Fact]
+    public async Task ARequestTheAgentCannotTakeRunsHereForAUserWhoCanApproveElevation()
+    {
+        var transport = new ScriptedBrokerTransport();
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport, userCanApproveElevation: true, options: ElevatedWithPreInstallCommand());
+
+        Assert.Equal(OperationVeredict.Success, result.Veredict);
+        Assert.True(result.RanLocally);
+        Assert.Contains("/v1/package-operations/evaluate", transport.RequestedPaths);
+        Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+        Assert.Contains(result.Output, line =>
+            line.Item1.Contains("Devolutions Agent cannot run this operation with its current options", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARequestTheAgentCannotTakeStaysRefusedWhenARuleDeniesThePackage()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Denial = new BrokerApiDecisionInfo
+            {
+                Decision = BrokerApiDecision.Deny,
+                RuleId = "block-contoso",
+                Reason = "Contoso packages are blocked",
+            },
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport, userCanApproveElevation: true, options: ElevatedWithPreInstallCommand());
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+    }
+
+    [Fact]
+    public async Task ARequestTheAgentCannotTakeStaysRefusedForAStandardUser()
+    {
+        var transport = new ScriptedBrokerTransport();
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport, userCanApproveElevation: false, options: ElevatedWithPreInstallCommand());
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
         Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
     }
 

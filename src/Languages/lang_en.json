@@ -3170,5 +3170,6 @@
   "Devolutions Agent did not accept this copy of UniGetUI, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.": "Devolutions Agent did not accept this copy of UniGetUI, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.",
   "Devolutions Agent has no valid package policy, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.": "Devolutions Agent has no valid package policy, so UniGetUI will run this operation itself and ask for administrator approval if it is needed.",
   "The operation needs administrator privileges": "The operation needs administrator privileges",
-  "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.": "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account."
+  "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.": "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.",
+  "Devolutions Agent cannot run this operation with its current options, so UniGetUI will run it itself and ask for administrator approval if it is needed.": "Devolutions Agent cannot run this operation with its current options, so UniGetUI will run it itself and ask for administrator approval if it is needed."
 }

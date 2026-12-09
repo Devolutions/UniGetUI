@@ -865,7 +865,23 @@ namespace UniGetUI.PackageEngine.Operations
                     request = BrokerRequestBuilder.Build(
                         Package, Options, CommandRole, GetBrokerEffectiveInstallLocation());
                 }
-                catch (Exception ex) when (ex is BrokerRequestValidationException or InvalidOperationException)
+                catch (BrokerRequestValidationException rejected)
+                {
+                    // The Agent cannot take this request, whatever its policy says: run it here
+                    // as a request no rule covers would be, unless the policy denies the operation.
+                    if (BuildBareBrokerRequest() is not { } bare)
+                        return null;
+
+                    evaluating = true;
+                    BrokerEvaluationResponse bareEvaluation = await client.Evaluate(bare, CancellationToken);
+                    if (bareEvaluation.Decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(bareEvaluation.Decision))
+                        return null;
+
+                    Logger.Info($"[AgentBroker] The broker cannot take {Package.Id} as configured: {string.Join(" ", rejected.Issues)}");
+                    return (CoreTools.Translate("Devolutions Agent cannot run this operation with its current options, so UniGetUI will run it itself and ask for administrator approval if it is needed."),
+                        "the broker cannot take the request as configured");
+                }
+                catch (InvalidOperationException)
                 {
                     return null;
                 }
@@ -897,6 +913,37 @@ namespace UniGetUI.PackageEngine.Operations
             catch (BrokerClientException ex)
             {
                 Logger.Warn($"[AgentBroker] Could not ask the broker whether it takes {Package.Id}: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The request for this operation without the options the Agent refuses whatever its policy
+        /// says (pre/post commands, custom arguments, processes to close, a custom location, the
+        /// arm32 architecture), so that the policy can still be asked about the package and the
+        /// operation themselves. Null when even that request cannot be built.
+        /// </summary>
+        private PackageOperationRequest? BuildBareBrokerRequest()
+        {
+            InstallOptions bare = Options.Copy();
+            bare.PreInstallCommand = bare.PostInstallCommand = "";
+            bare.PreUpdateCommand = bare.PostUpdateCommand = "";
+            bare.PreUninstallCommand = bare.PostUninstallCommand = "";
+            bare.CustomParameters_Install = [];
+            bare.CustomParameters_Update = [];
+            bare.CustomParameters_Uninstall = [];
+            bare.KillBeforeOperation = [];
+            bare.CustomInstallLocation = "";
+            bare.CustomInstallLocationIsExplicit = false;
+            if (string.Equals(bare.Architecture, Architecture.arm32, StringComparison.OrdinalIgnoreCase))
+                bare.Architecture = "";
+
+            try
+            {
+                return BrokerRequestBuilder.Build(Package, bare, CommandRole);
+            }
+            catch (InvalidOperationException)
+            {
                 return null;
             }
         }

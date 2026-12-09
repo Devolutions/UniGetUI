@@ -131,12 +131,18 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         public bool PassesNoScope { get; init; }
 
         /// <summary>
-        /// Whether the command may take the package from any configured source, not only the one
-        /// the package names: the policy is then asked about each of them.
+        /// The sources the command may take the package from, when it may take it from any
+        /// configured one rather than the one the package names: the policy is then asked about
+        /// each of them. Read from the package manager's own configuration when the command is
+        /// described, so that a source added since is asked about too; a helper that cannot read
+        /// that configuration throws <see cref="InvalidOperationException"/> instead.
         /// </summary>
-        public bool SelectsAnySource { get; init; }
+        public IReadOnlyList<LocalCommandSource>? AnySourceOf { get; init; }
 
         /// <summary>Arguments the command adds on its own, beyond the custom ones in the options.</summary>
         public IReadOnlyList<string> AddedArguments { get; init; } = [];
     }
+
+    /// <summary>A source a package manager's command may take a package from, as its configuration names it.</summary>
+    public readonly record struct LocalCommandSource(string Name, string? Url);
 }

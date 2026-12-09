@@ -162,6 +162,16 @@ namespace UniGetUI.PackageEngine.Operations
         private bool _unresolvedBrokerOperationElevated;
 
         /// <summary>
+        /// Whether a request this run sent to the Agent may still be running: from the moment
+        /// it is sent until a terminal status, or a refusal that starts no work, is seen. Its
+        /// operation id is <see cref="_unresolvedBrokerOperationId"/>, when one was returned.
+        /// </summary>
+        private bool _brokerOperationMayBeRunning;
+
+        /// <summary>Whether this run goes here because the Agent would not take it.</summary>
+        private bool _runsHereInsteadOfAgent;
+
+        /// <summary>
         /// Runs here whatever the setting: an uninstall-previous step queued by an update that
         /// runs here. Sent to the Agent, it would name no version, which can select the copy
         /// the update just installed.
@@ -526,6 +536,19 @@ namespace UniGetUI.PackageEngine.Operations
 
             if (!throughAgent)
             {
+                // What an attempt needs is known only once it is prepared: an attempt retried
+                // after access was denied, for one, now asks for elevation.
+                if (_runsHereInsteadOfAgent && !CanRunLocallyInsteadOfBroker() && LocalAttemptNeedsElevation())
+                {
+                    Line(
+                        "This attempt needs administrator privileges, which this account cannot approve here.",
+                        LineType.Error);
+                    return FailWith(new BrokerFailureDescription(
+                        CoreTools.Translate("The operation needs administrator privileges"),
+                        CoreTools.Translate(
+                            "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.")));
+                }
+
                 // The parameters were prepared before the route was known.
                 if (_builtForAgent)
                     PrepareProcessStartInfo();
@@ -576,6 +599,7 @@ namespace UniGetUI.PackageEngine.Operations
             }
 
             _unresolvedBrokerOperationId = null;
+            _brokerOperationMayBeRunning = false;
             try
             {
                 if (refreshEnvironment)
@@ -584,9 +608,9 @@ namespace UniGetUI.PackageEngine.Operations
             }
             finally
             {
-                if (_unresolvedBrokerOperationId is { } stillRunning)
+                if (_brokerOperationMayBeRunning)
                     _ = ReleaseWhenBrokerOperationEndsAsync(
-                        gate, stillRunning, _unresolvedBrokerOperationElevated, Package.Manager.DisplayName);
+                        gate, _unresolvedBrokerOperationId, _unresolvedBrokerOperationElevated, Package.Manager.DisplayName);
                 else
                     gate.Release();
             }
@@ -595,21 +619,39 @@ namespace UniGetUI.PackageEngine.Operations
         /// <summary>
         /// Keeps a manager that cannot run two operations at once busy until an Agent operation
         /// that may still be running ends, so no operation of that manager starts here meanwhile.
-        /// Bounded by <see cref="BrokerUnresolvedOperationWait"/>; an Agent that is gone runs nothing.
+        /// Only a terminal status ends the wait early: a broker that cannot be reached may still
+        /// be running it, and a request whose answer was lost has no id to ask about. Bounded by
+        /// <see cref="BrokerUnresolvedOperationWait"/>.
         /// </summary>
         private static async Task ReleaseWhenBrokerOperationEndsAsync(
             SemaphoreSlim gate,
-            string operationId,
+            string? operationId,
             bool elevated,
             string managerName
         )
         {
+            TimeSpan wait = BrokerUnresolvedOperationWait;
             try
             {
+                using var deadline = new CancellationTokenSource(wait);
+                if (operationId is null)
+                {
+                    Logger.Warn(
+                        $"[AgentBroker] {managerName} operations wait up to {wait}, since a request whose answer was lost may be running on the broker");
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, deadline.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    Logger.Warn($"[AgentBroker] {managerName} operations may start again");
+                    return;
+                }
+
                 Logger.Warn(
                     $"[AgentBroker] {managerName} operations wait until broker operation {operationId} ends, since it may still be running");
-                TimeSpan wait = BrokerUnresolvedOperationWait;
-                using var deadline = new CancellationTokenSource(wait);
+                string? lastFailure = null;
                 while (true)
                 {
                     try
@@ -623,14 +665,12 @@ namespace UniGetUI.PackageEngine.Operations
                     {
                         break;
                     }
-                    catch (BrokerClientException ex) when (ex.Kind is BrokerClientErrorKind.BrokerUnavailable)
-                    {
-                        Logger.Warn($"[AgentBroker] The broker is gone, so operation {operationId} is not running anymore");
-                        return;
-                    }
                     catch (Exception ex)
                     {
-                        Logger.Warn($"[AgentBroker] Could not read the status of broker operation {operationId}: {ex.Message}");
+                        // Logged once per distinct failure: this may repeat until the deadline.
+                        if (ex.Message != lastFailure)
+                            Logger.Warn($"[AgentBroker] Could not read the status of broker operation {operationId}: {ex.Message}");
+                        lastFailure = ex.Message;
                     }
 
                     try
@@ -664,13 +704,21 @@ namespace UniGetUI.PackageEngine.Operations
             // What a run built for the Agent learned here (elevation, -AllowClobber, WinGet's
             // local identifier...) is local-path state: the next run may go through the Agent,
             // whose request guards refuse some of it. A run that goes here again relearns it.
+            // Only those fields are given back, and only where they changed, so the scope the
+            // success handlers record and what another operation learned are left alone.
             if (_builtForAgent && _runRoutesThroughAgent is false && _overridesAtRunStart is { } atStart)
             {
-                bool pinUpdate = Package.OverridenOptions.PinUpdateToNewVersion;
-                Package.OverridenOptions = atStart;
-                Package.OverridenOptions.PinUpdateToNewVersion = pinUpdate;
+                var overrides = Package.OverridenOptions;
+                if (overrides.RunAsAdministrator != atStart.RunAsAdministrator)
+                    overrides.RunAsAdministrator = atStart.RunAsAdministrator;
+                if (overrides.PowerShell_AllowClobber != atStart.PowerShell_AllowClobber)
+                    overrides.PowerShell_AllowClobber = atStart.PowerShell_AllowClobber;
+                if (overrides.WinGet_UseLocalIdentifier != atStart.WinGet_UseLocalIdentifier)
+                    overrides.WinGet_UseLocalIdentifier = atStart.WinGet_UseLocalIdentifier;
+                Package.OverridenOptions = overrides;
             }
             _overridesAtRunStart = null;
+            _runsHereInsteadOfAgent = false;
 
             // The next run, retried or requested by the user, looks at the Agent again.
             _runRoutesThroughAgent = null;
@@ -767,6 +815,7 @@ namespace UniGetUI.PackageEngine.Operations
                 Line(reason.Explanation, LineType.Information);
                 Logger.Info($"[AgentBroker] Running {Package.Id} locally because {reason.LogReason}");
                 throughAgent = false;
+                _runsHereInsteadOfAgent = true;
             }
 
             _runRoutesThroughAgent = throughAgent;
@@ -789,9 +838,16 @@ namespace UniGetUI.PackageEngine.Operations
             Package.Manager.OperationHelper.ApplyOperationOverrides(Package, Options, CommandRole);
             // Running it here takes approving the elevation prompt only when it needs elevation.
             // Anyone can run the rest here, Agent or not, so the Agent is no boundary for them.
-            bool needsElevation = RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
-            if (needsElevation && !CanRunLocallyInsteadOfBroker())
-                return null;
+            if (!CanRunLocallyInsteadOfBroker())
+            {
+                // Asked of the command that would run here, which some managers make elevated
+                // only while building it; the Agent is then asked with its own request.
+                var overridesBeforeProbe = Package.OverridenOptions;
+                bool needsElevation = LocalAttemptNeedsElevation();
+                Package.OverridenOptions = overridesBeforeProbe;
+                if (needsElevation)
+                    return null;
+            }
 
             using var client = CreateBrokerClient(RequiresAdminRights());
             // A refusal of the evaluation itself can be a policy decision, not a refused client.
@@ -871,6 +927,7 @@ namespace UniGetUI.PackageEngine.Operations
         {
             _brokerStreamedOutput = null;
             _unresolvedBrokerOperationId = null;
+            _brokerOperationMayBeRunning = false;
             Line("Routing operation through Devolutions Agent broker...", LineType.Information);
 
             if (BrokerRequestBuilder.IsUnsupportedAllowClobberRetry(Package, CommandRole))
@@ -949,7 +1006,10 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 // Submit the operation explicitly (instead of ExecuteAndWait) so the
                 // operation id is available for broker-side cancellation.
+                _brokerOperationMayBeRunning = true;
                 var execution = await client.Execute(request, CancellationToken);
+                _brokerOperationMayBeRunning = execution.Operation is not null
+                    && execution.Decision.Decision == BrokerDecision.Allow;
 
                 if (execution.Decision.Decision != BrokerDecision.Allow)
                 {
@@ -970,6 +1030,7 @@ namespace UniGetUI.PackageEngine.Operations
 
                 RanThroughAgent = true;
                 string operationId = execution.Operation.OperationId;
+                _unresolvedBrokerOperationId = operationId;
                 _unresolvedBrokerOperationElevated = requestElevated;
                 Line($"Broker accepted operation: {operationId}", LineType.VerboseDetails);
 
@@ -1009,7 +1070,6 @@ namespace UniGetUI.PackageEngine.Operations
                     string timeoutMessage = CoreTools.Translate(
                         "The operation did not finish within the allotted time. It may still be running on the agent.");
                     Line($"Broker operation timed out after {BrokerOperationTimeout}.", LineType.Error);
-                    _unresolvedBrokerOperationId = operationId;
                     Logger.Error($"[AgentBroker] Operation {operationId} did not reach a terminal status within {BrokerOperationTimeout}");
                     Metadata.FailureTitle = CoreTools.Translate("Operation failed via broker");
                     Metadata.FailureMessage = timeoutMessage;
@@ -1026,15 +1086,38 @@ namespace UniGetUI.PackageEngine.Operations
                 // The broker can stop between the availability probe and the request itself;
                 // route this through the same unavailable handling as a failed probe.
                 Logger.Error($"[AgentBroker] Broker became unavailable during the operation: {ex}");
+                ForgetSubmissionThatStartedNoWork(ex);
                 return await HandleBrokerUnavailable();
             }
             catch (BrokerClientException ex)
             {
+                ForgetSubmissionThatStartedNoWork(ex);
                 Line($"Broker operation failed: {ex.Message}", LineType.Error);
                 Logger.Error($"[AgentBroker] Broker operation failed: {ex}");
                 return FailWith(BrokerFailureDescriber.Describe(ex));
             }
         }
+
+        /// <summary>
+        /// A request sent to the Agent is assumed to run until something shows otherwise: a
+        /// failure that proves the submission started no work clears that, as long as no
+        /// operation id was returned (with one, only its terminal status does).
+        /// </summary>
+        private void ForgetSubmissionThatStartedNoWork(BrokerClientException ex)
+        {
+            if (_unresolvedBrokerOperationId is null && SubmissionStartedNoWork(ex))
+                _brokerOperationMayBeRunning = false;
+        }
+
+        internal static bool SubmissionStartedNoWork(BrokerClientException ex) =>
+            ex.NoWorkStarted
+            // The broker answered with an error response: a rejection, which runs nothing.
+            || ex.BrokerError is not null
+            // Refused before any byte of the request was written.
+            || ex.Kind is BrokerClientErrorKind.InvalidRequest
+                or BrokerClientErrorKind.RequestTooLarge
+                or BrokerClientErrorKind.UnsupportedCapability
+                or BrokerClientErrorKind.ServerVerificationFailed;
 
         /// <summary>
         /// Fetches the broker capabilities before the request is built. Returns the failure
@@ -1101,6 +1184,29 @@ namespace UniGetUI.PackageEngine.Operations
         private static bool CanRunLocallyInsteadOfBroker() =>
             !Settings.Get(Settings.K.ProhibitElevation)
             && (LocalElevationAvailability ?? CurrentUserCanApproveElevation)();
+
+        /// <summary>
+        /// Whether this attempt, run here, needs elevation. Builds the local command first, as
+        /// the local route sees it, since some managers only then add what needs elevation
+        /// (Scoop's global scope, WinGet's portable links).
+        /// </summary>
+        private bool LocalAttemptNeedsElevation()
+        {
+            if (RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself)
+                return true;
+
+            bool? route = _runRoute?.Value;
+            _runRoute?.Value = false;
+            try
+            {
+                Package.Manager.OperationHelper.GetParameters(Package, Options, CommandRole);
+            }
+            finally
+            {
+                _runRoute?.Value = route;
+            }
+            return RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
+        }
 
         private static bool CurrentUserCanApproveElevation() =>
             OperatingSystem.IsWindows()
@@ -1369,6 +1475,7 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 using var confirmTimeout = new CancellationTokenSource(BrokerCancelConfirmTimeout);
                 var status = await QueryBrokerTerminalStatus(client, operationId, confirmTimeout.Token);
+                _brokerOperationMayBeRunning = false;
 
                 if (status.Status is not BrokerOperationStatus.Canceled)
                 {
@@ -1381,7 +1488,6 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 // The user asked for cancellation; do not surface polling failures as errors.
                 Logger.Warn($"[AgentBroker] Could not confirm terminal status of canceled operation {operationId}: {ex}");
-                _unresolvedBrokerOperationId = operationId;
             }
 
             Line("Broker operation was canceled.", LineType.Information);
@@ -1394,6 +1500,7 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         private async Task<OperationVeredict> InterpretBrokerTerminalStatus(BrokerStatusResponse status)
         {
+            _brokerOperationMayBeRunning = false;
             Line($"Broker status: {status.Status}, exitCode={status.ExitCode}", LineType.Information);
             if (!string.IsNullOrWhiteSpace(status.Message))
             {
@@ -1804,6 +1911,11 @@ namespace UniGetUI.PackageEngine.Operations
 
         protected override IReadOnlyList<InnerOperation> GetRunPostOperations() =>
             _builtForAgent && !RoutesThroughAgent ? _localOnlyPostOperations : [];
+
+        // An update built for the local route that ran through the Agent (turned on since) left
+        // uninstall-previous to the Agent, under its policy: its local copies do not run.
+        protected override bool RunsFixedPostOperation(InnerOperation postOperation) =>
+            !(RoutesThroughAgent && postOperation.Operation is PackageOperation { KeepsLocalRoute: true });
 
         private void ExplainApplicationCurrentlyRunning(List<string> output, int returnCode)
         {

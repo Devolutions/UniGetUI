@@ -211,14 +211,9 @@ public partial class GitRepositoriesViewModel : ViewModelBase
 
         string? version = await _git.GetGitVersionAsync();
         GitVersion = version ?? "";
-        IsGitMissing = version is null;
-        if (IsGitMissing)
+        if (version is null)
         {
-            Notice.Title = CoreTools.Translate("Git was not found");
-            Notice.Message = CoreTools.Translate("Install Git and make sure it is on the PATH, then restart UniGetUI.");
-            Notice.Severity = InfoBarSeverity.Error;
-            Notice.IsClosable = false;
-            Notice.IsOpen = true;
+            ShowGitMissing();
             return;
         }
 
@@ -249,6 +244,23 @@ public partial class GitRepositoriesViewModel : ViewModelBase
     /// picking <c>D:\dev\RDM</c> adds RDM, and picking <c>D:\dev</c> adds all the clones in it.
     /// </summary>
     internal async Task AddPathsAsync(IReadOnlyList<string> paths)
+    {
+        try
+        {
+            await AddPathsCoreAsync(paths);
+        }
+        catch (GitException ex)
+        {
+            Logger.Error($"Could not add {string.Join(", ", paths)}:");
+            Logger.Error(ex);
+            if (ex.InnerException is Win32Exception)
+                ShowGitMissing();
+            else
+                ShowNotice(CoreTools.Translate("Could not add the repository"), ex.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private async Task AddPathsCoreAsync(IReadOnlyList<string> paths)
     {
         // A single clone gets the precise notices: already listed, or a worktree replaced by its main clone.
         if (paths.Count == 1 && await _git.LocateAsync(paths[0]) is not null)
@@ -1220,6 +1232,17 @@ public partial class GitRepositoriesViewModel : ViewModelBase
         TextWrapping = TextWrapping.Wrap,
         FontWeight = FontWeight.SemiBold,
     };
+
+    private void ShowGitMissing()
+    {
+        GitVersion = "";
+        IsGitMissing = true;
+        Notice.Title = CoreTools.Translate("Git was not found");
+        Notice.Message = CoreTools.Translate("Install Git and make sure it is on the PATH, then restart UniGetUI.");
+        Notice.Severity = InfoBarSeverity.Error;
+        Notice.IsClosable = false;
+        Notice.IsOpen = true;
+    }
 
     private void ShowNotice(string title, string message, InfoBarSeverity severity)
     {

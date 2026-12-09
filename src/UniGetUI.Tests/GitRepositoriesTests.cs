@@ -779,6 +779,34 @@ public sealed class GitRepositoriesTests : IDisposable
     }
 
     [Fact]
+    public Task AddingAFolderWhenGitCannotStartShowsThatGitIsMissing() => DispatchAsync(async () =>
+    {
+        string folder = Path.Combine(_testRoot, "folder");
+        Directory.CreateDirectory(folder);
+        var vm = new GitRepositoriesViewModel(new GitRepositoryService(new GitRunner($"unigetui-missing-git-{Guid.NewGuid():N}")))
+        {
+            GitVersion = "git version 2.50.0",
+        };
+
+        try
+        {
+            await vm.AddPathsAsync([folder]);
+
+            Assert.True(vm.IsGitMissing);
+            Assert.Equal("", vm.GitVersion);
+            Assert.True(vm.Notice.IsOpen);
+            Assert.False(vm.Notice.IsClosable);
+            Assert.Equal(InfoBarSeverity.Error, vm.Notice.Severity);
+            Assert.Empty(vm.Repositories);
+            Assert.Empty(GitRepositoryList.Load());
+        }
+        finally
+        {
+            vm.Stop();
+        }
+    });
+
+    [Fact]
     public Task AddingAWorktreeAddsItsMainClone() => DispatchAsync(async () =>
     {
         string clone = Path.Combine(_testRoot, "clone");

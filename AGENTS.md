@@ -388,9 +388,12 @@ since the manager may install a newer release than the one listed), and whatever
 helper says its command selects (`IPackageOperationHelper.DescribeLocalCommand`): WinGet's
 local-identifier retry, which names the installed entry without scope or architecture;
 PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
-for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, and its `-AllowClobber`
-retry; Pip's `--break-system-packages` retry; the version npm, Bun and Cargo pin, and the local
-name an npm alias uninstall selects. Arguments a retry adds are refused, as a request the Agent
+for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
+`Uninstall-Module` names, and its `-AllowClobber` retry; Pip's `--break-system-packages` retry and
+its uninstall, which passes no scope; the version npm, Bun and Cargo pin, and the local name an npm
+alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
+asked about with no scope and at each scope the request can name (Pip's machine scope is sent as
+none). Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
 updates) is asked about with each source its configuration lists, under its configured name and
@@ -400,10 +403,13 @@ the calling thread and within `SourceListingTimeout`; .NET Tool reads its NuGet 
 anew for it, so a configuration file created since counts. A rule denying any of them keeps the
 Agent's route; a list that cannot be read, takes too long, or names a Chocolatey source whose name
 cannot be told from its location (rather than nuget.org alone, or nothing) means the policy
-cannot be asked. Programs a retry closes first are asked about as kill
-actions. The local request is built while what building the command changed (elevation, for one)
+cannot be asked; a listing that takes too long is cancelled, which stops the process it runs.
+Programs a retry closes first are asked about as kill actions; one whose executable is unknown,
+which would be closed by its process id, cannot be asked about. The local request is built while what building the command changed (elevation, for one)
 still holds, so a command the Agent could not check keeps the Agent's route instead of failing
-after its pre-operations. A run held to the policy this way is marked
+after its pre-operations; it is built while `OperationRoute.Probing` is set, so helpers keep no
+state for an attempt that never runs (WinGet's installer trust). A run held to the policy this
+way, and only one the policy was asked about, is marked
 (`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
 from the repository the policy was asked about, and so does Windows PowerShell's `Install-Module`. A managed installer that falls back to its process
 command is checked again, since it may have changed it (Cargo's preserved build arguments). An
@@ -412,7 +418,9 @@ differently, such as a retry that changes the privileges (Chocolatey), the scope
 arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
 refusal, or when the Agent cannot check it or does not answer, each with its own message. Only a
 step not checked before runs when the Agent is away; one that differs from what the policy
-allowed does not.
+allowed does not. Only an answer of the policy is remembered: an attempt run while the Agent was
+away, refused this copy or had no policy allowed nothing, so a retry after it is not taken for a
+change.
 
 Whether an operation needs elevation here is asked of the command that would run here
 (`LocalAttemptNeedsElevation`), since some managers add it only while building that command
@@ -453,8 +461,8 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   the install runs as it was checked. An install built for the local route keeps them (Scoop's
   `--global` retry, for one), and each of its attempts is checked as it runs. An install that runs
   here because the Agent would not take it also keeps them, so before each attempt of its
-  uninstall prerequisite run here, the install is checked as it would then run, and the uninstall
-  does not run when the install could not (`ReplacementInstallRefusalAsync`).
+  uninstall prerequisite, run here or through the Agent, the install is checked as it would then
+  run, and the uninstall does not run when the install could not (`ReplacementInstallRefusalAsync`).
 - Whether an operation is built for the Agent is read once, so its fixed actions always match.
 - Programs locking the package's files are offered to be closed only after a run here. A retry
   that runs here closes them itself; one that goes through the Agent sends their executable names

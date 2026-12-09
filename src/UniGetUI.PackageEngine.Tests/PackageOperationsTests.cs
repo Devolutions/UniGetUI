@@ -619,6 +619,70 @@ public sealed class PackageOperationsTests
             operation, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusCanceled).ElevationPromptDismissed);
     }
 
+    [Fact]
+    public async Task OnlyWhatTheProcessPrintedCountsTowardsAnElevatorRefusal()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // pkexec's refusal, as two lines on standard error, after UniGetUI's own lines.
+        var manager = new PackageManagerBuilder()
+            .WithName($"RefusingElevatorManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) =>
+                ["(echo", "Error", "executing", "command", "as", "another", "user:", "Not", "authorized&", "echo", "This", "incident", "has", "been", "reported.)", "1>&2&", "exit", "127"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.True(operation.GetOutput().Count > operation.LastProcessOutput.Count);
+        Assert.Equal(2, operation.LastProcessOutput.Count);
+        Assert.True(AbstractProcessOperation.IsElevatorRefusal("pkexec", 127, operation.LastProcessOutput, refusedBeforeStart: false));
+    }
+
+    [Fact]
+    public async Task ARunEndsBeforeAnythingAwaitingItResumes()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var manager = new PackageManagerBuilder()
+            .WithName($"RunEndedManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) => ["exit", "0"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+        var started = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool? runTaskCompletedWhenEnded = null;
+        OperationStatus? statusWhenEnded = null;
+        operation.RunEnded += (_, _) =>
+        {
+            Task run = started.Task.Result;
+            runTaskCompletedWhenEnded = run.IsCompleted;
+            statusWhenEnded = operation.Status;
+        };
+
+        Task run = operation.MainThread();
+        started.SetResult(run);
+        await run.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.False(runTaskCompletedWhenEnded);
+        Assert.Equal(OperationStatus.Succeeded, statusWhenEnded);
+    }
+
     [Theory]
     [InlineData("sudo: no password was provided", true)]
     [InlineData("sudo: a password is required", true)]

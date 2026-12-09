@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using UniGetUI.Core.Data;
@@ -50,6 +51,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 if (e.Data is null)
                     return;
                 string line = e.Data.Trim();
+                RecordProcessLine(line);
                 var lineType = LineType.StandardError;
                 if (line.Length < 6 || line.Contains("Waiting for another install..."))
                     lineType = LineType.ProgressIndicator;
@@ -61,6 +63,12 @@ public abstract class AbstractProcessOperation : AbstractOperation
     }
 
     private bool _requiresUACCache;
+
+    // What the last process itself printed, on either stream, without UniGetUI's own lines.
+    private readonly ConcurrentQueue<string> _processOutput = new();
+
+    /// <summary>The non-blank lines the last process printed, on either stream, in arrival order.</summary>
+    internal IReadOnlyList<string> LastProcessOutput => [.. _processOutput];
 
     // This attempt's request for administrator rights was refused before its command started.
     private bool _elevationRefusedBeforeStart;
@@ -166,6 +174,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
             CoreTools.PrepareForegroundForElevation();
 
         PrepareProcessEnvironment();
+        _processOutput.Clear();
         process.Start();
         if (CancellationToken.IsCancellationRequested)
         {
@@ -210,6 +219,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     }
 
                     string line = currentLine.ToString();
+                    RecordProcessLine(line);
                     Line(line, LineType.Information);
                     currentLine.Clear();
                 }
@@ -218,6 +228,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     if (currentLine.Length == 0)
                         continue;
                     lastStringBeforeLF = currentLine.ToString();
+                    RecordProcessLine(lastStringBeforeLF);
                     Line(lastStringBeforeLF, LineType.ProgressIndicator);
                     currentLine.Clear();
                 }
@@ -290,10 +301,16 @@ public abstract class AbstractProcessOperation : AbstractOperation
     /// because the user dismissed or failed its prompt, so nothing ran elevated although it
     /// returned an exit code.
     /// </summary>
-    protected bool ElevatorRefusedToRunTheCommand(int exitCode, IReadOnlyList<string> output) =>
+    protected bool ElevatorRefusedToRunTheCommand(int exitCode) =>
         CoreData.ElevatorPath.Length > 0
         && process.StartInfo.FileName == CoreData.ElevatorPath
-        && IsElevatorRefusal(Path.GetFileName(CoreData.ElevatorPath), exitCode, output, _elevationRefusedBeforeStart);
+        && IsElevatorRefusal(Path.GetFileName(CoreData.ElevatorPath), exitCode, LastProcessOutput, _elevationRefusedBeforeStart);
+
+    private void RecordProcessLine(string line)
+    {
+        if (!string.IsNullOrWhiteSpace(line))
+            _processOutput.Enqueue(line);
+    }
 
     /// <summary>
     /// pkexec reports a dismissed dialog with 126 and a refused or failed authentication with 127,

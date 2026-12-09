@@ -360,11 +360,35 @@ public abstract partial class AbstractOperation : IDisposable
         {
             OnRunStarting();
             await MainThreadCore(cancellationSource).ConfigureAwait(false);
-            completionSource.SetResult();
         }
         catch (Exception ex)
         {
+            RaiseRunEnded();
             completionSource.SetException(ex);
+            return;
+        }
+
+        RaiseRunEnded();
+        completionSource.SetResult();
+    }
+
+    /// <summary>
+    /// Raised once a run has ended and its log is complete, before anything awaiting the run
+    /// resumes: a retry cannot have reset the state that describes the run yet, so this is where
+    /// to record it.
+    /// </summary>
+    public event EventHandler? RunEnded;
+
+    private void RaiseRunEnded()
+    {
+        try
+        {
+            RunEnded?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("A handler of the end of an operation run failed");
+            Logger.Warn(ex);
         }
     }
 

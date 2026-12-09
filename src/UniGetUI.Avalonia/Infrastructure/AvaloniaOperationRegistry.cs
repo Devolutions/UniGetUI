@@ -103,17 +103,21 @@ public static class AvaloniaOperationRegistry
             Dispatcher.UIThread.Post(UpdateTrayStatus);
         };
 
-        // Record history only once the run task has fully completed. The terminal success/failure/cancel
-        // line is appended AFTER the OperationSucceeded/Failed/Finished events fire, so recording during
-        // those events would persist truncated output and a wrong failure summary (and read the log
-        // concurrently with the writer). MainThread() returns the still-running run task here.
+        // Record history once the run has ended. The terminal success/failure/cancel line is appended
+        // AFTER the OperationSucceeded/Failed/Finished events fire, so recording during those events
+        // would persist truncated output and a wrong failure summary (and read the log concurrently
+        // with the writer). RunEnded comes after that line and before anything awaiting the run
+        // resumes, so a retry cannot reset what describes the run (its route, its exit code) first.
+        int historyPending = 0;
         op.OperationFinished += (_, _) =>
         {
             _ = RunElevationCleanupAsync();
-
-            op.MainThread().ContinueWith(
-                _ => RecordOperationHistory(op, StatusStringFor(op.Status)),
-                TaskScheduler.Default);
+            Interlocked.Exchange(ref historyPending, 1);
+        };
+        op.RunEnded += (_, _) =>
+        {
+            if (Interlocked.Exchange(ref historyPending, 0) == 1)
+                RecordOperationHistory(op, StatusStringFor(op.Status));
         };
     }
 

@@ -1792,7 +1792,7 @@ namespace UniGetUI.PackageEngine.Operations
             ElevationPromptDismissed = !RanThroughAgent
                 && !CancellationToken.IsCancellationRequested
                 && ((veredict is OperationVeredict.Canceled && ReturnCode is 999)
-                    || ElevatorRefusedToRunTheCommand(ReturnCode, Output));
+                    || ElevatorRefusedToRunTheCommand(ReturnCode));
             FailedBecauseApplicationRunning = false;
             FailedBecauseUpdateNotSupported = false;
             FailureChangedPackage = false;

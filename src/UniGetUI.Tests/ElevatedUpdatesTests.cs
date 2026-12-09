@@ -766,10 +766,13 @@ public sealed class ElevatedUpdatesTests
         },
     };
 
-    // The shared fixture policy is in audit mode, which keeps the setting from being turned on.
+    // The shared fixture policy is in audit mode and valid for one year only, either of which
+    // keeps the setting from being turned on; clearing the dates keeps these tests off the clock.
     private static PolicyDocument Enforced(PolicyDocument policy)
     {
         policy.Enforcement.AuditMode = false;
+        policy.Metadata.ValidFrom = null;
+        policy.Metadata.ValidUntil = null;
         return policy;
     }
 

@@ -733,9 +733,11 @@ public abstract partial class AbstractOperation : IDisposable
             return result;
 
         // Process postoperations
+        var postOps = new List<InnerOperation>(PostOperations);
+        postOps.AddRange(GetRunPostOperations());
         i = 0;
-        count = PostOperations.Count;
-        foreach (var postReq in PostOperations)
+        count = postOps.Count;
+        foreach (var postReq in postOps)
         {
             i++;
             Line("--------------------------------", LineType.Information);
@@ -1023,6 +1025,9 @@ public abstract partial class AbstractOperation : IDisposable
     }
 
     protected virtual IReadOnlyList<InnerOperation> GetAttemptPreOperations() => [];
+
+    /// <summary>Post-operations that depend on how this run went, after the fixed ones.</summary>
+    protected virtual IReadOnlyList<InnerOperation> GetRunPostOperations() => [];
     protected virtual Task<string?> RefusalBeforeStartAsync() => Task.FromResult<string?>(null);
     protected abstract Task<OperationVeredict> PerformOperation();
     public abstract Task<Uri> GetOperationIcon();

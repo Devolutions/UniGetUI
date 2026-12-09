@@ -362,12 +362,30 @@ When the broker will not run an operation, a user who could approve the elevatio
 member of Administrators, or UniGetUI already elevated) gets it run by UniGetUI itself, as if the
 broker were off, unless `ProhibitElevation` is set. Such a user could run the package manager as
 administrator anyway, so the broker is a convenience for them, not a boundary. This applies only
-before the broker accepted the request - the Agent is unreachable, refuses this copy of UniGetUI,
-has no valid policy, or denies the request through the policy's default decision (rule id
-`<default>`: no rule covers it). A request an explicit rule denies, or that the broker refuses
-before evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
-something for everyone. A connection that drops after the request was sent never runs it locally,
-since the broker may already be running it. Standard users keep the broker's verdict.
+when the broker would refuse the request before evaluating any rule - the Agent is unreachable,
+refuses this copy of UniGetUI, or has no valid policy - or through the policy's default decision
+(rule id `<default>`: no rule covers it). A request an explicit rule denies, or that the broker
+refuses before evaluating rules (`<validation-failure>`), still fails, so an administrator can
+still ban something for everyone. Standard users keep the broker's verdict.
+
+The route is decided once per run, before any pre-operation (`ResolveRouteAsync`, called from
+`RefusalBeforeStartAsync`), by asking the Agent without running anything
+(`/v1/package-operations/evaluate`). Everything the route changes follows from that one decision:
+
+- An operation built for the Agent leaves kill/pre/post actions and uninstall-previous to it, and
+  never reinstalls on update. It also builds those local actions, which `GetAttemptPreOperations`
+  and `GetRunPostOperations` add when its run goes local. An update that would reinstall when run
+  here keeps the Agent's route, since that needs the uninstall step planned at construction.
+- `OverridenInstallationOptions.RoutedThroughAgent` carries the route to manager helpers; WinGet
+  reads it instead of the setting (portable-link elevation, the local-identifier retry).
+- Automatic retries keep the run's route; the next run, retried or requested, decides again.
+- Only an operation built for the Agent asks it. One built for the local route that finds the
+  setting turned on since keeps the previous behaviour (Agent route, and a reinstall step refuses).
+- Once the route is the Agent, its verdict is final: a broker that goes away, or a policy that
+  disappears, between the decision and the request fails the operation, and a request whose
+  connection drops after it was sent never runs here, since the broker may already be running it.
+- Managers that serialize their operations (`SerializesOperations`) take their turn on both routes.
+
 `PackageOperation.RanThroughAgent` tells which way the last attempt went.
 
 ## Third-party notices

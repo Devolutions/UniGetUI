@@ -44,8 +44,11 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         || (package.RequiresReinstallToUpdate && operation is not OperationType.Uninstall)
         || (operation is not OperationType.Install && GetSelectedLocalIdentifier(package) is not null);
 
+    // The route the running operation took, which differs from the setting when an operation
+    // the Devolutions Agent will not take runs here instead.
     private static bool OperationIsBrokered(IPackage package) =>
-        Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager;
+        package.OverridenOptions.RoutedThroughAgent
+        ?? (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager);
 
     private static string? GetFallbackIdentifier(IPackage package)
     {

@@ -85,9 +85,12 @@ public sealed class CargoManagedOperationRoutingTests
     {
         bool original = Settings.Get(Settings.K.UseAgentBroker);
         var originalFactory = PackageOperation.BrokerTransportFactory;
+        var originalElevation = PackageOperation.LocalElevationAvailability;
         var transport = new UnavailableTransport();
         Settings.Set(Settings.K.UseAgentBroker, true);
         PackageOperation.BrokerTransportFactory = () => transport;
+        // A user who can approve elevation would get it run here instead.
+        PackageOperation.LocalElevationAvailability = () => false;
         try
         {
             var manager = new ManagedCargo();
@@ -101,6 +104,7 @@ public sealed class CargoManagedOperationRoutingTests
         finally
         {
             PackageOperation.BrokerTransportFactory = originalFactory;
+            PackageOperation.LocalElevationAvailability = originalElevation;
             Settings.Set(Settings.K.UseAgentBroker, original);
         }
     }

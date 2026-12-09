@@ -16,6 +16,10 @@ public struct OverridenInstallationOptions
     public bool WinGet_UseLocalIdentifier = false;
     public bool PinUpdateToNewVersion = false;
 
+    // How the operation running now on this package was routed: true through the Devolutions
+    // Agent, false in this process, null while that is not decided (it follows the setting).
+    public bool? RoutedThroughAgent = null;
+
     public OverridenInstallationOptions(string? scope = null, bool? runAsAdministrator = null)
     {
         Scope = scope;

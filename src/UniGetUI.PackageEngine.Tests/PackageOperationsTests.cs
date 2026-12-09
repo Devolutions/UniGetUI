@@ -35,6 +35,7 @@ using BrokerApiDecisionInfo = Devolutions.Now.Policy.Api.DecisionInfo;
 using BrokerApiElevation = Devolutions.Now.Policy.Api.Elevation;
 using BrokerApiErrorCode = Devolutions.Now.Policy.Api.ErrorCode;
 using BrokerApiErrorResponse = Devolutions.Now.Policy.Api.ErrorResponse;
+using BrokerApiEvaluationResponse = Devolutions.Now.Policy.Api.EvaluationResponse;
 using BrokerApiEventChannel = Devolutions.Now.Policy.Api.EventChannel;
 using BrokerApiEventChannelKind = Devolutions.Now.Policy.Api.EventChannelKind;
 using BrokerApiExecutionResponse = Devolutions.Now.Policy.Api.ExecutionResponse;
@@ -4261,6 +4262,120 @@ public sealed class PackageOperationsTests
         Assert.Contains("/v1/package-operations/execute", transport.RequestedPaths);
     }
 
+    /// <summary>
+    /// Builds an Agent-eligible install with kill, pre and post actions, decides its route as
+    /// a run does before its pre-operations, and returns the actions the run would add.
+    /// </summary>
+    private static async Task<(IReadOnlyList<AbstractOperation.InnerOperation> Pre, IReadOnlyList<AbstractOperation.InnerOperation> Post, List<string> Paths)>
+        ResolveRouteOfAnOperationWithActions(ScriptedBrokerTransport transport, bool userCanApproveElevation)
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => userCanApproveElevation;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            var manager = new PackageManagerBuilder()
+                .WithName("Chocolatey")
+                .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+                .Build();
+            var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+            var options = new InstallOptions
+            {
+                PreInstallCommand = "echo before",
+                PostInstallCommand = "echo after",
+                KillBeforeOperation = ["contoso"],
+            };
+            using var operation = new BrokerProbingInstallPackageOperation(package, options);
+            Assert.Null(await operation.InvokeRefusalBeforeStartForTests());
+            return (operation.AttemptPreOperationsForTests(), operation.RunPostOperationsForTests(), transport.RequestedPaths);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
+    public async Task RunningLocallyWhatWasBuiltForTheAgentRunsItsOwnActions()
+    {
+        var (pre, post, paths) = await ResolveRouteOfAnOperationWithActions(
+            new ScriptedBrokerTransport { Denial = DefaultDenial() }, userCanApproveElevation: true);
+
+        Assert.Contains("/v1/package-operations/evaluate", paths);
+        Assert.DoesNotContain("/v1/package-operations/execute", paths);
+        Assert.Equal(
+            [typeof(KillProcessOperation), typeof(PrePostOperation)],
+            pre.Select(op => op.Operation.GetType()));
+        Assert.Equal([typeof(PrePostOperation)], post.Select(op => op.Operation.GetType()));
+    }
+
+    [Fact]
+    public async Task RunningThroughTheAgentLeavesItsActionsToTheAgent()
+    {
+        var (pre, post, _) = await ResolveRouteOfAnOperationWithActions(
+            new ScriptedBrokerTransport(), userCanApproveElevation: true);
+
+        Assert.Empty(pre);
+        Assert.Empty(post);
+    }
+
+    [Fact]
+    public async Task AStandardUserIsNotRoutedLocallyAndTheAgentIsNotAskedTwice()
+    {
+        var (pre, post, paths) = await ResolveRouteOfAnOperationWithActions(
+            new ScriptedBrokerTransport { Denial = DefaultDenial() }, userCanApproveElevation: false);
+
+        Assert.Empty(pre);
+        Assert.Empty(post);
+        Assert.DoesNotContain("/v1/package-operations/evaluate", paths);
+    }
+
+    [Fact]
+    public async Task AutomaticRetriesKeepTheRouteOfTheirRun()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        int localRuns = 0;
+        var transport = new FakeBrokerTransport(healthy: false);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(m, (_, _) =>
+                {
+                    localRuns++;
+                    return Task.CompletedTask;
+                }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+            int requestsAfterFirstAttempt = transport.RequestedPaths.Count;
+            await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(2, localRuns);
+            Assert.Equal(requestsAfterFirstAttempt, transport.RequestedPaths.Count);
+            Assert.False(package.OverridenOptions.RoutedThroughAgent);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
     [Fact]
     public async Task BrokerRequestThatTheBrokerWouldRejectIsNotSent()
     {
@@ -4863,6 +4978,12 @@ public sealed class PackageOperationsTests
             : base(package, options, IgnoreParallelInstalls: true) { }
 
         public Task<OperationVeredict> InvokePerformOperationForTests() => PerformOperation();
+
+        public Task<string?> InvokeRefusalBeforeStartForTests() => RefusalBeforeStartAsync();
+
+        public IReadOnlyList<InnerOperation> AttemptPreOperationsForTests() => GetAttemptPreOperations();
+
+        public IReadOnlyList<InnerOperation> RunPostOperationsForTests() => GetRunPostOperations();
     }
 
     private sealed class FakeBrokerTransport(bool healthy) : IBrokerTransport
@@ -4967,6 +5088,13 @@ public sealed class PackageOperationsTests
                     "Simulated broker outage",
                     request.Path),
                 "/v1/package-operations/execute" => Json(BrokerSerializer.Serialize(BuildExecutionResponse())),
+                "/v1/package-operations/evaluate" => Json(BrokerSerializer.Serialize(new BrokerApiEvaluationResponse
+                {
+                    ResponseKind = BrokerApiConstants.EvaluationResponseKind,
+                    ResponseVersion = BrokerApiConstants.Version,
+                    Decision = Denial ?? new BrokerApiDecisionInfo { Decision = BrokerApiDecision.Allow },
+                    WouldExecute = Denial is null,
+                })),
                 "/v1/package-operations/get-status" => HandleStatusQuery(),
                 "/v1/package-operations/cancel" => HandleCancelRequest(),
                 _ => throw new BrokerClientException(

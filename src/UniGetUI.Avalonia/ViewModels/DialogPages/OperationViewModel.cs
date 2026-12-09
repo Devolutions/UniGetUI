@@ -315,7 +315,7 @@ public sealed partial class OperationViewModel : ViewModelBase
                     OpMenu.Items.Add(Item("Close the programs using its files and retry", "close_round.svg", true,
                         () => Operation.Retry(AbstractOperation.RetryMode.Retry_CloseLockingApps)));
 
-                if (OperatingSystem.IsWindows() && !pkgOp.Options.RunAsAdministrator && caps.CanRunAsAdmin)
+                if (OperatingSystem.IsWindows() && !pkgOp.WillRunElevated && caps.CanRunAsAdmin)
                     OpMenu.Items.Add(Item("Retry as administrator", "uac.svg", true,
                         () => Operation.Retry(AbstractOperation.RetryMode.Retry_AsAdmin)));
 

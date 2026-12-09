@@ -166,7 +166,7 @@ public partial class OperationFailedDialog : UniGetUI.Avalonia.Views.DialogPages
     {
         var caps = pkgOp.Package.Manager.Capabilities;
 
-        if (OperatingSystem.IsWindows() && !pkgOp.Options.RunAsAdministrator && caps.CanRunAsAdmin)
+        if (OperatingSystem.IsWindows() && !pkgOp.WillRunElevated && caps.CanRunAsAdmin)
             retryOptions.Add(MenuItem(CoreTools.Translate("Retry as administrator"),
                 () => { operation.Retry(AbstractOperation.RetryMode.Retry_AsAdmin); Close(); }));
 

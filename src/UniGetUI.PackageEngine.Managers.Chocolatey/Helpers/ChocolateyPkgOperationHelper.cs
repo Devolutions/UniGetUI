@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
@@ -82,6 +83,87 @@ internal sealed partial class ChocolateyPkgOperationHelper : BasePkgOperationHel
 
     public ChocolateyPkgOperationHelper(Chocolatey manager)
         : base(manager) { }
+
+    internal static Func<IPackageManager, string?> FindChocolateyRoot { get; set; } =
+        manager =>
+            Chocolatey.RootFolder(
+                manager.Status?.ExecutablePath,
+                Environment.GetEnvironmentVariable("ChocolateyInstall")
+            );
+
+    internal static Func<string, bool> CanWriteTo { get; set; } = ProbeWriteAccess;
+
+    internal static Func<bool> ProcessIsElevated { get; set; } = CoreTools.IsAdministrator;
+
+    public override bool AppliesElevationRequirementsWhenQueued => true;
+
+    public override void ApplyElevationRequirements(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation
+    )
+    {
+        if (
+            package.OverridenOptions.RunAsAdministrator is not null
+            || options.RunAsAdministrator
+            || Settings.Get(Settings.K.ProhibitElevation)
+            || (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager)
+        )
+            return;
+
+        try
+        {
+            if (ProcessIsElevated() || FindChocolateyRoot(Manager) is not { } root)
+                return;
+
+            string folder = Directory.Exists($@"{root}\lib") ? $@"{root}\lib" : $@"{root}\";
+            if (!Directory.Exists(folder) || CanWriteTo(folder))
+                return;
+
+            Logger.Info(
+                $"Chocolatey cannot write to {folder} without administrator rights; "
+                    + $"running the {operation} of {package.Id} elevated"
+            );
+            package.OverridenOptions.RunAsAdministrator = true;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Could not check whether Chocolatey needs administrator rights: {ex.Message}");
+        }
+    }
+
+    internal static bool ProbeWriteAccess(string folder)
+    {
+        try
+        {
+            using FileStream probe = new(
+                Path.Join(folder, $".unigetui-write-probe-{Guid.NewGuid():N}.tmp"),
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                1,
+                FileOptions.DeleteOnClose
+            );
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    protected override IReadOnlyList<string> _getOperationParameters(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation,
+        bool standalone
+    )
+    {
+        if (!standalone)
+            ApplyElevationRequirements(package, options, operation);
+
+        return _getOperationParameters(package, options, operation);
+    }
 
     protected override IReadOnlyList<string> _getOperationParameters(
         IPackage package,

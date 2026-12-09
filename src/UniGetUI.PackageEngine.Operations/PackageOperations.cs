@@ -203,6 +203,9 @@ namespace UniGetUI.PackageEngine.Operations
 
             Enqueued += (_, _) =>
             {
+                if (Package.Manager.OperationHelper.AppliesElevationRequirementsWhenQueued)
+                    Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
+
                 ApplyCapabilities(
                     RequiresAdminRights(),
                     Options.InteractiveInstallation,

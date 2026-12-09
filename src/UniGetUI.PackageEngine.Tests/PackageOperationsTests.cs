@@ -2411,6 +2411,61 @@ public sealed class PackageOperationsTests
         Assert.Equal(PackageScope.Machine, badges.Scope);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QueuedBadgeShowsElevationOnlyFromHelpersThatApplyItWhenQueued(bool appliesWhenQueued)
+    {
+        int calls = 0;
+        var manager = new PackageManagerBuilder()
+            .ConfigureOperation(helper =>
+            {
+                helper.AppliesWhenQueued = appliesWhenQueued;
+                helper.ElevationRequirementsAction = (package, _, _) =>
+                {
+                    calls++;
+                    package.OverridenOptions.RunAsAdministrator = true;
+                };
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).Build();
+        InitializeLoaders();
+        using var operation = new SimulatedInstallPackageOperation(
+            package,
+            new InstallOptions(),
+            OperationVeredict.Success
+        );
+        AbstractOperation.BadgeCollection? queuedBadges = null;
+        operation.BadgesChanged += (_, updatedBadges) => queuedBadges ??= updatedBadges;
+
+        await operation.MainThread();
+
+        Assert.NotNull(queuedBadges);
+        Assert.Equal(appliesWhenQueued, queuedBadges!.AsAdministrator);
+        Assert.Equal(appliesWhenQueued ? 1 : 0, calls);
+    }
+
+    [Fact]
+    public void AnOperationElevatedByThePackageOverrideReportsThatItRanElevated()
+    {
+        var manager = new PackageManagerBuilder()
+            .ConfigureManager(manager => manager.ExecutablePath = "C:\\tools\\pkgmgr.exe")
+            .ConfigureOperation(helper =>
+                helper.ParametersFactory = (package, _, operation) =>
+                {
+                    package.OverridenOptions.RunAsAdministrator = true;
+                    return [operation.ToString().ToLowerInvariant(), package.Id];
+                })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).Build();
+        using var operation = new InspectableInstallPackageOperation(package, new InstallOptions());
+
+        operation.PrepareProcessStartInfoForTests();
+
+        Assert.False(operation.Options.RunAsAdministrator);
+        Assert.True(operation.WillRunElevated);
+    }
+
     private static TestPackageManager CreateSlowProcessManager(bool serializesOperations)
     {
         return new PackageManagerBuilder()

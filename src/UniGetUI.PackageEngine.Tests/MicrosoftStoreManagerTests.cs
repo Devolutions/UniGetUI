@@ -2021,16 +2021,18 @@ public sealed class MicrosoftStoreManagerTests
             calcPlus.IconUri
         );
 
-        // When only a small logo (<300px) and a 300x300 tile exist (like Windows Calculator),
-        // the sharper 300x300 tile still wins over the small logo.
+        // Windows Calculator lists a 100px logo and a 300px tile. The tile keeps its glyph at
+        // about a third of the canvas, so the logo wins. A logo under 100px does not.
         const string windowsCalcPayload = """
             {
               "Payload": {
                 "ProductId": "9WZDNCRFHVN5",
                 "Title": "Windows Calculator",
                 "Images": [
+                  { "ImageType": "logo", "Url": "https://store-images.s-microsoft.com/image/logo50.png", "Width": 50, "Height": 50 },
                   { "ImageType": "logo", "Url": "https://store-images.s-microsoft.com/image/logo100.png", "Width": 100, "Height": 100 },
-                  { "ImageType": "tile", "Url": "https://store-images.s-microsoft.com/image/tile300-fluent.png", "Width": 300, "Height": 300 }
+                  { "ImageType": "tile", "Url": "https://store-images.s-microsoft.com/image/tile300-fluent.png", "Width": 300, "Height": 300 },
+                  { "ImageType": "tile", "Url": "https://store-images.s-microsoft.com/image/tile620-fluent.png", "Width": 620, "Height": 620 }
                 ]
               }
             }
@@ -2042,8 +2044,18 @@ public sealed class MicrosoftStoreManagerTests
         );
         Assert.NotNull(winCalc);
         Assert.Equal(
-            new Uri("https://store-images.s-microsoft.com/image/tile300-fluent.png"),
+            new Uri("https://store-images.s-microsoft.com/image/logo100.png"),
             winCalc.IconUri
+        );
+
+        StoreCatalogRecord? smallLogoOnly = MicrosoftStoreCatalog.ParseProductResponse(
+            windowsCalcPayload.Replace("logo100.png\", \"Width\": 100, \"Height\": 100", "logo75.png\", \"Width\": 75, \"Height\": 75"),
+            "9WZDNCRFHVN5"
+        );
+        Assert.NotNull(smallLogoOnly);
+        Assert.Equal(
+            new Uri("https://store-images.s-microsoft.com/image/tile300-fluent.png"),
+            smallLogoOnly.IconUri
         );
     }
 

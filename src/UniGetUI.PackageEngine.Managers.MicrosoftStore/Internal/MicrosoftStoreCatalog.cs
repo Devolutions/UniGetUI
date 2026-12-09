@@ -441,14 +441,17 @@ internal sealed partial class MicrosoftStoreCatalog
         if (candidates.Count == 0)
             return null;
 
-        // Prefer square Store Partner Center logos (300px+) over app-package tiles: many UWP/MSIX
-        // apps ship transparent monochrome white tile glyphs meant to sit on a tile background,
-        // while their 300x300+ logo (or BoxArt) is full opaque artwork.
+        // Prefer a square logo of 100px or more over app-package tiles, even a much larger tile:
+        // tiles keep the glyph at about a third of the canvas (Windows Calculator's 300px tile) or
+        // are transparent white glyphs meant to sit on a tile background, while a logo fills its
+        // canvas. The largest such logo wins. Smaller logos are too blurry once scaled up.
         return candidates
             .OrderByDescending(c =>
                 c.Type.Equals("logo", StringComparison.OrdinalIgnoreCase)
-                && c.Width >= 300
+                && c.Width >= 100
                 && c.Width == c.Height
+                    ? c.Width
+                    : 0
             )
             .ThenByDescending(c => c.Width > 0 && c.Width == c.Height)
             .ThenByDescending(c =>

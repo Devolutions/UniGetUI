@@ -25,11 +25,14 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
     /// <summary>
     /// Offered as the new version of an update whose version <c>store updates</c> does not report.
-    /// Deliberately not translated: it is stored as the ignored version when the user skips such
-    /// an update, so it must not change with the UI language. It has no digits, so it never reads
-    /// as a major update and never compares as older than the installed version.
+    /// It has no digits, so it never reads as a major update and never compares as older than the
+    /// installed version. It is never stored as a skipped version: every later update of the app
+    /// would carry it too, so skipping one would hide them all (see <see cref="StoreUpdatePackage"/>).
     /// </summary>
     internal const string UnknownNewVersion = "Latest";
+
+    /// <summary>How long skipping an update of unknown version pauses that app's updates.</summary>
+    internal const int UnknownVersionSkipDays = 30;
 
     private const string StoreExecutableName = "store.exe";
 
@@ -364,7 +367,7 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
             );
 
             updates.Add(
-                new Package(item.Name, packageId, installedVersion, newVersion, Properties.DefaultSource!, this)
+                new StoreUpdatePackage(item.Name, packageId, installedVersion, newVersion, Properties.DefaultSource!, this)
             );
         }
 
@@ -944,6 +947,28 @@ internal sealed record StoreCommandResult(IReadOnlyList<string> Output, string E
 
         return null;
     }
+}
+
+/// <summary>
+/// An update the Microsoft Store offers. When its new version is unknown, "Skip this version" has
+/// no version to record, so it pauses the app's updates for
+/// <see cref="MicrosoftStore.UnknownVersionSkipDays"/> days instead, as "Pause updates" would.
+/// </summary>
+internal sealed class StoreUpdatePackage(
+    string name,
+    string id,
+    string installedVersion,
+    string newVersion,
+    IManagerSource source,
+    IPackageManager manager
+) : Package(name, id, installedVersion, newVersion, source, manager)
+{
+    public override Task AddToIgnoredUpdatesAsync(string version = "*") =>
+        base.AddToIgnoredUpdatesAsync(
+            version == MicrosoftStore.UnknownNewVersion
+                ? "<" + new IgnoredUpdatesDatabase.PauseTime { Days = MicrosoftStore.UnknownVersionSkipDays }.GetDateFromNow()
+                : version
+        );
 }
 
 /// <summary>Microsoft Store Product IDs, as shown by <c>store search</c> and on apps.microsoft.com.</summary>

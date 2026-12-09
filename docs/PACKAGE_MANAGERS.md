@@ -102,6 +102,10 @@ app is installed, so its search results show **Available once installed** as the
 Installing an app you have not bought fails with the Store's own message, "You don't own this
 product. You can purchase it from the Microsoft Store app."
 
+`store updates` does not always report an update's new version; such an update shows **Latest** as
+its new version. **Skip this version** has no version to skip there, so it pauses that app's updates
+for 30 days instead.
+
 The Store CLI supports searching the catalog, inspecting product details, listing installed Store apps,
 installing apps, and checking for and applying updates (`store update ... --apply`). It has no
 uninstall command, so UniGetUI uninstalls an MSIX Store app itself by removing its package for the

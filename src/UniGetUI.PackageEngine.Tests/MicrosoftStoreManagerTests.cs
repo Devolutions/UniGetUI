@@ -516,6 +516,7 @@ public sealed class MicrosoftStoreManagerTests
             Assert.Equal(MicrosoftStore.UnknownNewVersion, updates[1].NewVersionString);
             Assert.Equal("Latest", updates[1].NewVersionString);
             Assert.False(updates[1].IsUpdateMajor());
+            Assert.IsType<StoreUpdatePackage>(updates[1]);
 
             // A Win32-like app without an MSIX package or known Product ID keeps its name.
             Assert.Equal("HEVC Video Extensions from Device Manufacturer", updates[2].Id);
@@ -609,9 +610,9 @@ public sealed class MicrosoftStoreManagerTests
             Assert.Equal("2.0.10.0", update.NewVersionString);
             Assert.True(update.IsUpdateMajor());
 
-            // An unknown new version is never taken for a major update, and skipping it stores a
-            // version that does not change with the UI language.
-            var unknown = new Package(
+            // An unknown new version is never taken for a major update. Skipping it cannot record
+            // it, since every later update of the app would match: it pauses the app's updates.
+            var unknown = new StoreUpdatePackage(
                 "Spotify - Music and Podcasts",
                 "9NCBCSZSJRSB",
                 "1.312.2781.0",
@@ -621,7 +622,17 @@ public sealed class MicrosoftStoreManagerTests
             );
             Assert.False(unknown.IsUpdateMajor());
             unknown.AddToIgnoredUpdatesAsync(unknown.NewVersionString).GetAwaiter().GetResult();
-            Assert.Equal("Latest", IgnoredUpdatesDatabase.GetIgnoredVersion("microsoftstore\\9NCBCSZSJRSB"));
+            string pausedUntil = DateTime.Now.AddDays(MicrosoftStore.UnknownVersionSkipDays).ToString("yyyy-MM-dd");
+            Assert.Equal("<" + pausedUntil, IgnoredUpdatesDatabase.GetIgnoredVersion("microsoftstore\\9NCBCSZSJRSB"));
+            Assert.True(IgnoredUpdatesDatabase.HasUpdatesIgnored("microsoftstore\\9NCBCSZSJRSB", MicrosoftStore.UnknownNewVersion));
+
+            // Once the pause is over, the next update of unknown version is offered again.
+            IgnoredUpdatesDatabase.Add("microsoftstore\\9NCBCSZSJRSB", "<" + DateTime.Now.AddDays(-1).ToString("yyyy-MM-dd"));
+            Assert.False(IgnoredUpdatesDatabase.HasUpdatesIgnored("microsoftstore\\9NCBCSZSJRSB", MicrosoftStore.UnknownNewVersion));
+
+            // A known version is still skipped as that version only.
+            update.AddToIgnoredUpdatesAsync(update.NewVersionString).GetAwaiter().GetResult();
+            Assert.Equal("2.0.10.0", IgnoredUpdatesDatabase.GetIgnoredVersion("microsoftstore\\" + update.Id));
         });
     }
 

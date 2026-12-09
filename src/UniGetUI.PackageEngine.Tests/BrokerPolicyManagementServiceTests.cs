@@ -385,8 +385,10 @@ public class BrokerPolicyManagementServiceTests
         var service = new BrokerPolicyManagementService(() => CreateClient(transport), () => true, () => true);
 
         BrokerPolicyManagementResult result = await service.GetManagementAsync(CancellationToken.None);
+        BrokerPolicyValidationOutcome validation = await service.ValidateAsync(EmptyDraft(), CancellationToken.None);
 
         Assert.Equal(BrokerPolicyManagementStatus.ServerNotVerified, result.Status);
+        Assert.Equal(BrokerPolicyValidationStatus.ServerNotVerified, validation.Status);
     }
 
     [Theory]

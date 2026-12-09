@@ -743,27 +743,35 @@ namespace UniGetUI.PackageEngine.Operations
                 Line("Broker operation was canceled.", LineType.Information);
                 return OperationVeredict.Canceled;
             }
-            catch (BrokerClientException ex) when (
-                acceptedOperationId is not null
-                && (BrokerFailureDescriber.IsServerNotVerified(ex) || ex.Kind is BrokerClientErrorKind.BrokerUnavailable))
+            catch (BrokerClientException ex) when (acceptedOperationId is not null)
             {
-                // The Agent already accepted the operation: it may still run, so neither "nothing
-                // was sent" nor "the broker is unavailable" describes it.
+                // The Agent already accepted the operation, so it may still run whatever went
+                // wrong while following it (even a busy reply or a server that failed verification).
                 Line($"Lost track of broker operation {acceptedOperationId}: {ex.Message}", LineType.Error);
                 Logger.Error($"[AgentBroker] Lost track of operation {acceptedOperationId} after the broker accepted it: {ex}");
                 return FailWith(BrokerFailureDescriber.DescribeTrackingLost());
             }
             catch (BrokerClientException ex) when (BrokerFailureDescriber.IsServerNotVerified(ex))
             {
+                // Verified before any request byte is written, so the operation was not sent.
                 Logger.Error($"[AgentBroker] The broker pipe server could not be verified during the operation: {ex}");
                 return HandleBrokerNotVerified();
             }
-            catch (BrokerClientException ex) when (ex.Kind is BrokerClientErrorKind.BrokerUnavailable)
+            catch (BrokerClientException ex) when (
+                ex.Kind is BrokerClientErrorKind.BrokerUnavailable
+                && ex.InnerException is UnauthorizedAccessException)
             {
-                // The broker can stop between the availability probe and the request itself;
-                // route this through the same unavailable handling as a failed probe.
+                // The pipe could not be opened, so the operation was not sent.
                 Logger.Error($"[AgentBroker] Broker became unavailable during the operation: {ex}");
                 return await HandleBrokerUnavailable();
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsSubmissionOutcomeUnknown(ex))
+            {
+                // The request may have reached the broker, which may have started the operation
+                // before its answer was lost.
+                Line($"Lost contact with the broker while submitting the operation: {ex.Message}", LineType.Error);
+                Logger.Error($"[AgentBroker] The outcome of submitting the operation is unknown: {ex}");
+                return FailWith(BrokerFailureDescriber.DescribeSubmissionOutcomeUnknown());
             }
             catch (BrokerClientException ex)
             {

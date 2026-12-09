@@ -67,6 +67,21 @@ public class PolicyEditorProductionAdaptersTests
         Assert.Equal(ErrorCode.BrokerBusy, outcome.ErrorCode);
     }
 
+    [Fact]
+    public async Task ValidateAsync_UnverifiedBroker_ReportsWhyNothingWasSent()
+    {
+        var client = new BrokerPolicyEditorValidationClient(new FakeManagementService(
+            new(BrokerPolicyManagementStatus.AgentUnavailable),
+            new(BrokerPolicyValidationStatus.ServerNotVerified)));
+
+        PolicyEditorValidationOutcome outcome =
+            await client.ValidateAsync(JsonDocument.Parse("{}").RootElement, CancellationToken.None);
+
+        Assert.Null(outcome.Validation);
+        Assert.Null(outcome.ErrorCode);
+        Assert.Equal("ServerVerificationFailed", outcome.DiagnosticCode);
+    }
+
     [Theory]
     [InlineData(BrokerPolicyManagementStatus.AgentUnavailable)]
     [InlineData(BrokerPolicyManagementStatus.InvalidResponse)]

@@ -3960,21 +3960,33 @@ public sealed class PackageOperationsTests
     [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
     [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
     [InlineData(BrokerClientErrorKind.BrokerUnavailable)]
+    [InlineData(BrokerClientErrorKind.Timeout)]
     public async Task BrokerFailureAfterTheOperationWasAcceptedSaysItMayStillRun(BrokerClientErrorKind kind)
+    {
+        await AssertTrackingLost(new ScriptedBrokerTransport { StatusQueryFailure = kind });
+    }
+
+    [Fact]
+    public async Task BusyBrokerAfterTheOperationWasAcceptedSaysItMayStillRun()
+    {
+        await AssertTrackingLost(new ScriptedBrokerTransport
+        {
+            StatusQueryError = (503, BrokerApiErrorCode.BrokerBusy),
+        });
+    }
+
+    private static async Task AssertTrackingLost(ScriptedBrokerTransport transport)
     {
         BrokerFailureDescription? notified = null;
         EventHandler<BrokerFailureDescription> onBrokerUnavailable = (_, failure) => notified = failure;
         PackageOperation.BrokerUnavailable += onBrokerUnavailable;
         try
         {
-            var transport = new ScriptedBrokerTransport { StatusQueryFailure = kind };
-
             var (veredict, title, message) = await RunBrokeredOperationCapturingFailure(transport);
 
             Assert.Equal(OperationVeredict.Failure, veredict);
             Assert.Equal(CoreTools.Translate("Lost track of the operation"), title);
             Assert.Contains("may still be running", message);
-            Assert.DoesNotContain("nothing was sent", message);
             Assert.Single(transport.RequestedPaths, path => path == "/v1/package-operations/execute");
             Assert.Null(notified);
         }
@@ -3982,6 +3994,52 @@ public sealed class PackageOperationsTests
         {
             PackageOperation.BrokerUnavailable -= onBrokerUnavailable;
         }
+    }
+
+    [Theory]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable)]
+    [InlineData(BrokerClientErrorKind.Timeout)]
+    [InlineData(BrokerClientErrorKind.InvalidResponse)]
+    public async Task LostSubmissionResponseIsAnUnknownOutcome(BrokerClientErrorKind kind)
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            ExecuteFailure = new BrokerClientException(
+                kind,
+                "connection lost",
+                "/v1/package-operations/execute",
+                innerException: new IOException("pipe closed")),
+        };
+
+        var (veredict, title, message) = await RunBrokeredOperationCapturingFailure(transport);
+
+        Assert.Equal(OperationVeredict.Failure, veredict);
+        Assert.Equal(CoreTools.Translate("The outcome of the operation is unknown"), title);
+        Assert.Contains("may have started", message);
+        Assert.DoesNotContain("/v1/package-operations/get-status", transport.RequestedPaths);
+    }
+
+    [Theory]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed, "UniGetUI could not verify the Devolutions Agent")]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable, "Agent broker unavailable")]
+    public async Task SubmissionThatCouldNotBeSentSaysSo(BrokerClientErrorKind kind, string expectedTitle)
+    {
+        // Verification runs before any request byte; a pipe that refuses to open receives none.
+        var transport = new ScriptedBrokerTransport
+        {
+            ExecuteFailure = new BrokerClientException(
+                kind,
+                "not sent",
+                "/v1/package-operations/execute",
+                innerException: kind == BrokerClientErrorKind.BrokerUnavailable
+                    ? new UnauthorizedAccessException("access denied")
+                    : null),
+        };
+
+        var (veredict, title, _) = await RunBrokeredOperationCapturingFailure(transport);
+
+        Assert.Equal(OperationVeredict.Failure, veredict);
+        Assert.Equal(CoreTools.Translate(expectedTitle), title);
     }
 
     private static async Task<(OperationVeredict Veredict, string? Title, string? Message)> RunBrokeredOperationCapturingFailure(
@@ -4732,6 +4790,12 @@ public sealed class PackageOperationsTests
         /// <summary>When set, status queries fail with this client error, after the operation was accepted.</summary>
         public BrokerClientErrorKind? StatusQueryFailure { get; set; }
 
+        /// <summary>When set, status queries answer with this structured error, after the operation was accepted.</summary>
+        public (int StatusCode, BrokerApiErrorCode Code)? StatusQueryError { get; set; }
+
+        /// <summary>When set, the execute request fails with this exception instead of being answered.</summary>
+        public Exception? ExecuteFailure { get; set; }
+
         /// <summary>When set, the execute endpoint reports this policy decision without an operation.</summary>
         public BrokerApiDecisionInfo? Denial { get; set; }
 
@@ -4764,6 +4828,7 @@ public sealed class PackageOperationsTests
                         }),
                     }),
                 "/v1/capabilities" => Json(BrokerSerializer.Serialize(BuildCapabilities())),
+                "/v1/package-operations/execute" when ExecuteFailure is { } executeFailure => throw executeFailure,
                 "/v1/package-operations/execute" => Json(BrokerSerializer.Serialize(BuildExecutionResponse())),
                 "/v1/package-operations/get-status" => HandleStatusQuery(),
                 "/v1/package-operations/cancel" => HandleCancelRequest(),
@@ -4783,6 +4848,19 @@ public sealed class PackageOperationsTests
         {
             StatusQueryCount++;
             OnStatusQueried?.Invoke();
+            if (StatusQueryError is { } error)
+            {
+                return Task.FromResult(new BrokerTransportResponse
+                {
+                    StatusCode = error.StatusCode,
+                    Body = BrokerSerializer.Serialize(new BrokerApiErrorResponse
+                    {
+                        Code = error.Code,
+                        Message = "status refused",
+                    }),
+                });
+            }
+
             if (StatusQueryFailure is { } failure)
             {
                 throw new BrokerClientException(failure, "Simulated status query failure", "/v1/package-operations/get-status");

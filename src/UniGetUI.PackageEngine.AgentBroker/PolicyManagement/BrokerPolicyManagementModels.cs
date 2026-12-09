@@ -52,6 +52,8 @@ public enum BrokerPolicyValidationStatus
     ValidationUnavailable,
     /// <summary>The broker was over its connection limit and started nothing; retrying later may succeed.</summary>
     Busy,
+    /// <summary>The pipe server could not be confirmed to be the Devolutions Agent service; nothing was sent.</summary>
+    ServerNotVerified,
 }
 
 /// <summary>

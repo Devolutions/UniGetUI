@@ -1718,6 +1718,8 @@
   "The Devolutions Agent is handling too many requests right now. Wait a moment, then try again.": "The Devolutions Agent is handling too many requests right now. Wait a moment, then try again.",
   "UniGetUI could not verify the Devolutions Agent": "UniGetUI could not verify the Devolutions Agent",
   "Lost track of the operation": "Lost track of the operation",
+  "The outcome of the operation is unknown": "The outcome of the operation is unknown",
+  "UniGetUI lost contact with the Devolutions Agent while sending the operation, so it may have started. Reload the installed packages before trying again.": "UniGetUI lost contact with the Devolutions Agent while sending the operation, so it may have started. Reload the installed packages before trying again.",
   "The Devolutions Agent accepted the operation, but UniGetUI could not follow it to the end. It may still be running on the agent. Reload the installed packages before trying again.": "The Devolutions Agent accepted the operation, but UniGetUI could not follow it to the end. It may still be running on the agent. Reload the installed packages before trying again.",
   "The package broker is not served by the Devolutions Agent service, or UniGetUI could not confirm that it is, so nothing was sent to it. Make sure that Devolutions Agent is installed and running as a service, then try again. If the problem persists, contact your administrator.": "The package broker is not served by the Devolutions Agent service, or UniGetUI could not confirm that it is, so nothing was sent to it. Make sure that Devolutions Agent is installed and running as a service, then try again. If the problem persists, contact your administrator.",
   "Package operations are paused": "Package operations are paused",

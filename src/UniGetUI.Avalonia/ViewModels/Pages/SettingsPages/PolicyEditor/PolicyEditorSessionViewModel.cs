@@ -559,6 +559,7 @@ public partial class PolicyEditorSessionViewModel : ViewModelBase, IDisposable
                 if (validationOutcome.Validation is null)
                 {
                     LastErrorCode = validationOutcome.ErrorCode;
+                    LastWriteDiagnosticCode = validationOutcome.DiagnosticCode;
                     return;
                 }
 

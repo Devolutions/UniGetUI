@@ -7,7 +7,8 @@ public sealed record PolicyEditorValidationOutcome(
     PolicyValidationResult? Validation,
     ErrorCode? ErrorCode = null,
     IReadOnlyList<PolicyValidationFinding>? BoundedFindings = null,
-    int OmittedFindingCount = 0)
+    int OmittedFindingCount = 0,
+    string? DiagnosticCode = null)
 {
     public bool Completed => Validation is not null;
 }

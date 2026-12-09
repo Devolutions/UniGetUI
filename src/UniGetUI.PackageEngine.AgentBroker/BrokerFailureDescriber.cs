@@ -120,6 +120,23 @@ public static class BrokerFailureDescriber
             CoreTools.Translate(
                 "The Devolutions Agent accepted the operation, but UniGetUI could not follow it to the end. It may still be running on the agent. Reload the installed packages before trying again."));
 
+    /// <summary>
+    /// True when submitting an operation failed in a way that does not prove it was not started:
+    /// the request may have reached the broker before the connection or its answer was lost.
+    /// </summary>
+    public static bool IsSubmissionOutcomeUnknown(BrokerClientException exception) =>
+        exception.Kind is BrokerClientErrorKind.BrokerUnavailable
+            or BrokerClientErrorKind.Timeout
+            or BrokerClientErrorKind.EmptyResponse
+            or BrokerClientErrorKind.InvalidResponse
+        || (exception.Kind is BrokerClientErrorKind.BrokerError && exception.BrokerError is null);
+
+    public static BrokerFailureDescription DescribeSubmissionOutcomeUnknown() =>
+        new(
+            CoreTools.Translate("The outcome of the operation is unknown"),
+            CoreTools.Translate(
+                "UniGetUI lost contact with the Devolutions Agent while sending the operation, so it may have started. Reload the installed packages before trying again."));
+
     public static BrokerFailureDescription? DescribeUnreachable(BrokerUnreachableCause cause) =>
         cause switch
         {

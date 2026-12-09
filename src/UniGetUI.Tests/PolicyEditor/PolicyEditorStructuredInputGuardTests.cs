@@ -1269,14 +1269,14 @@ public class PolicyEditorStructuredInputGuardTests
     }
 
     [Theory]
-    [InlineData("ServerVerificationFailed")]
-    [InlineData("ServerAuthenticationFailed")]
-    public void UnverifiedBrokerRejection_SaysNothingWasSentRatherThanUnknown(string diagnosticCode)
+    [InlineData(PolicyWriteFailureKind.BrokerRejected, "ServerVerificationFailed")]
+    [InlineData(PolicyWriteFailureKind.BrokerRejected, "ServerAuthenticationFailed")]
+    [InlineData(PolicyWriteFailureKind.None, "ServerVerificationFailed")]
+    public void UnverifiedBrokerRejection_SaysNothingWasSentRatherThanUnknown(
+        PolicyWriteFailureKind kind,
+        string diagnosticCode)
     {
-        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
-            PolicyWriteFailureKind.BrokerRejected,
-            null,
-            diagnosticCode);
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(kind, null, diagnosticCode);
 
         Assert.Contains("could not verify", message);
         Assert.Contains("No changes were saved", message);

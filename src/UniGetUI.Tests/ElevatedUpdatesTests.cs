@@ -547,9 +547,10 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
-    public async Task TheNoteSaysNothingWhenTheSwitchCanBeTurnedOnWithoutAPolicyChange()
+    public async Task TheNoteSaysNothingAboutWritingWhenTheSwitchCanBeTurnedOnWithoutAPolicyChange()
     {
-        // The rule is there; turning delegation on is all it takes, and that needs no write.
+        // The rule is there; turning delegation on is all it takes, and that needs no write: the
+        // note only says what delegating changes.
         var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft())))
         {
             Eligibility = new(PolicyWriteElevationEligibilityStatus.ProtectedInstallRequired),
@@ -558,7 +559,7 @@ public sealed class ElevatedUpdatesTests
         ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
 
         Assert.True(status.CanTurnOn);
-        Assert.Empty(DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.Equal(ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden(), DevolutionsAgentSectionViewModel.DescribeNote(status));
     }
 
     [Fact]
@@ -672,6 +673,53 @@ public sealed class ElevatedUpdatesTests
 
         Assert.StartsWith("bad[2Jtext", detail, StringComparison.Ordinal);
         Assert.True(detail.Length <= BrokerPolicyManagementLimits.MaxSanitizedTextLength);
+    }
+
+    [Fact]
+    public async Task ProhibitedElevationKeepsItOffAndExplainsWhy()
+    {
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft())))
+        {
+            Delegation = true,
+            ElevationProhibited = true,
+        };
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        // The policy allows them and operations are delegated, but UniGetUI requests no elevation.
+        Assert.False(status.IsOn);
+        Assert.False(status.CanTurnOn);
+        Assert.Equal(ElevatedUpdatesSetting.DescribeElevationProhibited(), DevolutionsAgentSectionViewModel.DescribeNote(status));
+    }
+
+    [Fact]
+    public async Task ProhibitedElevationRefusesTurningItOn()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement()) { ElevationProhibited = true };
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
+        Assert.False(harness.Delegation);
+        Assert.Null(harness.Write.LastRequest);
+    }
+
+    [Fact]
+    public async Task TurningItOnWarnsThatReinstallOnlyWinGetUpdatesAreNoLongerListed()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.True(status.TurningOnStartsDelegation);
+        Assert.Equal(ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden(), DevolutionsAgentSectionViewModel.DescribeNote(status));
+
+        // Already delegating: turning it on changes nothing else.
+        harness.Delegation = true;
+        status = await harness.Setting.ReadAsync(CancellationToken.None);
+        Assert.False(status.TurningOnStartsDelegation);
+        Assert.Equal("", DevolutionsAgentSectionViewModel.DescribeNote(status));
     }
 
     [Fact]
@@ -977,6 +1025,7 @@ public sealed class ElevatedUpdatesTests
         public ElevatedUpdatesPolicyService Policy { get; }
         public ElevatedUpdatesSetting Setting { get; }
         public bool Delegation { get; set; }
+        public bool ElevationProhibited { get; set; }
         public PolicyWriteElevationEligibility Eligibility { get; set; } = PolicyWriteElevationEligibility.Eligible;
 
         public Harness(params PolicyManagementSnapshot[] snapshots)
@@ -1000,7 +1049,8 @@ public sealed class ElevatedUpdatesTests
                 new FixedEligibility(() => Eligibility),
                 Policy,
                 () => Delegation,
-                value => Delegation = value);
+                value => Delegation = value,
+                () => ElevationProhibited);
         }
     }
 

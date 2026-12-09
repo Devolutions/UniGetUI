@@ -62,7 +62,17 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
         /// </summary>
         internal IReadOnlyList<LocalCommandSource> ListConfiguredSources()
         {
-            (int exitCode, List<string> lines) = RunSourceList();
+            int exitCode;
+            List<string> lines;
+            try
+            {
+                (exitCode, lines) = RunSourceList();
+            }
+            catch (Exception ex) when (ex is not InvalidOperationException)
+            {
+                // choco.exe missing or not accessible: the sources cannot be read.
+                throw new InvalidOperationException($"Could not run choco source list: {ex.Message}", ex);
+            }
             if (exitCode is not 0)
                 throw new InvalidOperationException($"choco source list exited with code {exitCode}");
             return ParseConfiguredSources(lines);
@@ -76,7 +86,12 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
                 if (string.IsNullOrEmpty(line) || !line.Contains(" - ") || !line.Contains("| "))
                     continue;
 
-                string[] parts = line.Trim().Split('|')[0].Trim().Split(" - ", 2);
+                string entry = line.Trim().Split('|')[0].Trim();
+                // "name - location": a name or location that contains " - " itself cannot be told
+                // apart, and asking the policy about the wrong name could miss a rule.
+                if (entry.Split(" - ").Length != 2)
+                    throw new InvalidOperationException($"Cannot tell the name of the Chocolatey source from its location in: {line.Trim()}");
+                string[] parts = entry.Split(" - ", 2);
                 string url = ExtractSourceUrl(parts[1]);
                 sources.Add(new LocalCommandSource(parts[0].Trim(), url));
                 if (url is "https://community.chocolatey.org/api/v2/" or "https://chocolatey.org/api/v2/")

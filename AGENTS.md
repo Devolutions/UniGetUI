@@ -370,8 +370,11 @@ time, refuses this copy of UniGetUI, or has no valid policy - or through the pol
 no rule covers it). A request an explicit rule denies, or that the broker refuses before
 evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
 something for everyone. Standard users keep the broker's verdict on elevated operations.
-A request the Agent cannot take whatever its policy says (`BrokerRequestValidator`) runs here
-only when the policy can still be asked about it. Rules match on nearly everything the Agent
+Only a request the Agent could take runs here because the Agent is away, refuses this copy or has
+no policy. A request the Agent cannot take whatever its policy says (`BrokerRequestValidator`)
+runs here only once the policy has been asked about it, so never while the Agent is away.
+Once the policy has to be asked about what would run here (after a default denial, or for such
+a request), an answer that does not come keeps the Agent's route. Rules match on nearly everything the Agent
 refuses (pre/post commands, custom arguments, a custom location, processes to close,
 uninstall-previous, the privileges), so only the arm32 architecture, which the Agent cannot name,
 is left out of the request it is asked about (`BuildBareBrokerRequest`); any other such request
@@ -392,8 +395,12 @@ cannot check, for a manager whose custom arguments the Agent refuses. A command 
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
 updates) is asked about with each source its configuration lists, under its configured name and
 the name UniGetUI shows, read again before every attempt so that a source added since is asked
-about too. A rule denying any of them keeps the Agent's route; a list that cannot be read (rather
-than nuget.org alone, or nothing) means the policy cannot be asked. Programs a retry closes first are asked about as kill
+about too. The list runs the package manager, so it is read only when the policy is asked, off
+the calling thread and within `SourceListingTimeout`; .NET Tool reads its NuGet configuration
+anew for it, so a configuration file created since counts. A rule denying any of them keeps the
+Agent's route; a list that cannot be read, takes too long, or names a Chocolatey source whose name
+cannot be told from its location (rather than nuget.org alone, or nothing) means the policy
+cannot be asked. Programs a retry closes first are asked about as kill
 actions. The local request is built while what building the command changed (elevation, for one)
 still holds, so a command the Agent could not check keeps the Agent's route instead of failing
 after its pre-operations. A run held to the policy this way is marked
@@ -444,10 +451,14 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   reinstall never leaves the package removed. What the uninstall changed in the overrides, as they
   stood when the install was checked (a Pip scope, elevation), is given back once it succeeds, so
   the install runs as it was checked. An install built for the local route keeps them (Scoop's
-  `--global` retry, for one), and each of its attempts is checked as it runs.
+  `--global` retry, for one), and each of its attempts is checked as it runs. An install that runs
+  here because the Agent would not take it also keeps them, so before each attempt of its
+  uninstall prerequisite run here, the install is checked as it would then run, and the uninstall
+  does not run when the install could not (`ReplacementInstallRefusalAsync`).
 - Whether an operation is built for the Agent is read once, so its fixed actions always match.
-- Programs locking the package's files are offered to be closed only after a run here, and closed
-  only by a retry that runs here.
+- Programs locking the package's files are offered to be closed only after a run here. A retry
+  that runs here closes them itself; one that goes through the Agent sends their executable names
+  as kill actions.
 - Manager helper calls that read or write a package's overrides take a per-package lock, so the
   route decision's probe, which gives back what building the local command changed, cannot
   interleave with another operation's synchronous helper calls on that package. A managed

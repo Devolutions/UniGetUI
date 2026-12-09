@@ -3202,5 +3202,6 @@
   "{0} was not uninstalled: Devolutions Agent cannot run the installation that would replace it. {1}": "{0} was not uninstalled: Devolutions Agent cannot run the installation that would replace it. {1}",
   "{0} was not uninstalled: Devolutions Agent will not run the installation that would replace it. {1}": "{0} was not uninstalled: Devolutions Agent will not run the installation that would replace it. {1}",
   "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it.": "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it.",
-  "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.": "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry."
+  "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.": "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.",
+  "{0} was not uninstalled: the installation that would replace it cannot run. {1}": "{0} was not uninstalled: the installation that would replace it cannot run. {1}"
 }

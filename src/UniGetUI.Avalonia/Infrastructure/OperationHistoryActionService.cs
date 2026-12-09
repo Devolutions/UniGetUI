@@ -52,7 +52,7 @@ internal static class OperationHistoryActionService
         if (manager is null || source is null || !manager.IsReady())
             return false;
 
-        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record));
+        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record), record.PackageScope);
         if (operation is null)
             return false;
 
@@ -98,25 +98,38 @@ internal static class OperationHistoryActionService
     }
 
     private static AbstractOperation? BuildSameKindOperation(
-        OperationHistoryRecord record, IPackageManager manager, IManagerSource source, InstallOptions options)
+        OperationHistoryRecord record,
+        IPackageManager manager,
+        IManagerSource source,
+        InstallOptions options,
+        string? packageScope = null)
     {
         string name = DisplayName(record);
         return record.Kind switch
         {
             "install-package" => new InstallPackageOperation(
-                new Package(name, record.PackageId, InstalledVersion(record), source, manager), options),
+                WithScope(new Package(name, record.PackageId, InstalledVersion(record), source, manager), packageScope), options),
             "uninstall-package" => new UninstallPackageOperation(
-                new Package(name, record.PackageId, InstalledVersion(record), source, manager), options),
+                WithScope(new Package(name, record.PackageId, InstalledVersion(record), source, manager), packageScope), options),
             "update-package" => new UpdatePackageOperation(
                 UpdateVersionPin.KeepRecordedTarget(
-                    new Package(name, record.PackageId, record.VersionBefore, record.VersionAfter, source, manager)
-                    {
-                        RequiresReinstallToUpdate = record.RequiresReinstallToUpdate is true,
-                    },
+                    WithScope(
+                        new Package(name, record.PackageId, record.VersionBefore, record.VersionAfter, source, manager)
+                        {
+                            RequiresReinstallToUpdate = record.RequiresReinstallToUpdate is true,
+                        },
+                        packageScope),
                     options),
                 options),
             _ => null,
         };
+    }
+
+    private static Package WithScope(Package package, string? scope)
+    {
+        if (!string.IsNullOrEmpty(scope))
+            package.OverridenOptions.Scope = scope;
+        return package;
     }
 
     public static async Task RevertAsync(OperationHistoryRecord record)

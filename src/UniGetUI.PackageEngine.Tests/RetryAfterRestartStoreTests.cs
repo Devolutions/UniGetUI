@@ -144,6 +144,20 @@ public sealed class RetryAfterRestartStoreTests : IDisposable
         Assert.Equal(0, RetryAfterRestartStore.Count);
     }
 
+    [Fact]
+    public void AQueuedRetryKeepsTheScopeOfThePackage()
+    {
+        using var operation = Update("eslint");
+        operation.Package.OverridenOptions.Scope = PackageScope.Global;
+
+        RetryAfterRestartStore.Queue(operation);
+        BootSession.TestIdOverride = BootB;
+        BootSession.TestUptimeOverride = TimeSpan.FromMinutes(3).Ticks;
+
+        var record = Assert.Single(RetryAfterRestartStore.GetDue());
+        Assert.Equal(PackageScope.Global, record.PackageScope);
+    }
+
     private static UpdatePackageOperation Update(string id, InstallOptions? options = null)
     {
         IPackage package = new PackageBuilder()

@@ -25,9 +25,17 @@ internal static class RetryAfterRestartService
         if (MainWindow.Instance is not { } mainWindow)
             return;
 
+        string title = CoreTools.Translate("{0} will be retried after the next restart", operation.Package.Name);
+        string message = CoreTools.Translate("Restart your computer when you are ready. UniGetUI will retry it the next time it starts.");
+        if (!SystemRestartService.CanShutDown)
+        {
+            mainWindow.ShowRuntimeNotification(title, message, MainWindow.RuntimeNotificationLevel.Success);
+            return;
+        }
+
         mainWindow.ShowActionToast(
-            CoreTools.Translate("{0} will be retried after the next restart", operation.Package.Name),
-            CoreTools.Translate("Restart your computer when you are ready. UniGetUI will retry it the next time it starts."),
+            title,
+            message,
             CoreTools.Translate("Restart now"),
             () => _ = SystemRestartService.ConfirmAndRestartAsync(mainWindow),
             InfoBarSeverity.Informational

@@ -36,7 +36,7 @@ public class CloseLockingProcessesOperation : AbstractOperation
                 );
             }
 
-            var stillRunning = await Task.Run(() => LockingProcessFinder.Close(_processes), CancellationToken);
+            var stillRunning = await Task.Run(() => LockingProcessFinder.Close(_processes, CancellationToken), CancellationToken);
             CancellationToken.ThrowIfCancellationRequested();
 
             foreach (var process in stillRunning)

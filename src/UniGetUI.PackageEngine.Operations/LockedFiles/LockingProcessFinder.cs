@@ -24,6 +24,7 @@ public static class LockingProcessFinder
     {
         "site-packages",
         "dist-packages",
+        "bin",
     };
 
     internal static Func<string, IReadOnlyList<LockingProcess>>? FindOverride { get; set; }
@@ -85,7 +86,10 @@ public static class LockingProcessFinder
         }
     }
 
-    public static IReadOnlyList<LockingProcess> Close(IReadOnlyList<LockingProcess> processes)
+    public static IReadOnlyList<LockingProcess> Close(
+        IReadOnlyList<LockingProcess> processes,
+        CancellationToken cancellationToken = default
+    )
     {
         if (CloseOverride is { } closeOverride)
             return closeOverride(processes);
@@ -97,6 +101,7 @@ public static class LockingProcessFinder
         var windowed = closable.Where(process => process.Kind is LockingProcessKind.Window).ToArray();
         if (OperatingSystem.IsWindows() && windowed.Length > 0)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
                 RestartManager.Shutdown(windowed);
@@ -109,7 +114,10 @@ public static class LockingProcessFinder
         }
 
         foreach (var process in closable.Where(process => process.Kind is not LockingProcessKind.Window))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
             End(process);
+        }
 
         return processes.Where(IsStillRunning).ToArray();
     }
@@ -183,6 +191,10 @@ public static class LockingProcessFinder
             return false;
 
         if (SharedPackageFolderNames.Contains(Path.GetFileName(fullPath)))
+            return false;
+
+        string dotnetTools = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools");
+        if (PathsEqual(Path.TrimEndingDirectorySeparator(dotnetTools), fullPath))
             return false;
 
         return !BroadFolders().Any(broad => IsSameOrInside(broad, fullPath));

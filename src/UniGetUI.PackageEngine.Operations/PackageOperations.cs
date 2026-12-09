@@ -218,6 +218,11 @@ namespace UniGetUI.PackageEngine.Operations
             };
             OperationSucceeded += (_, _) => Package.Manager.InvalidateInstalledPackages();
             OperationSucceeded += (_, _) => RecordPendingRebootState();
+            OperationSucceeded += (_, _) =>
+            {
+                if (!IsReinstallStep)
+                    RetryAfterRestartStore.Cancel(Package.Manager.Id, Package.Id);
+            };
             OperationSucceeded += (_, _) => SuccessHandled = HandleSuccess();
             OperationFailed += (_, _) => HandleFailure();
         }

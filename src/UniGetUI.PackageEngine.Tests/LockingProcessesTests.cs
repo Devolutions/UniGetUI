@@ -299,6 +299,46 @@ public sealed class LockingProcessesTests : IDisposable
     }
 
     [Fact]
+    public void AFolderOfProgramsSharedByManyPackagesIsNeverScanned()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string sharedBin = Directory.CreateDirectory(Path.Join(_installFolder, ".cargo", "bin")).FullName;
+
+        Assert.False(LockingProcessFinder.IsScannableFolder(sharedBin));
+        Assert.True(LockingProcessFinder.IsScannableFolder(Path.GetDirectoryName(sharedBin)!));
+    }
+
+    [Fact]
+    public void AClosingCanceledBeforeItStartsEndsNothing()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string library = Path.Join(_installFolder, "contoso.dll");
+        File.WriteAllBytes(library, [0x4D, 0x5A]);
+
+        using var holder = StartFileHolder(library);
+        try
+        {
+            var locking = Assert.Single(
+                LockingProcessFinder.FindInFolder(_installFolder),
+                process => process.ProcessId == holder.Id);
+            using var canceled = new CancellationTokenSource();
+            canceled.Cancel();
+
+            Assert.Throws<OperationCanceledException>(() => LockingProcessFinder.Close([locking], canceled.Token));
+            Assert.False(holder.HasExited);
+        }
+        finally
+        {
+            if (!holder.HasExited)
+                holder.Kill(entireProcessTree: true);
+        }
+    }
+
+    [Fact]
     public void RestartManagerFindsAndEndsAConsoleProgramHoldingAFileOfTheFolder()
     {
         if (!OperatingSystem.IsWindows())

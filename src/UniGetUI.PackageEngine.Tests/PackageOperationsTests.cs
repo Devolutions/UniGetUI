@@ -5559,6 +5559,37 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task TheNextUpdateIsAskedAboutWithAnUnknownVersion()
+    {
+        // A rule denying only later versions must not be judged by the version just installed.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package?.Version is "2.0.0" ? null : RuleDenial("no-3.x"),
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions(), CancellationToken.None));
+            Assert.All(transport.EvaluatedRequests, request => Assert.Null(request.Package?.Version));
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
     public async Task AnElevationLearnedHereDoesNotSkipTheUnelevatedRequest()
     {
         // A Chocolatey update run here learned to elevate, but its saved options do not ask for

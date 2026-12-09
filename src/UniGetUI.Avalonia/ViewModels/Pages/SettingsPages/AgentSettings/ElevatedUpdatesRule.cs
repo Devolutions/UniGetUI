@@ -110,9 +110,12 @@ public static class ElevatedUpdatesRule
         bool outsideValidity = IsOutsideValidityWindow(policy, now ?? DateTimeOffset.UtcNow);
         bool edited = policy.Rules.Any(rule => HasManagedId(rule) && !IsManagedRule(rule));
 
-        // A Deny rule is not outranked by an Allow rule, whatever their order.
+        // A Deny rule is not outranked by an Allow rule, whatever their order. One limited to
+        // standard requests counts too: Chocolatey's update starts unelevated, and never reaches
+        // its elevated retry when that first request is denied.
         if (policy.Rules.FirstOrDefault(rule =>
-                rule.Enabled && rule.Decision == Decision.Deny && CoversEveryPlainElevatedUpdate(rule.Match)) is { } denying)
+                rule.Enabled && rule.Decision == Decision.Deny
+                && (CoversEveryPlainUpdate(rule.Match, Elevation.Elevated) || CoversEveryPlainUpdate(rule.Match, Elevation.Standard))) is { } denying)
             return new(ElevatedUpdatesPolicyState.BlockedByRule, denying.Id, auditMode, outsideValidity, edited);
 
         // Looked at before the managed rule: removing that one would not turn these updates off.
@@ -241,18 +244,18 @@ public static class ElevatedUpdatesRule
     /// </summary>
     private static bool AllowsEveryPlainUpdate(PolicyEditorDraftRule rule) =>
         rule.Decision == Decision.Allow
-        && CoversEveryPlainElevatedUpdate(rule.Match)
-        && (rule.Match.ExecutionElevation.Count == 0 || rule.Match.ExecutionElevation.Contains(Elevation.Standard));
+        && CoversEveryPlainUpdate(rule.Match, Elevation.Elevated)
+        && CoversEveryPlainUpdate(rule.Match, Elevation.Standard);
 
     /// <summary>
-    /// Whether <paramref name="match"/> matches a plain elevated update of any package from any
-    /// source. A match narrowed in any way (a manager, a source, a package, a version, a scope, an
+    /// Whether <paramref name="match"/> matches a plain update with <paramref name="elevation"/> of
+    /// any package from any source. A match narrowed in any way (a manager, a source, a package, a version, a scope, an
     /// architecture, or a request characteristic a plain update does not have) does not count; a
     /// package pattern list that includes a universal pattern (<c>*</c>, <c>**</c>) narrows nothing.
     /// </summary>
-    private static bool CoversEveryPlainElevatedUpdate(PolicyEditorDraftMatch match) =>
+    private static bool CoversEveryPlainUpdate(PolicyEditorDraftMatch match, Elevation elevation) =>
         (match.Operations.Count == 0 || match.Operations.Contains(Operation.Update))
-        && (match.ExecutionElevation.Count == 0 || match.ExecutionElevation.Contains(Elevation.Elevated))
+        && (match.ExecutionElevation.Count == 0 || match.ExecutionElevation.Contains(elevation))
         && match.Managers.Count == 0
         && match.SourceNames.Count == 0
         && (match.PackageIdentifierMode == PackageIdentifierMode.Omitted

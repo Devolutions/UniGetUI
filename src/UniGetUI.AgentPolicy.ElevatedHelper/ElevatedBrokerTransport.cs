@@ -219,38 +219,41 @@ internal sealed class VerifiedBrokerExecutable : IDisposable
         for (int index = 0; index < checks.Length; index++)
         {
             Task<IDisposable> check = checks[index];
-            if (check.IsCompletedSuccessfully)
+            // One snapshot: a pending check may complete while it is being classified.
+            switch (check.Status)
             {
-                verified.Add((images[index], check.Result));
-            }
-            else if (check.IsFaulted
-                     && check.Exception!.InnerException is BrokerClientException
-                     {
-                         Kind: BrokerClientErrorKind.ServerVerificationFailed,
-                     })
-            {
-                // Only matters if this service serves the pipe; the other one may.
-                rejected.Add(images[index]);
-            }
-            else if (check.IsCompleted)
-            {
-                failure ??= check.Exception?.InnerException ?? new OperationCanceledException();
-            }
-            else
-            {
-                // Still running: release its pin when it completes. The connected server is
-                // verified in band if it runs this executable.
-                _ = check.ContinueWith(
-                    static late =>
+                case TaskStatus.RanToCompletion:
+                    verified.Add((images[index], check.Result));
+                    break;
+                case TaskStatus.Faulted
+                    when check.Exception!.InnerException is BrokerClientException
                     {
-                        if (late.IsCompletedSuccessfully)
-                            late.Result.Dispose();
-                        else
-                            _ = late.Exception;
-                    },
-                    CancellationToken.None,
-                    TaskContinuationOptions.ExecuteSynchronously,
-                    TaskScheduler.Default);
+                        Kind: BrokerClientErrorKind.ServerVerificationFailed,
+                    }:
+                    // Only matters if this service serves the pipe; the other one may.
+                    rejected.Add(images[index]);
+                    break;
+                case TaskStatus.Faulted:
+                    failure ??= check.Exception!.InnerException ?? check.Exception;
+                    break;
+                case TaskStatus.Canceled:
+                    failure ??= new OperationCanceledException();
+                    break;
+                default:
+                    // Still running: release its pin when it completes, even if that is right
+                    // now. The connected server is verified in band if it runs this executable.
+                    _ = check.ContinueWith(
+                        static late =>
+                        {
+                            if (late.IsCompletedSuccessfully)
+                                late.Result.Dispose();
+                            else
+                                _ = late.Exception;
+                        },
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                    break;
             }
         }
 

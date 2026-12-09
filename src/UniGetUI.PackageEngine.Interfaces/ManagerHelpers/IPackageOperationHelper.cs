@@ -130,6 +130,12 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// <summary>Whether the command passes no scope, leaving the package manager to choose one.</summary>
         public bool PassesNoScope { get; init; }
 
+        /// <summary>
+        /// Whether the command may take the package from any configured source, not only the one
+        /// the package names: the policy is then asked about each of them.
+        /// </summary>
+        public bool SelectsAnySource { get; init; }
+
         /// <summary>Arguments the command adds on its own, beyond the custom ones in the options.</summary>
         public IReadOnlyList<string> AddedArguments { get; init; } = [];
     }

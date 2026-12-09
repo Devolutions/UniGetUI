@@ -126,8 +126,8 @@ WinGet comes first, and the Microsoft Store manager fills the gaps:
 - **Software Updates:** a Store update is shown under **Microsoft Store** unless WinGet offers an
   update for the same app, so Store apps WinGet cannot update still get theirs. The Store's update
   is compared with WinGet's directly as well, so this holds when the Store's installed list failed.
-- WinGet never hides anything. When WinGet is disabled or not ready, or its list failed or has not
-  been loaded, the Microsoft Store manager hides nothing either.
+- WinGet never hides anything. When WinGet is disabled or not ready, or its list failed, the
+  Microsoft Store manager hides nothing either.
 
 Apps are matched by package family name or Product ID, else by version and display name: the same
 name for an app WinGet lists under its own manifest, or one name extending the other for a Win32
@@ -136,8 +136,8 @@ differ more than that (Epic Games Launcher in WinGet, Epic Games Store in the St
 both managers.
 
 The Microsoft Store manager makes this choice when it loads its own list. If WinGet's list is still
-loading, it waits for it for up to 30 seconds; after that, or when WinGet's list has not been loaded
-at all, it hides nothing until the lists are next reloaded.
+loading, or has not been loaded yet (at startup WinGet may still be starting), it waits for it for up
+to 30 seconds; after that it hides nothing until the lists are next reloaded.
 
 Check: `store --version`
 

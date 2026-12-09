@@ -421,11 +421,16 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
 
         /// <summary>
         /// The latest result of a listing, kept for another manager to compare its own with. A
-        /// reader waits while a listing runs, so it is not handed the previous one.
+        /// reader waits while a listing runs, so it is not handed the previous one, and before the
+        /// first listing has finished, since at startup it may not have started yet (WinGet can
+        /// still be waiting on its CLI or COM server when the other manager has its own list).
         /// </summary>
         private sealed class PublishedListing
         {
             private readonly Lock _gate = new();
+            private readonly TaskCompletionSource _firstPublished = new(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
             private IReadOnlyList<IPackage>? _rows;
             private int _running;
             private TaskCompletionSource? _done;
@@ -451,6 +456,7 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
                     lock (_gate)
                     {
                         _rows = rows;
+                        _firstPublished.TrySetResult();
                         if (--_running == 0)
                             done.TrySetResult();
                     }
@@ -459,11 +465,15 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
 
             public IReadOnlyList<IPackage>? Peek(TimeSpan wait)
             {
-                Task? running;
+                Task? pending;
                 lock (_gate)
-                    running = _running > 0 ? _done?.Task : null;
+                {
+                    pending = _running > 0 ? _done?.Task
+                        : _firstPublished.Task.IsCompleted ? null
+                        : _firstPublished.Task;
+                }
 
-                if (running is not null && !running.Wait(wait))
+                if (pending is not null && !pending.Wait(wait))
                     return null;
 
                 lock (_gate)

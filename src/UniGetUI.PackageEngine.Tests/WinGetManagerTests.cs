@@ -297,8 +297,10 @@ public sealed class WinGetManagerTests : IDisposable
             },
         };
 
-        // Nothing listed yet: no rows, without waiting.
-        Assert.Null(manager.PeekInstalledRows(TimeSpan.FromSeconds(30)));
+        // Nothing listed yet, and no listing started: at startup the first one may still be on its
+        // way, so a reader waits for it too. A short wait gives up with no rows.
+        Assert.Null(manager.PeekInstalledRows(TimeSpan.FromMilliseconds(50)));
+        Task<IReadOnlyList<IPackage>?> early = Task.Run(() => manager.PeekInstalledRows(TimeSpan.FromSeconds(30)));
 
         Task listing = Task.Run(manager.InvokeGetInstalledPackages);
         Assert.True(started.Wait(TimeSpan.FromSeconds(30)));
@@ -308,7 +310,13 @@ public sealed class WinGetManagerTests : IDisposable
         Task<IReadOnlyList<IPackage>?> waiting = Task.Run(() => manager.PeekInstalledRows(TimeSpan.FromSeconds(30)));
         release.Set();
         Assert.Equal([row.Id], waiting.GetAwaiter().GetResult()!.Select(p => p.Id));
+        Assert.Equal([row.Id], early.GetAwaiter().GetResult()!.Select(p => p.Id));
         listing.GetAwaiter().GetResult();
+
+        // Once a listing has been published, a reader with nothing running gets it at once.
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal([row.Id], manager.PeekInstalledRows(TimeSpan.FromSeconds(30))!.Select(p => p.Id));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), $"took {watch.Elapsed}");
     }
 
     [Theory]

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using UniGetUI.Core.Data;
@@ -1025,14 +1026,21 @@ internal sealed class StoreInstalledSnapshot
 /// entries keep matching, in later sessions and while offline. Update targets and search metadata
 /// only live for the session.
 /// </summary>
+/// <remarks>
+/// Each line is <c>key, Product ID, last-used date</c>, tab-separated. The date moves forward at
+/// most once a day per entry, so a listing does not rewrite the file each time; past
+/// <see cref="MaxPersistedEntries"/>, the entries unused for longest are the ones dropped.
+/// </remarks>
 internal sealed class StoreIdentityMap
 {
     private const string FileName = "MicrosoftStoreProductIds.txt";
     private const string FamilyPrefix = "pfn:";
     private const string NamePrefix = "name:";
-    private const int MaxPersistedEntries = 4096;
+    private const string DateFormat = "yyyy-MM-dd";
+    internal const int MaxPersistedEntries = 4096;
 
     private readonly ConcurrentDictionary<string, string> _productIds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateOnly> _lastUsed = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _updateTargets = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, StoreSearchItem> _searchResults = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _fileLock = new();
@@ -1041,6 +1049,9 @@ internal sealed class StoreIdentityMap
 
     /// <summary>Where the product IDs are kept. Replaceable for tests; null disables persistence.</summary>
     internal Func<string?> FilePath { get; set; } = () => Path.Join(CoreData.UniGetUICacheDirectory_Data, FileName);
+
+    /// <summary>Clock for the last-used dates. Replaceable for tests.</summary>
+    internal Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
 
     internal string? ProductIdForFamily(string? familyName) =>
         familyName is { Length: > 0 } ? Get(FamilyPrefix + familyName.Trim()) : null;
@@ -1107,19 +1118,40 @@ internal sealed class StoreIdentityMap
     private string? Get(string key)
     {
         EnsureLoaded();
-        return _productIds.TryGetValue(key, out string? value) ? value : null;
+        if (!_productIds.TryGetValue(key, out string? value))
+            return null;
+
+        Touch(key);
+        return value;
     }
 
     private void Set(string key, string productId)
     {
         EnsureLoaded();
         if (_productIds.TryGetValue(key, out string? existing) && existing == productId)
+        {
+            Touch(key);
             return;
+        }
 
         _productIds[key] = productId;
+        _lastUsed[key] = Today();
         lock (_fileLock)
             _dirty = true;
     }
+
+    private void Touch(string key)
+    {
+        DateOnly today = Today();
+        if (_lastUsed.TryGetValue(key, out DateOnly lastUsed) && lastUsed >= today)
+            return;
+
+        _lastUsed[key] = today;
+        lock (_fileLock)
+            _dirty = true;
+    }
+
+    private DateOnly Today() => DateOnly.FromDateTime(UtcNow());
 
     private void EnsureLoaded()
     {
@@ -1136,18 +1168,30 @@ internal sealed class StoreIdentityMap
 
                 foreach (string line in File.ReadLines(path))
                 {
-                    int tab = line.IndexOf('\t');
-                    if (tab <= 0)
+                    string[] fields = line.Split('\t');
+                    if (fields.Length < 2 || fields[0].Length == 0)
                         continue;
 
-                    string key = line[..tab];
-                    string productId = line[(tab + 1)..].Trim();
+                    string key = fields[0];
+                    string productId = fields[1].Trim();
                     if (
                         StoreProductIds.IsProductId(productId)
                         && (key.StartsWith(FamilyPrefix, StringComparison.Ordinal) || key.StartsWith(NamePrefix, StringComparison.Ordinal))
+                        && _productIds.TryAdd(key, productId)
                     )
                     {
-                        _productIds.TryAdd(key, productId);
+                        // An entry without a readable date counts as the least recently used.
+                        _lastUsed[key] =
+                            fields.Length > 2
+                            && DateOnly.TryParseExact(
+                                fields[2].Trim(),
+                                DateFormat,
+                                CultureInfo.InvariantCulture,
+                                DateTimeStyles.None,
+                                out DateOnly lastUsed
+                            )
+                                ? lastUsed
+                                : DateOnly.MinValue;
                     }
                 }
             }
@@ -1158,27 +1202,51 @@ internal sealed class StoreIdentityMap
         }
     }
 
-    /// <summary>Writes the product IDs to disk if any were learned since the last save.</summary>
+    /// <summary>
+    /// Writes the product IDs to disk if any were learned or used since the last save. A failed
+    /// write leaves them pending, so the next save tries again.
+    /// </summary>
     internal void Save()
     {
         lock (_fileLock)
         {
             if (!_dirty)
                 return;
-            _dirty = false;
 
             try
             {
                 if (FilePath() is not { } path)
+                {
+                    _dirty = false;
                     return;
+                }
+
+                // Most recently used first; on a tie, a package family's entry outlives a display
+                // name's, since an MSIX app's identifier depends on it. Written in key order.
+                var kept = _productIds
+                    .Select(pair => (pair.Key, pair.Value, LastUsed: _lastUsed.GetValueOrDefault(pair.Key, DateOnly.MinValue)))
+                    .OrderByDescending(entry => entry.LastUsed)
+                    .ThenBy(entry => entry.Key.StartsWith(FamilyPrefix, StringComparison.Ordinal) ? 0 : 1)
+                    .ThenBy(entry => entry.Key, StringComparer.Ordinal)
+                    .Take(MaxPersistedEntries)
+                    .OrderBy(entry => entry.Key, StringComparer.Ordinal);
 
                 var builder = new StringBuilder();
-                foreach (var pair in _productIds.OrderBy(p => p.Key, StringComparer.Ordinal).Take(MaxPersistedEntries))
-                    builder.Append(pair.Key).Append('\t').Append(pair.Value).Append('\n');
+                foreach (var entry in kept)
+                {
+                    builder
+                        .Append(entry.Key)
+                        .Append('\t')
+                        .Append(entry.Value)
+                        .Append('\t')
+                        .Append(entry.LastUsed.ToString(DateFormat, CultureInfo.InvariantCulture))
+                        .Append('\n');
+                }
 
                 string temporary = path + ".tmp";
                 File.WriteAllText(temporary, builder.ToString());
                 File.Move(temporary, path, overwrite: true);
+                _dirty = false;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

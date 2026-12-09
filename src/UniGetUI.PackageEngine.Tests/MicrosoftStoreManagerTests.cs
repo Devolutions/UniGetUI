@@ -843,6 +843,50 @@ public sealed class MicrosoftStoreManagerTests
     }
 
     [Fact]
+    public void IdentityMapKeepsTheMostRecentlyUsedEntriesAndRetriesAFailedSave()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), nameof(MicrosoftStoreManagerTests), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, "ids.txt");
+        try
+        {
+            // A full file of display-name entries, all last used on the first day.
+            DateTime day = new(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            var first = new StoreIdentityMap { FilePath = () => path, UtcNow = () => day };
+            for (int i = 0; i < StoreIdentityMap.MaxPersistedEntries; i++)
+                first.RememberShownProduct($"App {i:D4}", $"XP{i:D12}", null);
+            first.Save();
+            Assert.Equal(StoreIdentityMap.MaxPersistedEntries, File.ReadAllLines(path).Length);
+
+            // Months later, one old entry is used again and a package family is learned. Display
+            // names sort before package families, but the unused display names are what is dropped.
+            day = new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+            var later = new StoreIdentityMap { FilePath = () => path, UtcNow = () => day };
+            Assert.Equal($"XP{4095:D12}", later.ProductIdForName("App 4095"));
+            later.RememberFamily("Contoso.Notes_8wekyb3d8bbwe", "9WZDNCRFHVN5");
+
+            // A failed write keeps the changes pending instead of losing them.
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                later.Save();
+            Assert.DoesNotContain(File.ReadAllLines(path), line => line.StartsWith("pfn:", StringComparison.Ordinal));
+            later.Save();
+
+            string[] lines = File.ReadAllLines(path);
+            Assert.Equal(StoreIdentityMap.MaxPersistedEntries, lines.Length);
+            Assert.Contains("pfn:Contoso.Notes_8wekyb3d8bbwe\t9WZDNCRFHVN5\t2026-06-01", lines);
+            Assert.Contains(lines, line => line.EndsWith($"\tXP{4095:D12}\t2026-06-01", StringComparison.Ordinal));
+            Assert.Equal(StoreIdentityMap.MaxPersistedEntries - 2, lines.Count(line => line.EndsWith("\t2026-01-01", StringComparison.Ordinal)));
+
+            var reread = new StoreIdentityMap { FilePath = () => path, UtcNow = () => day };
+            Assert.Equal("9WZDNCRFHVN5", reread.ProductIdForFamily("Contoso.Notes_8wekyb3d8bbwe"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void UninstallRemovesTheMsixPackageAndRefusesWin32StoreApps()
     {
         RunWithIsolatedSettings(() =>

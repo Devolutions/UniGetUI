@@ -668,6 +668,7 @@ namespace UniGetUI.PackageEngine.Operations
             Line($"  User: {GetEffectiveUser()}", LineType.VerboseDetails);
             Line($"  Elevation: {(requestElevated ? "Elevated" : "Standard")}", LineType.VerboseDetails);
 
+            string? acceptedOperationId = null;
             try
             {
                 // Submit the operation explicitly (instead of ExecuteAndWait) so the
@@ -692,6 +693,7 @@ namespace UniGetUI.PackageEngine.Operations
                 }
 
                 string operationId = execution.Operation.OperationId;
+                acceptedOperationId = operationId;
                 Line($"Broker accepted operation: {operationId}", LineType.VerboseDetails);
 
                 // Bound the whole tracking phase (streaming or polling) so a broker that
@@ -740,6 +742,16 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 Line("Broker operation was canceled.", LineType.Information);
                 return OperationVeredict.Canceled;
+            }
+            catch (BrokerClientException ex) when (
+                acceptedOperationId is not null
+                && (BrokerFailureDescriber.IsServerNotVerified(ex) || ex.Kind is BrokerClientErrorKind.BrokerUnavailable))
+            {
+                // The Agent already accepted the operation: it may still run, so neither "nothing
+                // was sent" nor "the broker is unavailable" describes it.
+                Line($"Lost track of broker operation {acceptedOperationId}: {ex.Message}", LineType.Error);
+                Logger.Error($"[AgentBroker] Lost track of operation {acceptedOperationId} after the broker accepted it: {ex}");
+                return FailWith(BrokerFailureDescriber.DescribeTrackingLost());
             }
             catch (BrokerClientException ex) when (BrokerFailureDescriber.IsServerNotVerified(ex))
             {

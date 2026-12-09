@@ -3956,6 +3956,34 @@ public sealed class PackageOperationsTests
         Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
     }
 
+    [Theory]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
+    [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable)]
+    public async Task BrokerFailureAfterTheOperationWasAcceptedSaysItMayStillRun(BrokerClientErrorKind kind)
+    {
+        BrokerFailureDescription? notified = null;
+        EventHandler<BrokerFailureDescription> onBrokerUnavailable = (_, failure) => notified = failure;
+        PackageOperation.BrokerUnavailable += onBrokerUnavailable;
+        try
+        {
+            var transport = new ScriptedBrokerTransport { StatusQueryFailure = kind };
+
+            var (veredict, title, message) = await RunBrokeredOperationCapturingFailure(transport);
+
+            Assert.Equal(OperationVeredict.Failure, veredict);
+            Assert.Equal(CoreTools.Translate("Lost track of the operation"), title);
+            Assert.Contains("may still be running", message);
+            Assert.DoesNotContain("nothing was sent", message);
+            Assert.Single(transport.RequestedPaths, path => path == "/v1/package-operations/execute");
+            Assert.Null(notified);
+        }
+        finally
+        {
+            PackageOperation.BrokerUnavailable -= onBrokerUnavailable;
+        }
+    }
+
     private static async Task<(OperationVeredict Veredict, string? Title, string? Message)> RunBrokeredOperationCapturingFailure(
         ScriptedBrokerTransport transport,
         string? packageId = null)
@@ -4701,6 +4729,9 @@ public sealed class PackageOperationsTests
         /// <summary>When set, the capabilities endpoint answers with this structured error.</summary>
         public (int StatusCode, BrokerApiErrorCode Code)? CapabilitiesError { get; set; }
 
+        /// <summary>When set, status queries fail with this client error, after the operation was accepted.</summary>
+        public BrokerClientErrorKind? StatusQueryFailure { get; set; }
+
         /// <summary>When set, the execute endpoint reports this policy decision without an operation.</summary>
         public BrokerApiDecisionInfo? Denial { get; set; }
 
@@ -4752,6 +4783,11 @@ public sealed class PackageOperationsTests
         {
             StatusQueryCount++;
             OnStatusQueried?.Invoke();
+            if (StatusQueryFailure is { } failure)
+            {
+                throw new BrokerClientException(failure, "Simulated status query failure", "/v1/package-operations/get-status");
+            }
+
             BrokerApiOperationStatus status =
                 cancelReceived || StatusScript.Count == 0
                     ? StatusAfterCancel

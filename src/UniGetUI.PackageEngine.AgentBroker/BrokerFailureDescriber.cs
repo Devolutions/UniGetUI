@@ -113,6 +113,13 @@ public static class BrokerFailureDescriber
             CoreTools.Translate(
                 "The package broker is not served by the Devolutions Agent service, or UniGetUI could not confirm that it is, so nothing was sent to it. Make sure that Devolutions Agent is installed and running as a service, then try again. If the problem persists, contact your administrator."));
 
+    /// <summary>Explains a broker failure after the Agent accepted the operation, which may still run.</summary>
+    public static BrokerFailureDescription DescribeTrackingLost() =>
+        new(
+            CoreTools.Translate("Lost track of the operation"),
+            CoreTools.Translate(
+                "The Devolutions Agent accepted the operation, but UniGetUI could not follow it to the end. It may still be running on the agent. Reload the installed packages before trying again."));
+
     public static BrokerFailureDescription? DescribeUnreachable(BrokerUnreachableCause cause) =>
         cause switch
         {

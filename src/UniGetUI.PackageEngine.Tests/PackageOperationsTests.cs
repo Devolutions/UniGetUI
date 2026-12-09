@@ -2511,9 +2511,15 @@ public sealed class PackageOperationsTests
         TestPackageManager manager,
         Func<IPackage, CancellationToken, Task> perform,
         Action<IPackage>? onParameters = null,
-        Func<IPackage, OperationVeredict>? veredict = null
+        Func<IPackage, OperationVeredict>? veredict = null,
+        Func<IPackage, LocalCommandShape?>? describe = null
     ) : BasePkgOperationHelper(manager), IManagedPackageOperationHelper
     {
+        public override LocalCommandShape? DescribeLocalCommand(
+            IPackage package,
+            InstallOptions options,
+            OperationType operation) => describe?.Invoke(package);
+
         public async Task<OperationVeredict?> TryPerformAsync(
             IPackage package,
             InstallOptions options,
@@ -4111,6 +4117,7 @@ public sealed class PackageOperationsTests
         Action<IPackage>? onParameters = null,
         Func<IPackage, OperationVeredict>? localVeredict = null,
         int attempts = 1,
+        Func<IPackage, LocalCommandShape?>? describe = null,
         Func<UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities, UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities>? capabilities = null)
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
@@ -4126,7 +4133,7 @@ public sealed class PackageOperationsTests
                 {
                     ranLocally = true;
                     return Task.CompletedTask;
-                }, onParameters, localVeredict));
+                }, onParameters, localVeredict, describe));
             })
             .ConfigureCapabilities(capabilities ?? (c => c))
             .Build();
@@ -4368,34 +4375,39 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task AnAttemptThatNowNeedsElevationIsAskedAboutAgain()
     {
-        // An elevated UniGetUI asks about the elevated command from the start.
-        if (CoreTools.IsAdministrator())
-            return;
-
-        var transport = new ScriptedBrokerTransport
+        // Run as from an unelevated UniGetUI, also on an elevated test host.
+        PackageOperation.ProcessElevationForTests = () => false;
+        try
         {
-            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
-                ? RuleDenial("no-elevated-contoso")
-                : DefaultDenial(),
-        };
-        int localAttempts = 0;
-
-        // The first attempt runs here unelevated, then retries elevated, as Chocolatey does
-        // after access was denied.
-        var result = await RunBrokeredOperationAllowingLocalFallback(
-            transport,
-            userCanApproveElevation: true,
-            localVeredict: package =>
+            var transport = new ScriptedBrokerTransport
             {
-                localAttempts++;
-                package.OverridenOptions.RunAsAdministrator = true;
-                return OperationVeredict.AutoRetry;
-            },
-            attempts: 2);
+                Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                    ? RuleDenial("no-elevated-contoso")
+                    : DefaultDenial(),
+            };
+            int localAttempts = 0;
 
-        Assert.Equal(OperationVeredict.Failure, result.Veredict);
-        Assert.Equal(1, localAttempts);
-        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+            // The first attempt runs here unelevated, then retries elevated, as Chocolatey does
+            // after access was denied.
+            var result = await RunBrokeredOperationAllowingLocalFallback(
+                transport,
+                userCanApproveElevation: true,
+                localVeredict: package =>
+                {
+                    localAttempts++;
+                    package.OverridenOptions.RunAsAdministrator = true;
+                    return OperationVeredict.AutoRetry;
+                },
+                attempts: 2);
+
+            Assert.Equal(OperationVeredict.Failure, result.Veredict);
+            Assert.Equal(1, localAttempts);
+            Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+        }
+        finally
+        {
+            PackageOperation.ProcessElevationForTests = null;
+        }
     }
 
     [Fact]
@@ -4501,29 +4513,114 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task ARetryTheAgentCannotCheckIsNotReportedAsAPolicyDenial()
     {
-        // An elevated UniGetUI asks about the elevated command from the start.
-        if (CoreTools.IsAdministrator())
-            return;
+        // Run as from an unelevated UniGetUI, also on an elevated test host.
+        PackageOperation.ProcessElevationForTests = () => false;
+        try
+        {
+            var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+            int localAttempts = 0;
 
-        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+            // Elevated, the pre-install command makes a request the Agent refuses whatever its policy.
+            var result = await RunBrokeredOperationAllowingLocalFallback(
+                transport,
+                userCanApproveElevation: true,
+                options: new InstallOptions { PreInstallCommand = "echo before" },
+                localVeredict: package =>
+                {
+                    localAttempts++;
+                    package.OverridenOptions.RunAsAdministrator = true;
+                    return OperationVeredict.AutoRetry;
+                },
+                attempts: 2);
+
+            Assert.Equal(OperationVeredict.Failure, result.Veredict);
+            Assert.Equal(1, localAttempts);
+            Assert.Equal(CoreTools.Translate("The policy could not be checked"), result.FailureTitle);
+        }
+        finally
+        {
+            PackageOperation.ProcessElevationForTests = null;
+        }
+    }
+
+    [Fact]
+    public async Task ARetryThatAddsAnArgumentIsAskedAboutAgain()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Options?.CustomParameters?.Contains("-AllowClobber") is true
+                ? RuleDenial("no-clobber")
+                : DefaultDenial(),
+        };
+        bool clobber = false;
         int localAttempts = 0;
 
-        // Elevated, the pre-install command makes a request the Agent refuses whatever its policy.
+        // The retry adds an argument of its own, as PowerShell's -AllowClobber retry does.
         var result = await RunBrokeredOperationAllowingLocalFallback(
             transport,
             userCanApproveElevation: true,
-            options: new InstallOptions { PreInstallCommand = "echo before" },
-            localVeredict: package =>
+            localVeredict: _ =>
             {
                 localAttempts++;
-                package.OverridenOptions.RunAsAdministrator = true;
+                clobber = true;
                 return OperationVeredict.AutoRetry;
             },
-            attempts: 2);
+            attempts: 2,
+            describe: _ => clobber ? new LocalCommandShape { AddedArguments = ["-AllowClobber"] } : null);
 
         Assert.Equal(OperationVeredict.Failure, result.Veredict);
         Assert.Equal(1, localAttempts);
-        Assert.Equal(CoreTools.Translate("The policy could not be checked"), result.FailureTitle);
+        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task TheLocalCommandsSelectorIsWhatThePolicyIsAskedAbout()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Id == "ARP\\Machine\\X64\\Contoso"
+                ? RuleDenial("no-local-entries")
+                : DefaultDenial(),
+        };
+
+        // The command selects the installed entry rather than the catalog package, as WinGet's
+        // local-identifier retry does.
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            describe: _ => new LocalCommandShape
+            {
+                PackageId = "ARP\\Machine\\X64\\Contoso",
+                DropsArchitectureAndScope = true,
+            });
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests,
+            request => request.Package.Id == "ARP\\Machine\\X64\\Contoso" && request.Package.Architecture is null);
+    }
+
+    [Fact]
+    public async Task AnUninstallPrerequisiteGivesBackWhatItLearned()
+    {
+        // A Pip uninstall that retries for the user scope: the install that follows keeps the
+        // scope it was checked with.
+        var manager = new PackageManagerBuilder()
+            .ConfigureManager(m => m.SetOperationHelper(new ControlledManagedOperationHelper(m, (package, _) =>
+            {
+                package.OverridenOptions.Scope = PackageScope.User;
+                return Task.CompletedTask;
+            })))
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var uninstall = new UninstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+        using var install = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true, req: uninstall);
+
+        await uninstall.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(OperationStatus.Succeeded, uninstall.Status);
+        Assert.Null(package.OverridenOptions.Scope);
     }
 
     [Fact]
@@ -4572,11 +4669,16 @@ public sealed class PackageOperationsTests
             {
                 KeepsLocalRoute = true,
             };
-            var veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
 
+            // Refused before its kill actions and pre-command, which run before the first attempt.
+            string? refusal = await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.NotNull(refusal);
+            Assert.Equal(CoreTools.Translate("Operation denied by policy"), operation.Metadata.FailureTitle);
+
+            // And every attempt is held to it too.
+            var veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
             Assert.Equal(OperationVeredict.Failure, veredict);
             Assert.Equal(0, localRuns);
-            Assert.Equal(CoreTools.Translate("Operation denied by policy"), operation.Metadata.FailureTitle);
         }
         finally
         {

@@ -458,6 +458,28 @@ public sealed class WinInstallerTests : IDisposable
     }
 
     [Fact]
+    public void AnInstallerThatElevatedItselfIsRecognizedByItsPerMachineEntry()
+    {
+        // Inno Setup and WiX Burn ask for administrator rights themselves when they install for
+        // every user: started unelevated, they leave a per-machine entry.
+        WinInstallerRunner.IsAdministrator = () => false;
+        var inno = Item("Tool", "Tool", "1.0", new InstallerDetails(InstallerKind.Inno, UninstallKey: "Tool_is1"));
+        var unelevated = new InstallerProcess("setup.exe", "/VERYSILENT", false);
+
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated));
+
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: false)];
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated));
+
+        // An NSIS installer does not elevate itself, and one started elevated is reported already.
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
+        var nsis = Item("Tool", "Tool", "1.0", new InstallerDetails(InstallerKind.Nsis, UninstallKey: "Tool_is1"));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(nsis, unelevated));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated with { Elevated = true }));
+    }
+
+    [Fact]
     public async Task AnUninstallSucceedsOnceItsEntryIsGone()
     {
         string uninstaller = WriteFile("uninst.exe", [0]);

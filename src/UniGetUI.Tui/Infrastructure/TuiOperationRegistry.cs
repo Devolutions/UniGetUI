@@ -80,6 +80,9 @@ internal static class TuiOperationRegistry
 
         if (_ops.Contains(op)) return;
         _ops.Add(op);
+        // A card removed before its run ended may still wait for the run to record it.
+        _removedAwaitingHistory.TryRemove(op, out _);
+        op.RunEnded -= OnOpRunEnded;
         op.StatusChanged += OnOpStatusChanged;
         op.OperationStarting += OnOpStarting;
         op.OperationSucceeded += OnOpSucceeded;
@@ -104,8 +107,14 @@ internal static class TuiOperationRegistry
         op.OperationSucceeded -= OnOpSucceeded;
         op.OperationFailed -= OnOpFailed;
         op.OperationFinished -= OnOpFinished;
-        op.RunEnded -= OnOpRunEnded;
-        _historyPending.TryRemove(op, out _);
+        // A run that finished but has not ended yet is still recorded once it ends: removing its
+        // card keeps the handler that records it until then.
+        _removedAwaitingHistory[op] = true;
+        if (!_historyPending.ContainsKey(op))
+        {
+            _removedAwaitingHistory.TryRemove(op, out _);
+            op.RunEnded -= OnOpRunEnded;
+        }
         op.LogLineAdded -= OnOpLogLine;
         if (op.Status is OperationStatus.Succeeded or OperationStatus.Failed or OperationStatus.Canceled)
             FinishBatchRun(op, op.Status);
@@ -232,11 +241,17 @@ internal static class TuiOperationRegistry
 
     private static void OnOpRunEnded(object? sender, EventArgs e)
     {
-        if (sender is AbstractOperation op && _historyPending.TryRemove(op, out OperationStatus completedStatus))
+        if (sender is not AbstractOperation op) return;
+        if (_historyPending.TryRemove(op, out OperationStatus completedStatus))
             _ = RecordHistoryAfterCompletionAsync(op, Task.CompletedTask, completedStatus);
+        if (_removedAwaitingHistory.TryRemove(op, out _))
+            op.RunEnded -= OnOpRunEnded;
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<AbstractOperation, OperationStatus> _historyPending = new();
+
+    // Operations whose card was removed while their run was still to be recorded.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<AbstractOperation, bool> _removedAwaitingHistory = new();
 
     private static void OnOpLogLine(object? sender, (string, AbstractOperation.LineType) line) => RaiseChanged();
 

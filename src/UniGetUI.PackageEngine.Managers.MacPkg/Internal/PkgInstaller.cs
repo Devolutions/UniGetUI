@@ -48,7 +48,12 @@ internal static class PkgInstaller
         {
             progress(OperationProgress.ForStage(OperationProgressStage.Installing));
             if (await PkgHelperClient.TryInstallAsync(feedId, item, log) is { } verdict)
+            {
+                // The helper is a root LaunchDaemon: what it installed, it installed as root.
+                if (verdict == OperationVeredict.Success)
+                    ManagedRunElevation.ReportElevated();
                 return verdict;
+            }
             log("The UniGetUI package helper did not install this package; asking for administrator rights instead.");
         }
         if (!IsRoot() && RootExecutable() is { } executable)

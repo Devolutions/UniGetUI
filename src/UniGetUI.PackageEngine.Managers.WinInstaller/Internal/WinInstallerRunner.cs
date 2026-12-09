@@ -51,6 +51,8 @@ internal static class WinInstallerRunner
             var verdict = Verdict(code, log);
             if (verdict == OperationVeredict.Failure && File.Exists(logFile))
                 LogMsiErrors(logFile, log);
+            else if (verdict == OperationVeredict.Success && InstalledPerMachineBySelfElevation(item, process))
+                ManagedRunElevation.ReportElevated();
             return verdict;
         }
         finally
@@ -60,6 +62,17 @@ internal static class WinInstallerRunner
             catch (UnauthorizedAccessException) { }
         }
     }
+
+    /// <summary>
+    /// Whether an installer started unelevated elevated itself, as Inno Setup and WiX Burn do when
+    /// they install for every user: it registered the package per-machine, which needs administrator
+    /// rights this process did not have.
+    /// </summary>
+    internal static bool InstalledPerMachineBySelfElevation(WinFeedItem item, InstallerProcess process) =>
+        !process.Elevated
+        && item.Details.Kind is InstallerKind.Inno or InstallerKind.Burn
+        && !IsAdministrator()
+        && InstalledMatcher.Find(item, ArpEntries.Read()) is { PerMachine: true };
 
     internal static string StagedName(WinFeedItem item)
     {

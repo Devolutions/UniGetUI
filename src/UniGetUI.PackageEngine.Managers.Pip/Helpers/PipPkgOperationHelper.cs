@@ -9,14 +9,22 @@ namespace UniGetUI.PackageEngine.Managers.PipManager;
 
 internal sealed class PipPkgOperationHelper : BasePkgOperationHelper
 {
-    // The retry after externally-managed-environment adds --break-system-packages.
+    // The retry after externally-managed-environment adds --break-system-packages, and pip
+    // uninstall takes no --user: it removes the copy it finds, whatever the saved scope.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
-        OperationType operation) =>
-        package.OverridenOptions.Pip_BreakSystemPackages
-            ? new LocalCommandShape { AddedArguments = ["--break-system-packages"] }
-            : null;
+        OperationType operation)
+    {
+        bool uninstall = operation is OperationType.Uninstall;
+        if (!uninstall && !package.OverridenOptions.Pip_BreakSystemPackages)
+            return null;
+        return new LocalCommandShape
+        {
+            PassesNoScope = uninstall,
+            AddedArguments = package.OverridenOptions.Pip_BreakSystemPackages ? ["--break-system-packages"] : [],
+        };
+    }
 
     public PipPkgOperationHelper(Pip manager)
         : base(manager) { }

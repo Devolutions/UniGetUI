@@ -3255,5 +3255,6 @@
   "Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.": "Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.",
   "WinGet updates that can only be applied by reinstalling the app are then no longer listed.": "WinGet updates that can only be applied by reinstalling the app are then no longer listed.",
   "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.": "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.",
-  "{0} was not uninstalled: the installation that would replace it cannot run. {1}": "{0} was not uninstalled: the installation that would replace it cannot run. {1}"
+  "{0} was not uninstalled: the installation that would replace it cannot run. {1}": "{0} was not uninstalled: the installation that would replace it cannot run. {1}",
+  "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it.": "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it."
 }

@@ -32,6 +32,7 @@ using BrokerEventFrameException = Devolutions.Now.Policy.Api.EventFrameException
 using BrokerExecutionResponse = Devolutions.Now.Policy.Api.ExecutionResponse;
 using BrokerOperationEventChannel = Devolutions.Now.Policy.Client.OperationEventChannel;
 using BrokerOperationStatus = Devolutions.Now.Policy.Api.OperationStatus;
+using BrokerScope = Devolutions.Now.Policy.Api.Scope;
 using BrokerStatusResponse = Devolutions.Now.Policy.Api.StatusResponse;
 using OperationCancelQuery = Devolutions.Now.Policy.Client.OperationCancelQuery;
 using OperationStatusQuery = Devolutions.Now.Policy.Client.OperationStatusQuery;
@@ -688,6 +689,12 @@ namespace UniGetUI.PackageEngine.Operations
                 return await InManagerTurn(PerformLocalOperation, refreshEnvironment: true);
             }
 
+            // An uninstall that an install running here runs first may itself go through the
+            // Agent: a retry of it (Chocolatey's elevation) changes what that install inherits, so
+            // the install is checked as it would then run before the package is removed.
+            if (await ReplacementInstallRefusalAsync() is { } replacementRefusal)
+                return FailWith(replacementRefusal);
+
             return await InManagerTurn(PerformBrokerOperation, refreshEnvironment: false);
         }
 
@@ -994,7 +1001,11 @@ namespace UniGetUI.PackageEngine.Operations
             _runRoute?.Value = throughAgent;
             if (throughAgent)
                 CloseLockingProcessesThroughAgent();
-            _runHeldToPolicy?.Value = _runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package));
+            // Only a run the policy was asked about binds what its command selects (PowerShell's
+            // repository) to what the policy was asked about: one that runs here because the Agent
+            // is away, refuses this copy or has no policy runs as it would without the Agent.
+            _runHeldToPolicy?.Value = (_runsHereInsteadOfAgent && _policyCheckedRequest is not null)
+                || (KeepsLocalRoute && IsBrokerEligible(Package));
             // Asking the Agent applies the manager's elevation requirements, which may differ from
             // what the badges showed when the operation was queued, whichever route it takes.
             ApplyRouteCapabilities();
@@ -1089,7 +1100,8 @@ namespace UniGetUI.PackageEngine.Operations
                 if (local.Request is not { } localRequest)
                     return null;
                 string localKey = LocalKey(local, elevatedHere);
-                if ((local.Sources is not null || PolicyRequestKey(localRequest, elevatedHere) != PolicyRequestKey(request, agent.Elevated))
+                if ((local.Sources is not null || local.OtherScopes is not null
+                        || PolicyRequestKey(localRequest, elevatedHere) != PolicyRequestKey(request, agent.Elevated))
                     && !LetsItRunHere(await EvaluateLocalAsync(local, elevatedHere)))
                     return null;
 
@@ -1181,10 +1193,13 @@ namespace UniGetUI.PackageEngine.Operations
 
             // Programs a retry closes before running here, like the kill actions in the options.
             List<string> closes = [.. _closeRunningAppProcessNames];
-            closes.AddRange(_lockingProcessesToClose.Select(process =>
-                process.ExecutableName.Length > 0 ? process.ExecutableName
-                : process.AppName.Length > 0 ? process.AppName
-                : $"PID {process.ProcessId}"));
+            // A rule names a program by its executable: one closed by its process id because its
+            // executable is unknown cannot be asked about.
+            if (_lockingProcessesToClose.FirstOrDefault(process => process.ExecutableName.Length == 0) is { } unnamed)
+                throw new BrokerRequestValidationException([CoreTools.Translate(
+                    "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it.",
+                    unnamed.DisplayName)]);
+            closes.AddRange(_lockingProcessesToClose.Select(process => process.ExecutableName));
             foreach (string close in closes)
             {
                 request.Options.KillBeforeOperation ??= [];
@@ -1427,20 +1442,16 @@ namespace UniGetUI.PackageEngine.Operations
                 }
                 catch (BrokerClientException ex) when (BrokerFailureDescriber.DescribeCapabilitiesAccessFailure(ex) is not null)
                 {
-                    if (changesWhatWasChecked)
-                        return Unchecked();
-                    _policyCheckedRequest = key;
-                    return null;
+                    // Nothing was decided, so nothing is recorded as checked: a later attempt that
+                    // differs (its privileges) is not taken for a change to what the policy allowed.
+                    return changesWhatWasChecked ? Unchecked() : null;
                 }
 
                 decision = await EvaluateLocalAsync(client, local);
             }
             catch (BrokerClientException ex) when (BrokerIsAway(ex) || BrokerFailureDescriber.IsPausedWithoutPolicy(ex))
             {
-                if (changesWhatWasChecked)
-                    return Unchecked();
-                _policyCheckedRequest = key;
-                return null;
+                return changesWhatWasChecked ? Unchecked() : null;
             }
 
             catch (BrokerClientException ex)
@@ -1851,6 +1862,9 @@ namespace UniGetUI.PackageEngine.Operations
             lock (OverridesLock)
             {
                 var before = Package.OverridenOptions;
+                // Helpers keep what an attempt they build commands for needs afterwards (WinGet's
+                // installer trust); this command never runs, and another operation's might.
+                using var probing = OperationRoute.BeginProbe();
                 try
                 {
                     bool needsElevation = LocalAttemptNeedsElevation();
@@ -1871,7 +1885,8 @@ namespace UniGetUI.PackageEngine.Operations
             PackageOperationRequest? Request,
             Exception? Error,
             IReadOnlyList<LocalCommandSource>? Sources = null,
-            Func<IReadOnlyList<LocalCommandSource>>? ListSources = null);
+            Func<CancellationToken, IReadOnlyList<LocalCommandSource>>? ListSources = null,
+            IReadOnlyList<BrokerScope>? OtherScopes = null);
 
         /// <summary>
         /// Lists the sources a local request's command may use, which runs the package manager:
@@ -1883,9 +1898,11 @@ namespace UniGetUI.PackageEngine.Operations
         {
             if (local.Request is null || local.ListSources is not { } list)
                 return local;
+            // Cancelled once the listing is no longer waited for, which stops the process it runs.
+            using var listing = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
             try
             {
-                IReadOnlyList<LocalCommandSource> sources = await Task.Run(list, CancellationToken)
+                IReadOnlyList<LocalCommandSource> sources = await Task.Run(() => list(listing.Token), listing.Token)
                     .WaitAsync(SourceListingTimeout, CancellationToken);
                 return local with { Sources = sources, ListSources = null };
             }
@@ -1901,6 +1918,10 @@ namespace UniGetUI.PackageEngine.Operations
                 Logger.Warn($"[AgentBroker] Could not list the sources {Package.Id} may be taken from: {reason}");
                 return new LocalPolicyRequest(null, new InvalidOperationException(
                     $"The sources {Package.Manager.DisplayName} may take the package from could not be listed: {reason}", ex));
+            }
+            finally
+            {
+                listing.Cancel();
             }
         }
 
@@ -1938,7 +1959,8 @@ namespace UniGetUI.PackageEngine.Operations
             PolicyRequestKey(local.Request!, elevated)
             + (local.Sources is { } sources
                 ? "\u001d" + string.Join('\u001e', sources.Select(source => source.Name + "\u001c" + source.Url))
-                : "");
+                : "")
+            + (local.OtherScopes is { } scopes ? "\u001b" + string.Join('\u001e', scopes) : "");
 
         private LocalPolicyRequest BuildLocalPolicyRequest()
         {
@@ -1946,7 +1968,8 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 PackageOperationRequest request = BuildPolicyRequest();
                 UseLocalCommand(request, out LocalCommandShape? shape);
-                return new LocalPolicyRequest(request, null, ListSources: shape?.AnySourceOf);
+                return new LocalPolicyRequest(
+                    request, null, ListSources: shape?.AnySourceOf, OtherScopes: ScopesLeftToTheManager(request, shape));
             }
             catch (Exception ex) when (ex is BrokerRequestValidationException or InvalidOperationException)
             {
@@ -1955,33 +1978,66 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         /// <summary>
+        /// The scopes the policy is also asked about when the local command passes none: the
+        /// package manager then picks one (Update-Module and Uninstall-Module act on whichever
+        /// copy they find), so a rule against either must be asked. Null when it passes one, or
+        /// when the request cannot name another (Pip's machine scope is sent as none).
+        /// </summary>
+        private static IReadOnlyList<BrokerScope>? ScopesLeftToTheManager(PackageOperationRequest request, LocalCommandShape? shape)
+        {
+            if (shape is not { PassesNoScope: true } and not { DropsArchitectureAndScope: true })
+                return null;
+            List<BrokerScope> scopes =
+            [
+                .. new[] { PackageScope.User, PackageScope.Machine }
+                    .Select(scope => BrokerRequestBuilder.MapRequestScope(request.Manager, scope))
+                    .OfType<BrokerScope>()
+                    .Distinct(),
+            ];
+            return scopes.Count > 0 ? scopes : null;
+        }
+
+        /// <summary>
         /// Asks the policy about a local request: as built, and, when its command may take the
-        /// package from any configured source, as if from each of them. Returns the first decision
-        /// that does not let it run here, else the last one.
+        /// package from any configured source or leaves the scope to the package manager, as if
+        /// from each of those sources at each of those scopes. Returns the first decision that
+        /// does not let it run here, else the last one.
         /// </summary>
         private async Task<BrokerDecisionInfo> EvaluateLocalAsync(BrokerClient client, LocalPolicyRequest local)
         {
             PackageOperationRequest request = local.Request!;
             BrokerDecisionInfo decision = (await client.Evaluate(request, CancellationToken)).Decision;
-            if (local.Sources is not { } sources || !LetsItRunHere(decision))
+            if ((local.Sources is null && local.OtherScopes is null) || !LetsItRunHere(decision))
                 return decision;
 
-            (string? name, string? url) named = (request.Source.Name, request.Source.Url);
+            (string? Name, string? Url) named = (request.Source.Name, request.Source.Url);
+            BrokerScope? passed = request.Options.Scope;
             bool sendsUrl = BrokerRequestValidator.ManagerAcceptsSourceUrl(request.Manager);
+            List<(string? Name, string? Url)> sources =
+                [named, .. (local.Sources ?? []).Select(source => ((string?)source.Name, sendsUrl ? source.Url : null))];
+            List<BrokerScope?> scopes = [passed, .. (local.OtherScopes ?? []).Select(scope => (BrokerScope?)scope)];
             try
             {
-                foreach (LocalCommandSource source in sources)
+                foreach (BrokerScope? scope in scopes)
                 {
-                    request.Source.Name = source.Name;
-                    request.Source.Url = sendsUrl ? source.Url : null;
-                    decision = (await client.Evaluate(request, CancellationToken)).Decision;
-                    if (!LetsItRunHere(decision))
-                        return decision;
+                    foreach ((string? name, string? url) in sources)
+                    {
+                        // Asked above.
+                        if (scope == passed && name == named.Name && url == named.Url)
+                            continue;
+                        request.Options.Scope = scope;
+                        request.Source.Name = name;
+                        request.Source.Url = url;
+                        decision = (await client.Evaluate(request, CancellationToken)).Decision;
+                        if (!LetsItRunHere(decision))
+                            return decision;
+                    }
                 }
             }
             finally
             {
                 (request.Source.Name, request.Source.Url) = named;
+                request.Options.Scope = passed;
             }
             return decision;
         }

@@ -99,17 +99,10 @@ public static class SerializationHelpers
 
     private static JsonNode? ConvertYamlScalar(YamlScalarNode scalar)
     {
+        // Keep scalars as text, as XML_to_JSON does. GetVal<T> parses booleans and numbers where
+        // a field needs them, and a version such as 24.10 is not turned into the number 24.1
         if (scalar.Value is null)
             return null;
-
-        if (bool.TryParse(scalar.Value, out bool boolValue))
-            return JsonValue.Create(boolValue);
-
-        if (long.TryParse(scalar.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long longValue))
-            return JsonValue.Create(longValue);
-
-        if (double.TryParse(scalar.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double doubleValue))
-            return JsonValue.Create(doubleValue);
 
         return JsonValue.Create(scalar.Value);
     }

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using UniGetUI.Core.Data;
 using UniGetUI.PackageEngine.Classes.Serializable;
 
 namespace UniGetUI.PackageEngine.Serializable.Tests;
@@ -115,6 +116,49 @@ public class TestSerializableBundle
             Assert.Equal(id2, o2.packages[1].Id);
             Assert.Equal(id3, o2.incompatible_packages[0].Id);
         }
+    }
+
+    [Fact]
+    public async Task FromYamlWithNumericLookingValues()
+    {
+        string yaml = """
+            export_version: 2.1
+            packages:
+            - Id: 7zip.7zip
+              Name: 7-Zip
+              Version: 24.09
+              Source: winget
+              ManagerName: Winget
+              InstallationOptions:
+                OverridesNextLevelOpts: true
+                RunAsAdministrator: true
+                Version: "24.08"
+                SkipMinorUpdatesLevel: 2
+                CustomParameters_Install:
+                - --threads
+                - 4
+              Updates:
+                UpdatesIgnored: false
+                IgnoredVersion: 25.00
+            incompatible_packages_info: hey
+            incompatible_packages: []
+            """;
+
+        var jsonContent = JsonNode.Parse(await SerializationHelpers.YAML_to_JSON(yaml));
+        Assert.NotNull(jsonContent);
+        var bundle = new SerializableBundle(jsonContent);
+
+        Assert.Equal(2.1, bundle.export_version);
+        var package = Assert.Single(bundle.packages);
+        Assert.Equal("7zip.7zip", package.Id);
+        Assert.Equal("24.09", package.Version);
+        Assert.True(package.InstallationOptions.OverridesNextLevelOpts);
+        Assert.True(package.InstallationOptions.RunAsAdministrator);
+        Assert.Equal("24.08", package.InstallationOptions.Version);
+        Assert.Equal(2, package.InstallationOptions.SkipMinorUpdatesLevel);
+        Assert.Equal(["--threads", "4"], package.InstallationOptions.CustomParameters_Install);
+        Assert.False(package.Updates.UpdatesIgnored);
+        Assert.Equal("25.00", package.Updates.IgnoredVersion);
     }
 
     internal static void AreEqual(SerializableBundle o1, SerializableBundle o2)

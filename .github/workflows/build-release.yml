@@ -1114,7 +1114,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          token: ${{ secrets.DEVOLUTIONSBOT_TOKEN }}
+          token: ${{ secrets.DEVOLUTIONSBOT_WRITE_TOKEN }}
 
       - name: Download third-party notices
         uses: actions/download-artifact@v8
@@ -1125,10 +1125,10 @@ jobs:
       - name: Open a pull request when a component changed
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.DEVOLUTIONSBOT_TOKEN }}
+          GH_TOKEN: ${{ secrets.DEVOLUTIONSBOT_WRITE_TOKEN }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-            throw 'DEVOLUTIONSBOT_TOKEN is not available to this job; pull requests opened with GITHUB_TOKEN would never run CI.'
+            throw 'DEVOLUTIONSBOT_WRITE_TOKEN is not available to this job: add it to the publish-prod environment. DEVOLUTIONSBOT_TOKEN cannot push, and pull requests opened with GITHUB_TOKEN would never run CI.'
           }
 
           $Target = 'src/UniGetUI.Avalonia/ThirdPartyNotices'

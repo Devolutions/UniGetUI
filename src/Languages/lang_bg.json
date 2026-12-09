@@ -3170,5 +3170,6 @@
   "Show less": "Показване на по-малко",
   "The following packages cannot be installed by this script and must be installed manually:": "Следните пакети не могат да бъдат инсталирани чрез този скрипт и трябва да бъдат инсталирани ръчно:",
   "These packages were not installed by this script and must be installed manually:": "Следните пакети не бяха инсталирани чрез този скрипт и трябва да бъдат инсталирани ръчно:",
-  "{0} ({1}) from {2}": "{0} ({1}) от {2}"
+  "{0} ({1}) from {2}": "{0} ({1}) от {2}",
+  "Reset the navigation menu": "Нулиране на навигационното меню"
 }

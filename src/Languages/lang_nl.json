@@ -3170,5 +3170,6 @@
   "Show less": "Minder weergeven",
   "The following packages cannot be installed by this script and must be installed manually:": "De volgende pakketten kunnen niet door dit script worden geïnstalleerd en moeten handmatig worden geïnstalleerd:",
   "These packages were not installed by this script and must be installed manually:": "Deze pakketten zijn niet door dit script geïnstalleerd en moeten handmatig worden geïnstalleerd:",
-  "{0} ({1}) from {2}": "{0} ({1}) van {2}"
+  "{0} ({1}) from {2}": "{0} ({1}) van {2}",
+  "Reset the navigation menu": "Navigatiemenu resetten"
 }

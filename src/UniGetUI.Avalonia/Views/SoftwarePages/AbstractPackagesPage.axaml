@@ -811,6 +811,23 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
+                                <DataGridTemplateColumn Tag="Price"
+                                                        Header="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).PriceHeaderText}"
+                                                        Width="*"
+                                                        IsVisible="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).PriceColumnVisible}">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate x:DataType="pkg:PackageWrapper">
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center" Margin="4,0"
+                                                  automation:AutomationProperties.Name="{Binding PriceText}">
+                                                <controls:SvgIcon Grid.Column="0" Path="avares://UniGetUI/Assets/Symbols/ms_store.svg"
+                                                                  Width="24" Height="24" VerticalAlignment="Center"
+                                                                  IsVisible="{Binding HasPrice}"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding PriceText}" VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTemplateColumn Tag="NewVersion" SortMemberPath="Package.NewVersionString"
                                                         Header="{Binding $parent[UserControl].((vm:PackagesPageViewModel)DataContext).NewVersionHeaderText}"
                                                         Width="*"
@@ -1320,6 +1337,7 @@
                             <MenuItem x:Name="OrderByDownloadSize_Menu" Header="{t:Translate Download size}" Command="{Binding SortByDownloadSizeCommand}"/>
                             <MenuItem x:Name="OrderByReleaseDate_Menu" Header="{t:Translate Release date}" Command="{Binding SortByReleaseDateCommand}"/>
                             <MenuItem x:Name="OrderByInstallerHost_Menu" Header="{t:Translate Installer host}" Command="{Binding SortByInstallerHostCommand}"/>
+                            <MenuItem x:Name="OrderByPrice_Menu" Header="{t:Translate Price}" Command="{Binding SortByPriceCommand}"/>
                             <Separator/>
                             <MenuItem x:Name="OrderByAscending_Menu"  Header="{t:Translate Ascendant}"   Command="{Binding SetSortAscendingCommand}"/>
                             <MenuItem x:Name="OrderByDescending_Menu" Header="{t:Translate Descendant}"  Command="{Binding SetSortDescendingCommand}"/>

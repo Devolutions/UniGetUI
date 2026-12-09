@@ -19,6 +19,7 @@ using UniGetUI.PackageEngine.Managers.UvManager;
 using UniGetUI.PackageEngine.Managers.VcpkgManager;
 #if WINDOWS
 using UniGetUI.PackageEngine.Managers.ChocolateyManager;
+using UniGetUI.PackageEngine.Managers.MicrosoftStoreManager;
 using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
 using UniGetUI.PackageEngine.Managers.ScoopManager;
@@ -38,7 +39,7 @@ public class ManagerSetupGuideTests
         new Uv(),
         new Homebrew(), new MacPkg(), new MacPorts(), new Apt(), new Dnf(), new Pacman(), new Aur(), new Snap(), new Flatpak(),
 #if WINDOWS
-        new WinGet(), new Scoop(), new Chocolatey(), new WinInstaller(), new PowerShell(), new PowerShell7(),
+        new WinGet(), new MicrosoftStore(), new Scoop(), new Chocolatey(), new WinInstaller(), new PowerShell(), new PowerShell7(),
 #endif
     ]);
 
@@ -156,6 +157,7 @@ public class ManagerSetupGuideTests
 #if WINDOWS
     [Theory]
     [InlineData("Winget")]
+    [InlineData("MicrosoftStore")]
     [InlineData("Scoop")]
     [InlineData("Chocolatey")]
     [InlineData("Installer")]

@@ -1,0 +1,28 @@
+# Microsoft Store CLI (store.exe) v22610.1401.18.0 - Preview, captured 2026-12-07 on Windows 11 (10.0.26300) with:
+#   store installed
+# Exit code 0, nothing on stderr. Everything after these '#' lines is the verbatim stdout, with the
+# table cut down to the apps the tests use.
+Loading installed applications…
+
+── Installed apps (9 found) ────────────────────────────────────────────────────
+
+┌──────────────────────┬──────────────────────┬───────────────────┬────────────┐
+│ Name                 │ Publisher            │ Version           │ Date       │
+├──────────────────────┼──────────────────────┼───────────────────┼────────────┤
+│ AVC Encoder Video    │ Microsoft            │ 1.1.57.0          │ 2026-11-28 │
+│ Extension            │ Corporation          │                   │            │
+│ CrystalDiskInfo      │ Crystal Dew World    │ 9.9.5             │ 2026-12-07 │
+│ Discord              │ Discord, Inc.        │ 1.0.9271          │ 2026-12-07 │
+│ HEVC Video           │ Microsoft            │ 2.5.55.0          │ 2026-12-03 │
+│ Extensions from      │ Corporation          │                   │            │
+│ Device Manufacturer  │                      │                   │            │
+│ OBS Studio           │ OBS Project          │ 33.0.1            │ 2026-12-07 │
+│ PowerShell           │ Microsoft            │ 7.7.0.0           │ 2026-11-28 │
+│                      │ Corporation          │                   │            │
+│ Spotify - Music and  │ Spotify AB           │ 1.312.2781.0      │ 2026-12-03 │
+│ Podcasts             │                      │                   │            │
+│ Windows Calculator   │ Microsoft            │ 11.2607.0.0       │ 2026-11-28 │
+│                      │ Corporation          │                   │            │
+│ Windows Terminal     │ Microsoft            │ 1.25.3131.0       │ 2026-11-28 │
+│                      │ Corporation          │                   │            │
+└──────────────────────┴──────────────────────┴───────────────────┴────────────┘

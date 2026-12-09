@@ -63,6 +63,18 @@ internal static class WinGetIconsHelper
         if (ResponseContent is null)
             return null;
 
+        string? uri = SelectMicrosoftStoreIconUri(ResponseContent, package.Id);
+        return uri is null ? null : new CacheableIcon(new Uri(uri));
+    }
+
+    /// <summary>
+    /// Picks the icon from a Microsoft Store product response with the same policy as the
+    /// Microsoft Store manager's catalog (<c>MicrosoftStoreCatalog.SelectBestIcon</c>): a square
+    /// Logo of 300px or more first, since app-package tiles are often white glyphs meant for a
+    /// coloured tile, then any square image, then the one closest to 300px.
+    /// </summary>
+    internal static string? SelectMicrosoftStoreIconUri(string ResponseContent, string packageId)
+    {
         Match IconArray = Regex.Match(ResponseContent, "(?:\"|')Images(?:\"|'): ?\\[([^\\]]+)\\]");
         if (!IconArray.Success)
         {
@@ -70,7 +82,7 @@ internal static class WinGetIconsHelper
             return null;
         }
 
-        Dictionary<int, string> FoundIcons = [];
+        List<(bool IsLogo, int Width, int Height, string Uri)> candidates = [];
 
         foreach (Match ImageEntry in Regex.Matches(IconArray.Groups[1].Value, "{([^}]+)}"))
         {
@@ -83,40 +95,54 @@ internal static class WinGetIconsHelper
                 CurrentImage,
                 "(?:\"|')ImagePurpose(?:\"|'): ?(?:\"|')([^'\"]+)(?:\"|')"
             );
-            if (!ImagePurpose.Success || ImagePurpose.Groups[1].Value != "Tile")
+            if (!ImagePurpose.Success)
+                continue;
+
+            string purpose = ImagePurpose.Groups[1].Value;
+            if (purpose != "Logo" && purpose != "Tile")
                 continue;
 
             Match ImageUrl = Regex.Match(
                 CurrentImage,
                 "(?:\"|')Uri(?:\"|'): ?(?:\"|')([^'\"]+)(?:\"|')"
             );
-            Match ImageSize = Regex.Match(CurrentImage, "(?:\"|')Height(?:\"|'): ?([^,]+)");
+            Match ImageHeight = Regex.Match(CurrentImage, "(?:\"|')Height(?:\"|'): ?([^,]+)");
+            Match ImageWidth = Regex.Match(CurrentImage, "(?:\"|')Width(?:\"|'): ?([^,]+)");
 
-            if (!ImageUrl.Success || !ImageSize.Success)
+            if (
+                !ImageUrl.Success
+                || !ImageHeight.Success
+                || !int.TryParse(ImageHeight.Groups[1].Value.Trim(), out int height)
+            )
                 continue;
 
-            FoundIcons[int.Parse(ImageSize.Groups[1].Value)] = ImageUrl.Groups[1].Value;
+            // A response without a Width is treated as square, as Store logos and tiles are.
+            int width =
+                ImageWidth.Success && int.TryParse(ImageWidth.Groups[1].Value.Trim(), out int w)
+                    ? w
+                    : height;
+
+            candidates.Add((purpose == "Logo", width, height, ImageUrl.Groups[1].Value));
         }
 
-        if (FoundIcons.Count == 0)
+        if (candidates.Count == 0)
         {
-            Logger.Warn(
-                $"No Logo image found for package {package.Id} in Microsoft Store response"
-            );
+            Logger.Warn($"No Logo image found for package {packageId} in Microsoft Store response");
             return null;
         }
 
+        (bool IsLogo, int Width, int Height, string Uri) best = candidates
+            .OrderByDescending(c => c.IsLogo && c.Width >= 300 && c.Width == c.Height)
+            .ThenByDescending(c => c.Width > 0 && c.Width == c.Height)
+            .ThenByDescending(c => c.Width is >= 100 and <= 512)
+            .ThenBy(c => c.Width > 0 ? Math.Abs(c.Width - 300) : int.MaxValue)
+            .First();
+
         Logger.Debug(
-            "Choosing icon with size "
-                + FoundIcons.Keys.Max()
-                + " for package "
-                + package.Id
-                + " from Microsoft Store"
+            $"Choosing icon with size {best.Width}x{best.Height} for package {packageId} from Microsoft Store"
         );
 
-        string uri = "https:" + FoundIcons[FoundIcons.Keys.Max()];
-
-        return new CacheableIcon(new Uri(uri));
+        return best.Uri.StartsWith("//", StringComparison.Ordinal) ? "https:" + best.Uri : best.Uri;
     }
 
     public static CacheableIcon? GetWinGetPackageIcon(IPackage package)

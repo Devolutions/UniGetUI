@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using UniGetUI.Avalonia.Infrastructure;
 using UniGetUI.Avalonia.ViewModels;
+using UniGetUI.Avalonia.ViewModels.Pages;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages;
 using UniGetUI.Avalonia.Views.Controls;
 using UniGetUI.Avalonia.Views.Controls.Settings;
@@ -68,6 +69,7 @@ public sealed partial class PackageManagerPage : UserControl, ISettingsPage
         EnableManager.StateChanged += (_, _) =>
         {
             ExtraControls.IsEnabled = manager.IsEnabled();
+            PackagesPageViewModel.NotifyManagersChanged();
             _ = ViewModel.ReloadManagerCommand.ExecuteAsync(null);
         };
 

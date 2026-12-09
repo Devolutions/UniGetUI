@@ -148,6 +148,7 @@ internal static class ManagerIconResolver
             "aur" => "pacman",
             "skills" => "skills",
             "uv" => "uv",
+            // Microsoft Store (microsoftstore / msstore) and anything unknown use the Store glyph.
             _ => "ms_store",
         };
         return $"avares://UniGetUI/Assets/Symbols/{name}.svg";

@@ -27,6 +27,20 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
 
         public override bool ExpectsInstalledPackages => true;
 
+        private readonly PublishedListing _installedRows = new();
+        private readonly PublishedListing _updateRows = new();
+
+        /// <summary>
+        /// The installed rows of the latest listing, for the Microsoft Store manager to compare its
+        /// own with, waiting up to
+        /// <paramref name="wait"/> while one is running; null when there is none, it failed, or it
+        /// takes longer.
+        /// </summary>
+        public IReadOnlyList<IPackage>? PeekInstalledRows(TimeSpan wait) => _installedRows.Peek(wait);
+
+        /// <summary>The update rows of the latest listing, under the same terms as <see cref="PeekInstalledRows"/>.</summary>
+        public IReadOnlyList<IPackage>? PeekUpdateRows(TimeSpan wait) => _updateRows.Peek(wait);
+
         protected override IEnumerable<ManagerMaintenanceAction> GetExtraMaintenanceActions()
         {
             if (!OperatingSystem.IsWindows())
@@ -381,17 +395,20 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
 
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()
         {
-            return WinGetHelper
-                .Instance.GetAvailableUpdates_UnSafe()
-                .Where(p => p.Id != "Chocolatey.Chocolatey")
-                .ToArray();
+            return _updateRows
+                .Run(() =>
+                    WinGetHelper
+                        .Instance.GetAvailableUpdates_UnSafe()
+                        .Where(p => p.Id != "Chocolatey.Chocolatey")
+                        .ToArray()
+                );
         }
 
         protected override IReadOnlyList<Package> GetInstalledPackages_UnSafe()
         {
             try
             {
-                var packages = WinGetHelper.Instance.GetInstalledPackages_UnSafe();
+                var packages = _installedRows.Run(WinGetHelper.Instance.GetInstalledPackages_UnSafe);
                 NO_PACKAGES_HAVE_BEEN_LOADED = false;
                 return packages;
             }
@@ -399,6 +416,68 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
             {
                 NO_PACKAGES_HAVE_BEEN_LOADED = true;
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// The latest result of a listing, kept for another manager to compare its own with. A
+        /// reader waits while a listing runs, so it is not handed the previous one, and before the
+        /// first listing has finished, since at startup it may not have started yet (WinGet can
+        /// still be waiting on its CLI or COM server when the other manager has its own list).
+        /// </summary>
+        private sealed class PublishedListing
+        {
+            private readonly Lock _gate = new();
+            private readonly TaskCompletionSource _firstPublished = new(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            );
+            private IReadOnlyList<IPackage>? _rows;
+            private int _running;
+            private TaskCompletionSource? _done;
+
+            public IReadOnlyList<Package> Run(Func<IReadOnlyList<Package>> list)
+            {
+                TaskCompletionSource done;
+                lock (_gate)
+                {
+                    if (_running++ == 0)
+                        _done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    done = _done!;
+                }
+
+                IReadOnlyList<Package>? rows = null;
+                try
+                {
+                    rows = list();
+                    return rows;
+                }
+                finally
+                {
+                    lock (_gate)
+                    {
+                        _rows = rows;
+                        _firstPublished.TrySetResult();
+                        if (--_running == 0)
+                            done.TrySetResult();
+                    }
+                }
+            }
+
+            public IReadOnlyList<IPackage>? Peek(TimeSpan wait)
+            {
+                Task? pending;
+                lock (_gate)
+                {
+                    pending = _running > 0 ? _done?.Task
+                        : _firstPublished.Task.IsCompleted ? null
+                        : _firstPublished.Task;
+                }
+
+                if (pending is not null && !pending.Wait(wait))
+                    return null;
+
+                lock (_gate)
+                    return _rows;
             }
         }
 

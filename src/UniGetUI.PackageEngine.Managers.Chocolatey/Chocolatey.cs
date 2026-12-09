@@ -371,12 +371,17 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
             }
         }
 
+        // Chocolatey's own lines, such as "Chocolatey v2.4.3" and "Chocolatey has determined 2
+        // package(s) are outdated.", start with the word Chocolatey. Package IDs like ChocolateyGUI
+        // can start with it too, but never contain a space.
+        private static bool IsChocolateyMessage(string line) => line.StartsWith("Chocolatey ");
+
         internal IReadOnlyList<Package> ParseAvailableUpdates(IEnumerable<string> lines)
         {
             List<Package> packages = [];
             foreach (string line in lines)
             {
-                if (line.StartsWith("Chocolatey"))
+                if (IsChocolateyMessage(line))
                 {
                     continue;
                 }
@@ -428,7 +433,7 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
             List<Package> packages = [];
             foreach (string line in lines)
             {
-                if (line.StartsWith("Chocolatey"))
+                if (IsChocolateyMessage(line))
                 {
                     continue;
                 }

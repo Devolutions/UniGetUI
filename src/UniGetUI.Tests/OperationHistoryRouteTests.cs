@@ -33,6 +33,20 @@ public sealed class OperationHistoryRouteTests
     }
 
     [Fact]
+    public void AnElevatedInstallCompletedInProcessSaysItRanWithAdministratorPrivileges()
+    {
+        // In-process installers (Windows installer and macOS package feeds) report no exit code.
+        var row = new OperationHistoryRowViewModel(new OperationHistoryRecord
+        {
+            Status = OperationHistoryRecord.StatusSucceeded,
+            RanElevated = true,
+            CompletedInProcess = true,
+        });
+
+        Assert.Equal("Run with administrator privileges", row.RouteLabel);
+    }
+
+    [Fact]
     public void AnElevatedRequestThatNeverRanSaysNothingAboutHowItRan()
     {
         // An elevated request the Agent refused: elevation was requested, nothing ran.

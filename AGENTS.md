@@ -419,9 +419,12 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   capabilities request, it can be a policy decision.
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went. Once the route is
-decided, before the pre-operations, an operation the Agent runs raises its badges with
+decided, before the pre-operations, the badges are raised again for either route, since asking the
+Agent applies the manager's elevation requirements: an operation the Agent runs raises them with
 `BadgeCollection.ThroughAgent`, so its card shows the Agent instead of the UAC shield, and the
-history keeps `OperationHistoryRecord.RanThroughAgent`, shown in the status tooltip.
+history keeps `OperationHistoryRecord.RanThroughAgent`, shown in the status tooltip. The history
+says an operation ran with administrator privileges only when it did run here: a process reported
+an exit code, or the manager's own installer code completed it (`CompletedInProcess`).
 
 The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
 whose main switch is **Update installed apps without administrator prompts**

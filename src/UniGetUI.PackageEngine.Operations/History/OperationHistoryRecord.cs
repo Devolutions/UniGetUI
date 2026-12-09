@@ -51,6 +51,11 @@ public sealed class OperationHistoryRecord
     /// </summary>
     public bool? ElevationPromptDismissed { get; set; }
     /// <summary>
+    /// True when the manager's own installer code completed the operation in this process, which
+    /// reports no exit code. Null otherwise, including on older records.
+    /// </summary>
+    public bool? CompletedInProcess { get; set; }
+    /// <summary>
     /// True when the Devolutions Agent ran the operation, without a UAC prompt. Null otherwise,
     /// including on records written before this was tracked.
     /// </summary>
@@ -125,6 +130,7 @@ public sealed class OperationHistoryRecord
                     record.RanElevated = pop.WillRunElevated;
                     record.RanThroughAgent = pop.RanThroughAgent ? true : null;
                     record.ElevationPromptDismissed = pop.ElevationPromptDismissed ? true : null;
+                    record.CompletedInProcess = pop.CompletedInProcess ? true : null;
                     record.RequiresReinstallToUpdate = pop.Package.RequiresReinstallToUpdate ? true : null;
                     break;
                 case DownloadOperation dop:

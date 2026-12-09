@@ -325,6 +325,12 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         public bool ElevationPromptDismissed { get; private set; }
 
+        /// <summary>
+        /// Whether the last attempt was completed in this process by the manager's own installer
+        /// code (<see cref="IManagedPackageOperationHelper"/>), which reports no exit code.
+        /// </summary>
+        public bool CompletedInProcess { get; private set; }
+
         public virtual bool WillRunElevated =>
             _ranElevated switch
             {
@@ -493,7 +499,9 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         private void ApplyRouteCapabilities() =>
             ApplyCapabilities(
-                RequiresAdminRights(),
+                _runRoutesThroughAgent is true
+                    ? RequiresAdminRights()
+                    : RequiresAdminRights() || CoreTools.IsAdministrator(),
                 Options.InteractiveInstallation,
                 (Options.SkipHashCheck && Role is not OperationType.Uninstall),
                 Package.OverridenOptions.Scope ?? Options.InstallationScope,
@@ -529,6 +537,7 @@ namespace UniGetUI.PackageEngine.Operations
 
             RanThroughAgent = false;
             ElevationPromptDismissed = false;
+            CompletedInProcess = false;
             if (WaitsForWindowsInstallerBeforeNextAttempt && !await WaitForWindowsInstallerAsync())
                 return OperationVeredict.Canceled;
 
@@ -716,6 +725,7 @@ namespace UniGetUI.PackageEngine.Operations
             // A run canceled or refused before it reaches the Agent did not run through it.
             RanThroughAgent = false;
             ElevationPromptDismissed = false;
+            CompletedInProcess = false;
             base.OnRunStarting();
         }
 
@@ -781,7 +791,12 @@ namespace UniGetUI.PackageEngine.Operations
                     var result = await managed.TryPerformAsync(Package, Options, CommandRole,
                         message => Line(message, LineType.Information), ReportProgress, CancellationToken);
                     if (result is not null)
+                    {
+                        // Only a success is known to have run: a failure may be a refusal from
+                        // the checks made before anything is installed.
+                        CompletedInProcess = result.Value is OperationVeredict.Success;
                         return result.Value;
+                    }
                     // Resolution may have pinned an initially unversioned request before fallback.
                     PrepareProcessStartInfo();
                 }
@@ -840,8 +855,9 @@ namespace UniGetUI.PackageEngine.Operations
 
             _runRoutesThroughAgent = throughAgent;
             _runRoute?.Value = throughAgent;
-            if (throughAgent)
-                ApplyRouteCapabilities();
+            // Asking the Agent applies the manager's elevation requirements, which may differ from
+            // what the badges showed when the operation was queued, whichever route it takes.
+            ApplyRouteCapabilities();
         }
 
         /// <summary>

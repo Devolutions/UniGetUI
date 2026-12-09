@@ -97,14 +97,15 @@ public partial class OperationHistoryRowViewModel : ViewModelBase
 
     /// <summary>
     /// How the operation ran, when it did and that matters: accepted by the Agent, or a process
-    /// that ran elevated here. <see cref="OperationHistoryRecord.RanElevated"/> alone is the
+    /// (or the manager's own installer code) that ran elevated here. <see cref="OperationHistoryRecord.RanElevated"/> alone is the
     /// elevation that was requested, which a request the Agent refused also has.
     /// </summary>
     public string? RouteLabel => Record switch
     {
         { RanThroughAgent: true } => CoreTools.Translate("Run by Devolutions Agent, without an administrator prompt"),
         { ElevationPromptDismissed: true } => null,
-        { RanElevated: true, ExitCode: not null } => CoreTools.Translate("Run with administrator privileges"),
+        { RanElevated: true, ExitCode: not null } or { RanElevated: true, CompletedInProcess: true }
+            => CoreTools.Translate("Run with administrator privileges"),
         _ => null,
     };
 

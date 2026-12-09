@@ -651,6 +651,22 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task AnInstallTheManagersOwnCodeCompletedIsRecordedAsCompletedInProcess()
+    {
+        var manager = CreateControlledManagedManager(serializesOperations: false, (_, _) => Task.CompletedTask);
+        using var operation = new BrokerProbingInstallPackageOperation(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Managed").Build(),
+            new InstallOptions());
+
+        OperationVeredict veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(OperationVeredict.Success, veredict);
+        Assert.True(operation.CompletedInProcess);
+        Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(
+            operation, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusSucceeded).CompletedInProcess);
+    }
+
+    [Fact]
     public void PkexecRefusingTheRequestIsToldApartFromACommandThatReturned126()
     {
         // pkexec's own report: its error, and on some systems a notice that it was reported.
@@ -4892,6 +4908,17 @@ public sealed class PackageOperationsTests
             [typeof(KillProcessOperation), typeof(PrePostOperation)],
             pre.Select(op => op.Operation.GetType()));
         Assert.Equal([typeof(PrePostOperation)], post.Select(op => op.Operation.GetType()));
+    }
+
+    [Fact]
+    public async Task AnElevatedRunThatGoesHereShowsTheAdministratorPromptOnceItsRouteIsDecided()
+    {
+        var (_, _, _, badges) = await ResolveRouteOfAnOperationWithActions(
+            new ScriptedBrokerTransport { Denial = DefaultDenial() }, userCanApproveElevation: true, elevated: true);
+
+        Assert.NotNull(badges);
+        Assert.True(badges.AsAdministrator);
+        Assert.False(badges.ThroughAgent);
     }
 
     [Fact]

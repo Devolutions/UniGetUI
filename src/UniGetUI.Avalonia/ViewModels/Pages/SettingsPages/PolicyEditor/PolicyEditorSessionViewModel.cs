@@ -168,6 +168,9 @@ public partial class PolicyEditorSessionViewModel : ViewModelBase, IDisposable
         RefreshLocalSemanticValidation();
         SyntaxError = null;
         LastErrorCode = null;
+        // A validation failure carries only a diagnostic; a write failure keeps its own.
+        if (LastWriteFailureKind == PolicyWriteFailureKind.None)
+            LastWriteDiagnosticCode = null;
         OnEditorStateChanged();
         return Task.CompletedTask;
     }

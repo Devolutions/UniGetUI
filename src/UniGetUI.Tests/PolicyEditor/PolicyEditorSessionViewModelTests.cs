@@ -104,6 +104,22 @@ public class PolicyEditorSessionViewModelTests
     }
 
     [Fact]
+    public async Task SwitchToStructured_ClearsAValidationFailureThatOnlyCarriedADiagnostic()
+    {
+        (PolicyEditorSessionViewModel vm, FakeValidationClient validation, _, _) = CreateForCreateSession();
+        vm.SwitchToRawCommand.Execute(null);
+        validation.NextOutcome = new PolicyEditorValidationOutcome(null, DiagnosticCode: "ServerVerificationFailed");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal("ServerVerificationFailed", vm.LastWriteDiagnosticCode);
+
+        await vm.SwitchToStructuredCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.LastErrorCode);
+        Assert.Null(vm.LastWriteDiagnosticCode);
+    }
+
+    [Fact]
     public async Task SaveCommand_InvalidOutcome_RecordsFindingsButNoCurrentValidation()
     {
         (PolicyEditorSessionViewModel vm, FakeValidationClient validation, _, _) = CreateForCreateSession();

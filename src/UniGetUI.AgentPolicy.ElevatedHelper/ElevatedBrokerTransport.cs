@@ -167,60 +167,128 @@ internal sealed class VerifiedBrokerExecutable : IDisposable
         _rejected.Any(rejected => WindowsProcessInspector.PathsAreEqual(rejected, imagePath));
 
     /// <summary>
+    /// How long the other services' checks may still run once one service's executable is
+    /// verified. A check still running then is left to the connection, in case that service
+    /// serves the pipe.
+    /// </summary>
+    internal static readonly TimeSpan OtherServicesBudget = TimeSpan.FromSeconds(15);
+
+    /// <summary>
     /// Verifies the executable of every running Agent service. Returns null when none runs, which
     /// leaves verification to the connection.
     /// </summary>
     public static VerifiedBrokerExecutable? Create(string path, CancellationToken cancellationToken) =>
         Create(
             () => FindRunningServiceImages(ElevatedBrokerTransport.Options.ServerServiceNames),
-            image => ElevatedBrokerTransport.VerifyExecutable(image, path, cancellationToken));
+            image => ElevatedBrokerTransport.VerifyExecutable(image, path, cancellationToken),
+            OtherServicesBudget);
 
     /// <param name="verifyExecutable">
     /// Returns a pin for a trusted executable, and throws a
     /// <see cref="BrokerClientErrorKind.ServerVerificationFailed"/> failure for an untrusted one.
     /// </param>
+    /// <param name="otherServicesBudget">
+    /// How long to keep waiting for the remaining checks once one executable is verified.
+    /// </param>
     internal static VerifiedBrokerExecutable? Create(
         Func<IReadOnlyList<string>> findServiceImages,
-        Func<string, IDisposable> verifyExecutable)
+        Func<string, IDisposable> verifyExecutable,
+        TimeSpan otherServicesBudget)
     {
-        IReadOnlyList<string> images = findServiceImages();
+        var images = new List<string>();
+        foreach (string image in findServiceImages())
+        {
+            if (!images.Any(known => WindowsProcessInspector.PathsAreEqual(known, image)))
+                images.Add(image);
+        }
+
         if (images.Count == 0)
             return null;
 
+        // Checked concurrently, so that a slow revocation check of a service that does not serve
+        // the pipe cannot use up the time the one that does needs.
+        Task<IDisposable>[] checks =
+        [
+            .. images.Select(image => Task.Run(() => verifyExecutable(image), CancellationToken.None)),
+        ];
+        WaitForChecks(checks, otherServicesBudget);
+
         var verified = new List<(string Path, IDisposable Pin)>();
         var rejected = new List<string>();
-        try
+        Exception? failure = null;
+        for (int index = 0; index < checks.Length; index++)
         {
-            foreach (string image in images)
+            Task<IDisposable> check = checks[index];
+            if (check.IsCompletedSuccessfully)
             {
-                if (verified.Any(entry => WindowsProcessInspector.PathsAreEqual(entry.Path, image))
-                    || rejected.Any(path => WindowsProcessInspector.PathsAreEqual(path, image)))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    verified.Add((image, verifyExecutable(image)));
-                }
-                catch (BrokerClientException ex) when (ex.Kind == BrokerClientErrorKind.ServerVerificationFailed)
-                {
-                    // Only matters if this service serves the pipe; the other one may.
-                    rejected.Add(image);
-                }
+                verified.Add((images[index], check.Result));
             }
-
-            var result = new VerifiedBrokerExecutable(verified, rejected);
-            verified = [];
-            return result;
+            else if (check.IsFaulted
+                     && check.Exception!.InnerException is BrokerClientException
+                     {
+                         Kind: BrokerClientErrorKind.ServerVerificationFailed,
+                     })
+            {
+                // Only matters if this service serves the pipe; the other one may.
+                rejected.Add(images[index]);
+            }
+            else if (check.IsCompleted)
+            {
+                failure ??= check.Exception?.InnerException ?? new OperationCanceledException();
+            }
+            else
+            {
+                // Still running: release its pin when it completes. The connected server is
+                // verified in band if it runs this executable.
+                _ = check.ContinueWith(
+                    static late =>
+                    {
+                        if (late.IsCompletedSuccessfully)
+                            late.Result.Dispose();
+                        else
+                            _ = late.Exception;
+                    },
+                    CancellationToken.None,
+                    TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
         }
-        finally
+
+        if (failure is not null)
         {
             foreach ((_, IDisposable pin) in verified)
                 pin.Dispose();
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         }
+
+        return new VerifiedBrokerExecutable(verified, rejected);
     }
 
+    /// <summary>
+    /// Waits for every check, but no longer than <paramref name="otherServicesBudget"/> after the
+    /// first executable is verified.
+    /// </summary>
+    private static void WaitForChecks(Task<IDisposable>[] checks, TimeSpan otherServicesBudget)
+    {
+        Task all = Task.WhenAll(checks);
+        var firstVerified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        foreach (Task<IDisposable> check in checks)
+        {
+            _ = check.ContinueWith(
+                completed =>
+                {
+                    if (completed.IsCompletedSuccessfully)
+                        firstVerified.TrySetResult();
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        Task.WaitAny(all, firstVerified.Task);
+        if (!all.IsCompleted)
+            Task.WaitAny([all], otherServicesBudget);
+    }
     private static List<string> FindRunningServiceImages(IReadOnlyList<string> serviceNames)
     {
         var images = new List<string>();

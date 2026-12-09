@@ -272,15 +272,18 @@ public class ElevatedBrokerTransportTests
             () => [AgentImage, ManualAgentImage],
             image =>
             {
-                verifiedImages.Add(image);
+                lock (verifiedImages)
+                    verifiedImages.Add(image);
                 return new CallbackDisposable(() => released.Add(image));
-            });
+            },
+            TimeSpan.FromSeconds(10));
 
         Assert.NotNull(verified);
-        Assert.Equal([AgentImage, ManualAgentImage], verifiedImages);
+        Assert.Equal([AgentImage, ManualAgentImage], verifiedImages.Order());
+        Assert.True(verified.IsVerified(AgentImage) && verified.IsVerified(ManualAgentImage));
         Assert.Empty(released);
         verified.Dispose();
-        Assert.Equal([AgentImage, ManualAgentImage], released);
+        Assert.Equal([AgentImage, ManualAgentImage], released.Order());
     }
 
     [Fact]
@@ -294,7 +297,8 @@ public class ElevatedBrokerTransportTests
             {
                 verified = true;
                 return new NoopDisposable();
-            }));
+            },
+            TimeSpan.FromSeconds(10)));
         Assert.False(verified);
     }
 
@@ -307,9 +311,44 @@ public class ElevatedBrokerTransportTests
             () => [AgentImage, ManualAgentImage],
             image => image == AgentImage
                 ? new CallbackDisposable(() => released = true)
-                : throw new OperationCanceledException()));
+                : throw new OperationCanceledException(),
+            TimeSpan.FromSeconds(10)));
 
         Assert.True(released);
+    }
+
+    [Fact]
+    public async Task Preverification_DoesNotWaitForAStalledServiceOnceAnotherIsVerified()
+    {
+        using var release = new ManualResetEventSlim();
+        var lateReleased = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            using VerifiedBrokerExecutable verified = VerifiedBrokerExecutable.Create(
+                () => [AgentImage, ManualAgentImage],
+                image =>
+                {
+                    if (image == AgentImage)
+                        return new NoopDisposable();
+
+                    // A revocation check that stalls, for the service that does not serve the pipe.
+                    release.Wait(TimeSpan.FromSeconds(30));
+                    return new CallbackDisposable(() => lateReleased.TrySetResult());
+                },
+                TimeSpan.FromMilliseconds(100))!;
+
+            Assert.True(verified.IsVerified(AgentImage));
+            // Neither verified nor rejected: verified in band if it turns out to serve the pipe.
+            Assert.False(verified.IsVerified(ManualAgentImage));
+            Assert.False(verified.IsRejected(ManualAgentImage));
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        // The late check's pin is still released.
+        await lateReleased.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     private static VerifiedBrokerExecutable? Verified(string[] images, string? untrusted = null) =>
@@ -317,7 +356,8 @@ public class ElevatedBrokerTransportTests
             () => images,
             image => image == untrusted
                 ? throw ElevatedBrokerTransport.Failure("untrusted", "/v1/policy")
-                : new NoopDisposable());
+                : new NoopDisposable(),
+            TimeSpan.FromSeconds(10));
     // The production options, against a test pipe server that is not the Agent service.
     private static NamedPipeBrokerTransportOptions TestOptions(string pipeName) =>
         ElevatedBrokerTransport.Options with

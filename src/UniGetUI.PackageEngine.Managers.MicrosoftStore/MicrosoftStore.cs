@@ -88,7 +88,7 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
     }
 
     /// <summary>Removes an MSIX package for the current user. Replaceable for tests.</summary>
-    internal Func<string, Action<string>, int> RemoveAppxPackage { get; set; } = RunRemoveAppxPackage;
+    internal Func<string, Action<string>, CancellationToken, int> RemoveAppxPackage { get; set; } = RunRemoveAppxPackage;
 
     /// <summary>Clock for the installed snapshot. Replaceable for tests.</summary>
     internal Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
@@ -609,10 +609,12 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
     /// <summary>
     /// Uninstalls a Store app by removing its MSIX package for the current user. A Win32 Store
-    /// app has no package to remove, so the operation fails with an explanation instead.
+    /// app has no package to remove, so the operation fails with an explanation instead. Throws
+    /// <see cref="OperationCanceledException"/> when <paramref name="cancellationToken"/> fires.
     /// </summary>
-    internal OperationVeredict UninstallPackage(IPackage package, Action<string> log)
+    internal OperationVeredict UninstallPackage(IPackage package, Action<string> log, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         StoreInstalledApp? app = FindInstalledApp(package, allowListing: true);
         InstalledAppx.Invalidate();
 
@@ -631,7 +633,8 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
         }
 
         log($"Removing {msix.FullName} for the current user (Remove-AppxPackage)");
-        int exitCode = RemoveAppxPackage(msix.FullName, log);
+        int exitCode = RemoveAppxPackage(msix.FullName, log, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (exitCode != 0)
         {
             log($"Remove-AppxPackage exited with code {exitCode}");
@@ -646,12 +649,31 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
     [GeneratedRegex(@"^[A-Za-z0-9.\-_~]+$")]
     private static partial Regex PackageFullNameRegex();
 
-    private static int RunRemoveAppxPackage(string packageFullName, Action<string> log)
+    /// <summary>
+    /// Runs <c>Remove-AppxPackage</c>; the process (and its children) is killed when
+    /// <paramref name="cancellationToken"/> fires or <see cref="UninstallTimeout"/> passes.
+    /// </summary>
+    internal static int RunRemoveAppxPackage(string packageFullName, Action<string> log, CancellationToken cancellationToken) =>
+        RunRemoveAppxPackage(
+            packageFullName,
+            log,
+            cancellationToken,
+            Path.Join(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            $"Remove-AppxPackage -Package '{packageFullName}' -ErrorAction Stop"
+        );
+
+    /// <summary>The same, with the program and command replaceable so tests need not remove a package.</summary>
+    internal static int RunRemoveAppxPackage(
+        string packageFullName,
+        Action<string> log,
+        CancellationToken cancellationToken,
+        string powershell,
+        string command
+    )
     {
         if (!PackageFullNameRegex().IsMatch(packageFullName))
             throw new InvalidOperationException($"Refusing to remove the package \"{packageFullName}\": it is not a package full name.");
 
-        string powershell = Path.Join(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
@@ -669,7 +691,7 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
                     "-NoProfile",
                     "-NonInteractive",
                     "-Command",
-                    $"Remove-AppxPackage -Package '{packageFullName}' -ErrorAction Stop",
+                    command,
                 ]
         )
         {
@@ -690,7 +712,19 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
         process.Start();
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        if (!process.WaitForExit(UninstallTimeout))
+
+        bool finished;
+        using (cancellationToken.Register(() => KillQuietly(process)))
+            finished = process.WaitForExit(UninstallTimeout);
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            process.WaitForExit();
+            log("Remove-AppxPackage was stopped because the operation was canceled.");
+            return -1;
+        }
+
+        if (!finished)
         {
             KillQuietly(process);
             process.WaitForExit();

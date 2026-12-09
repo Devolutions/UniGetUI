@@ -28,6 +28,8 @@ internal sealed class MicrosoftStorePkgOperationHelper : BasePkgOperationHelper,
         switch (operation)
         {
             case OperationType.Install:
+                // package.Id was already refused by BasePkgOperationHelper if it reads as an
+                // option; only the update target, which is not the id, needs its own check.
                 parameters = [Manager.Properties.InstallVerb, FormatTarget(package.Id)];
                 parameters.AddRange(options.CustomParameters_Install);
                 break;
@@ -127,7 +129,7 @@ internal sealed class MicrosoftStorePkgOperationHelper : BasePkgOperationHelper,
         if (operation is not OperationType.Uninstall)
             return null;
 
-        return await Task.Run(() => _store.UninstallPackage(package, log), CancellationToken.None);
+        return await Task.Run(() => _store.UninstallPackage(package, log, cancellationToken), cancellationToken);
     }
 
     internal static string FormatTarget(string value) =>

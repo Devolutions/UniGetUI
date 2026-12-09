@@ -852,7 +852,7 @@ public sealed class MicrosoftStoreManagerTests
                 args => args is ["installed"] ? (Lines(InstalledOutputFixture), "", 0) : null,
                 TestMsixPackages
             );
-            manager.RemoveAppxPackage = (fullName, log) =>
+            manager.RemoveAppxPackage = (fullName, log, _) =>
             {
                 removed.Add(fullName);
                 log("removed");
@@ -889,7 +889,7 @@ public sealed class MicrosoftStoreManagerTests
             );
 
             // A failing Remove-AppxPackage fails the operation.
-            manager.RemoveAppxPackage = (_, _) => 1;
+            manager.RemoveAppxPackage = (_, _, _) => 1;
             Assert.Equal(
                 OperationVeredict.Failure,
                 helper
@@ -897,7 +897,44 @@ public sealed class MicrosoftStoreManagerTests
                     .GetAwaiter()
                     .GetResult()
             );
+
+            // Canceling the operation reaches Remove-AppxPackage, and the uninstall ends canceled.
+            using var cancel = new CancellationTokenSource();
+            CancellationToken seen = default;
+            manager.RemoveAppxPackage = (_, _, token) =>
+            {
+                seen = token;
+                cancel.Cancel();
+                return -1;
+            };
+            Assert.ThrowsAny<OperationCanceledException>(() =>
+                helper
+                    .TryPerformAsync(installed[2], new InstallOptions(), OperationType.Uninstall, log.Add, _ => { }, cancel.Token)
+                    .GetAwaiter()
+                    .GetResult()
+            );
+            Assert.Equal(cancel.Token, seen);
         });
+    }
+
+    [Fact]
+    public void CancelingAnUninstallKillsRemoveAppxPackage()
+    {
+        using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        List<string> log = [];
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        int exitCode = MicrosoftStore.RunRemoveAppxPackage(
+            "Test.Package_1.0.0.0_x64__abcdefghijklm",
+            log.Add,
+            cancel.Token,
+            Path.Join(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            "Start-Sleep -Seconds 60"
+        );
+        watch.Stop();
+
+        Assert.Equal(-1, exitCode);
+        Assert.Contains(log, line => line.Contains("canceled", StringComparison.Ordinal));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"took {watch.Elapsed}");
     }
 
     [Fact]
@@ -985,6 +1022,20 @@ public sealed class MicrosoftStoreManagerTests
             .Build();
         Assert.Throws<InvalidOperationException>(() =>
             manager.OperationHelper.GetParameters(optionLikePkg, new InstallOptions(), OperationType.Install)
+        );
+
+        // An imported bundle entry whose id is an option is refused for install too, in the
+        // queued operation and in the command shown to the user.
+        var importedOptionPkg = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("--version")
+            .WithName("Imported")
+            .Build();
+        Assert.Throws<InvalidOperationException>(() =>
+            manager.OperationHelper.GetParameters(importedOptionPkg, new InstallOptions(), OperationType.Install)
+        );
+        Assert.Throws<InvalidOperationException>(() =>
+            StandaloneCommand.Build(importedOptionPkg, new InstallOptions(), OperationType.Install)
         );
     }
 

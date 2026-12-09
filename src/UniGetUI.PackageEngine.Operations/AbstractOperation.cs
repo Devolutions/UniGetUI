@@ -327,15 +327,16 @@ public abstract partial class AbstractOperation : IDisposable
     }
 
     /// <summary>
-    /// Whether a run has started and not ended yet: its <see cref="RunEnded"/> is still to come,
-    /// even when it already published its terminal status.
+    /// The run that has started and not completed yet, or null: it completes once its
+    /// <see cref="RunEnded"/> handlers have run, even when it already published its terminal
+    /// status. Reading it starts nothing.
     /// </summary>
-    public bool HasActiveRun
+    public Task? ActiveRun
     {
         get
         {
             lock (CancellationLock)
-                return ActiveRunTask is { IsCompleted: false };
+                return ActiveRunTask is { IsCompleted: false } run ? run : null;
         }
     }
 

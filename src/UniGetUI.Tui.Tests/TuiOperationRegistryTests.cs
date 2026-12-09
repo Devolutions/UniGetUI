@@ -241,6 +241,44 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task History_ClearingACardAfterItsRunEndedButBeforeItCompletes_LeavesNothingBehind()
+    {
+        var op = NewOperation("cleared-after-run-ended");
+        await Track(op);
+        var recorded = Signal();
+        bool cleared = false;
+        // Subscribed after the registry: runs once the registry has recorded the run, while the
+        // run has not completed yet.
+        op.RunEnded += (_, _) =>
+        {
+            if (cleared) return;
+            cleared = true;
+            NAssert.That(op.ActiveRun, Is.Not.Null);
+            OnUi(TuiOperationRegistry.ClearFinished).GetAwaiter().GetResult();
+        };
+        void Changed(object? sender, EventArgs args) => recorded.TrySetResult();
+        OperationHistoryStore.Changed += Changed;
+        try
+        {
+            var run = Task.Run(op.MainThread);
+            _ownedTasks.Add(run);
+            (await op.NextRun()).Result.SetResult(OperationVeredict.Failure);
+            await run;
+            await recorded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            NAssert.That(cleared, Is.True);
+            NAssert.That(TuiOperationRegistry.Snapshot(), Does.Not.Contain(op));
+            NAssert.That(OperationHistoryStore.GetAll().Single().Status, Is.EqualTo("failed"));
+            // The handlers go once the run completes.
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (TuiOperationRegistry.AwaitsHistoryForTests(op) && DateTime.UtcNow < deadline)
+                await Task.Delay(10);
+            NAssert.That(TuiOperationRegistry.AwaitsHistoryForTests(op), Is.False);
+        }
+        finally { OperationHistoryStore.Changed -= Changed; }
+    }
+
+    [Test]
     public async Task History_RetrySameInstance_DoesNotOverwritePreviousRunStatus()
     {
         // The approved helper deliberately accepts an independently controlled completion task.

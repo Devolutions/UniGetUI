@@ -107,17 +107,19 @@ internal static class TuiOperationRegistry
         op.OperationStarting -= OnOpStarting;
         op.OperationSucceeded -= OnOpSucceeded;
         op.OperationFailed -= OnOpFailed;
-        // A run that has not ended is still recorded once it ends, even when its card is cleared
-        // as soon as it publishes its terminal status, before OperationFinished: the handlers
-        // that record it stay until then. A run ends after its RunEnded handlers have run, so a
-        // run seen as ended here has already been recorded.
+        // A run that has not completed is still recorded once it ends, even when its card is
+        // cleared as soon as it publishes its terminal status, before OperationFinished: the
+        // handlers that record it stay until then. They go once the run completes, which is after
+        // its RunEnded handlers have run, also when those ran before the card was cleared.
         _removedAwaitingHistory[op] = true;
-        if (!op.HasActiveRun && !_historyPending.ContainsKey(op))
-        {
-            _removedAwaitingHistory.TryRemove(op, out _);
-            op.OperationFinished -= OnOpFinished;
-            op.RunEnded -= OnOpRunEnded;
-        }
+        if (op.ActiveRun is { } run)
+            _ = run.ContinueWith(
+                _ => DetachHistoryIfRemoved(op),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        else
+            DetachHistoryIfRemoved(op);
         op.LogLineAdded -= OnOpLogLine;
         if (op.Status is OperationStatus.Succeeded or OperationStatus.Failed or OperationStatus.Canceled)
             FinishBatchRun(op, op.Status);
@@ -247,12 +249,23 @@ internal static class TuiOperationRegistry
         if (sender is not AbstractOperation op) return;
         if (_historyPending.TryRemove(op, out OperationStatus completedStatus))
             _ = RecordHistoryAfterCompletionAsync(op, Task.CompletedTask, completedStatus);
-        if (_removedAwaitingHistory.TryRemove(op, out _))
-        {
-            op.OperationFinished -= OnOpFinished;
-            op.RunEnded -= OnOpRunEnded;
-        }
+        DetachHistoryIfRemoved(op);
     }
+
+    /// <summary>
+    /// Detaches the history handlers of an operation whose card was removed, unless it was
+    /// tracked again since.
+    /// </summary>
+    private static void DetachHistoryIfRemoved(AbstractOperation op)
+    {
+        if (!_removedAwaitingHistory.TryRemove(op, out _))
+            return;
+        op.OperationFinished -= OnOpFinished;
+        op.RunEnded -= OnOpRunEnded;
+    }
+
+    /// <summary>For tests: whether a removed operation is still waiting for its run to be recorded.</summary>
+    internal static bool AwaitsHistoryForTests(AbstractOperation op) => _removedAwaitingHistory.ContainsKey(op);
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<AbstractOperation, OperationStatus> _historyPending = new();
 

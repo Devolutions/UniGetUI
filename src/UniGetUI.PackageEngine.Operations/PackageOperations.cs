@@ -2424,9 +2424,7 @@ namespace UniGetUI.PackageEngine.Operations
                 OperationType.Update,
                 GetBrokerInstallLocation(package, options, OperationType.Update));
             // An update that starts unelevated (Chocolatey) is retried elevated: both are asked.
-            // Only the saved options make the next update start elevated: an override a run here
-            // learned (Chocolatey's elevation after access was denied) need not hold for it.
-            bool startsElevated = options.RunAsAdministrator && BrokerRequestValidator.RequestsElevation(package, options);
+            bool startsElevated = await AgentUpdateStartsElevatedAsync(package, options);
             bool[] elevations = startsElevated ? [true] : [false, true];
             foreach (bool elevated in elevations)
             {
@@ -2438,6 +2436,33 @@ namespace UniGetUI.PackageEngine.Operations
             }
             return false;
         }
+
+        /// <summary>
+        /// Whether an update sent to the Agent starts elevated: as the saved options ask, or as the
+        /// manager requires on the Agent's route (WinGet's machine-scope installers), but not for an
+        /// elevation a run here learned (Chocolatey's retry after access was denied). The package's
+        /// overrides are as they were afterwards.
+        /// </summary>
+        internal static Task<bool> AgentUpdateStartsElevatedAsync(IPackage package, InstallOptions options) =>
+            // In a flow of its own, so the Agent's route it sets reaches no caller.
+            Task.Run(() =>
+            {
+                lock (OverridesLocks.GetValue(package, _ => new Lock()))
+                {
+                    OverridenInstallationOptions before = package.OverridenOptions;
+                    try
+                    {
+                        package.OverridenOptions.RunAsAdministrator = null;
+                        OperationRoute.Begin().Value = true;
+                        package.Manager.OperationHelper.ApplyElevationRequirements(package, options, OperationType.Update);
+                        return BrokerRequestValidator.RequestsElevation(package, options);
+                    }
+                    finally
+                    {
+                        package.OverridenOptions = before;
+                    }
+                }
+            });
 
         private static BrokerClient CreateBrokerClient(bool requestedElevation) =>
             BrokerClientFactory.Create(

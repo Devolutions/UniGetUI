@@ -298,16 +298,20 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                 "The package policy is outside its validity dates, so Devolutions Agent refuses every operation until it is valid again.");
         }
 
+        // Turning it on also starts delegating operations, which hides some WinGet updates.
+        string delegationNote = status.TurningOnStartsDelegation
+            ? " " + ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden()
+            : "";
         switch (status.Inspection.State)
         {
             case ElevatedUpdatesPolicyState.AllowedByOtherRule:
                 return status.DelegationEnabled
                     ? CoreTools.Translate("The policy rule {0} allows these updates. Change the policy to turn them off.", status.Inspection.CoveringRuleId ?? "")
-                    : CoreTools.Translate("The policy rule {0} already allows these updates.", status.Inspection.CoveringRuleId ?? "");
+                    : CoreTools.Translate("The policy rule {0} already allows these updates.", status.Inspection.CoveringRuleId ?? "") + delegationNote;
             case ElevatedUpdatesPolicyState.AllowedByDefault:
                 return status.DelegationEnabled
                     ? CoreTools.Translate("The policy allows every operation that no rule denies. Change the policy to turn these updates off.")
-                    : CoreTools.Translate("The policy already allows every operation that no rule denies.");
+                    : CoreTools.Translate("The policy already allows every operation that no rule denies.") + delegationNote;
         }
 
         // Explain only a switch that cannot be changed, or what turning it on also changes.

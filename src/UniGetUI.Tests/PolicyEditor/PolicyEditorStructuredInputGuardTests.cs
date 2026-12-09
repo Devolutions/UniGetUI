@@ -1269,6 +1269,21 @@ public class PolicyEditorStructuredInputGuardTests
     }
 
     [Theory]
+    [InlineData("Timeout")]
+    [InlineData("BrokerUnavailable")]
+    public void UnsentBrokerRejection_SaysNothingWasSavedRatherThanUnknown(string diagnosticCode)
+    {
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
+            PolicyWriteFailureKind.BrokerRejected,
+            null,
+            diagnosticCode);
+
+        Assert.Contains("not sent", message);
+        Assert.Contains("No changes were saved", message);
+        Assert.DoesNotContain("unknown", message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
     [InlineData(PolicyWriteFailureKind.BrokerRejected, "ServerVerificationFailed")]
     [InlineData(PolicyWriteFailureKind.BrokerRejected, "ServerAuthenticationFailed")]
     [InlineData(PolicyWriteFailureKind.None, "ServerVerificationFailed")]

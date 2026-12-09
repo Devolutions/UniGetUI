@@ -33,15 +33,45 @@ internal static class ElevatedBrokerTransport
     /// <summary>
     /// Options whose server authentication accepts a pre-verified executable without verifying
     /// it again. The caller keeps <paramref name="verified"/> alive for the whole exchange.
+    /// <paramref name="onAuthenticated"/> runs once the server is authenticated: the request is
+    /// written only after that, so a failure before it means nothing was sent.
     /// </summary>
-    public static NamedPipeBrokerTransportOptions For(VerifiedBrokerExecutable? verified) =>
-        verified is null
+    public static NamedPipeBrokerTransportOptions For(
+        VerifiedBrokerExecutable? verified,
+        Action? onAuthenticated = null)
+    {
+        BrokerPipeServerAuthenticator authenticator = verified is null
+            ? AuthenticateServer
+            : (context, cancellationToken) => Authenticate(context, verified, cancellationToken);
+        return verified is null && onAuthenticated is null
             ? Options
             : Options with
             {
-                ServerAuthenticator = (context, cancellationToken) =>
-                    Authenticate(context, verified, cancellationToken),
+                ServerAuthenticator = onAuthenticated is null
+                    ? authenticator
+                    : NotifyOnSuccess(authenticator, onAuthenticated),
             };
+    }
+
+    /// <summary>
+    /// Runs <paramref name="onAuthenticated"/> when <paramref name="authenticator"/> accepts the
+    /// server in time. An authentication the transport stopped waiting for does not count.
+    /// </summary>
+    internal static BrokerPipeServerAuthenticator NotifyOnSuccess(
+        BrokerPipeServerAuthenticator authenticator,
+        Action onAuthenticated) =>
+        async (context, cancellationToken) =>
+        {
+            IDisposable? result = await authenticator(context, cancellationToken).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                result?.Dispose();
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            onAuthenticated();
+            return result;
+        };
 
     /// <summary>Authenticates the pipe server with a full in-band verification of its executable.</summary>
     internal static ValueTask<IDisposable?> AuthenticateServer(

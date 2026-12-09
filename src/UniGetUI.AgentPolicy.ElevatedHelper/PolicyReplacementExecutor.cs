@@ -22,11 +22,15 @@ internal static class PolicyReplacementExecutor
             RequestId = request.RequestId,
         };
 
+        // The request is written only once the server is authenticated; before that, nothing was sent.
+        int authenticated = 0;
         try
         {
             using VerifiedBrokerExecutable? verified = await VerifyBrokerExecutableAsync(cancellationToken)
                 .ConfigureAwait(false);
-            using var transport = new NamedPipeBrokerTransport(ElevatedBrokerTransport.For(verified));
+            using var transport = new NamedPipeBrokerTransport(ElevatedBrokerTransport.For(
+                verified,
+                () => Volatile.Write(ref authenticated, 1)));
             BrokerClientOptions options = CreateClientOptions(effectiveUser, transport);
             using var client = new BrokerClient(options);
 
@@ -43,7 +47,7 @@ internal static class PolicyReplacementExecutor
         }
         catch (BrokerClientException ex)
         {
-            response.Disposition = GetFailureDisposition(ex);
+            response.Disposition = GetFailureDisposition(ex, Volatile.Read(ref authenticated) == 1);
             response.BrokerStatusCode = ex.StatusCode;
             response.BrokerErrorCode = Truncate(
                 GetBrokerErrorCode(ex),
@@ -69,7 +73,9 @@ internal static class PolicyReplacementExecutor
         }
         catch (OperationCanceledException)
         {
-            response.Disposition = PolicyElevationDisposition.Unknown;
+            response.Disposition = Volatile.Read(ref authenticated) == 1
+                ? PolicyElevationDisposition.Unknown
+                : PolicyElevationDisposition.Rejected;
             response.BrokerErrorCode = BrokerClientErrorKind.Timeout.ToString();
             return response;
         }
@@ -113,9 +119,18 @@ internal static class PolicyReplacementExecutor
                 ? nameof(ErrorCode.BrokerBusy)
                 : exception.BrokerError.Code.ToString();
 
-    internal static PolicyElevationDisposition GetFailureDisposition(BrokerClientException exception)
+    /// <param name="requestMayHaveBeenSent">
+    /// False when the server was never authenticated, so no request byte was written: whatever the
+    /// failure (a timeout connecting or verifying the server, for example), nothing was saved.
+    /// </param>
+    internal static PolicyElevationDisposition GetFailureDisposition(
+        BrokerClientException exception,
+        bool requestMayHaveBeenSent = true)
     {
         ArgumentNullException.ThrowIfNull(exception);
+        if (!requestMayHaveBeenSent)
+            return PolicyElevationDisposition.Rejected;
+
         return exception.Kind is
                 BrokerClientErrorKind.BrokerUnavailable
                 or BrokerClientErrorKind.Timeout

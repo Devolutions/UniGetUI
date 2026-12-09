@@ -1702,6 +1702,7 @@
   "Only an administrator running with elevated rights can change the package broker policy. No changes were saved.": "Only an administrator running with elevated rights can change the package broker policy. No changes were saved.",
   "Devolutions Agent is handling too many requests right now. No changes were saved. Wait a moment, then try again.": "Devolutions Agent is handling too many requests right now. No changes were saved. Wait a moment, then try again.",
   "UniGetUI could not verify that the package broker is the Devolutions Agent service, so the policy was not sent. No changes were saved.": "UniGetUI could not verify that the package broker is the Devolutions Agent service, so the policy was not sent. No changes were saved.",
+  "UniGetUI could not connect to the Devolutions Agent package broker in time, so the policy was not sent. No changes were saved. Try again in a moment.": "UniGetUI could not connect to the Devolutions Agent package broker in time, so the policy was not sent. No changes were saved. Try again in a moment.",
   "Devolutions Agent only accepts policy changes from signed, unmodified copies of UniGetUI. No changes were saved.": "Devolutions Agent only accepts policy changes from signed, unmodified copies of UniGetUI. No changes were saved.",
   "Your organization's package policy does not allow this operation.": "Your organization's package policy does not allow this operation.",
   "Reason: {0}": "Reason: {0}",

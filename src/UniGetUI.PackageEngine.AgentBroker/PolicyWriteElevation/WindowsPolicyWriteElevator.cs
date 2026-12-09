@@ -487,6 +487,9 @@ public sealed class WindowsPolicyWriteElevator : IPolicyWriteElevator
             nameof(BrokerClientErrorKind.ServerVerificationFailed)
                 or nameof(BrokerClientErrorKind.ServerAuthenticationFailed) =>
                 "The elevated helper could not verify that the package broker is the Devolutions Agent, so it sent nothing.",
+            nameof(BrokerClientErrorKind.Timeout)
+                or nameof(BrokerClientErrorKind.BrokerUnavailable) =>
+                "The elevated helper could not connect to the package broker in time, so it sent nothing.",
             _ => "The agent rejected the policy replacement.",
         },
         PolicyElevationOutcome.BrokerUnavailable => "The agent could not be reached to replace the policy.",

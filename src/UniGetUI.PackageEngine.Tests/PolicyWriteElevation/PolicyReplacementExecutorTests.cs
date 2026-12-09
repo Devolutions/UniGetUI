@@ -18,7 +18,7 @@ public class PolicyReplacementExecutorTests
         // Authenticode can go online for revocation, longer than the broker waits for a request.
         int verify = executor.IndexOf("await VerifyBrokerExecutableAsync(", StringComparison.Ordinal);
         int connect = executor.IndexOf(
-            "new NamedPipeBrokerTransport(ElevatedBrokerTransport.For(verified))",
+            "new NamedPipeBrokerTransport(ElevatedBrokerTransport.For(",
             StringComparison.Ordinal);
         Assert.True(verify >= 0 && connect > verify);
         Assert.Contains("VerifyExecutable(imagePath)", transport);
@@ -73,6 +73,21 @@ public class PolicyReplacementExecutorTests
         Assert.Contains("|| !isAdministrator", helper);
         Assert.Contains("RequireElevatedAdministrator = false", host);
         Assert.Contains("RequireSignerBinding = false", host);
+    }
+
+    [Theory]
+    [InlineData(BrokerClientErrorKind.Timeout, true, PolicyElevationDisposition.Unknown)]
+    [InlineData(BrokerClientErrorKind.Timeout, false, PolicyElevationDisposition.Rejected)]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable, true, PolicyElevationDisposition.Unknown)]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable, false, PolicyElevationDisposition.Rejected)]
+    public void FailureBeforeTheServerWasAuthenticated_IsRejectedBecauseNothingWasSent(
+        BrokerClientErrorKind kind,
+        bool authenticated,
+        PolicyElevationDisposition expected)
+    {
+        var exception = new BrokerClientException(kind, "failure", "/v1/policy");
+
+        Assert.Equal(expected, PolicyReplacementExecutor.GetFailureDisposition(exception, authenticated));
     }
 
     [Theory]

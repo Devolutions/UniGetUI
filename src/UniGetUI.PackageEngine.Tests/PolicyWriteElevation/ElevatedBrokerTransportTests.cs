@@ -164,6 +164,88 @@ public class ElevatedBrokerTransportTests
     }
 
     [Fact]
+    public async Task AuthenticationTimeout_IsNotCountedAsAuthenticated()
+    {
+        string pipeName = $"unigetui-policy-broker-{Guid.NewGuid():N}";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var release = new ManualResetEventSlim();
+        Task server = RunServerAsync(pipeName, async _ => await Task.Delay(500, timeout.Token), timeout.Token);
+        bool authenticated = false;
+        using var transport = new NamedPipeBrokerTransport(TestOptions(pipeName) with
+        {
+            ServerAuthenticatorTimeout = TimeSpan.FromMilliseconds(100),
+            ServerAuthenticator = ElevatedBrokerTransport.NotifyOnSuccess(
+                (_, _) =>
+                {
+                    // An in-band check slower than the transport waits for.
+                    release.Wait(TimeSpan.FromSeconds(5));
+                    return ValueTask.FromResult<IDisposable?>(new NoopDisposable());
+                },
+                () => authenticated = true),
+        });
+
+        try
+        {
+            BrokerClientException exception = await Assert.ThrowsAsync<BrokerClientException>(
+                () => transport.Send(
+                    new BrokerTransportRequest
+                    {
+                        Method = "PUT",
+                        Path = "/v1/policy",
+                        Headers = new Dictionary<string, string>(),
+                        Body = "{}",
+                    },
+                    timeout.Token));
+            Assert.Equal(BrokerClientErrorKind.Timeout, exception.Kind);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await server;
+        await Task.Delay(200);
+        Assert.False(authenticated);
+    }
+
+    [Fact]
+    public async Task SuccessfulAuthentication_IsReportedBeforeTheRequestIsSent()
+    {
+        string pipeName = $"unigetui-policy-broker-{Guid.NewGuid():N}";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        bool authenticatedBeforeRequest = false;
+        bool authenticated = false;
+        Task server = RunServerAsync(
+            pipeName,
+            async pipe =>
+            {
+                await ReadRequestAsync(pipe, timeout.Token);
+                authenticatedBeforeRequest = authenticated;
+                await WriteResponseAsync(pipe, 404, "", timeout.Token);
+            },
+            timeout.Token);
+        using var transport = new NamedPipeBrokerTransport(TestOptions(pipeName) with
+        {
+            ServerAuthenticator = ElevatedBrokerTransport.NotifyOnSuccess(
+                (_, _) => ValueTask.FromResult<IDisposable?>(new NoopDisposable()),
+                () => authenticated = true),
+        });
+
+        await transport.Send(
+            new BrokerTransportRequest
+            {
+                Method = "PUT",
+                Path = "/v1/policy",
+                Headers = new Dictionary<string, string>(),
+                Body = "{}",
+            },
+            timeout.Token);
+        await server;
+
+        Assert.True(authenticatedBeforeRequest);
+    }
+
+    [Fact]
     public void Options_VerifyTheAgentAndNeverResendAReplacement()
     {
         NamedPipeBrokerTransportOptions options = ElevatedBrokerTransport.Options;

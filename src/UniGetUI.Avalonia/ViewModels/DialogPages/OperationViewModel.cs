@@ -120,7 +120,16 @@ public sealed partial class OperationViewModel : ViewModelBase
             Dispatcher.UIThread.Post(() =>
             {
                 Badges.Clear();
-                if (badges.AsAdministrator)
+                if (badges.ThroughAgent)
+                    Badges.Add(new(
+                        CoreTools.Translate("Run by Devolutions Agent"),
+                        "avares://UniGetUI/Assets/Symbols/clipboard_list.svg",
+                        badges.AsAdministrator
+                            ? CoreTools.Translate("Devolutions Agent runs this operation with administrator privileges, so Windows does not ask for approval.")
+                            : CoreTools.Translate("Devolutions Agent runs this operation."),
+                        CoreTools.Translate("Its package policy allowed it.")
+                    ));
+                else if (badges.AsAdministrator)
                     Badges.Add(new(
                         CoreTools.Translate("Administrator privileges"),
                         "avares://UniGetUI/Assets/Symbols/uac.svg",

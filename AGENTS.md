@@ -386,7 +386,10 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   connection drops after it was sent never runs here, since the broker may already be running it.
 - Managers that serialize their operations (`SerializesOperations`) take their turn on both routes.
 
-`PackageOperation.RanThroughAgent` tells which way the last attempt went.
+`PackageOperation.RanThroughAgent` tells which way the last attempt went. Once the route is
+decided, before the pre-operations, an operation the Agent runs raises its badges with
+`BadgeCollection.ThroughAgent`, so its card shows the Agent instead of the UAC shield, and the
+history keeps `OperationHistoryRecord.RanThroughAgent`, shown in the status tooltip.
 
 The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
 whose main switch is **Update installed apps without administrator prompts**

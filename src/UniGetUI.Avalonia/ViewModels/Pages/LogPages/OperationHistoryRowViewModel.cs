@@ -89,11 +89,19 @@ public partial class OperationHistoryRowViewModel : ViewModelBase
                 ? CoreTools.Translate(
                     "This operation finished, but the computer must be restarted before the changes take effect")
                 : StatusLabel;
-            return Record.ExitCode is { } code
-                ? $"{status} ({CoreTools.Translate("Exit code: {0}", code)})"
-                : status;
+            if (Record.ExitCode is { } code)
+                status = $"{status} ({CoreTools.Translate("Exit code: {0}", code)})";
+            return RouteLabel is { } route ? $"{status}\n{route}" : status;
         }
     }
+
+    /// <summary>How the operation ran, when that matters: through the Agent, or elevated here.</summary>
+    public string? RouteLabel => Record switch
+    {
+        { RanThroughAgent: true } => CoreTools.Translate("Run by Devolutions Agent, without an administrator prompt"),
+        { RanElevated: true } => CoreTools.Translate("Run with administrator privileges"),
+        _ => null,
+    };
 
     public DateTime Timestamp
         => DateTime.TryParse(Record.TimestampUtc, null,

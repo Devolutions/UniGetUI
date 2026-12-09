@@ -115,9 +115,18 @@ public abstract partial class AbstractOperation : IDisposable
 
     public bool SystemRestartRequired { get; private set; }
 
-    public void ApplyCapabilities(bool admin, bool interactive, bool skiphash, string? scope)
+    public void ApplyCapabilities(
+        bool admin,
+        bool interactive,
+        bool skiphash,
+        string? scope,
+        bool throughAgent = false
+    )
     {
-        BadgesChanged?.Invoke(this, new BadgeCollection(admin, interactive, skiphash, scope));
+        BadgesChanged?.Invoke(
+            this,
+            new BadgeCollection(admin, interactive, skiphash, scope, throughAgent)
+        );
     }
 
     private readonly List<InnerOperation> PreOperations = [];

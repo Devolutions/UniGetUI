@@ -230,12 +230,7 @@ namespace UniGetUI.PackageEngine.Operations
 
             Enqueued += (_, _) =>
             {
-                ApplyCapabilities(
-                    RequiresAdminRights(),
-                    Options.InteractiveInstallation,
-                    (Options.SkipHashCheck && Role is not OperationType.Uninstall),
-                    Package.OverridenOptions.Scope ?? Options.InstallationScope
-                );
+                ApplyRouteCapabilities();
                 Package.SetTag(PackageTag.OnQueue);
             };
             StatusChanged += (_, status) =>
@@ -443,9 +438,23 @@ namespace UniGetUI.PackageEngine.Operations
                 IsAdmin,
                 Options.InteractiveInstallation,
                 (Options.SkipHashCheck && Role is not OperationType.Uninstall),
-                Package.OverridenOptions.Scope ?? Options.InstallationScope
+                Package.OverridenOptions.Scope ?? Options.InstallationScope,
+                throughAgent: _runRoutesThroughAgent is true
             );
         }
+
+        /// <summary>
+        /// Shows what the operation will run with. Once the route is decided, an operation the
+        /// Agent runs shows the Agent instead of a UAC prompt; until then, what a local run needs.
+        /// </summary>
+        private void ApplyRouteCapabilities() =>
+            ApplyCapabilities(
+                RequiresAdminRights(),
+                Options.InteractiveInstallation,
+                (Options.SkipHashCheck && Role is not OperationType.Uninstall),
+                Package.OverridenOptions.Scope ?? Options.InstallationScope,
+                throughAgent: _runRoutesThroughAgent is true
+            );
 
         /// <summary>
         /// Override to intercept operations and route through the Devolutions Agent broker
@@ -653,6 +662,8 @@ namespace UniGetUI.PackageEngine.Operations
 
             _runRoutesThroughAgent = throughAgent;
             Package.OverridenOptions.RoutedThroughAgent = throughAgent;
+            if (throughAgent)
+                ApplyRouteCapabilities();
         }
 
         /// <summary>

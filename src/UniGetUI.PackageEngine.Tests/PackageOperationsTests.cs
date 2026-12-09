@@ -4266,7 +4266,7 @@ public sealed class PackageOperationsTests
     /// Builds an Agent-eligible install with kill, pre and post actions, decides its route as
     /// a run does before its pre-operations, and returns the actions the run would add.
     /// </summary>
-    private static async Task<(IReadOnlyList<AbstractOperation.InnerOperation> Pre, IReadOnlyList<AbstractOperation.InnerOperation> Post, List<string> Paths)>
+    private static async Task<(IReadOnlyList<AbstractOperation.InnerOperation> Pre, IReadOnlyList<AbstractOperation.InnerOperation> Post, List<string> Paths, AbstractOperation.BadgeCollection? Badges)>
         ResolveRouteOfAnOperationWithActions(ScriptedBrokerTransport transport, bool userCanApproveElevation)
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
@@ -4287,8 +4287,10 @@ public sealed class PackageOperationsTests
                 KillBeforeOperation = ["contoso"],
             };
             using var operation = new BrokerProbingInstallPackageOperation(package, options);
+            AbstractOperation.BadgeCollection? badges = null;
+            operation.BadgesChanged += (_, collection) => badges = collection;
             Assert.Null(await operation.InvokeRefusalBeforeStartForTests());
-            return (operation.AttemptPreOperationsForTests(), operation.RunPostOperationsForTests(), transport.RequestedPaths);
+            return (operation.AttemptPreOperationsForTests(), operation.RunPostOperationsForTests(), transport.RequestedPaths, badges);
         }
         finally
         {
@@ -4301,9 +4303,10 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task RunningLocallyWhatWasBuiltForTheAgentRunsItsOwnActions()
     {
-        var (pre, post, paths) = await ResolveRouteOfAnOperationWithActions(
+        var (pre, post, paths, badges) = await ResolveRouteOfAnOperationWithActions(
             new ScriptedBrokerTransport { Denial = DefaultDenial() }, userCanApproveElevation: true);
 
+        Assert.False(badges?.ThroughAgent ?? false);
         Assert.Contains("/v1/package-operations/evaluate", paths);
         Assert.DoesNotContain("/v1/package-operations/execute", paths);
         Assert.Equal(
@@ -4315,9 +4318,11 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task RunningThroughTheAgentLeavesItsActionsToTheAgent()
     {
-        var (pre, post, _) = await ResolveRouteOfAnOperationWithActions(
+        var (pre, post, _, badges) = await ResolveRouteOfAnOperationWithActions(
             new ScriptedBrokerTransport(), userCanApproveElevation: true);
 
+        // Known before anything runs: the card shows the Agent instead of a UAC prompt.
+        Assert.True(badges?.ThroughAgent);
         Assert.Empty(pre);
         Assert.Empty(post);
     }
@@ -4325,7 +4330,7 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task AStandardUserIsNotRoutedLocallyAndTheAgentIsNotAskedTwice()
     {
-        var (pre, post, paths) = await ResolveRouteOfAnOperationWithActions(
+        var (pre, post, paths, _) = await ResolveRouteOfAnOperationWithActions(
             new ScriptedBrokerTransport { Denial = DefaultDenial() }, userCanApproveElevation: false);
 
         Assert.Empty(pre);

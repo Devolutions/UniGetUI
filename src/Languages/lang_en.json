@@ -3201,5 +3201,11 @@
   "Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. Installing and uninstalling still ask. Changing this setting asks for administrator approval once.": "Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. Installing and uninstalling still ask. Changing this setting asks for administrator approval once.",
   "Refresh the Devolutions Agent status": "Refresh the Devolutions Agent status",
   "Update installed apps without administrator prompts": "Update installed apps without administrator prompts",
-  "Devolutions Agent": "Devolutions Agent"
+  "Devolutions Agent": "Devolutions Agent",
+  "Run by Devolutions Agent": "Run by Devolutions Agent",
+  "Devolutions Agent runs this operation with administrator privileges, so Windows does not ask for approval.": "Devolutions Agent runs this operation with administrator privileges, so Windows does not ask for approval.",
+  "Devolutions Agent runs this operation.": "Devolutions Agent runs this operation.",
+  "Its package policy allowed it.": "Its package policy allowed it.",
+  "Run by Devolutions Agent, without an administrator prompt": "Run by Devolutions Agent, without an administrator prompt",
+  "Run with administrator privileges": "Run with administrator privileges"
 }

@@ -277,6 +277,9 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         if (!status.AgentAvailable)
             return "";
 
+        if (status.ElevationProhibited)
+            return ElevatedUpdatesSetting.DescribeElevationProhibited();
+
         // What keeps the switch from being turned on, or what it lets through, comes first: it
         // matters more than which rule allows the updates.
         if (ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason
@@ -307,7 +310,9 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                     : CoreTools.Translate("The policy already allows every operation that no rule denies.");
         }
 
-        // Explain only a switch that cannot be changed: one that can needs no note.
+        // Explain only a switch that cannot be changed, or what turning it on also changes.
+        if (status.TurningOnStartsDelegation)
+            return ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden();
         if (status.CanTurnOn || status.CanTurnOff)
             return "";
 

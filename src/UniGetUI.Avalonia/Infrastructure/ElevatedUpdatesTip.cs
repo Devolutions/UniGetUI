@@ -114,7 +114,7 @@ internal static class ElevatedUpdatesTip
             Dispatcher.UIThread.Post(() =>
             {
                 // Another update's check may have shown it while this one read the Agent.
-                if (!Settings.Get(Settings.K.ElevatedUpdatesTipShown) && Show(setting))
+                if (!Settings.Get(Settings.K.ElevatedUpdatesTipShown) && Show(setting, status.TurningOnStartsDelegation))
                     Settings.Set(Settings.K.ElevatedUpdatesTipShown, true);
                 // Hidden (automatic updates in the background): offer it after a later update.
                 Interlocked.Exchange(ref _checking, 0);
@@ -152,7 +152,7 @@ internal static class ElevatedUpdatesTip
         CoreTools.IsAdministrator() || TokenElevation.CanElevateAsCurrentAccount();
 
     /// <summary>Shows the tip, unless the window is hidden or minimized. Returns whether it did.</summary>
-    private static bool Show(ElevatedUpdatesSetting setting)
+    private static bool Show(ElevatedUpdatesSetting setting, bool startsDelegation)
     {
         if (MainWindow.Instance is not { IsVisible: true, WindowState: not WindowState.Minimized, DataContext: MainWindowViewModel main })
             return false;
@@ -160,9 +160,10 @@ internal static class ElevatedUpdatesTip
         var toast = new InfoBarViewModel
         {
             Title = CoreTools.Translate("Skip administrator prompts for updates?"),
-            Message = CanApproveElevationHere()
+            Message = (CanApproveElevationHere()
                 ? CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. Turning this on asks for approval once.")
-                : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, other operations that need administrator rights, such as installs, uninstalls, and interactive or pre-release updates, will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."),
+                : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, other operations that need administrator rights, such as installs, uninstalls, and interactive or pre-release updates, will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."))
+                + (startsDelegation ? " " + CoreTools.Translate("WinGet updates that can only be applied by reinstalling the app are then no longer listed.") : ""),
             Severity = InfoBarSeverity.Informational,
             IsClosable = true,
             IsOpen = true,

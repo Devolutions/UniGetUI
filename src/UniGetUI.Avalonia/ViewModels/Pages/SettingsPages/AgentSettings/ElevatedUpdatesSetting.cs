@@ -12,7 +12,8 @@ public sealed record ElevatedUpdatesStatus(
     BrokerPolicyManagementResult Management,
     PolicyWriteElevationEligibility WriteEligibility,
     ElevatedUpdatesInspection Inspection,
-    bool DelegationEnabled)
+    bool DelegationEnabled,
+    bool ElevationProhibited = false)
 {
     public PolicyManagementSnapshot? Snapshot =>
         Management.Status == BrokerPolicyManagementStatus.Retrieved ? Management.Snapshot : null;
@@ -35,10 +36,20 @@ public sealed record ElevatedUpdatesStatus(
     public bool PolicyPreventsTurningOn =>
         ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(Inspection) is not null;
 
-    /// <summary>Updates run through the Agent, and its policy lets elevated ones through.</summary>
-    public bool IsOn => AllowedByPolicy && DelegationEnabled;
+    /// <summary>
+    /// Updates run through the Agent, and its policy lets elevated ones through. With elevation
+    /// prohibited, UniGetUI asks the Agent for no elevated update at all: it is not on.
+    /// </summary>
+    public bool IsOn => AllowedByPolicy && DelegationEnabled && !ElevationProhibited;
 
-    public bool CanTurnOn => !IsOn && AgentAvailable && !PolicyPreventsTurningOn && (AllowedByPolicy || CanWritePolicy);
+    public bool CanTurnOn =>
+        !IsOn && !ElevationProhibited && AgentAvailable && !PolicyPreventsTurningOn && (AllowedByPolicy || CanWritePolicy);
+
+    /// <summary>
+    /// Turning it on also starts delegating every package operation to the Agent, while which
+    /// WinGet updates that only a reinstall applies are not listed.
+    /// </summary>
+    public bool TurningOnStartsDelegation => CanTurnOn && !DelegationEnabled;
 
     /// <summary>Only the rule UniGetUI manages can be removed here; another rule is the administrator's.</summary>
     public bool CanTurnOff => IsOn && Inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI && CanWritePolicy;
@@ -57,6 +68,7 @@ public sealed class ElevatedUpdatesSetting
     private readonly ElevatedUpdatesPolicyService _policy;
     private readonly Func<bool> _getDelegation;
     private readonly Action<bool> _setDelegation;
+    private readonly Func<bool> _getElevationProhibited;
 
     public ElevatedUpdatesSetting()
         : this(
@@ -73,13 +85,15 @@ public sealed class ElevatedUpdatesSetting
         IPolicyWriteElevationEligibility writeEligibility,
         ElevatedUpdatesPolicyService policy,
         Func<bool> getDelegation,
-        Action<bool> setDelegation)
+        Action<bool> setDelegation,
+        Func<bool>? getElevationProhibited = null)
     {
         _management = management;
         _writeEligibility = writeEligibility;
         _policy = policy;
         _getDelegation = getDelegation;
         _setDelegation = setDelegation;
+        _getElevationProhibited = getElevationProhibited ?? (() => Settings.Get(Settings.K.ProhibitElevation));
     }
 
     public async Task<ElevatedUpdatesStatus> ReadAsync(CancellationToken cancellationToken)
@@ -95,7 +109,8 @@ public sealed class ElevatedUpdatesSetting
             result,
             await eligibility.ConfigureAwait(false),
             ElevatedUpdatesRule.Inspect(policy),
-            _getDelegation());
+            _getDelegation(),
+            _getElevationProhibited());
     }
 
     /// <summary>
@@ -153,6 +168,9 @@ public sealed class ElevatedUpdatesSetting
         ElevatedUpdatesStatus status = await ReadAsync(cancellationToken).ConfigureAwait(false);
         if (status.IsOn)
             return new(ElevatedUpdatesChangeStatus.Applied);
+
+        if (status.ElevationProhibited)
+            return new(ElevatedUpdatesChangeStatus.Failed, DescribeElevationProhibited());
 
         if (DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason)
             return new(ElevatedUpdatesChangeStatus.Failed, reason);
@@ -226,6 +244,12 @@ public sealed class ElevatedUpdatesSetting
 
         return null;
     }
+
+    internal static string DescribeElevationProhibited() =>
+        CoreTools.Translate("UniGetUI is set to prohibit any kind of elevation, so it asks Devolutions Agent for no update that needs administrator rights. Allow elevation above to turn this on.");
+
+    internal static string DescribeReinstallOnlyUpdatesHidden() =>
+        CoreTools.Translate("Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.");
 
     internal static string DescribeWhyAnotherRuleKeepsThemOn() =>
         CoreTools.Translate("Another rule of the package policy allows these updates. Change the policy to turn them off.");

@@ -43,6 +43,13 @@ public sealed partial class DevolutionsAgentSection : UserControl
                 viewModel.OnChangeStarted();
         });
 
+    /// <summary>Reads the setting again, after something it depends on changed (elevation being prohibited).</summary>
+    public void Refresh()
+    {
+        if (OperatingSystem.IsWindows() && DataContext is DevolutionsAgentSectionViewModel viewModel)
+            _ = viewModel.RefreshAsync();
+    }
+
     // Changed elsewhere (the tip), or by this section: either way, show what is now in effect.
     private void OnSettingChanged(object? sender, EventArgs e) =>
         Dispatcher.UIThread.Post(() =>

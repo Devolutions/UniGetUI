@@ -3250,5 +3250,8 @@
   "Devolutions Agent could not be asked": "Devolutions Agent could not be asked",
   "{0} was not uninstalled: Devolutions Agent cannot run the installation that would replace it. {1}": "{0} was not uninstalled: Devolutions Agent cannot run the installation that would replace it. {1}",
   "{0} was not uninstalled: Devolutions Agent will not run the installation that would replace it. {1}": "{0} was not uninstalled: Devolutions Agent will not run the installation that would replace it. {1}",
-  "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it.": "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it."
+  "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it.": "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it.",
+  "UniGetUI is set to prohibit any kind of elevation, so it asks Devolutions Agent for no update that needs administrator rights. Allow elevation above to turn this on.": "UniGetUI is set to prohibit any kind of elevation, so it asks Devolutions Agent for no update that needs administrator rights. Allow elevation above to turn this on.",
+  "Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.": "Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.",
+  "WinGet updates that can only be applied by reinstalling the app are then no longer listed.": "WinGet updates that can only be applied by reinstalling the app are then no longer listed."
 }

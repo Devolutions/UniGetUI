@@ -10,6 +10,7 @@ using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.PackageClasses;
+using UniGetUI.PackageEngine.Structs;
 using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
 using InstallOptions = UniGetUI.PackageEngine.Serializable.InstallOptions;
 
@@ -47,7 +48,7 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
     // The route the running operation took, which differs from the setting when an operation
     // the Devolutions Agent will not take runs here instead.
     private static bool OperationIsBrokered(IPackage package) =>
-        package.OverridenOptions.RoutedThroughAgent
+        OperationRoute.ThroughAgent
         ?? (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager);
 
     private static string? GetFallbackIdentifier(IPackage package)

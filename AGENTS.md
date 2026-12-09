@@ -481,14 +481,19 @@ none still run here), which the description and the tip say.
   unelevated updates too keeps the Agent's route for a manager that asks for elevation only after
   access is denied (Chocolatey). A policy rule must name at least one criterion, so "allow
   everything" is written as every operation.
-- The **Delegate package operations** switch is disabled while the main switch applies a change,
-  and the result of a change, or why it was undone, is announced to screen readers.
+- The **Delegate package operations** switch is disabled while the main switch or the tip applies
+  a change (`ElevatedUpdatesSetting.IsChanging`, `ChangeStarted`; changes run one at a time), and
+  the result of a change, or why it was undone, is announced to screen readers. An Agent error
+  without a translated message of its own is shown bounded and without control characters.
 - Policy writes need an installation standard users cannot replace
   (`PackagedPolicyWriteElevationEligibility`), so a development build shows the switch disabled.
 - After an update succeeds that UniGetUI ran elevated itself, `ElevatedUpdatesTip` offers once
   (`ElevatedUpdatesTipShown`) to turn the switch on, only when the Agent answers and the switch can
-  be turned on from here. It counts as shown only once the window was visible to show it, so
-  automatic updates in the background do not use it up.
+  be turned on from here. The update must be one the managed rule allows, judged on the request it
+  would send (the location included, such as a WinGet portable package's detected folder), and
+  must not uninstall first; and no rule of the policy may deny that package's elevated update
+  (`AgentPolicyDeniesElevatedUpdateAsync`). It counts as shown only once the window was visible to
+  show it, so automatic updates in the background do not use it up.
 
 ## Third-party notices
 

@@ -50,14 +50,23 @@ internal static class ElevatedUpdatesTip
     /// <summary>
     /// Whether the update is one the rule UniGetUI writes allows: its request carries none of
     /// the options that rule leaves out (interactive, hash check skipped, pre-release, custom
-    /// arguments or location, processes to close, pre/post commands, uninstall-previous).
-    /// Offering the tip after any other update would promise what turning it on does not do.
+    /// arguments or location, processes to close, pre/post commands, uninstall-previous), and it
+    /// does not uninstall first, which the Agent never does. The location is the one the request
+    /// would carry, such as a WinGet portable package's detected folder. Offering the tip after
+    /// any other update would promise what turning it on does not do.
     /// </summary>
     internal static bool IsPlainUpdate(PackageOperation operation)
     {
+        if (operation.Options.UninstallBeforeUpdate || operation.Package.RequiresReinstallToUpdate)
+            return false;
+
         try
         {
-            var options = BrokerRequestBuilder.Build(operation.Package, operation.Options, OperationType.Update).Options;
+            var options = BrokerRequestBuilder.Build(
+                operation.Package,
+                operation.Options,
+                OperationType.Update,
+                PackageOperation.GetBrokerInstallLocation(operation.Package, operation.Options, OperationType.Update)).Options;
             return options.Interactive is not true
                 && options.SkipHashCheck is not true
                 && options.PreRelease is not true
@@ -68,7 +77,7 @@ internal static class ElevatedUpdatesTip
                 && string.IsNullOrEmpty(options.PostOperationCommand)
                 && options.UninstallPrevious is not true;
         }
-        catch (InvalidOperationException)
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
             return false;
         }
@@ -87,7 +96,12 @@ internal static class ElevatedUpdatesTip
         {
             var setting = new ElevatedUpdatesSetting();
             ElevatedUpdatesStatus status = await setting.ReadAsync(CancellationToken.None);
-            if (!status.CanTurnOn)
+            // A rule that denies this very package would make its next update fail once the
+            // Agent runs them: the offer would promise the opposite. A later update of another
+            // package may still get it.
+            if (!status.CanTurnOn
+                || await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                    operation.Package, operation.Options, CancellationToken.None))
             {
                 LookAgainLater();
                 return;

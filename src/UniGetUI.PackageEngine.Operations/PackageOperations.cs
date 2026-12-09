@@ -2099,6 +2099,28 @@ namespace UniGetUI.PackageEngine.Operations
             }
         }
 
+        /// <summary>
+        /// Whether a rule of the Devolutions Agent policy explicitly denies updating this package
+        /// elevated, as the request that update would send. Nothing runs: the Agent only evaluates
+        /// it. The default decision does not count, since a rule allowing elevated updates outranks
+        /// it. Throws when the request cannot be built or the Agent cannot be asked.
+        /// </summary>
+        public static async Task<bool> AgentPolicyDeniesElevatedUpdateAsync(
+            IPackage package,
+            InstallOptions options,
+            CancellationToken cancellationToken)
+        {
+            PackageOperationRequest request = BrokerRequestBuilder.Build(
+                package,
+                options,
+                OperationType.Update,
+                GetBrokerInstallLocation(package, options, OperationType.Update));
+            using var client = CreateBrokerClient(requestedElevation: true);
+            await client.GetCapabilities(cancellationToken);
+            BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
+            return decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision);
+        }
+
         private static BrokerClient CreateBrokerClient(bool requestedElevation) =>
             BrokerClientFactory.Create(
                 requestedElevation ? BrokerElevation.Elevated : BrokerElevation.Standard,

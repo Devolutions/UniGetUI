@@ -4816,6 +4816,43 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Theory]
+    [InlineData("rule", true)]
+    [InlineData("default", false)]
+    [InlineData("allow", false)]
+    public async Task OnlyAnExplicitRuleCountsAsDenyingAnElevatedUpdate(string decision, bool denied)
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Denial = decision switch
+            {
+                "rule" => RuleDenial("no-contoso"),
+                "default" => DefaultDenial(),
+                _ => null,
+            },
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            bool result = await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions(), CancellationToken.None);
+
+            Assert.Equal(denied, result);
+            var request = Assert.Single(transport.EvaluatedRequests);
+            Assert.Equal(BrokerApiElevation.Elevated, request.Client?.RequestedElevation);
+            Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
     [Fact]
     public async Task ARequestTheAgentCannotTakeStaysRefusedForAStandardUser()
     {

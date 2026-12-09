@@ -576,6 +576,64 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task TheSectionKeepsItsSwitchesDisabledWhileTheTipChangesTheSetting()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement()) { Delegation = true };
+        var section = new DevolutionsAgentSectionViewModel(
+            harness.Setting, () => harness.Delegation, value => harness.Delegation = value);
+        var gate = new TaskCompletionSource();
+        harness.Write.Gate = gate.Task;
+
+        // The tip turns it on while the section is shown.
+        Task<ElevatedUpdatesChangeOutcome> turningOn = harness.Setting.TurnOnAsync(CancellationToken.None);
+        section.OnChangeStarted();
+        await section.RefreshAsync();
+
+        Assert.True(section.IsApplying);
+        Assert.False(section.CanChangeElevatedUpdates);
+
+        // A delegation change slipped in meanwhile does not undo what the tip sets.
+        section.DelegationEnabled = false;
+        gate.SetResult();
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, (await turningOn).Status);
+        await section.RefreshAsync();
+
+        Assert.True(harness.Delegation);
+        Assert.False(section.IsApplying);
+        Assert.True(section.DelegationEnabled);
+    }
+
+    [Fact]
+    public void AnAgentRefusalShowsTheTranslatedReasonRatherThanTheAgentsText()
+    {
+        var status = new ElevatedUpdatesStatus(
+            new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.AccessDenied, ErrorMessage: "denied\u0007 by agent"),
+            PolicyWriteElevationEligibility.Eligible,
+            ElevatedUpdatesRule.Inspect(null),
+            DelegationEnabled: false);
+
+        (string title, string detail) = DevolutionsAgentSectionViewModel.DescribeStatus(status);
+
+        Assert.Equal("Access to policy management was denied", title);
+        Assert.DoesNotContain("by agent", detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnUnknownAgentErrorIsShownWithoutControlCharacters()
+    {
+        var status = new ElevatedUpdatesStatus(
+            new BrokerPolicyManagementResult((BrokerPolicyManagementStatus)999, ErrorMessage: "bad\u0007\u001b[2Jtext" + new string('x', 5000)),
+            PolicyWriteElevationEligibility.Eligible,
+            ElevatedUpdatesRule.Inspect(null),
+            DelegationEnabled: false);
+
+        string detail = DevolutionsAgentSectionViewModel.DescribeStatus(status).Detail;
+
+        Assert.StartsWith("bad[2Jtext", detail, StringComparison.Ordinal);
+        Assert.True(detail.Length <= BrokerPolicyManagementLimits.MaxSanitizedTextLength);
+    }
+
+    [Fact]
     public async Task AnUnreachableAgentCannotTurnItOn()
     {
         var harness = new Harness(new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.AgentUnavailable));
@@ -969,14 +1027,19 @@ public sealed class ElevatedUpdatesTests
         public int CallCount { get; private set; }
         public PolicyEditorWriteRequest? LastRequest { get; private set; }
 
-        public Task<PolicyWriteOutcome> WriteAsync(PolicyEditorWriteRequest request, CancellationToken cancellationToken)
+        /// <summary>When set, writes wait for it, as one waits for the administrator prompt.</summary>
+        public Task? Gate { get; set; }
+
+        public async Task<PolicyWriteOutcome> WriteAsync(PolicyEditorWriteRequest request, CancellationToken cancellationToken)
         {
             CallCount++;
             LastRequest = request;
+            if (Gate is { } gate)
+                await gate;
             if (Outcomes.TryDequeue(out PolicyWriteOutcome? queued))
-                return Task.FromResult(queued);
+                return queued;
             if (NextOutcome is { } next)
-                return Task.FromResult(next);
+                return next;
 
             PolicyDocument saved = PolicyEditorMapper.ToDocument(
                 PolicyEditorMapper.ToDraft(PolicyDraftDocument.ParseJson(request.Draft.GetRawText())),
@@ -988,7 +1051,7 @@ public sealed class ElevatedUpdatesTests
                     BrokerPolicyManagementStatus.Retrieved,
                     response.Management);
 
-            return Task.FromResult(PolicyWriteOutcome.Success(response));
+            return PolicyWriteOutcome.Success(response);
         }
     }
 

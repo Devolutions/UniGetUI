@@ -104,18 +104,48 @@ public sealed class ElevatedUpdatesSetting
     /// </summary>
     public static event EventHandler? Changed;
 
-    public async Task<ElevatedUpdatesChangeOutcome> TurnOnAsync(CancellationToken cancellationToken)
-    {
-        ElevatedUpdatesChangeOutcome outcome = await TurnOnCoreAsync(cancellationToken).ConfigureAwait(false);
-        Changed?.Invoke(this, EventArgs.Empty);
-        return outcome;
-    }
+    /// <summary>
+    /// Raised when any instance starts changing the policy or delegation, so that a view showing
+    /// the setting keeps its switches disabled until <see cref="Changed"/>.
+    /// </summary>
+    public static event EventHandler? ChangeStarted;
 
-    public async Task<ElevatedUpdatesChangeOutcome> TurnOffAsync(CancellationToken cancellationToken)
+    // Changes, from the settings section or the tip, run one at a time.
+    private static readonly SemaphoreSlim ChangeLock = new(1, 1);
+    private static int _changesInProgress;
+
+    /// <summary>Whether any instance is changing the policy or delegation.</summary>
+    public static bool IsChanging => Volatile.Read(ref _changesInProgress) > 0;
+
+    public Task<ElevatedUpdatesChangeOutcome> TurnOnAsync(CancellationToken cancellationToken) =>
+        ChangeAsync(TurnOnCoreAsync, cancellationToken);
+
+    public Task<ElevatedUpdatesChangeOutcome> TurnOffAsync(CancellationToken cancellationToken) =>
+        ChangeAsync(TurnOffCoreAsync, cancellationToken);
+
+    private async Task<ElevatedUpdatesChangeOutcome> ChangeAsync(
+        Func<CancellationToken, Task<ElevatedUpdatesChangeOutcome>> change,
+        CancellationToken cancellationToken)
     {
-        ElevatedUpdatesChangeOutcome outcome = await TurnOffCoreAsync(cancellationToken).ConfigureAwait(false);
-        Changed?.Invoke(this, EventArgs.Empty);
-        return outcome;
+        Interlocked.Increment(ref _changesInProgress);
+        try
+        {
+            ChangeStarted?.Invoke(this, EventArgs.Empty);
+            await ChangeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return await change(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                ChangeLock.Release();
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _changesInProgress);
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private async Task<ElevatedUpdatesChangeOutcome> TurnOnCoreAsync(CancellationToken cancellationToken)

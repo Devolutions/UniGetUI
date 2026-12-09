@@ -20,6 +20,22 @@ public static class BootSession
 
     public static string GetId() => TestIdOverride ?? _id.Value;
 
+    public static bool RecordedBeforeCurrentBoot(
+        string recordedBootId,
+        long recordedUptimeTicks,
+        string currentBootId,
+        long currentUptimeTicks)
+    {
+        bool bootIdsKnown = currentBootId.Length > 0 && recordedBootId.Length > 0;
+        if (bootIdsKnown && !string.Equals(recordedBootId, currentBootId, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (recordedUptimeTicks > 0)
+            return currentUptimeTicks < recordedUptimeTicks;
+
+        return !bootIdsKnown;
+    }
+
     private static string ReadId()
     {
         if (OperatingSystem.IsWindows())

@@ -32,35 +32,31 @@ internal static class SystemRestartService
     private static async Task<bool> ConfirmAsync(Window owner)
     {
         var pending = PendingRebootStore.GetPending();
-        if (pending.Count == 0) return false;
+        var queued = RetryAfterRestartStore.GetQueued();
+        if (pending.Count == 0 && queued.Count == 0) return false;
 
         var body = new StackPanel { Spacing = 12 };
-        body.Children.Add(new TextBlock
+        if (pending.Count > 0)
         {
-            Text = pending.Count == 1
-                ? CoreTools.Translate("1 package cannot finish until your computer restarts.")
-                : CoreTools.Translate(
-                    "{0} packages cannot finish until your computer restarts.",
-                    pending.Count),
-            Opacity = 0.82,
-            TextWrapping = TextWrapping.Wrap,
-        });
+            AddPackageSection(
+                body,
+                pending.Count == 1
+                    ? CoreTools.Translate("1 package cannot finish until your computer restarts.")
+                    : CoreTools.Translate(
+                        "{0} packages cannot finish until your computer restarts.",
+                        pending.Count),
+                pending.Select(entry => entry.PackageName.Length > 0 ? entry.PackageName : entry.PackageId));
+        }
 
-        body.Children.Add(new ScrollViewer
+        if (queued.Count > 0)
         {
-            MaxHeight = 180,
-            Content = new TextBlock
-            {
-                Text = string.Join(
-                    Environment.NewLine,
-                    pending
-                        .Select(entry => entry.PackageName.Length > 0 ? entry.PackageName : entry.PackageId)
-                        .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-                        .Select(name => "* " + name)),
-                FontFamily = new FontFamily("Consolas"),
-                TextWrapping = TextWrapping.Wrap,
-            },
-        });
+            AddPackageSection(
+                body,
+                CoreTools.Translate("These operations will be retried after the restart:"),
+                queued.Select(entry => entry.Record.PackageName.Length > 0
+                    ? entry.Record.PackageName
+                    : entry.Record.PackageId));
+        }
 
         body.Children.Add(new TextBlock
         {
@@ -82,6 +78,31 @@ internal static class SystemRestartService
 
         await dialog.ShowDialog(owner);
         return dialog.Result is true;
+    }
+
+    private static void AddPackageSection(StackPanel body, string header, IEnumerable<string> names)
+    {
+        body.Children.Add(new TextBlock
+        {
+            Text = header,
+            Opacity = 0.82,
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        body.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 180,
+            Content = new TextBlock
+            {
+                Text = string.Join(
+                    Environment.NewLine,
+                    names
+                        .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                        .Select(name => "* " + name)),
+                FontFamily = new FontFamily("Consolas"),
+                TextWrapping = TextWrapping.Wrap,
+            },
+        });
     }
 
     public static bool CanShutDown => OperatingSystem.IsWindows();

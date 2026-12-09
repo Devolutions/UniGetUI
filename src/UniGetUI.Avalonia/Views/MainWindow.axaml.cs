@@ -2611,6 +2611,50 @@ public partial class MainWindow : Window
     public void ShowRuntimeNotification(string title, string message, RuntimeNotificationLevel level, string? launchAction = null) =>
         ShowBanner(title, message, level, launchAction);
 
+    public InfoBarViewModel ShowActionToast(
+        string title,
+        string message,
+        string actionText,
+        Action action,
+        InfoBarSeverity severity = InfoBarSeverity.Error,
+        string? secondaryActionText = null,
+        Action? secondaryAction = null,
+        Action? onClosed = null)
+    {
+        var toast = new InfoBarViewModel
+        {
+            Title = title,
+            Message = message,
+            Severity = severity,
+            IsClosable = true,
+            IsOpen = true,
+            ActionButtonText = actionText,
+        };
+        toast.OnClosed = () =>
+        {
+            ViewModel.DismissToast(toast);
+            onClosed?.Invoke();
+        };
+        toast.ActionButtonCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() =>
+        {
+            ViewModel.DismissToast(toast);
+            action();
+        });
+        if (!string.IsNullOrEmpty(secondaryActionText) && secondaryAction is not null)
+        {
+            toast.SecondaryActionButtonText = secondaryActionText;
+            toast.SecondaryActionButtonCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() =>
+            {
+                ViewModel.DismissToast(toast);
+                secondaryAction();
+            });
+        }
+        ViewModel.ShowToast(toast);
+        return toast;
+    }
+
+    public void DismissToast(InfoBarViewModel toast) => ViewModel.DismissToast(toast);
+
     // ─── BackgroundAPI integration ────────────────────────────────────────────
     public void ShowFromTray()
     {

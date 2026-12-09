@@ -619,6 +619,18 @@ public sealed class PackageOperationsTests
             operation, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusCanceled).ElevationPromptDismissed);
     }
 
+    [Theory]
+    [InlineData("sudo: no password was provided", true)]
+    [InlineData("sudo: a password is required", true)]
+    [InlineData("sudo: 3 incorrect password attempts", true)]
+    [InlineData("sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper", true)]
+    [InlineData("E: Unable to locate package contoso", false)]
+    [InlineData("Enter the new password for the database:", false)]
+    public void SudoRefusingThePasswordPromptIsRecognised(string line, bool refused)
+    {
+        Assert.Equal(refused, AbstractProcessOperation.IsSudoAuthenticationFailure(line));
+    }
+
     [Fact]
     public async Task PackageOperationsStartWithTheManagersProcessEnvironment()
     {

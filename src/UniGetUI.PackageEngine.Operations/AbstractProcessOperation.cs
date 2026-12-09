@@ -278,6 +278,25 @@ public abstract class AbstractProcessOperation : AbstractOperation
             DisposeProcess();
     }
 
+    /// <summary>
+    /// Whether the last process was sudo refusing to run its command because the user dismissed
+    /// or failed its password prompt, so nothing ran elevated although it returned an exit code.
+    /// </summary>
+    protected bool SudoRefusedToRunTheCommand(int exitCode, IReadOnlyList<string> output) =>
+        exitCode == 1
+        && CoreData.ElevatorPath.Length > 0
+        && process.StartInfo.FileName == CoreData.ElevatorPath
+        && Path.GetFileName(CoreData.ElevatorPath) == "sudo"
+        && output.Any(IsSudoAuthenticationFailure);
+
+    /// <summary>
+    /// sudo's own report of a password that was not given or not accepted ("sudo: no password
+    /// was provided", "sudo: a password is required", "sudo: 3 incorrect password attempts").
+    /// </summary>
+    internal static bool IsSudoAuthenticationFailure(string line) =>
+        line.StartsWith("sudo: ", StringComparison.Ordinal)
+        && line.Contains("password", StringComparison.OrdinalIgnoreCase);
+
     // The user just declined or failed sudo's prompt: -n makes sudo fail instead of asking again,
     // while commands the sudoers file allows without a password still run.
     private void KeepElevatorFromPromptingAgain()

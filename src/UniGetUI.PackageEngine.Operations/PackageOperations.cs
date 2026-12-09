@@ -1725,10 +1725,11 @@ namespace UniGetUI.PackageEngine.Operations
             );
 
             // The helper reads exit code 999 from the elevator as the prompt being dismissed.
-            ElevationPromptDismissed = veredict is OperationVeredict.Canceled
-                && ReturnCode is 999
-                && !RanThroughAgent
-                && !CancellationToken.IsCancellationRequested;
+            // On Unix, sudo exits with 1 and says why when its password prompt was refused.
+            ElevationPromptDismissed = !RanThroughAgent
+                && !CancellationToken.IsCancellationRequested
+                && ((veredict is OperationVeredict.Canceled && ReturnCode is 999)
+                    || SudoRefusedToRunTheCommand(ReturnCode, Output));
             FailedBecauseApplicationRunning = false;
             FailedBecauseUpdateNotSupported = false;
             FailureChangedPackage = false;

@@ -2510,7 +2510,8 @@ public sealed class PackageOperationsTests
     private sealed class ControlledManagedOperationHelper(
         TestPackageManager manager,
         Func<IPackage, CancellationToken, Task> perform,
-        Action<IPackage>? onParameters = null
+        Action<IPackage>? onParameters = null,
+        Func<IPackage, OperationVeredict>? veredict = null
     ) : BasePkgOperationHelper(manager), IManagedPackageOperationHelper
     {
         public async Task<OperationVeredict?> TryPerformAsync(
@@ -2523,7 +2524,7 @@ public sealed class PackageOperationsTests
         )
         {
             await perform(package, cancellationToken);
-            return OperationVeredict.Success;
+            return veredict?.Invoke(package) ?? OperationVeredict.Success;
         }
 
         protected override IReadOnlyList<string> _getOperationParameters(
@@ -4106,7 +4107,10 @@ public sealed class PackageOperationsTests
         bool userCanApproveElevation,
         bool prohibitElevation = false,
         bool elevated = false,
-        InstallOptions? options = null)
+        InstallOptions? options = null,
+        Action<IPackage>? onParameters = null,
+        Func<IPackage, OperationVeredict>? localVeredict = null,
+        int attempts = 1)
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
         bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
@@ -4121,7 +4125,7 @@ public sealed class PackageOperationsTests
                 {
                     ranLocally = true;
                     return Task.CompletedTask;
-                }));
+                }, onParameters, localVeredict));
             })
             .Build();
         var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
@@ -4138,6 +4142,9 @@ public sealed class PackageOperationsTests
             using var operation = new BrokerProbingInstallPackageOperation(
                 package, options ?? new InstallOptions { RunAsAdministrator = elevated });
             var veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+            // An automatic retry, as the run loop would start it, keeping the run's route.
+            for (int attempt = 1; attempt < attempts && veredict is OperationVeredict.AutoRetry; attempt++)
+                veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
             return new LocalFallbackRunResult(
                 veredict,
                 ranLocally,
@@ -4169,7 +4176,8 @@ public sealed class PackageOperationsTests
     {
         var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
 
-        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport, userCanApproveElevation: true, elevated: true);
 
         Assert.Equal(OperationVeredict.Success, result.Veredict);
         Assert.True(result.RanLocally);
@@ -4225,13 +4233,27 @@ public sealed class PackageOperationsTests
         PreInstallCommand = "echo before",
     };
 
+    // The Agent cannot name the arm32 architecture, so no rule can match on it either.
+    private static InstallOptions ElevatedArm32() => new()
+    {
+        RunAsAdministrator = true,
+        Architecture = Architecture.arm32,
+    };
+
+    private static BrokerApiDecisionInfo RuleDenial(string ruleId) => new()
+    {
+        Decision = BrokerApiDecision.Deny,
+        RuleId = ruleId,
+        Reason = $"Denied by {ruleId}",
+    };
+
     [Fact]
     public async Task ARequestTheAgentCannotTakeRunsHereForAUserWhoCanApproveElevation()
     {
         var transport = new ScriptedBrokerTransport();
 
         var result = await RunBrokeredOperationAllowingLocalFallback(
-            transport, userCanApproveElevation: true, options: ElevatedWithPreInstallCommand());
+            transport, userCanApproveElevation: true, options: ElevatedArm32());
 
         Assert.Equal(OperationVeredict.Success, result.Veredict);
         Assert.True(result.RanLocally);
@@ -4239,6 +4261,21 @@ public sealed class PackageOperationsTests
         Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
         Assert.Contains(result.Output, line =>
             line.Item1.Contains("Devolutions Agent cannot run this operation with its current options", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARequestWithOptionsRulesMatchOnThatTheAgentRefusesStaysWithTheAgent()
+    {
+        // Leaving the commands out of the request asked about could miss a rule that refuses
+        // operations with pre/post commands, so the policy is not asked about it at all.
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport, userCanApproveElevation: true, options: ElevatedWithPreInstallCommand());
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Empty(transport.EvaluatedRequests);
     }
 
     [Fact]
@@ -4255,10 +4292,154 @@ public sealed class PackageOperationsTests
         };
 
         var result = await RunBrokeredOperationAllowingLocalFallback(
-            transport, userCanApproveElevation: true, options: ElevatedWithPreInstallCommand());
+            transport, userCanApproveElevation: true, options: ElevatedArm32());
 
         Assert.Equal(OperationVeredict.Failure, result.Veredict);
         Assert.False(result.RanLocally);
+    }
+
+    [Fact]
+    public async Task ARunThatWouldBeElevatedHereIsAskedAboutWithItsOwnPrivileges()
+    {
+        // No rule covers the request the Agent would get (standard), but one refuses the
+        // elevated command that building it here produces.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                ? RuleDenial("no-elevated-contoso")
+                : DefaultDenial(),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            onParameters: package =>
+            {
+                if (OperationRoute.ThroughAgent is false)
+                    package.OverridenOptions.RunAsAdministrator = true;
+            });
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests,
+            request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated);
+    }
+
+    [Fact]
+    public async Task AnUnpinnedRunIsAskedAboutWithAnUnknownVersionBeforeItRunsHere()
+    {
+        // No rule covers the listed version, but one refuses a version it cannot check, such
+        // as a newer release the manager would pick here.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Version is null
+                ? RuleDenial("listed-versions-only")
+                : DefaultDenial(),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(transport, userCanApproveElevation: true);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version is not null);
+        Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version is null);
+    }
+
+    [Fact]
+    public async Task APinnedRunIsAskedAboutWithItsVersion()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Version is null
+                ? RuleDenial("listed-versions-only")
+                : DefaultDenial(),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport, userCanApproveElevation: true, options: new InstallOptions { Version = "1.0.0" });
+
+        Assert.Equal(OperationVeredict.Success, result.Veredict);
+        Assert.True(result.RanLocally);
+        Assert.DoesNotContain(transport.EvaluatedRequests, request => request.Package.Version is null);
+    }
+
+    [Fact]
+    public async Task AnAttemptThatNowNeedsElevationIsAskedAboutAgain()
+    {
+        // An elevated UniGetUI asks about the elevated command from the start.
+        if (CoreTools.IsAdministrator())
+            return;
+
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                ? RuleDenial("no-elevated-contoso")
+                : DefaultDenial(),
+        };
+        int localAttempts = 0;
+
+        // The first attempt runs here unelevated, then retries elevated, as Chocolatey does
+        // after access was denied.
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            localVeredict: package =>
+            {
+                localAttempts++;
+                package.OverridenOptions.RunAsAdministrator = true;
+                return OperationVeredict.AutoRetry;
+            },
+            attempts: 2);
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.Equal(1, localAttempts);
+        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task AnUninstallPreviousStepThatNeedsElevationFailsForAStandardUser()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
+        int localRuns = 0;
+        var transport = new ScriptedBrokerTransport();
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(m, (_, _) =>
+                {
+                    localRuns++;
+                    return Task.CompletedTask;
+                }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => false;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        Settings.Set(Settings.K.ProhibitElevation, false);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(
+                package, new InstallOptions { RunAsAdministrator = true })
+            {
+                KeepsLocalRoute = true,
+            };
+            var veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(OperationVeredict.Failure, veredict);
+            Assert.Equal(0, localRuns);
+            Assert.Empty(transport.RequestedPaths);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            Settings.Set(Settings.K.ProhibitElevation, originalProhibitElevation);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
     }
 
     [Fact]
@@ -4267,7 +4448,7 @@ public sealed class PackageOperationsTests
         var transport = new ScriptedBrokerTransport();
 
         var result = await RunBrokeredOperationAllowingLocalFallback(
-            transport, userCanApproveElevation: false, options: ElevatedWithPreInstallCommand());
+            transport, userCanApproveElevation: false, options: ElevatedArm32());
 
         Assert.Equal(OperationVeredict.Failure, result.Veredict);
         Assert.False(result.RanLocally);
@@ -5581,6 +5762,17 @@ public sealed class PackageOperationsTests
         /// <summary>When set, the execute endpoint reports this policy decision without an operation.</summary>
         public BrokerApiDecisionInfo? Denial { get; set; }
 
+        /// <summary>
+        /// When set, decides each evaluate and execute request instead of <see cref="Denial"/>:
+        /// null allows it.
+        /// </summary>
+        public Func<BrokerApiPackageRequest, BrokerApiDecisionInfo?>? Decide { get; set; }
+
+        /// <summary>Every request sent to the evaluate endpoint, in order.</summary>
+        public List<BrokerApiPackageRequest> EvaluatedRequests { get; } = [];
+
+        private BrokerApiDecisionInfo? _currentDenial;
+
         public (int StatusCode, BrokerApiErrorCode Code)? EvaluateError { get; set; }
 
         /// <summary>When set, the connection drops while the execute request is being sent.</summary>
@@ -5602,6 +5794,17 @@ public sealed class PackageOperationsTests
             if (request.Path == "/v1/package-operations/execute")
             {
                 LastExecuteRequestBody = request.Body;
+            }
+
+            _currentDenial = Denial;
+            if (request.Path is "/v1/package-operations/execute" or "/v1/package-operations/evaluate"
+                && request.Body is { } body
+                && BrokerSerializer.Deserialize<BrokerApiPackageRequest>(body) is { } packageRequest)
+            {
+                if (request.Path == "/v1/package-operations/evaluate")
+                    EvaluatedRequests.Add(packageRequest);
+                if (Decide is not null)
+                    _currentDenial = Decide(packageRequest);
             }
 
             return request.Path switch
@@ -5637,8 +5840,8 @@ public sealed class PackageOperationsTests
                 {
                     ResponseKind = BrokerApiConstants.EvaluationResponseKind,
                     ResponseVersion = BrokerApiConstants.Version,
-                    Decision = Denial ?? new BrokerApiDecisionInfo { Decision = BrokerApiDecision.Allow },
-                    WouldExecute = Denial is null,
+                    Decision = _currentDenial ?? new BrokerApiDecisionInfo { Decision = BrokerApiDecision.Allow },
+                    WouldExecute = _currentDenial is null,
                 })),
                 "/v1/package-operations/get-status" => HandleStatusQuery(),
                 "/v1/package-operations/cancel" => HandleCancelRequest(),
@@ -5737,7 +5940,7 @@ public sealed class PackageOperationsTests
 
         private BrokerApiExecutionResponse BuildExecutionResponse()
         {
-            if (Denial is { } denial)
+            if (_currentDenial is { } denial)
             {
                 return new()
                 {

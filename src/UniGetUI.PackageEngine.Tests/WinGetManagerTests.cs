@@ -16,6 +16,7 @@ using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Assertions;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Fakes;
@@ -3962,6 +3963,32 @@ public sealed class WinGetManagerTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public void WinGetLocalIdentifierRetryFollowsTheRunRouteRatherThanTheSetting(
+        bool delegationEnabled,
+        bool routeThroughAgent,
+        bool expectRetry)
+    {
+        var manager = new WinGet();
+        SetCliToolKind(manager, WinGetCliToolKind.SystemWinGet);
+        var package = BuildNodeJsPackage(manager, $"OpenJS.NodeJS.Route{delegationEnabled}");
+        NativePackageHandler.AddLocalIdentifier(package, NodeJsLocalIdentifier);
+        Settings.Set(Settings.K.UseAgentBroker, delegationEnabled);
+
+        OperationVeredict veredict = OperationVeredict.Failure;
+        InRun(routeThroughAgent, () => veredict = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Update,
+            [],
+            unchecked((int)0x8A150014)
+        ));
+
+        Assert.Equal(expectRetry ? OperationVeredict.AutoRetry : OperationVeredict.Failure, veredict);
+        Assert.Equal(expectRetry, package.OverridenOptions.WinGet_UseLocalIdentifier);
+    }
+
     [Fact]
     public void WinGetUpdateDoesNotRetryWhenTheLocalIdentifierWouldBeReadAsAnOption()
     {
@@ -5328,6 +5355,41 @@ public sealed class WinGetManagerTests : IDisposable
 
         Assert.Null(package.OverridenOptions.RunAsAdministrator);
     }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public void WinGetPortableLinkElevationFollowsTheRunRouteRatherThanTheSetting(
+        bool delegationEnabled,
+        bool routeThroughAgent,
+        bool expectElevation)
+    {
+        var package = CreatePortablePackage(new WinGet());
+        Settings.Set(Settings.K.UseAgentBroker, delegationEnabled);
+
+        InRun(routeThroughAgent, () => WithPortableLinkSeams(
+            canElevate: true,
+            canCreateSymlinks: false,
+            () => WinGetPkgOperationHelper.ApplyPortableLinkElevation(
+                package,
+                OperationType.Update,
+                FfmpegPortableEntry
+            )
+        ));
+
+        Assert.Equal(expectElevation ? true : null, package.OverridenOptions.RunAsAdministrator);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="body"/> as part of an operation run whose route is decided, in a
+    /// flow of its own so that the route does not outlive it.
+    /// </summary>
+    private static void InRun(bool throughAgent, Action body) =>
+        Task.Run(() =>
+        {
+            OperationRoute.Begin().Value = throughAgent;
+            body();
+        }).GetAwaiter().GetResult();
 
     [Fact]
     public void WinGetPortableLinkElevationSurvivesAFailingLinksScan()

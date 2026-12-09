@@ -66,11 +66,6 @@ public sealed class ElevatedUpdatesPolicyService
             if (management is not { Status: BrokerPolicyManagementStatus.Retrieved, Snapshot: { } snapshot })
                 return Failed(ElevatedUpdatesSetting.DescribeUnreadablePolicy());
 
-            if (snapshot.WriteCapability != PolicyWriteCapability.Writable)
-            {
-                return Failed(CoreTools.Translate("Devolutions Agent does not allow changes to its package policy on this computer."));
-            }
-
             PolicyEditorDraftDocument? current;
             PolicyReplacementOperation operation;
             switch (snapshot.State)
@@ -95,13 +90,24 @@ public sealed class ElevatedUpdatesPolicyService
             if (!allowed && inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
                 return Failed(ElevatedUpdatesSetting.DescribeWhyAnotherRuleKeepsThemOn());
 
-            bool isAllowedNow = inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI;
-            if (isAllowedNow == allowed)
+            // Turning on writes the managed rule only when nothing allows the updates yet. Turning
+            // off removes it whenever it is there, even while a Deny rule hides it: removing that
+            // rule later would otherwise bring the updates back.
+            bool needsWrite = allowed
+                ? inspection.State == ElevatedUpdatesPolicyState.NotAllowed
+                : current is not null && ElevatedUpdatesRule.HasManagedRule(current);
+            if (!needsWrite)
             {
                 return new(
                     ElevatedUpdatesChangeStatus.Applied,
                     Management: snapshot,
                     PolicyHasAllowRules: current is not null && ElevatedUpdatesRule.HasEnabledAllowRule(current));
+            }
+
+            // Asked only now: a policy that already says what was asked needs no write access.
+            if (snapshot.WriteCapability != PolicyWriteCapability.Writable)
+            {
+                return Failed(CoreTools.Translate("Devolutions Agent does not allow changes to its package policy on this computer."));
             }
 
             PolicyEditorDraftDocument updated = allowed

@@ -161,6 +161,9 @@ public static class ElevatedUpdatesRule
         return updated;
     }
 
+    /// <summary>Whether <paramref name="policy"/> contains the managed rule as UniGetUI writes it.</summary>
+    public static bool HasManagedRule(PolicyEditorDraftDocument policy) => policy.Rules.Any(IsManagedRule);
+
     /// <summary>Whether <paramref name="policy"/> contains any enabled Allow rule.</summary>
     public static bool HasEnabledAllowRule(PolicyEditorDraftDocument policy) =>
         policy.Rules.Any(rule => rule.Enabled && rule.Decision == Decision.Allow);
@@ -170,7 +173,9 @@ public static class ElevatedUpdatesRule
 
     /// <summary>
     /// Whether <paramref name="rule"/> is the managed rule as UniGetUI writes it, enabled or not:
-    /// its id, decision, match and constraints. Its priority and reason are not compared.
+    /// its id, decision, match and constraints block. Its priority and reason are not compared. A
+    /// rule whose constraints block was removed was edited, even though every constraint UniGetUI
+    /// writes is off.
     /// </summary>
     private static bool IsManagedRule(PolicyEditorDraftRule rule)
     {
@@ -180,7 +185,8 @@ public static class ElevatedUpdatesRule
         PolicyEditorDraftRule template = Create();
         return rule.Decision == template.Decision
             && SameMatch(rule.Match, template.Match)
-            && SameConstraints(rule.Constraints ?? new(), template.Constraints ?? new());
+            && rule.Constraints is { } constraints
+            && SameConstraints(constraints, template.Constraints!);
     }
 
     private static bool SameSet<T>(IReadOnlyCollection<T> a, IReadOnlyCollection<T> b) =>

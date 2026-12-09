@@ -98,7 +98,27 @@ public sealed class ElevatedUpdatesSetting
             _getDelegation());
     }
 
+    /// <summary>
+    /// Raised after any instance changed the policy or delegation, so that a view showing the
+    /// setting, such as the administrator page while the tip turns it on, reads it again.
+    /// </summary>
+    public static event EventHandler? Changed;
+
     public async Task<ElevatedUpdatesChangeOutcome> TurnOnAsync(CancellationToken cancellationToken)
+    {
+        ElevatedUpdatesChangeOutcome outcome = await TurnOnCoreAsync(cancellationToken).ConfigureAwait(false);
+        Changed?.Invoke(this, EventArgs.Empty);
+        return outcome;
+    }
+
+    public async Task<ElevatedUpdatesChangeOutcome> TurnOffAsync(CancellationToken cancellationToken)
+    {
+        ElevatedUpdatesChangeOutcome outcome = await TurnOffCoreAsync(cancellationToken).ConfigureAwait(false);
+        Changed?.Invoke(this, EventArgs.Empty);
+        return outcome;
+    }
+
+    private async Task<ElevatedUpdatesChangeOutcome> TurnOnCoreAsync(CancellationToken cancellationToken)
     {
         ElevatedUpdatesStatus status = await ReadAsync(cancellationToken).ConfigureAwait(false);
         if (status.IsOn)
@@ -118,7 +138,7 @@ public sealed class ElevatedUpdatesSetting
         return new(ElevatedUpdatesChangeStatus.Applied);
     }
 
-    public async Task<ElevatedUpdatesChangeOutcome> TurnOffAsync(CancellationToken cancellationToken)
+    private async Task<ElevatedUpdatesChangeOutcome> TurnOffCoreAsync(CancellationToken cancellationToken)
     {
         ElevatedUpdatesStatus status = await ReadAsync(cancellationToken).ConfigureAwait(false);
         // A policy that cannot be read says nothing about what is in effect: reporting the

@@ -8,6 +8,7 @@ using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.AgentBroker;
+using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageOperations;
 
@@ -43,7 +44,35 @@ internal static class ElevatedUpdatesTip
         && operation.WillRunElevated
         && BrokerRequestBuilder.SupportsManager(operation.Package.Manager.Name)
         && !operation.Package.Source.IsVirtualManager
+        && IsPlainUpdate(operation)
         && !CoreTools.IsAdministrator();
+
+    /// <summary>
+    /// Whether the update is one the rule UniGetUI writes allows: its request carries none of
+    /// the options that rule leaves out (interactive, hash check skipped, pre-release, custom
+    /// arguments or location, processes to close, pre/post commands, uninstall-previous).
+    /// Offering the tip after any other update would promise what turning it on does not do.
+    /// </summary>
+    internal static bool IsPlainUpdate(PackageOperation operation)
+    {
+        try
+        {
+            var options = BrokerRequestBuilder.Build(operation.Package, operation.Options, OperationType.Update).Options;
+            return options.Interactive is not true
+                && options.SkipHashCheck is not true
+                && options.PreRelease is not true
+                && (options.CustomParameters?.Count ?? 0) == 0
+                && string.IsNullOrEmpty(options.CustomInstallLocation)
+                && (options.KillBeforeOperation?.Count ?? 0) == 0
+                && string.IsNullOrEmpty(options.PreOperationCommand)
+                && string.IsNullOrEmpty(options.PostOperationCommand)
+                && options.UninstallPrevious is not true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
 
     private static async Task ConsiderAsync(PackageOperation operation)
     {
@@ -67,7 +96,8 @@ internal static class ElevatedUpdatesTip
             // Operations report success from their own thread.
             Dispatcher.UIThread.Post(() =>
             {
-                if (Show(setting))
+                // Another update's check may have shown it while this one read the Agent.
+                if (!Settings.Get(Settings.K.ElevatedUpdatesTipShown) && Show(setting))
                     Settings.Set(Settings.K.ElevatedUpdatesTipShown, true);
                 // Hidden (automatic updates in the background): offer it after a later update.
                 Interlocked.Exchange(ref _checking, 0);
@@ -105,7 +135,7 @@ internal static class ElevatedUpdatesTip
             Title = CoreTools.Translate("Skip administrator prompts for updates?"),
             Message = CanApproveElevationHere()
                 ? CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. Turning this on asks for approval once.")
-                : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, installing and uninstalling apps will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."),
+                : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, installs and uninstalls that need administrator rights will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."),
             Severity = InfoBarSeverity.Informational,
             IsClosable = true,
             IsOpen = true,

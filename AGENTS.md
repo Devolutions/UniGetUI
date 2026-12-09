@@ -446,8 +446,9 @@ path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated
 prompt) and reads the policy again once if someone changed it meanwhile, including a write that
 another writer superseded right after it was saved. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the administrator wrote
-is never touched. On a standard account, delegation also means that installs and uninstalls no
-rule allows are refused instead of prompting, which the description and the tip say.
+is never touched. On a standard account, delegation also means that installs and uninstalls that
+need administrator rights and that no rule allows are refused instead of prompting (those that need
+none still run here), which the description and the tip say.
 
 - The managed rule goes last, so every rule an administrator wrote is evaluated before it. It
   matches plain updates only, elevated or not: its match excludes custom arguments, commands,

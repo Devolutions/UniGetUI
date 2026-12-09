@@ -82,6 +82,7 @@ internal static class TuiOperationRegistry
         _ops.Add(op);
         // A card removed before its run ended may still wait for the run to record it.
         _removedAwaitingHistory.TryRemove(op, out _);
+        op.OperationFinished -= OnOpFinished;
         op.RunEnded -= OnOpRunEnded;
         op.StatusChanged += OnOpStatusChanged;
         op.OperationStarting += OnOpStarting;
@@ -106,13 +107,15 @@ internal static class TuiOperationRegistry
         op.OperationStarting -= OnOpStarting;
         op.OperationSucceeded -= OnOpSucceeded;
         op.OperationFailed -= OnOpFailed;
-        op.OperationFinished -= OnOpFinished;
-        // A run that finished but has not ended yet is still recorded once it ends: removing its
-        // card keeps the handler that records it until then.
+        // A run that has not ended is still recorded once it ends, even when its card is cleared
+        // as soon as it publishes its terminal status, before OperationFinished: the handlers
+        // that record it stay until then. A run ends after its RunEnded handlers have run, so a
+        // run seen as ended here has already been recorded.
         _removedAwaitingHistory[op] = true;
-        if (!_historyPending.ContainsKey(op))
+        if (!op.HasActiveRun && !_historyPending.ContainsKey(op))
         {
             _removedAwaitingHistory.TryRemove(op, out _);
+            op.OperationFinished -= OnOpFinished;
             op.RunEnded -= OnOpRunEnded;
         }
         op.LogLineAdded -= OnOpLogLine;
@@ -245,7 +248,10 @@ internal static class TuiOperationRegistry
         if (_historyPending.TryRemove(op, out OperationStatus completedStatus))
             _ = RecordHistoryAfterCompletionAsync(op, Task.CompletedTask, completedStatus);
         if (_removedAwaitingHistory.TryRemove(op, out _))
+        {
+            op.OperationFinished -= OnOpFinished;
             op.RunEnded -= OnOpRunEnded;
+        }
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<AbstractOperation, OperationStatus> _historyPending = new();

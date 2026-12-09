@@ -210,6 +210,37 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task History_ClearingACardAsSoonAsItsStatusIsTerminal_StillRecordsIt()
+    {
+        var op = NewOperation("cleared-early-history");
+        await Track(op);
+        var recorded = Signal();
+        bool cleared = false;
+        // The terminal status is published before OperationFinished: the card is cleared then.
+        op.StatusChanged += (_, status) =>
+        {
+            if (status is not OperationStatus.Failed || cleared) return;
+            cleared = true;
+            OnUi(TuiOperationRegistry.ClearFinished).GetAwaiter().GetResult();
+        };
+        void Changed(object? sender, EventArgs args) => recorded.TrySetResult();
+        OperationHistoryStore.Changed += Changed;
+        try
+        {
+            var run = Task.Run(op.MainThread);
+            _ownedTasks.Add(run);
+            (await op.NextRun()).Result.SetResult(OperationVeredict.Failure);
+            await run;
+            await recorded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            NAssert.That(cleared, Is.True);
+            NAssert.That(TuiOperationRegistry.Snapshot(), Does.Not.Contain(op));
+            NAssert.That(OperationHistoryStore.GetAll().Single().Status, Is.EqualTo("failed"));
+        }
+        finally { OperationHistoryStore.Changed -= Changed; }
+    }
+
+    [Test]
     public async Task History_RetrySameInstance_DoesNotOverwritePreviousRunStatus()
     {
         // The approved helper deliberately accepts an independently controlled completion task.

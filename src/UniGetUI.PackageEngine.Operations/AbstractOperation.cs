@@ -326,6 +326,19 @@ public abstract partial class AbstractOperation : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whether a run has started and not ended yet: its <see cref="RunEnded"/> is still to come,
+    /// even when it already published its terminal status.
+    /// </summary>
+    public bool HasActiveRun
+    {
+        get
+        {
+            lock (CancellationLock)
+                return ActiveRunTask is { IsCompleted: false };
+        }
+    }
+
     public Task MainThread()
     {
         TaskCompletionSource completionSource;

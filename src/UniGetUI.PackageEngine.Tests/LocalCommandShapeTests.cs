@@ -67,11 +67,11 @@ public sealed class LocalCommandShapeTests
         var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
         LocalCommandSource[] feeds = [new("internal", "https://feeds.example.test/v3/index.json")];
         var original = DotNetPkgOperationHelper.ListSources;
-        DotNetPkgOperationHelper.ListSources = _ => feeds;
+        DotNetPkgOperationHelper.ListSources = (_, _) => feeds;
         try
         {
-            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf?.Invoke());
-            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke());
+            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf?.Invoke(CancellationToken.None));
+            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke(CancellationToken.None));
             Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
         }
         finally
@@ -118,7 +118,40 @@ public sealed class LocalCommandShapeTests
             manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)!.AddedArguments);
     }
 
+    [Fact]
+    public void PipUninstallPassesNoScope()
+    {
+        // pip uninstall takes no --user, whatever scope the package was saved with.
+        var manager = new Pip();
+        var package = new PackageBuilder().WithManager(manager).WithId("black")
+            .WithOptions(new OverridenInstallationOptions(scope: PackageScope.User)).Build();
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall);
+        Assert.True(shape?.PassesNoScope);
+        Assert.Empty(shape!.AddedArguments);
+
+        package.OverridenOptions.Pip_BreakSystemPackages = true;
+        Assert.Contains("--break-system-packages",
+            manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)!.AddedArguments);
+    }
+
 #if WINDOWS
+    [Fact]
+    public void PowerShellUninstallNamesTheListedVersion()
+    {
+        // Without it, Uninstall-Module removes the newest copy: after an update that keeps the old
+        // copy side by side, the version just installed.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion("1.2.0").Build();
+
+        var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Uninstall).ToList();
+
+        int index = parameters.IndexOf("-RequiredVersion");
+        Assert.True(index >= 0);
+        Assert.Equal("1.2.0", parameters[index + 1]);
+        Assert.Equal("1.2.0", manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.Version);
+    }
+
     [Fact]
     public void ChocolateyInstallsMayUseEveryConfiguredSource()
     {
@@ -126,10 +159,10 @@ public sealed class LocalCommandShapeTests
         var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
         LocalCommandSource[] sources = [new("internal repo", "https://packages.example.test/api/v2/")];
         var original = ChocolateyPkgOperationHelper.ListSources;
-        ChocolateyPkgOperationHelper.ListSources = _ => sources;
+        ChocolateyPkgOperationHelper.ListSources = (_, _) => sources;
         try
         {
-            Assert.Equal(sources, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke());
+            Assert.Equal(sources, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke(CancellationToken.None));
             Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
         }
         finally

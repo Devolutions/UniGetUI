@@ -60,15 +60,15 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
         /// configuration gives it and, for the community feed, also under the name UniGetUI shows.
         /// Throws when the list cannot be read, rather than leaving a source out.
         /// </summary>
-        internal IReadOnlyList<LocalCommandSource> ListConfiguredSources()
+        internal IReadOnlyList<LocalCommandSource> ListConfiguredSources(CancellationToken cancellationToken = default)
         {
             int exitCode;
             List<string> lines;
             try
             {
-                (exitCode, lines) = RunSourceList();
+                (exitCode, lines) = RunSourceList(cancellationToken);
             }
-            catch (Exception ex) when (ex is not InvalidOperationException)
+            catch (Exception ex) when (ex is not (InvalidOperationException or OperationCanceledException))
             {
                 // choco.exe missing or not accessible: the sources cannot be read.
                 throw new InvalidOperationException($"Could not run choco source list: {ex.Message}", ex);
@@ -101,7 +101,7 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
             return [.. sources.Distinct()];
         }
 
-        private (int ExitCode, List<string> Lines) RunSourceList()
+        private (int ExitCode, List<string> Lines) RunSourceList(CancellationToken cancellationToken = default)
         {
             using Process p = new()
             {
@@ -127,6 +127,18 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
                 p
             );
             p.Start();
+            // A listing that is no longer wanted (it took too long) does not leave choco running.
+            using CancellationTokenRegistration stop = cancellationToken.Register(() =>
+            {
+                try
+                {
+                    p.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+                {
+                    // It has exited already.
+                }
+            });
 
             string? line;
             List<string> lines = [];
@@ -139,6 +151,7 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
             logger.AddToStdErr(p.StandardError.ReadToEnd());
             p.WaitForExit();
             logger.Close(p.ExitCode);
+            cancellationToken.ThrowIfCancellationRequested();
 
             return (p.ExitCode, lines);
         }

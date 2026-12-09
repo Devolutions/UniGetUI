@@ -266,7 +266,8 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
                 parameters.AddRange(["--architecture", architecture]);
             }
 
-            if (!standalone)
+            // A probe's command never runs: what an attempt that does run trusts is its own.
+            if (!standalone && !OperationRoute.Probing)
             {
                 _pendingInstallerTrust.AddOrUpdate(
                     package,
@@ -564,7 +565,8 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
                     + "aliases are kept"
             );
             package.OverridenOptions.RunAsAdministrator = true;
-            _portableLinkElevations.AddOrUpdate(package, portableEntry!);
+            if (!OperationRoute.Probing)
+                _portableLinkElevations.AddOrUpdate(package, portableEntry!);
         }
         catch (Exception ex)
         {

@@ -136,9 +136,10 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// each of them. Lists them from the package manager's own configuration, which can take
         /// a while, so it is called only when the policy is asked, off the UI thread, and again
         /// for every attempt, so that a source added since is asked about too. It throws when
-        /// that configuration cannot be read, rather than leaving a source out.
+        /// that configuration cannot be read, rather than leaving a source out, and stops, with
+        /// any process it started, once the token is cancelled (the listing took too long).
         /// </summary>
-        public Func<IReadOnlyList<LocalCommandSource>>? AnySourceOf { get; init; }
+        public Func<CancellationToken, IReadOnlyList<LocalCommandSource>>? AnySourceOf { get; init; }
 
         /// <summary>Arguments the command adds on its own, beyond the custom ones in the options.</summary>
         public IReadOnlyList<string> AddedArguments { get; init; } = [];

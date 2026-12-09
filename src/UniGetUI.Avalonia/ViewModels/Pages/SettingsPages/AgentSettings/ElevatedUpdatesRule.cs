@@ -164,9 +164,13 @@ public static class ElevatedUpdatesRule
     /// <summary>Whether <paramref name="policy"/> contains the managed rule as UniGetUI writes it.</summary>
     public static bool HasManagedRule(PolicyEditorDraftDocument policy) => policy.Rules.Any(IsManagedRule);
 
-    /// <summary>Whether <paramref name="policy"/> contains any enabled Allow rule.</summary>
-    public static bool HasEnabledAllowRule(PolicyEditorDraftDocument policy) =>
-        policy.Rules.Any(rule => rule.Enabled && rule.Decision == Decision.Allow);
+    /// <summary>
+    /// Whether <paramref name="policy"/> can allow any request: its default decision is Allow, or
+    /// it contains an enabled Allow rule.
+    /// </summary>
+    public static bool CanAllowAnyRequest(PolicyEditorDraftDocument policy) =>
+        policy.Enforcement.DefaultDecision == Decision.Allow
+        || policy.Rules.Any(rule => rule.Enabled && rule.Decision == Decision.Allow);
 
     private static bool HasManagedId(PolicyEditorDraftRule rule) =>
         string.Equals(rule.Id, RuleId, StringComparison.Ordinal);

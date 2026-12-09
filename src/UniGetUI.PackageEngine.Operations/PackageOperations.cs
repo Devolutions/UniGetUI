@@ -1366,7 +1366,8 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         public static bool CanRetryClosingLockingApps(PackageOperation operation)
-            => operation.LockingProcesses.Any(process => process.CanBeClosed);
+            => !IsBrokerEligible(operation.Package)
+               && operation.LockingProcesses.Any(process => process.CanBeClosed);
 
         public static bool CanRetryClosingRunningApp(PackageOperation operation)
         {

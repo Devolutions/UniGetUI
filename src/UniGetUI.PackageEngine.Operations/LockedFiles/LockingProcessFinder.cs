@@ -193,6 +193,9 @@ public static class LockingProcessFinder
         if (SharedPackageFolderNames.Contains(Path.GetFileName(fullPath)))
             return false;
 
+        if (IsVcpkgTripletFolder(fullPath))
+            return false;
+
         string dotnetTools = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet", "tools");
         if (PathsEqual(Path.TrimEndingDirectorySeparator(dotnetTools), fullPath))
             return false;
@@ -237,6 +240,13 @@ public static class LockingProcessFinder
             yield return programFiles64;
 
         yield return Path.GetTempPath();
+    }
+
+    private static bool IsVcpkgTripletFolder(string folder)
+    {
+        var parent = Directory.GetParent(folder);
+        return parent is { Name: "installed", Parent: { } root }
+            && File.Exists(Path.Join(root.FullName, ".vcpkg-root"));
     }
 
     private static bool IsSameOrInside(string path, string folder)

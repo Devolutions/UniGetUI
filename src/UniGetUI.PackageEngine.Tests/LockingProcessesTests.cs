@@ -312,6 +312,21 @@ public sealed class LockingProcessesTests : IDisposable
     }
 
     [Fact]
+    public void AVcpkgTripletFolderSharedByEveryLibraryIsNeverScanned()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        string root = Directory.CreateDirectory(Path.Join(_installFolder, "vcpkg")).FullName;
+        File.WriteAllText(Path.Join(root, ".vcpkg-root"), "");
+        string triplet = Directory.CreateDirectory(Path.Join(root, "installed", "x64-windows")).FullName;
+        string package = Directory.CreateDirectory(Path.Join(root, "packages", "zlib_x64-windows")).FullName;
+
+        Assert.False(LockingProcessFinder.IsScannableFolder(triplet));
+        Assert.True(LockingProcessFinder.IsScannableFolder(package));
+    }
+
+    [Fact]
     public void AClosingCanceledBeforeItStartsEndsNothing()
     {
         if (!OperatingSystem.IsWindows())

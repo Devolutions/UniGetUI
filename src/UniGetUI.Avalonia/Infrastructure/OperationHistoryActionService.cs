@@ -207,7 +207,8 @@ internal static class OperationHistoryActionService
                 return (null, null);
             }
 
-            var source = manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName);
+            var source = manager.FindVirtualSource(record.SourceName, record.PackageId)
+                ?? manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName);
             return (manager, source);
         }
         catch (Exception ex)

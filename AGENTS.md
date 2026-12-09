@@ -371,6 +371,13 @@ no rule covers it). A request an explicit rule denies, or that the broker refuse
 evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
 something for everyone. Standard users keep the broker's verdict on elevated operations.
 
+Whether an operation needs elevation here is asked of the command that would run here
+(`LocalAttemptNeedsElevation`), since some managers add it only while building that command
+(Scoop's global scope, WinGet's portable links on the local route). It is asked again before each
+attempt of a run that went here because the Agent would not take it: an attempt retried after
+access was denied (Chocolatey) can need elevation the first one did not, and fails for a user who
+cannot approve it.
+
 The route is decided once per run, before any pre-operation (`ResolveRouteAsync`, called from
 `RefusalBeforeStartAsync`), by asking the Agent without running anything
 (`/v1/package-operations/evaluate`). Everything the route changes follows from that one decision:
@@ -385,18 +392,25 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   and code outside a run (the install options dialog) follows the setting.
 - Automatic retries keep the run's route; the next run, retried or requested, decides again. A run
   built for the Agent that went local gives back the package overrides it learned here
-  (elevation, `-AllowClobber`, WinGet's local identifier), since the Agent's request guards refuse
-  some of them; a run that goes local again relearns them.
+  (elevation, `-AllowClobber`, WinGet's local identifier), field by field and only where they
+  changed, since the Agent's request guards refuse some of them; a run that goes local again
+  relearns them. Everything else, such as the scope the success handlers record, is kept.
 - An update that runs here queues its uninstall-previous steps with `KeepsLocalRoute`: sent to the
   Agent, they would name no version and could select the copy the update just installed.
 - Only an operation built for the Agent asks it. One built for the local route that finds the
-  setting turned on since keeps the previous behaviour (Agent route, and a reinstall step refuses).
+  setting turned on since keeps the previous behaviour (Agent route, and a reinstall step refuses),
+  and leaves uninstall-previous to the Agent: its local uninstall-previous steps do not run
+  (`RunsFixedPostOperation`).
 - Once the route is the Agent, its verdict is final: a broker that goes away, or a policy that
   disappears, between the decision and the request fails the operation, and a request whose
   connection drops after it was sent never runs here, since the broker may already be running it.
 - Managers that serialize their operations (`SerializesOperations`) take their turn on both routes.
-  An Agent operation whose tracking timed out, or whose cancellation could not be confirmed, keeps
-  its manager busy until the Agent reports it ended or is gone (`BrokerUnresolvedOperationWait`).
+  A request sent to the Agent counts as running until a terminal status, or a refusal that starts
+  no work, says otherwise. One still unresolved when the attempt ends (tracking timed out, a status
+  query failed, a cancellation unconfirmed, or the execute answer lost) keeps its manager busy
+  until the Agent reports it ended, for at most `BrokerUnresolvedOperationWait`. An unreachable
+  broker does not end the wait, and a request whose answer was lost, having no id to ask about,
+  waits the whole of it.
 - A refusal of the evaluation request itself is left to the Agent path to report: unlike a refused
   capabilities request, it can be a policy decision.
 

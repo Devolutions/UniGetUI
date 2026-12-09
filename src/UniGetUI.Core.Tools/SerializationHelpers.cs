@@ -162,16 +162,17 @@ public static class JsonNodeExtensions
     }
 
     /// <summary>
-    /// The same as JsonNode.AsArray, but can convert objects whose keys are integers to arrays
+    /// The same as JsonNode.AsArray, but also accepts what XML_to_JSON makes of a list:
+    /// the item itself when the list holds a single item, and an empty object when it holds none
     /// </summary>
     /// <param name="node"></param>
     /// <returns></returns>
     public static JsonArray AsArray2(this JsonNode node)
     {
-        if (node is JsonValue val)
+        if (node is JsonValue or JsonObject { Count: > 0 })
         {
             JsonArray result = new();
-            result.Add(val.DeepClone());
+            result.Add(node.DeepClone());
             return result;
         }
         else if (node is JsonObject obj && !obj.Any())

@@ -125,6 +125,22 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public void SeparateAllowRulesForStandardAndElevatedUpdatesAllowThemTogether()
+    {
+        PolicyEditorDraftRule standard = AllowRule("allow-standard-updates");
+        standard.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update], ExecutionElevation = [Elevation.Standard] };
+        PolicyEditorDraftRule elevated = AllowRule("allow-elevated-updates");
+        elevated.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update], ExecutionElevation = [Elevation.Elevated] };
+
+        ElevatedUpdatesInspection inspection = ElevatedUpdatesRule.Inspect(Draft(standard, elevated));
+
+        Assert.Equal(ElevatedUpdatesPolicyState.AllowedByOtherRule, inspection.State);
+        Assert.Equal("allow-elevated-updates", inspection.CoveringRuleId);
+        // Either alone does not: Chocolatey's first, unelevated request needs the standard one.
+        Assert.Equal(ElevatedUpdatesPolicyState.NotAllowed, ElevatedUpdatesRule.Inspect(Draft(elevated)).State);
+    }
+
+    [Fact]
     public void ADenyRuleForStandardUpdatesBlocksThemToo()
     {
         // Chocolatey's update starts unelevated: denied there, it never reaches its elevated retry.
@@ -681,6 +697,56 @@ public sealed class ElevatedUpdatesTests
         Assert.True(harness.Delegation);
         Assert.False(section.IsApplying);
         Assert.True(section.DelegationEnabled);
+    }
+
+    [Fact]
+    public async Task APolicyOutsideItsValidityDatesDoesNotCountAsOn()
+    {
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());
+        policy.Metadata.ValidUntil = DateTimeOffset.UtcNow.AddDays(-1);
+        var harness = new Harness(Active(policy)) { Delegation = true };
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.True(status.AllowedByPolicy);
+        Assert.False(status.IsOn);
+        Assert.False(status.CanTurnOn);
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Contains("validity dates", outcome.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ElevationProhibitedWhileThePolicyIsWrittenStopsDelegation()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        var gate = new TaskCompletionSource();
+        harness.Write.Gate = gate.Task;
+
+        Task<ElevatedUpdatesChangeOutcome> turningOn = harness.Setting.TurnOnAsync(CancellationToken.None);
+        harness.ElevationProhibited = true;
+        gate.SetResult();
+        ElevatedUpdatesChangeOutcome outcome = await turningOn;
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task ARefreshTheUserAsksForIsAnnounced()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        string? announced = null;
+        var section = new DevolutionsAgentSectionViewModel(
+            harness.Setting, () => harness.Delegation, value => harness.Delegation = value,
+            (message, _) => announced = message);
+
+        await section.RefreshAndAnnounceCommand.ExecuteAsync(null);
+
+        Assert.NotNull(announced);
+        Assert.StartsWith(section.StatusTitle, announced, StringComparison.Ordinal);
+        Assert.Contains(section.StatusDetail, announced, StringComparison.Ordinal);
     }
 
     [Fact]

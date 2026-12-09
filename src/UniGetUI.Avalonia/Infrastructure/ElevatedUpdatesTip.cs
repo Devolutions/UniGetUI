@@ -63,9 +63,11 @@ internal static class ElevatedUpdatesTip
         if (operation.Options.UninstallBeforeUpdate || operation.Package.RequiresReinstallToUpdate)
             return false;
 
-        // WinGet's retry with the installed entry's identifier exists only here: the Agent would
-        // select the catalog package, which is what failed.
-        if (operation.Package.OverridenOptions.WinGet_UseLocalIdentifier)
+        // WinGet's retries with the installed entry's identifier, or without architecture and
+        // scope, exist only here: the Agent would select the catalog package, which is what
+        // failed, and the policy would be asked about a request no fresh update sends.
+        if (operation.Package.OverridenOptions.WinGet_UseLocalIdentifier
+            || operation.Package.OverridenOptions.WinGet_DropArchAndScope)
             return false;
 
         try

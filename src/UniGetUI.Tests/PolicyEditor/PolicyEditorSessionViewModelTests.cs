@@ -1284,6 +1284,32 @@ public class PolicyEditorSessionViewModelTests
     }
 
     [Fact]
+    public async Task ConfirmOverwriteCommand_BusyBroker_ExplainsTheBusyReplyAndKeepsTheConflict()
+    {
+        (PolicyEditorSessionViewModel vm, FakeValidationClient validation, _, FakeWriteClient writer) =
+            CreateForUpdateSession("id-1");
+        using var dialog = new PolicyEditorDialogViewModel(vm);
+        validation.NextOutcome = new PolicyEditorValidationOutcome(ValidResultFor(vm));
+        PolicyManagementSnapshot remote = PolicyEditorTestFixtures.BuildActiveManagement(
+            PolicyEditorTestFixtures.BuildDocument(id: "id-1"), "remote-token-2");
+        writer.NextOutcome = PolicyWriteOutcome.Failure(
+            PolicyWriteFailureKind.BrokerRejected,
+            new ErrorResponse { Code = ErrorCode.StalePolicyStoreToken, Management = remote, Message = "stale" });
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal("The policy changed since you started editing", dialog.Status.Title);
+
+        writer.NextOutcome = PolicyWriteOutcome.Failure(
+            PolicyWriteFailureKind.BrokerRejected,
+            new ErrorResponse { Code = ErrorCode.BrokerBusy },
+            diagnosticCode: nameof(ErrorCode.BrokerBusy));
+        await vm.ConfirmOverwriteCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.Session.Conflict);
+        Assert.Equal("The policy could not be saved", dialog.Status.Title);
+        Assert.Contains("too many requests", dialog.Status.Message);
+    }
+
+    [Fact]
     public async Task ConfirmOverwriteCommand_ConfirmedAndStillCurrent_WritesWithConfirmOverwriteHandling()
     {
         (PolicyEditorSessionViewModel vm, FakeValidationClient validation, FakeConfirmationPrompt prompt, FakeWriteClient writer) =

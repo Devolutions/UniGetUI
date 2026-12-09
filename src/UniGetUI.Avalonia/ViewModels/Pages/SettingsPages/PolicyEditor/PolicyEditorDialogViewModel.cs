@@ -338,7 +338,10 @@ public sealed class PolicyEditorDialogViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (Session.HasConflict)
+        // The conflict prompt stays up only while the conflict is the latest failure: a later
+        // failure (busy, unverified broker, not sent) leaves it pending but explains itself.
+        if (Session.HasConflict
+            && (!HasWriteFailure || Session.LastErrorCode == ErrorCode.StalePolicyStoreToken))
         {
             SetStatus(
                 CoreTools.Translate("The policy changed since you started editing"),

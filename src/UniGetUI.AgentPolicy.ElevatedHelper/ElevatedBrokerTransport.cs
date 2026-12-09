@@ -58,6 +58,11 @@ internal static class ElevatedBrokerTransport
     /// Runs <paramref name="onAuthenticated"/> when <paramref name="authenticator"/> accepts the
     /// server in time. An authentication the transport stopped waiting for does not count.
     /// </summary>
+    /// <remarks>
+    /// The transport's deadline can still expire between this report and the transport seeing the
+    /// result, in which case nothing is written although success was reported. The write is then
+    /// reported as unknown, never as not sent: the error is only ever on the safe side.
+    /// </remarks>
     internal static BrokerPipeServerAuthenticator NotifyOnSuccess(
         BrokerPipeServerAuthenticator authenticator,
         Action onAuthenticated) =>

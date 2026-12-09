@@ -365,8 +365,8 @@ is requested elevated), or the user could approve the elevation prompt (a member
 Administrators, or UniGetUI already elevated) and `ProhibitElevation` is off. Anyone can run an
 unelevated operation, and such a user could run the package manager as administrator anyway, so
 the broker is a convenience for them, not a boundary. This applies only when the broker would
-refuse the request before evaluating any rule - the Agent is unreachable, refuses this copy of
-UniGetUI, or has no valid policy - or through the policy's default decision (rule id `<default>`:
+refuse the request before evaluating any rule - the Agent is unreachable or does not answer in
+time, refuses this copy of UniGetUI, or has no valid policy - or through the policy's default decision (rule id `<default>`:
 no rule covers it). A request an explicit rule denies, or that the broker refuses before
 evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
 something for everyone. Standard users keep the broker's verdict on elevated operations.
@@ -377,12 +377,15 @@ uninstall-previous, the privileges), so only the arm32 architecture, which the A
 is left out of the request it is asked about (`BuildBareBrokerRequest`); any other such request
 stays with the Agent, which reports why it refuses it.
 
-When the policy is what lets a run go here, it is asked about what would run here
-(`PolicyLetsThisRunHereAsync`): with the privileges the command has here (an elevated UniGetUI
-passes its token on), and with an unknown version when nothing pins one, since the manager may
-install a newer release than the one listed. An explicit rule against either keeps the Agent's
-route. An attempt that later runs with other privileges is asked about again
-(`PolicyLetsThisAttemptRunHereAsync`) and fails on an explicit refusal.
+When the policy is what lets a run go here, it is asked about what would run here: with the
+privileges the command has here (an elevated UniGetUI passes its token on), and with the version
+the local command installs (`LocalTargetVersion`: an install's saved version if the manager
+honors it, an update's pinned version, otherwise unknown, since the manager may install a newer
+release than the one listed). An explicit rule against either keeps the Agent's route. What was
+asked about is remembered (`PolicyRequestKey`); an attempt that runs differently, such as a retry
+that changes the privileges (Chocolatey) or the scope (Pip), is asked about again
+(`LocalAttemptPolicyRefusalAsync`) and fails on an explicit refusal, or when the Agent cannot
+check it or does not answer, each with its own message.
 
 Whether an operation needs elevation here is asked of the command that would run here
 (`LocalAttemptNeedsElevation`), since some managers add it only while building that command
@@ -409,7 +412,18 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   changed, since the Agent's request guards refuse some of them; a run that goes local again
   relearns them. Everything else, such as the scope the success handlers record, is kept.
 - An update that runs here queues its uninstall-previous steps with `KeepsLocalRoute`: sent to the
-  Agent, they would name no version and could select the copy the update just installed.
+  Agent, they would name no version and could select the copy the update just installed. With
+  delegation on, such a step still asks the policy about its uninstall and does not run when a
+  rule denies it.
+- An install whose uninstall prerequisite removes the package first, on the Agent's route, is
+  refused before that uninstall runs unless the Agent allows the installation, so a denied
+  reinstall never leaves the package removed.
+- Programs locking the package's files are offered to be closed only after a run here, and closed
+  only by a retry that runs here.
+- Manager helper calls that read or write a package's overrides take a per-package lock, so the
+  route decision's probe, which gives back what building the local command changed, cannot
+  interleave with another operation's synchronous helper calls on that package. A managed
+  operation's asynchronous `TryPerformAsync` is not covered.
 - Only an operation built for the Agent asks it. One built for the local route that finds the
   setting turned on since keeps the previous behaviour (Agent route, and a reinstall step refuses),
   and leaves uninstall-previous to the Agent: its local uninstall-previous steps do not run

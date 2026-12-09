@@ -2,12 +2,28 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Managers.NpmManager;
 
 internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
 {
+    // An install pins the requested or listed version, an update the listed new one.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        string version = operation switch
+        {
+            OperationType.Install => ResolveRequestedVersion(package, options),
+            OperationType.Update => package.NewVersionString,
+            _ => "",
+        };
+        return version.Length > 0 ? new LocalCommandShape { Version = version } : null;
+    }
+
     public NpmPkgOperationHelper(Npm manager)
         : base(manager) { }
 

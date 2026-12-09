@@ -4624,6 +4624,64 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ElevationAddedWhileBuildingTheCommandIsCheckedBeforeTheRunGoesHere()
+    {
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+
+        // Building the command makes it elevated (Chocolatey with an unwritable folder), and an
+        // elevated request with a pre-command is one the Agent cannot check: the run must not go
+        // here, where its pre-command would run before the first attempt is refused.
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            options: new InstallOptions { PreInstallCommand = "echo before" },
+            onParameters: package => package.OverridenOptions.RunAsAdministrator = true);
+
+        Assert.False(result.RanLocally);
+        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+    }
+
+    [Fact]
+    public void AnUninstallPreviousStepIsNotRetriedWithoutItsVersion()
+    {
+        var manager = new PackageManagerBuilder()
+            .ConfigureManager(m => m.SetOperationHelper(new RetriesWithoutVersionHelper(m)))
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").WithVersion("1.0").Build();
+
+        using var cleanup = new VeredictProbingUninstallOperation(package) { KeepsLocalRoute = true };
+        Assert.Equal(OperationVeredict.Failure, cleanup.InvokeProcessVeredictForTests());
+        Assert.NotEqual(false, package.OverridenOptions.WinGet_SpecifyVersion);
+
+        // An uninstall the user asked for keeps the retry.
+        using var requested = new VeredictProbingUninstallOperation(package);
+        Assert.Equal(OperationVeredict.AutoRetry, requested.InvokeProcessVeredictForTests());
+    }
+
+    private sealed class RetriesWithoutVersionHelper(TestPackageManager manager) : BasePkgOperationHelper(manager)
+    {
+        protected override IReadOnlyList<string> _getOperationParameters(
+            IPackage package, InstallOptions options, OperationType operation) => [];
+
+        // As WinGet does when no manifest matches the installed version.
+        protected override OperationVeredict _getOperationResult(
+            IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode)
+        {
+            if (package.OverridenOptions.WinGet_SpecifyVersion is false)
+                return OperationVeredict.Failure;
+            package.OverridenOptions.WinGet_SpecifyVersion = false;
+            return OperationVeredict.AutoRetry;
+        }
+    }
+
+    private sealed class VeredictProbingUninstallOperation(IPackage package)
+        : UninstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true)
+    {
+        public OperationVeredict InvokeProcessVeredictForTests() =>
+            GetProcessVeredict(1, []).GetAwaiter().GetResult();
+    }
+
+    [Fact]
     public async Task ABrokerThatTimesOutBeforeAnythingIsSubmittedLetsTheRunGoHere()
     {
         var transport = new ScriptedBrokerTransport

@@ -127,6 +127,9 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// <summary>Whether the command passes neither a scope nor an architecture.</summary>
         public bool DropsArchitectureAndScope { get; init; }
 
+        /// <summary>Whether the command passes no scope, leaving the package manager to choose one.</summary>
+        public bool PassesNoScope { get; init; }
+
         /// <summary>Arguments the command adds on its own, beyond the custom ones in the options.</summary>
         public IReadOnlyList<string> AddedArguments { get; init; } = [];
     }

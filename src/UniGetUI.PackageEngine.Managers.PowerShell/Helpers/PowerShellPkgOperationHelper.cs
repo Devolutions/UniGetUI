@@ -44,6 +44,8 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
         return new LocalCommandShape
         {
             Scope = scope,
+            // After the retry for a command without -Scope, or an update with no scope to pass.
+            PassesNoScope = scope is null,
             AddedArguments = package.OverridenOptions.PowerShell_AllowClobber ? ["-AllowClobber"] : [],
         };
     }

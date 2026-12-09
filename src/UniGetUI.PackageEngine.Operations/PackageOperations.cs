@@ -193,6 +193,12 @@ namespace UniGetUI.PackageEngine.Operations
         // The package overrides as this run's last helper call left them, under OverridesLock.
         private OverridenInstallationOptions? _ownOverrides;
 
+        // The overrides this install was checked with, before its uninstall prerequisite ran.
+        private OverridenInstallationOptions? _overridesBeforePrerequisite;
+
+        // Whether this run runs here while delegation is on (OperationRoute.HeldToAgentPolicy).
+        private StrongBox<bool>? _runHeldToPolicy;
+
         private void NoteOwnOverrides() => _ownOverrides = Package.OverridenOptions;
 
         /// <summary>
@@ -269,15 +275,16 @@ namespace UniGetUI.PackageEngine.Operations
                 // what the uninstall learned on its retries (a Pip scope, elevation) is given back.
                 if (_uninstallPrerequisite is { } prerequisite)
                 {
-                    OverridenInstallationOptions? overridesBeforePrerequisite = null;
+                    // Normally taken when the install is checked (RefusalBeforeStartAsync), before
+                    // the prerequisite prepares anything; a prerequisite started on its own takes it here.
                     prerequisite.OperationStarting += (_, _) =>
                     {
                         lock (OverridesLock)
-                            overridesBeforePrerequisite ??= package.OverridenOptions;
+                            _overridesBeforePrerequisite ??= package.OverridenOptions;
                     };
                     prerequisite.OperationSucceeded += (_, _) =>
                     {
-                        if (overridesBeforePrerequisite is not { } before)
+                        if (_overridesBeforePrerequisite is not { } before)
                             return;
                         lock (OverridesLock)
                             package.OverridenOptions = GiveBackChangedOverrides(package.OverridenOptions, before);
@@ -599,7 +606,10 @@ namespace UniGetUI.PackageEngine.Operations
 
             // A run started outside MainThread (tests) has no route of its own yet.
             if (_runRoute is null || !OperationRoute.IsCurrent(_runRoute))
+            {
                 _runRoute = OperationRoute.Begin();
+                _runHeldToPolicy = OperationRoute.BeginPolicyHold();
+            }
 
             // Normally decided before the pre-operations; automatic retries keep that route.
             await ResolveRouteAsync();
@@ -771,6 +781,7 @@ namespace UniGetUI.PackageEngine.Operations
         protected override void OnRunStarting()
         {
             _runRoute = OperationRoute.Begin();
+            _runHeldToPolicy = OperationRoute.BeginPolicyHold();
             _overridesAtRunStart = Package.OverridenOptions;
             base.OnRunStarting();
         }
@@ -856,8 +867,11 @@ namespace UniGetUI.PackageEngine.Operations
                         NoteOwnOverrides();
                     if (result is not null)
                         return result.Value;
-                    // Resolution may have pinned an initially unversioned request before fallback.
+                    // Resolution may have pinned an initially unversioned request before fallback,
+                    // or added arguments (Cargo's preserved build settings): checked again.
                     PrepareProcessStartInfo();
+                    if (await LocalAttemptRefusalAsync(beforePreOperations: false) is { } fallbackRefusal)
+                        return FailWith(fallbackRefusal);
                 }
                 catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
                 {
@@ -914,6 +928,7 @@ namespace UniGetUI.PackageEngine.Operations
 
             _runRoutesThroughAgent = throughAgent;
             _runRoute?.Value = throughAgent;
+            _runHeldToPolicy?.Value = _runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package));
         }
 
         /// <summary>
@@ -935,8 +950,9 @@ namespace UniGetUI.PackageEngine.Operations
                 NoteOwnOverrides();
             }
             // Asked of the command that would run here, which some managers make elevated only
-            // while building it; the Agent is then asked with its own request.
-            bool needsElevation = ProbeLocalAttemptNeedsElevation();
+            // while building it; the Agent is then asked with its own request, and the policy
+            // about the local one as that command builds it.
+            (bool needsElevation, LocalPolicyRequest local) = ProbeLocalAttempt();
             // Running it here takes approving the elevation prompt only when it needs elevation.
             // Anyone can run the rest here, Agent or not, so the Agent is no boundary for them.
             if (needsElevation && !CanRunLocallyInsteadOfBroker())
@@ -966,11 +982,10 @@ namespace UniGetUI.PackageEngine.Operations
                     // The Agent cannot take this request, whatever its policy says: run it here
                     // as a request no rule covers would be, if the policy can be asked about it
                     // and does not decide against running it as it would run here.
-                    if (BuildBareBrokerRequest() is not { } bare)
+                    if (BuildBareBrokerRequest() is null || local.Request is not { } bare)
                         return null;
 
                     evaluating = true;
-                    UseLocalCommand(bare);
                     if (!LetsItRunHere(await EvaluateAsync(bare, elevatedHere)))
                         return null;
 
@@ -992,13 +1007,16 @@ namespace UniGetUI.PackageEngine.Operations
 
                 // What runs here may differ from the Agent's request: its privileges, its version,
                 // which the manager picks when nothing pins it, and what the local command selects
-                // (PowerShell's scope, for one). No rule may refuse that.
-                bool commandDiffers = UseLocalCommand(request);
-                if ((elevatedHere != RequiresAdminRights() || commandDiffers)
-                    && !LetsItRunHere(await EvaluateAsync(request, elevatedHere)))
+                // (PowerShell's scope, for one). No rule may refuse that. A local command the Agent
+                // could not check would fail its first attempt, after the pre-operations.
+                if (local.Request is not { } localRequest)
+                    return null;
+                string localKey = PolicyRequestKey(localRequest, elevatedHere);
+                if (localKey != PolicyRequestKey(request, RequiresAdminRights())
+                    && !LetsItRunHere(await EvaluateAsync(localRequest, elevatedHere)))
                     return null;
 
-                _policyCheckedRequest = PolicyRequestKey(request, elevatedHere);
+                _policyCheckedRequest = localKey;
                 return (CoreTools.Translate("No rule of the Devolutions Agent policy covers this operation, so UniGetUI will run it itself and ask for administrator approval if it is needed."),
                     "no policy rule covers the request");
             }
@@ -1091,6 +1109,21 @@ namespace UniGetUI.PackageEngine.Operations
                 }
             }
 
+            // Programs a retry closes before running here, like the kill actions in the options.
+            List<string> closes = [.. _closeRunningAppProcessNames];
+            closes.AddRange(_lockingProcessesToClose.Select(process =>
+                process.ExecutableName.Length > 0 ? process.ExecutableName
+                : process.AppName.Length > 0 ? process.AppName
+                : $"PID {process.ProcessId}"));
+            foreach (string close in closes)
+            {
+                request.Options.KillBeforeOperation ??= [];
+                if (request.Options.KillBeforeOperation.Contains(close, StringComparer.OrdinalIgnoreCase))
+                    continue;
+                request.Options.KillBeforeOperation = [.. request.Options.KillBeforeOperation, close];
+                changed = true;
+            }
+
             if (shape is null)
                 return changed;
 
@@ -1107,6 +1140,14 @@ namespace UniGetUI.PackageEngine.Operations
                     request.Package.Architecture = null;
                     changed = true;
                 }
+                if (request.Options.Scope is not null)
+                {
+                    request.Options.Scope = null;
+                    changed = true;
+                }
+            }
+            else if (shape.PassesNoScope)
+            {
                 if (request.Options.Scope is not null)
                 {
                     request.Options.Scope = null;
@@ -1140,8 +1181,15 @@ namespace UniGetUI.PackageEngine.Operations
         private async Task<BrokerFailureDescription?> LocalAttemptRefusalAsync(bool beforePreOperations)
         {
             bool insteadOfAgent = _runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package));
-            bool needsElevation = insteadOfAgent
-                && (beforePreOperations ? ProbeLocalAttemptNeedsElevation() : LocalAttemptNeedsElevation());
+            LocalPolicyRequest? probed = null;
+            bool needsElevation = false;
+            if (insteadOfAgent && beforePreOperations)
+            {
+                (needsElevation, LocalPolicyRequest request) = ProbeLocalAttempt();
+                probed = request;
+            }
+            else if (insteadOfAgent)
+                needsElevation = LocalAttemptNeedsElevation();
             if (needsElevation && !CanRunLocallyInsteadOfBroker())
             {
                 Line(
@@ -1153,7 +1201,7 @@ namespace UniGetUI.PackageEngine.Operations
                         "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account."));
             }
 
-            return await LocalAttemptPolicyRefusalAsync(needsElevation);
+            return await LocalAttemptPolicyRefusalAsync(needsElevation, probed);
         }
 
         /// <summary>Whether a policy decision lets an operation run here: it allows it, or no rule covers it.</summary>
@@ -1224,20 +1272,19 @@ namespace UniGetUI.PackageEngine.Operations
         /// refuses this copy of UniGetUI or lost its policy lets the attempt run, as it would have
         /// let the run go here.
         /// </summary>
-        private async Task<BrokerFailureDescription?> LocalAttemptPolicyRefusalAsync(bool needsElevation)
+        private async Task<BrokerFailureDescription?> LocalAttemptPolicyRefusalAsync(
+            bool needsElevation,
+            LocalPolicyRequest? prebuilt = null)
         {
             bool keepsLocalRoute = KeepsLocalRoute && IsBrokerEligible(Package);
             if (!keepsLocalRoute && !(_runsHereInsteadOfAgent && _policyCheckedRequest is not null))
                 return null;
 
             bool elevatedHere = needsElevation || ProcessIsElevated();
-            PackageOperationRequest request;
-            try
+            LocalPolicyRequest local = prebuilt ?? BuildLocalPolicyRequest();
+            if (local.Request is not { } request)
             {
-                request = BuildPolicyRequest();
-            }
-            catch (Exception ex) when (ex is BrokerRequestValidationException or InvalidOperationException)
-            {
+                Exception ex = local.Error!;
                 string issues = ex is BrokerRequestValidationException rejected
                     ? string.Join(" ", rejected.Issues)
                     : ex.Message;
@@ -1249,7 +1296,6 @@ namespace UniGetUI.PackageEngine.Operations
                         issues));
             }
 
-            UseLocalCommand(request);
             string key = PolicyRequestKey(request, elevatedHere);
             if (key == _policyCheckedRequest)
                 return null;
@@ -1670,15 +1716,38 @@ namespace UniGetUI.PackageEngine.Operations
         /// holds the package's overrides lock, which every helper call of an operation on this
         /// package that can change them also takes, so what it gives back is its own change.
         /// </summary>
-        private bool ProbeLocalAttemptNeedsElevation()
+        /// <summary>
+        /// Builds the local command only to see whether it needs elevation, and the request the
+        /// policy is asked about for it while what building it changed (elevation, for one) still
+        /// holds; then gives those changes back.
+        /// </summary>
+        private (bool NeedsElevation, LocalPolicyRequest Request) ProbeLocalAttempt()
         {
             lock (OverridesLock)
             {
                 var before = Package.OverridenOptions;
                 bool needsElevation = LocalAttemptNeedsElevation();
+                LocalPolicyRequest request = BuildLocalPolicyRequest();
                 Package.OverridenOptions = GiveBackChangedOverrides(Package.OverridenOptions, before);
                 NoteOwnOverrides();
-                return needsElevation;
+                return (needsElevation, request);
+            }
+        }
+
+        /// <summary>The request the policy is asked about for running this attempt here, or why none can be built.</summary>
+        private readonly record struct LocalPolicyRequest(PackageOperationRequest? Request, Exception? Error);
+
+        private LocalPolicyRequest BuildLocalPolicyRequest()
+        {
+            try
+            {
+                PackageOperationRequest request = BuildPolicyRequest();
+                UseLocalCommand(request);
+                return new LocalPolicyRequest(request, null);
+            }
+            catch (Exception ex) when (ex is BrokerRequestValidationException or InvalidOperationException)
+            {
+                return new LocalPolicyRequest(null, ex);
             }
         }
 
@@ -2226,6 +2295,7 @@ namespace UniGetUI.PackageEngine.Operations
             OperationVeredict veredict;
             lock (OverridesLock)
             {
+                bool? specifiedVersion = Package.OverridenOptions.WinGet_SpecifyVersion;
                 veredict = Package.Manager.OperationHelper.GetResult(
                     Package,
                     CommandRole,
@@ -2233,6 +2303,20 @@ namespace UniGetUI.PackageEngine.Operations
                     ReturnCode,
                     Options
                 );
+                // An uninstall-previous step names the superseded version: retried without it,
+                // it could select the copy the update just installed.
+                if (KeepsLocalRoute && CommandRole is OperationType.Uninstall
+                    && veredict is OperationVeredict.AutoRetry
+                    && specifiedVersion is not false && Package.OverridenOptions.WinGet_SpecifyVersion is false)
+                {
+                    var overrides = Package.OverridenOptions;
+                    overrides.WinGet_SpecifyVersion = specifiedVersion;
+                    Package.OverridenOptions = overrides;
+                    Line(
+                        $"Version {Package.VersionString} of {Package.Id} cannot be found to uninstall it, and UniGetUI does not uninstall it without naming its version.",
+                        LineType.Error);
+                    veredict = OperationVeredict.Failure;
+                }
                 NoteOwnOverrides();
             }
 
@@ -2866,6 +2950,12 @@ namespace UniGetUI.PackageEngine.Operations
 
         protected override async Task<string?> RefusalBeforeStartAsync()
         {
+            if (_uninstallPrerequisite is not null)
+            {
+                lock (OverridesLock)
+                    _overridesBeforePrerequisite = Package.OverridenOptions;
+            }
+
             if (RefusalBeforeStart() is { } refusal)
                 return refusal;
 

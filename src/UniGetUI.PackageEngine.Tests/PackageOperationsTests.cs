@@ -5013,6 +5013,58 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task AnUpdateTheManagerElevatesForTheAgentIsAskedAboutElevatedOnly()
+    {
+        // WinGet elevates a machine-scope installer on the Agent's route too: its update never
+        // sends the unelevated request a rule denies, so that rule does not refuse it.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                ? null
+                : RuleDenial("no-standard-contoso"),
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ElevatesForTheAgentHelper(m));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.False(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions(), CancellationToken.None));
+            var request = Assert.Single(transport.EvaluatedRequests);
+            Assert.Equal(BrokerApiElevation.Elevated, request.Client?.RequestedElevation);
+            // Asking changed nothing on the package.
+            Assert.Null(package.OverridenOptions.RunAsAdministrator);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    private sealed class ElevatesForTheAgentHelper(TestPackageManager manager) : BasePkgOperationHelper(manager)
+    {
+        public override void ApplyElevationRequirements(IPackage package, InstallOptions options, OperationType operation)
+        {
+            if (OperationRoute.ThroughAgent is true)
+                package.OverridenOptions.RunAsAdministrator = true;
+        }
+
+        protected override IReadOnlyList<string> _getOperationParameters(
+            IPackage package, InstallOptions options, OperationType operation) => [];
+
+        protected override OperationVeredict _getOperationResult(
+            IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode) =>
+            OperationVeredict.Success;
+    }
+
+    [Fact]
     public async Task AnElevationLearnedHereDoesNotSkipTheUnelevatedRequest()
     {
         // A Chocolatey update run here learned to elevate, but its saved options do not ask for

@@ -530,6 +530,26 @@ public sealed class ElevatedUpdatesTests
         Assert.Single(ElevatedUpdatesRule.WithoutRule(policy).Rules, rule => rule.Id == ElevatedUpdatesRule.RuleId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANoteNamingWhatAllowsThemAlsoWarnsAboutWinGetWhenDelegationStarts(bool allowByDefault)
+    {
+        PolicyEditorDraftDocument policy = allowByDefault ? Draft() : Draft(AllowRule("allow-everything"));
+        if (allowByDefault)
+            policy.Enforcement.DefaultDecision = Decision.Allow;
+        var harness = new Harness(Active(policy));
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.True(status.TurningOnStartsDelegation);
+        Assert.EndsWith(ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden(), DevolutionsAgentSectionViewModel.DescribeNote(status));
+
+        harness.Delegation = true;
+        status = await harness.Setting.ReadAsync(CancellationToken.None);
+        Assert.DoesNotContain(ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden(), DevolutionsAgentSectionViewModel.DescribeNote(status));
+    }
+
     [Fact]
     public async Task TheNoteSaysWhyASwitchThatIsOnCannotBeTurnedOff()
     {

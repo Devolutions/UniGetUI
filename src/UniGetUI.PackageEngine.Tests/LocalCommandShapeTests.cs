@@ -1,9 +1,11 @@
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Managers.BunManager;
 using UniGetUI.PackageEngine.Managers.CargoManager;
+using UniGetUI.PackageEngine.Managers.DotNetManager;
 using UniGetUI.PackageEngine.Managers.NpmManager;
 using UniGetUI.PackageEngine.Managers.PipManager;
 #if WINDOWS
+using UniGetUI.PackageEngine.Managers.ChocolateyManager;
 using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
 #endif
@@ -47,6 +49,27 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
+    public void AnNpmAliasUninstallSelectsItsLocalName()
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("eslint-v9:eslint@9.0.0").Build();
+
+        Assert.Equal("eslint-v9",
+            manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.PackageId);
+    }
+
+    [Fact]
+    public void DotNetToolInstallsMayUseAnySource()
+    {
+        var manager = new DotNet();
+        var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
+
+        Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.SelectsAnySource);
+        Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.SelectsAnySource);
+        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
+    }
+
+    [Fact]
     public void PipAddsBreakSystemPackagesAfterItsRetry()
     {
         var manager = new Pip();
@@ -60,6 +83,27 @@ public sealed class LocalCommandShapeTests
     }
 
 #if WINDOWS
+    [Fact]
+    public void ChocolateyInstallsMayUseAnySource()
+    {
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+
+        Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.SelectsAnySource);
+        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
+    }
+
+    [Fact]
+    public void PowerShellUpdateAndUninstallPassNoScope()
+    {
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module")
+            .WithOptions(new OverridenInstallationOptions(scope: PackageScope.Machine)).Build();
+
+        foreach (var operation in new[] { OperationType.Update, OperationType.Uninstall })
+            Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation)?.PassesNoScope);
+    }
+
     [Fact]
     public void PowerShellWithoutItsScopeParameterPassesNoScope()
     {

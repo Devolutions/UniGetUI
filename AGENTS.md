@@ -385,18 +385,25 @@ since the manager may install a newer release than the one listed), and whatever
 helper says its command selects (`IPackageOperationHelper.DescribeLocalCommand`): WinGet's
 local-identifier retry, which names the installed entry without scope or architecture;
 PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
-after its retry without `-Scope`, and its `-AllowClobber` retry; Pip's `--break-system-packages`
-retry; the version npm, Bun and Cargo pin. Programs a retry closes first are asked about as kill
+for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, and its `-AllowClobber`
+retry; Pip's `--break-system-packages` retry; the version npm, Bun and Cargo pin, and the local
+name an npm alias uninstall selects. Arguments a retry adds are refused, as a request the Agent
+cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
+package from any configured source (`SelectsAnySource`: Chocolatey and .NET Tool installs and
+updates) is asked about with each source the manager lists, and a rule denying any of them keeps
+the Agent's route. Programs a retry closes first are asked about as kill
 actions. The local request is built while what building the command changed (elevation, for one)
 still holds, so a command the Agent could not check keeps the Agent's route instead of failing
 after its pre-operations. A run held to the policy this way is marked
 (`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
-from the repository the policy was asked about. A managed installer that falls back to its process
+from the repository the policy was asked about, and so does Windows PowerShell's `Install-Module`. A managed installer that falls back to its process
 command is checked again, since it may have changed it (Cargo's preserved build arguments). An
 explicit rule against any of it keeps the Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
 differently, such as a retry that changes the privileges (Chocolatey), the scope (Pip) or the
 arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
-refusal, or when the Agent cannot check it or does not answer, each with its own message.
+refusal, or when the Agent cannot check it or does not answer, each with its own message. Only a
+step not checked before runs when the Agent is away; one that differs from what the policy
+allowed does not.
 
 Whether an operation needs elevation here is asked of the command that would run here
 (`LocalAttemptNeedsElevation`), since some managers add it only while building that command
@@ -434,7 +441,8 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   refused before that uninstall runs unless the Agent allows the installation, so a denied
   reinstall never leaves the package removed. What the uninstall changed in the overrides, as they
   stood when the install was checked (a Pip scope, elevation), is given back once it succeeds, so
-  the install runs as it was checked.
+  the install runs as it was checked. An install built for the local route keeps them (Scoop's
+  `--global` retry, for one), and each of its attempts is checked as it runs.
 - Whether an operation is built for the Agent is read once, so its fixed actions always match.
 - Programs locking the package's files are offered to be closed only after a run here, and closed
   only by a retry that runs here.

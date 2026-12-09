@@ -5,6 +5,7 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Structs;
 using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
@@ -84,6 +85,13 @@ internal sealed partial class ChocolateyPkgOperationHelper : BasePkgOperationHel
 
     public ChocolateyPkgOperationHelper(Chocolatey manager)
         : base(manager) { }
+
+    // choco install and upgrade search every configured source unless told, and an installed package's source is not recorded: the policy is asked about each configured source.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation) =>
+        operation is OperationType.Uninstall ? null : new LocalCommandShape { SelectsAnySource = true };
 
     internal static Func<IPackageManager, string?> FindChocolateyRoot { get; set; } =
         manager =>

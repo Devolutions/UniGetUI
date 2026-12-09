@@ -15,6 +15,13 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
         InstallOptions options,
         OperationType operation)
     {
+        // An alias uninstall selects the alias's local name, not the aliased id.
+        if (operation is OperationType.Uninstall)
+        {
+            string localName = ResolveLocalName(package.Id);
+            return localName != package.Id ? new LocalCommandShape { PackageId = localName } : null;
+        }
+
         string version = operation switch
         {
             OperationType.Install => ResolveRequestedVersion(package, options),

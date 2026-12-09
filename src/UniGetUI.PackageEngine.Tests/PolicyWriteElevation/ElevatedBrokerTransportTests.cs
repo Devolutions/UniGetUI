@@ -371,6 +371,48 @@ public class ElevatedBrokerTransportTests
     }
 
     [Fact]
+    public async Task Preverification_RetriesIdentifyingAPipeServerThatWasBrieflyUnavailable()
+    {
+        int probes = 0;
+        string? verifiedImage = null;
+
+        using VerifiedBrokerExecutable? verified = await VerifiedBrokerExecutable.CreateAsync(
+            _ => Task.FromResult(++probes < 3 ? null : AgentImage),
+            image =>
+            {
+                verifiedImage = image;
+                return new NoopDisposable();
+            },
+            attempts: 3,
+            retryDelay: TimeSpan.Zero,
+            CancellationToken.None);
+
+        Assert.Equal(3, probes);
+        Assert.Equal(AgentImage, verifiedImage);
+        Assert.True(verified!.IsVerified(AgentImage));
+    }
+
+    [Fact]
+    public async Task Preverification_GivesUpIdentifyingAfterItsAttempts()
+    {
+        int probes = 0;
+
+        VerifiedBrokerExecutable? verified = await VerifiedBrokerExecutable.CreateAsync(
+            _ =>
+            {
+                probes++;
+                return Task.FromResult<string?>(null);
+            },
+            _ => throw new InvalidOperationException("Nothing to verify."),
+            attempts: 3,
+            retryDelay: TimeSpan.Zero,
+            CancellationToken.None);
+
+        Assert.Null(verified);
+        Assert.Equal(3, probes);
+    }
+
+    [Fact]
     public async Task PipeServerProbe_SendsNothing()
     {
         string pipeName = $"unigetui-policy-broker-{Guid.NewGuid():N}";

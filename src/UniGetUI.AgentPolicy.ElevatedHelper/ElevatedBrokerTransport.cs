@@ -236,14 +236,40 @@ internal sealed class VerifiedBrokerExecutable : IDisposable
     /// leaves verification to the connection, and throws a
     /// <see cref="BrokerClientErrorKind.ServerVerificationFailed"/> failure when it is untrusted.
     /// </summary>
-    public static async Task<VerifiedBrokerExecutable?> CreateAsync(
+    public static Task<VerifiedBrokerExecutable?> CreateAsync(
         string path,
+        CancellationToken cancellationToken) =>
+        CreateAsync(
+            token => ElevatedBrokerTransport.FindPipeServerImageAsync(ElevatedBrokerTransport.Options, token),
+            executable => ElevatedBrokerTransport.VerifyExecutable(executable, path, cancellationToken),
+            IdentificationAttempts,
+            IdentificationRetryDelay,
+            cancellationToken);
+
+    internal const int IdentificationAttempts = 3;
+    internal static readonly TimeSpan IdentificationRetryDelay = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Retries identifying the pipe server, which fails while the pipe is briefly unavailable,
+    /// so that verification stays out of the connected pipe's few-second deadline whenever it can.
+    /// </summary>
+    internal static async Task<VerifiedBrokerExecutable?> CreateAsync(
+        Func<CancellationToken, Task<string?>> findImage,
+        Func<string, IDisposable> verifyExecutable,
+        int attempts,
+        TimeSpan retryDelay,
         CancellationToken cancellationToken)
     {
-        string? image = await ElevatedBrokerTransport
-            .FindPipeServerImageAsync(ElevatedBrokerTransport.Options, cancellationToken)
-            .ConfigureAwait(false);
-        return Create(image, executable => ElevatedBrokerTransport.VerifyExecutable(executable, path, cancellationToken));
+        string? image = null;
+        for (int attempt = 1; image is null && attempt <= attempts; attempt++)
+        {
+            if (attempt > 1)
+                await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(false);
+
+            image = await findImage(cancellationToken).ConfigureAwait(false);
+        }
+
+        return Create(image, verifyExecutable);
     }
 
     /// <param name="verifyExecutable">

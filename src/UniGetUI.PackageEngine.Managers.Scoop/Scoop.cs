@@ -211,6 +211,10 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                     KnowsPackageCount = true,
                     KnowsUpdateDate = true,
                 },
+                // Scoop has no lock of its own. When it was last updated more than three hours
+                // ago, "scoop install" and "scoop update <app>" first update Scoop and its buckets,
+                // and two of them doing so at once fail on their concurrent "git pull"s.
+                SerializesOperations = true,
                 SupportsProxy = ProxySupport.No,
                 SupportsProxyAuth = false,
                 KnowsPackageReleaseDate = PackageReleaseDateSupport.No,

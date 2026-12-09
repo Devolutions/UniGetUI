@@ -173,12 +173,23 @@ public class BrokerPolicyTransportTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("x")]
-    public async Task PolicyManagementTransport_RejectsBodyBeyondDeclaredLength(string? trailing)
+    [InlineData(null, null, "AccessDenied")]
+    [InlineData(" ", null, "InvalidResponse")]
+    [InlineData(null, " ", "InvalidResponse")]
+    public async Task PolicyManagementTransport_RejectsBodyBeyondDeclaredLength(
+        string? sameWrite,
+        string? trailing,
+        string expectedStatus)
     {
-        // Either in the same write as the body, or after the declared body was read.
-        string response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}" + (trailing is null ? "x" : "");
+        // A valid structured denial, so that only data beyond Content-Length, in the same write as
+        // the body or after it was read, can make the response invalid.
+        string body = BrokerSerializer.Serialize(new ErrorResponse
+        {
+            Server = new ServerContext { ServerVersion = "tests", Transport = Transport.HttpNamedPipe },
+            Code = ErrorCode.Forbidden,
+            Message = "structured denial",
+        });
+        string response = HttpResponse(403, body) + sameWrite;
 
         string status = await WithPipeAsync(response, async (client, token) =>
         {
@@ -186,7 +197,7 @@ public class BrokerPolicyTransportTests
             return (await service.GetManagementAsync(token)).Status.ToString();
         }, BrokerPolicyManagementService.TransportOptions, trailing);
 
-        Assert.Equal("InvalidResponse", status);
+        Assert.Equal(expectedStatus, status);
     }
 
     [Fact]

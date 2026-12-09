@@ -40,6 +40,10 @@ namespace UniGetUI.PackageEngine.Managers.VcpkgManager
                 CanRunAsAdmin = true,
                 SupportsCustomSources = true,
                 CanListDependencies = true,
+                // vcpkg locks its installed tree while it installs, upgrades or removes, and a
+                // second vcpkg started meanwhile fails with "failed to take lock, another vcpkg
+                // may be running against the same directory" instead of waiting.
+                SerializesOperations = true,
                 SupportsProxy = ProxySupport.No,
                 SupportsProxyAuth = false,
                 KnowsPackageReleaseDate = PackageReleaseDateSupport.No,

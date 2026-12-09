@@ -70,8 +70,8 @@ public sealed class LocalCommandShapeTests
         DotNetPkgOperationHelper.ListSources = _ => feeds;
         try
         {
-            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf);
-            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf);
+            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf?.Invoke());
+            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke());
             Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
         }
         finally
@@ -129,13 +129,22 @@ public sealed class LocalCommandShapeTests
         ChocolateyPkgOperationHelper.ListSources = _ => sources;
         try
         {
-            Assert.Equal(sources, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf);
+            Assert.Equal(sources, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke());
             Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
         }
         finally
         {
             ChocolateyPkgOperationHelper.ListSources = original;
         }
+    }
+
+    [Theory]
+    [InlineData("internal - repo - https://packages.example.test/api/v2/ | Priority 0|Bypass Proxy - false|Self-Service - false|Admin Only - false")]
+    [InlineData("internal - C:\\feeds - archive | Priority 0|Bypass Proxy - false|Self-Service - false|Admin Only - false")]
+    public void ChocolateySourcesWhoseNameCannotBeToldApartAreNotGuessed(string line)
+    {
+        // Asked about as "internal", a source named "internal - repo" could escape a rule.
+        Assert.Throws<InvalidOperationException>(() => ChocolateySourceHelper.ParseConfiguredSources([line]));
     }
 
     [Fact]

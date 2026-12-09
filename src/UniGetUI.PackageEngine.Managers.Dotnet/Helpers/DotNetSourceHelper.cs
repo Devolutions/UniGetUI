@@ -90,12 +90,13 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
 
     /// <summary>
     /// Every enabled feed <c>dotnet tool</c> may use, under its key in the NuGet configuration and
-    /// under the name UniGetUI shows, read with the configuration files checked now. Throws when
+    /// under the name UniGetUI shows, read again now, so that a configuration file created since
+    /// the last read counts too, as it does for <c>dotnet tool</c>. Throws when
     /// the configuration cannot be read, rather than falling back to nuget.org alone.
     /// </summary>
     internal IReadOnlyList<LocalCommandSource> ListConfiguredSources()
     {
-        DotNetNuGetConfiguration configuration = GetConfiguration(checkFilesNow: true);
+        DotNetNuGetConfiguration configuration = GetConfiguration(reload: true);
         if (!configuration.CanBeReused)
             throw new InvalidOperationException($"Could not read the NuGet sources of {Manager.Name}");
         return PolicySources(configuration.ConfiguredSources, configuration.Sources);
@@ -111,12 +112,13 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
                 .Distinct(),
         ];
 
-    internal DotNetNuGetConfiguration GetConfiguration(bool checkFilesNow = false)
+    internal DotNetNuGetConfiguration GetConfiguration(bool reload = false)
     {
         lock (_configurationLock)
         {
-            if (_configuration is { } current
-                && current.IsCurrent(MaxConfigurationAge, checkFilesNow ? TimeSpan.Zero : ConfigurationFileCheckInterval))
+            if (!reload
+                && _configuration is { } current
+                && current.IsCurrent(MaxConfigurationAge, ConfigurationFileCheckInterval))
                 return current;
 
             _configuration = LoadConfiguration();

@@ -99,8 +99,8 @@ It is the list price whether or not you already own the app: the Store CLI canno
 like any other column, by right-clicking a column header. The Store reports no version before an
 app is installed, so its search results show **Available once installed** as their version.
 
-Installing an app you have not bought fails with a message saying it must first be bought in the
-Microsoft Store app.
+Installing an app you have not bought fails with the Store's own message, "You don't own this
+product. You can purchase it from the Microsoft Store app."
 
 The Store CLI supports searching the catalog, inspecting product details, listing installed Store apps,
 installing apps, and checking for and applying updates (`store update ... --apply`). It has no

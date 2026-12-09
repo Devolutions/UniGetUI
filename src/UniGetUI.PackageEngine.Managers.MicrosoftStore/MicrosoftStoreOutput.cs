@@ -457,8 +457,12 @@ internal static partial class MicrosoftStoreOutput
     internal static bool MentionsPurchaseRequired(IReadOnlyList<string> processOutput) =>
         processOutput.Any(line => IsPurchaseRequiredLine(StripAnsi(line)));
 
+    // store.exe prints "Error: You don't own this product. You can purchase it from the Microsoft
+    // Store app." and exits with 0; the apostrophe may be typographic.
     private static bool IsPurchaseRequiredLine(string line) =>
-        line.Contains("requires purchase", StringComparison.OrdinalIgnoreCase)
+        line.Contains("t own this product", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("do not own this product", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("requires purchase", StringComparison.OrdinalIgnoreCase)
         || line.Contains("purchase required", StringComparison.OrdinalIgnoreCase);
 
     private static BoxTable? ParseBoxTable(

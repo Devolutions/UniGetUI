@@ -368,6 +368,37 @@ public sealed class MicrosoftStoreManagerTests
         );
     }
 
+    [Fact]
+    public void UnownedPaidInstallShowsTheStoresOwnMessage()
+    {
+        // Verbatim store.exe output for an app the user has not bought, wrapped by the console.
+        string[] output =
+        [
+            "Installation of Forza Motorsport Premium Add-Ons Bundle:",
+            "Error: You don't own this product. You can purchase it from the Microsoft Store",
+            "app.",
+        ];
+        Assert.Equal(
+            OperationVeredict.Failure,
+            MicrosoftStoreOutput.EvaluateOperationOutput(OperationType.Install, output, returnCode: 0)
+        );
+        Assert.True(MicrosoftStoreOutput.MentionsPurchaseRequired(output));
+        Assert.True(MicrosoftStoreOutput.MentionsPurchaseRequired(["Error: You don’t own this product."]));
+        Assert.False(MicrosoftStoreOutput.MentionsPurchaseRequired(["Error: Could not find installed product metadata."]));
+
+        var manager = new MicrosoftStore();
+        var pkg = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("9N5MZM3J3LCQ")
+            .WithName("Forza Motorsport Premium Add-Ons Bundle")
+            .Build();
+        Assert.Equal(
+            "You don't own this product. You can purchase it from the Microsoft Store app.",
+            manager.OperationHelper.GetFailureExplanation(pkg, OperationType.Install, output, 0)
+        );
+        Assert.Null(manager.OperationHelper.GetFailureExplanation(pkg, OperationType.Update, output, 0));
+    }
+
     // MSIX packages registered for the test "machine": the AV1 extension and Spotify and
     // Windows Terminal; HEVC and the Russian language pack are listed by `store installed` but
     // have no package here, as a Win32 Store app would not.

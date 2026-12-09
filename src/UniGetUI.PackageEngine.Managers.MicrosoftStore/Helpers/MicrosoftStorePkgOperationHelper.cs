@@ -93,11 +93,11 @@ internal sealed class MicrosoftStorePkgOperationHelper : BasePkgOperationHelper,
         if (operation is not OperationType.Install)
             return null;
 
+        // The Store's own wording, kept translatable: store.exe prints it in English only.
         if (MicrosoftStoreOutput.MentionsPurchaseRequired(processOutput))
         {
             return CoreTools.Translate(
-                "{0} must be bought in the Microsoft Store app before it can be installed",
-                package.Name
+                "You don't own this product. You can purchase it from the Microsoft Store app."
             );
         }
 

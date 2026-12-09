@@ -1,9 +1,14 @@
+using Devolutions.Now.Policy.Api;
 using UniGetUI.Avalonia.Infrastructure;
+using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSettings;
+using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
+using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation;
 using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Managers.NpmManager;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.Tests.PolicyEditor;
 
 namespace UniGetUI.Tests;
 
@@ -14,6 +19,40 @@ public sealed class ElevatedUpdatesTipTests
         var manager = new Npm();
         return new Package("Example tool", "example.tool", "1.0", "2.0",
             new ManagerSource(manager, "npm", new Uri("https://example.test/feed")), manager);
+    }
+
+    private static ElevatedUpdatesStatus StatusWith(PolicyManagementSnapshot snapshot)
+    {
+        snapshot.WriteCapability = PolicyWriteCapability.Writable;
+        return new ElevatedUpdatesStatus(
+            new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.Retrieved, snapshot),
+            PolicyWriteElevationEligibility.Eligible,
+            ElevatedUpdatesRule.Inspect(null),
+            DelegationEnabled: false);
+    }
+
+    [Fact]
+    public async Task AFreshAgentWithoutAPolicyIsOfferedTheTipWithoutAskingIt()
+    {
+        // Without a valid policy the Agent refuses to evaluate anything: asking it would fail.
+        bool asked = false;
+
+        bool offered = await ElevatedUpdatesTip.MayOfferAsync(
+            StatusWith(PolicyEditorTestFixtures.BuildMissingManagement()),
+            () => { asked = true; throw new InvalidOperationException("The Agent has no policy."); });
+
+        Assert.True(offered);
+        Assert.False(asked);
+    }
+
+    [Fact]
+    public async Task AnActivePolicyIsAskedWhetherItDeniesTheUpdate()
+    {
+        var status = StatusWith(PolicyEditorTestFixtures.BuildActiveManagement());
+        Assert.True(status.CanTurnOn);
+
+        Assert.False(await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(true)));
+        Assert.True(await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(false)));
     }
 
     [Fact]

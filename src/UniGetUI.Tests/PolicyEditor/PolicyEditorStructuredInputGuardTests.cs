@@ -1269,6 +1269,18 @@ public class PolicyEditorStructuredInputGuardTests
     }
 
     [Fact]
+    public void BusyRejection_KeepsItsGuidanceWhenOnlyTheDiagnosticRemains()
+    {
+        // Switching editor modes clears the error code but keeps a write's diagnostic.
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
+            PolicyWriteFailureKind.BrokerRejected,
+            null,
+            nameof(ErrorCode.BrokerBusy));
+
+        Assert.Contains("too many requests", message);
+    }
+
+    [Fact]
     public void UnsentBrokerRejection_SaysNothingWasSavedRatherThanUnknown()
     {
         string message = PolicyEditorDialogViewModel.DescribeWriteFailure(

@@ -476,7 +476,8 @@ public sealed class PolicyEditorDialogViewModel : ObservableObject, IDisposable
                 when diagnosticCode == UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation.PolicyElevationProtocol.BrokerNotReachedErrorCode =>
                 CoreTools.Translate("UniGetUI could not connect to the Devolutions Agent package broker in time, so the policy was not sent. No changes were saved. Try again in a moment."),
             PolicyWriteFailureKind.BrokerRejected or PolicyWriteFailureKind.None
-                when errorCode == ErrorCode.BrokerBusy =>
+                when errorCode == ErrorCode.BrokerBusy
+                    || diagnosticCode == nameof(ErrorCode.BrokerBusy) =>
                 CoreTools.Translate("Devolutions Agent is handling too many requests right now. No changes were saved. Wait a moment, then try again."),
             PolicyWriteFailureKind.BrokerRejected
                 when errorCode == ErrorCode.MalformedDraft =>

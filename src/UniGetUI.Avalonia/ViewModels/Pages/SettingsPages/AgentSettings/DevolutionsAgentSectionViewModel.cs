@@ -107,6 +107,11 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     {
         if (_applyingFromStatus) return;
         _setDelegation(value);
+        _announce(
+            CoreTools.Translate("{0} is now {1}",
+                CoreTools.Translate("Delegate package operations to the Devolutions Agent broker"),
+                value ? CoreTools.Translate("Enabled") : CoreTools.Translate("Disabled")),
+            AutomationLiveSetting.Polite);
         _ = RefreshAsync();
     }
 
@@ -225,6 +230,24 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         if (!status.AgentAvailable)
             return "";
 
+        // What keeps the switch from being turned on, or what it lets through, comes first: it
+        // matters more than which rule allows the updates.
+        if (ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason
+            && (!status.IsOn || status.Inspection.State == ElevatedUpdatesPolicyState.BlockedByRule))
+            return reason;
+
+        if (status.IsOn && status.Inspection.AuditMode)
+        {
+            return CoreTools.Translate(
+                "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.");
+        }
+
+        if (status.IsOn && status.Inspection.OutsideValidityWindow)
+        {
+            return CoreTools.Translate(
+                "The package policy is outside its validity dates, so Devolutions Agent refuses every operation until it is valid again.");
+        }
+
         switch (status.Inspection.State)
         {
             case ElevatedUpdatesPolicyState.AllowedByOtherRule:
@@ -237,16 +260,6 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                     : CoreTools.Translate("The policy already allows every operation that no rule denies.");
         }
 
-        if (ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason
-            && (!status.IsOn || status.Inspection.State == ElevatedUpdatesPolicyState.BlockedByRule))
-            return reason;
-
-        if (status.IsOn && status.Inspection.AuditMode)
-        {
-            return CoreTools.Translate(
-                "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.");
-        }
-
         // Explain only a switch that cannot be changed: one that can needs no note.
         if (status.CanTurnOn || status.CanTurnOff)
             return "";
@@ -254,9 +267,13 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         if (status.Snapshot is { State: PolicyManagementState.Invalid })
             return CoreTools.Translate("Correct the package policy before changing this setting.");
 
-        if (status.Snapshot?.WriteCapability != PolicyWriteCapability.Writable)
-            return CoreTools.Translate("Devolutions Agent does not allow changes to its package policy on this computer.");
+        if (status.Snapshot is { WriteCapability: not PolicyWriteCapability.Writable } readOnly)
+        {
+            return readOnly.ReadOnlyReason is { } readOnlyReason
+                ? AgentPolicyInspectorViewModel.GetAgentReadOnlyReason(readOnlyReason)
+                : CoreTools.Translate("Devolutions Agent does not allow changes to its package policy on this computer.");
+        }
 
-        return CoreTools.Translate("Policy changes are disabled because this UniGetUI installation is not administrator-protected. Reinstall UniGetUI for all users in an administrator-protected location to enable them.");
+        return AgentPolicyInspectorViewModel.GetElevationEligibilityReason(status.WriteEligibility.Status);
     }
 }

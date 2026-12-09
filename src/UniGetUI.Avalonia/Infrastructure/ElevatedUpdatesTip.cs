@@ -7,6 +7,7 @@ using UniGetUI.Avalonia.Views;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
+using UniGetUI.PackageEngine.AgentBroker;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageOperations;
 
@@ -28,10 +29,14 @@ internal static class ElevatedUpdatesTip
         update.OperationSucceeded += (_, _) => _ = ConsiderAsync(update);
     }
 
+    // Only an update the Agent could have run: its manager is one the broker supports, and its
+    // source is not a virtual one (the Local PC source), which the broker never takes.
     internal static bool IsWorthSuggestingAfter(PackageOperation operation) =>
         !Settings.Get(Settings.K.ElevatedUpdatesTipShown)
         && !operation.RanThroughAgent
         && operation.WillRunElevated
+        && BrokerRequestBuilder.SupportsManager(operation.Package.Manager.Name)
+        && !operation.Package.Source.IsVirtualManager
         && !CoreTools.IsAdministrator();
 
     private static async Task ConsiderAsync(PackageOperation operation)

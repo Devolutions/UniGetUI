@@ -545,6 +545,172 @@ public sealed class ElevatedUpdatesTests
             DevolutionsAgentSectionViewModel.DescribeStatus(status).Title);
     }
 
+    [Fact]
+    public void AnAllowRuleLimitedToElevatedRequestsDoesNotCount()
+    {
+        // Chocolatey's first, unelevated request would miss it and run here, retry included.
+        PolicyEditorDraftRule elevatedOnly = AllowRule("allow-elevated");
+        elevatedOnly.Match.ExecutionElevation = [Elevation.Elevated];
+
+        Assert.Equal(ElevatedUpdatesPolicyState.NotAllowed, ElevatedUpdatesRule.Inspect(Draft(elevatedOnly)).State);
+
+        elevatedOnly.Match.ExecutionElevation = [Elevation.Standard, Elevation.Elevated];
+        Assert.Equal(ElevatedUpdatesPolicyState.AllowedByOtherRule, ElevatedUpdatesRule.Inspect(Draft(elevatedOnly)).State);
+    }
+
+    [Fact]
+    public void APolicyOutsideItsValidityDatesIsReported()
+    {
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());
+        policy.Metadata.ValidUntil = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+
+        Assert.True(ElevatedUpdatesRule.Inspect(policy, DateTimeOffset.Parse("2026-06-01T00:00:00Z")).OutsideValidityWindow);
+        Assert.False(ElevatedUpdatesRule.Inspect(policy, DateTimeOffset.Parse("2025-06-01T00:00:00Z")).OutsideValidityWindow);
+
+        policy.Metadata.ValidUntil = null;
+        policy.Metadata.ValidFrom = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+        Assert.True(ElevatedUpdatesRule.Inspect(policy, DateTimeOffset.Parse("2025-06-01T00:00:00Z")).OutsideValidityWindow);
+    }
+
+    [Fact]
+    public async Task AnExpiredPolicyKeepsItFromBeingTurnedOn()
+    {
+        PolicyEditorDraftDocument policy = Draft();
+        policy.Metadata.ValidUntil = DateTimeOffset.Parse("2020-01-01T00:00:00Z");
+        var harness = new Harness(Active(policy));
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.False(status.CanTurnOn);
+        Assert.Contains("validity dates", DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(0, harness.Write.CallCount);
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task TurningOffFailsWhenThePolicyCannotBeRead()
+    {
+        var harness = new Harness(new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.AgentUnavailable))
+        {
+            Delegation = true,
+        };
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOffAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.True(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task TurningOffFailsWhenThePolicyReadAgainAllowsTheUpdatesAnotherWay()
+    {
+        PolicyEditorDraftDocument allowByDefault = Draft();
+        allowByDefault.Enforcement.DefaultDecision = Decision.Allow;
+        var harness = new Harness(
+            Active(ElevatedUpdatesRule.WithRule(Draft())),
+            Active(ElevatedUpdatesRule.WithRule(Draft())),
+            Active(allowByDefault))
+        {
+            Delegation = true,
+        };
+        harness.Write.Outcomes.Enqueue(PolicyWriteOutcome.Failure(
+            PolicyWriteFailureKind.BrokerRejected,
+            new ErrorResponse { Code = ErrorCode.StalePolicyStoreToken }));
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOffAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(1, harness.Write.CallCount);
+        Assert.True(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task AuditModeIsExplainedBeforeTheRuleThatAllowsTheUpdates()
+    {
+        PolicyEditorDraftDocument policy = Draft(AllowRule("allow-everything"));
+        policy.Enforcement.AuditMode = true;
+        var harness = new Harness(Active(policy)) { Delegation = true };
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.Contains("audit mode", DevolutionsAgentSectionViewModel.DescribeNote(status));
+    }
+
+    [Theory]
+    [InlineData(PolicyWriteElevationEligibilityStatus.HelperMissing, "helper is missing")]
+    [InlineData(PolicyWriteElevationEligibilityStatus.ProtectedInstallRequired, "not administrator-protected")]
+    public async Task TheNoteSaysWhyThePolicyCannotBeWrittenHere(PolicyWriteElevationEligibilityStatus eligibility, string expected)
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement())
+        {
+            Eligibility = new(eligibility),
+        };
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.Contains(expected, DevolutionsAgentSectionViewModel.DescribeNote(status));
+    }
+
+    [Fact]
+    public async Task TheNoteGivesTheAgentsReasonForAReadOnlyPolicy()
+    {
+        PolicyManagementSnapshot readOnly = PolicyEditorTestFixtures.BuildMissingManagement();
+        readOnly.WriteCapability = PolicyWriteCapability.ReadOnly;
+        readOnly.ReadOnlyReason = PolicyReadOnlyReason.ManagementDisabled;
+        var harness = new Harness(readOnly);
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.Equal("Policy management is disabled in Devolutions Agent.", DevolutionsAgentSectionViewModel.DescribeNote(status));
+    }
+
+    [Fact]
+    public async Task ChangingDelegationAnnouncesIt()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        var announced = new List<(string? Message, AutomationLiveSetting Live)>();
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (message, live) => announced.Add((message, live)));
+
+        viewModel.DelegationEnabled = true;
+
+        var (message, live) = Assert.Single(announced);
+        Assert.Equal(AutomationLiveSetting.Polite, live);
+        Assert.Contains("Delegate package operations", message);
+        Assert.Contains("Enabled", message);
+        Assert.True(harness.Delegation);
+    }
+
+    [Fact]
+    public void ARejectedDraftIsDescribedFromTheBoundedFindings()
+    {
+        var bounded = new PolicyEditorValidationOutcome(
+            new PolicyValidationResult
+            {
+                IsValid = false,
+                Findings = [new PolicyFinding { Severity = PolicyFindingSeverity.Error, Message = "raw text" }],
+            },
+            BoundedFindings: [new PolicyValidationFinding("", null, PolicyValidationSeverity.Error, "bounded text")]);
+        Assert.Equal("bounded text", ElevatedUpdatesPolicyService.DescribeRejectedDraft(bounded));
+
+        var raw = new PolicyEditorValidationOutcome(new PolicyValidationResult
+        {
+            IsValid = false,
+            Findings = [new PolicyFinding { Severity = PolicyFindingSeverity.Error, Message = "bad\u0007 rule " + new string('x', 2000) }],
+        });
+        string described = ElevatedUpdatesPolicyService.DescribeRejectedDraft(raw);
+        Assert.DoesNotContain('\u0007', described);
+        Assert.True(described.Length <= 500);
+
+        var transport = new PolicyEditorValidationOutcome(null, ErrorCode.PayloadTooLarge);
+        Assert.Equal("The policy is too large for Devolutions Agent.", ElevatedUpdatesPolicyService.DescribeRejectedDraft(transport));
+    }
+
     // ---- Helpers ---------------------------------------------------------------------------
 
     private static PolicyEditorDraftDocument Draft(params PolicyEditorDraftRule[] rules)

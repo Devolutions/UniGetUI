@@ -28,10 +28,15 @@ public enum ElevatedUpdatesPolicyState
 /// The policy is in audit mode: the Agent lets through requests it would deny, so delegating
 /// to it allows far more than plain updates.
 /// </param>
+/// <param name="OutsideValidityWindow">
+/// Today is outside the policy's validity dates: the Agent refuses every operation, whatever its
+/// rules say, until the policy is valid again.
+/// </param>
 public sealed record ElevatedUpdatesInspection(
     ElevatedUpdatesPolicyState State,
     string? CoveringRuleId = null,
-    bool AuditMode = false)
+    bool AuditMode = false,
+    bool OutsideValidityWindow = false)
 {
     public static ElevatedUpdatesInspection NotAllowed { get; } = new(ElevatedUpdatesPolicyState.NotAllowed);
 }
@@ -91,33 +96,39 @@ public static class ElevatedUpdatesRule
     }
 
     /// <summary>Tells whether, and how, <paramref name="policy"/> allows elevated updates.</summary>
-    public static ElevatedUpdatesInspection Inspect(PolicyEditorDraftDocument? policy)
+    public static ElevatedUpdatesInspection Inspect(PolicyEditorDraftDocument? policy, DateTimeOffset? now = null)
     {
         if (policy is null)
             return ElevatedUpdatesInspection.NotAllowed;
 
         bool auditMode = policy.Enforcement.AuditMode is true;
+        bool outsideValidity = IsOutsideValidityWindow(policy, now ?? DateTimeOffset.UtcNow);
 
         // A Deny rule is not outranked by an Allow rule, whatever their order.
         if (policy.Rules.FirstOrDefault(rule =>
                 rule.Enabled && rule.Decision == Decision.Deny && CoversEveryPlainElevatedUpdate(rule.Match)) is { } denying)
-            return new(ElevatedUpdatesPolicyState.BlockedByRule, denying.Id, auditMode);
+            return new(ElevatedUpdatesPolicyState.BlockedByRule, denying.Id, auditMode, outsideValidity);
 
         // Looked at before the managed rule: removing that one would not turn these updates off.
         if (policy.Rules.FirstOrDefault(rule =>
-                rule.Enabled && !IsManagedRule(rule) && AllowsEveryPlainElevatedUpdate(rule)) is { } covering)
-            return new(ElevatedUpdatesPolicyState.AllowedByOtherRule, covering.Id, auditMode);
+                rule.Enabled && !IsManagedRule(rule) && AllowsEveryPlainUpdate(rule)) is { } covering)
+            return new(ElevatedUpdatesPolicyState.AllowedByOtherRule, covering.Id, auditMode, outsideValidity);
 
         if (policy.Enforcement.DefaultDecision == Decision.Allow)
-            return new(ElevatedUpdatesPolicyState.AllowedByDefault, null, auditMode);
+            return new(ElevatedUpdatesPolicyState.AllowedByDefault, null, auditMode, outsideValidity);
 
         // The managed rule counts only as long as it still allows them: an administrator may
         // have edited it. Turning the setting on then writes it back as UniGetUI builds it.
-        if (policy.Rules.Any(rule => rule.Enabled && IsManagedRule(rule) && AllowsEveryPlainElevatedUpdate(rule)))
-            return new(ElevatedUpdatesPolicyState.AllowedByUniGetUI, RuleId, auditMode);
+        if (policy.Rules.Any(rule => rule.Enabled && IsManagedRule(rule) && AllowsEveryPlainUpdate(rule)))
+            return new(ElevatedUpdatesPolicyState.AllowedByUniGetUI, RuleId, auditMode, outsideValidity);
 
-        return new(ElevatedUpdatesPolicyState.NotAllowed, null, auditMode);
+        return new(ElevatedUpdatesPolicyState.NotAllowed, null, auditMode, outsideValidity);
     }
+
+    /// <summary>The same validity window the policy editor warns about, and the Agent enforces.</summary>
+    private static bool IsOutsideValidityWindow(PolicyEditorDraftDocument policy, DateTimeOffset now) =>
+        policy.Metadata.ValidFrom is { } from && now < from.ToUniversalTime()
+        || policy.Metadata.ValidUntil is { } until && now > until.ToUniversalTime();
 
     /// <summary>
     /// Returns a copy of <paramref name="policy"/> with the managed rule present and enabled, after
@@ -149,8 +160,16 @@ public static class ElevatedUpdatesRule
     private static bool IsManagedRule(PolicyEditorDraftRule rule) =>
         string.Equals(rule.Id, RuleId, StringComparison.Ordinal);
 
-    private static bool AllowsEveryPlainElevatedUpdate(PolicyEditorDraftRule rule) =>
-        rule.Decision == Decision.Allow && CoversEveryPlainElevatedUpdate(rule.Match);
+    /// <summary>
+    /// Whether <paramref name="rule"/> allows every plain update, elevated or not, as the managed
+    /// rule does. An Allow rule limited to elevated requests misses the first, unelevated request
+    /// of a manager that elevates only after access is denied (Chocolatey): that request would go
+    /// here, and its elevated retry with it.
+    /// </summary>
+    private static bool AllowsEveryPlainUpdate(PolicyEditorDraftRule rule) =>
+        rule.Decision == Decision.Allow
+        && CoversEveryPlainElevatedUpdate(rule.Match)
+        && (rule.Match.ExecutionElevation.Count == 0 || rule.Match.ExecutionElevation.Contains(Elevation.Standard));
 
     /// <summary>
     /// Whether <paramref name="match"/> matches a plain elevated update of any package from any

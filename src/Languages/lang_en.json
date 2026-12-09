@@ -3212,5 +3212,10 @@
   "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.": "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.",
   "The policy rule {0} denies these updates. Change the policy to allow them.": "The policy rule {0} denies these updates. Change the policy to allow them.",
   "The operation needs administrator privileges": "The operation needs administrator privileges",
-  "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.": "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account."
+  "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.": "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.",
+  "The package policy is outside its validity dates, so Devolutions Agent refuses every operation. Change the dates in the policy before turning this on.": "The package policy is outside its validity dates, so Devolutions Agent refuses every operation. Change the dates in the policy before turning this on.",
+  "The package policy is outside its validity dates, so Devolutions Agent refuses every operation until it is valid again.": "The package policy is outside its validity dates, so Devolutions Agent refuses every operation until it is valid again.",
+  "The policy is too large for Devolutions Agent.": "The policy is too large for Devolutions Agent.",
+  "Devolutions Agent refused to check the policy for this copy of UniGetUI.": "Devolutions Agent refused to check the policy for this copy of UniGetUI.",
+  "Devolutions Agent could not check the policy.": "Devolutions Agent could not check the policy."
 }

@@ -92,6 +92,19 @@ public sealed class WinInstallerTests : IDisposable
             architectures, null, details);
 
     [Fact]
+    public void AnEntryIsEvidenceWhereverItIsRegistered()
+    {
+        Assert.Equal(
+            new UniGetUI.PackageEngine.Interfaces.ArpInstalledEntry(
+                UniGetUI.PackageEngine.Interfaces.ArpHive.Machine, UniGetUI.PackageEngine.Interfaces.ArpView.Registry32, "{GUID}"),
+            ArpEntries.Evidence(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry32, "{GUID}"));
+        Assert.Equal(
+            UniGetUI.PackageEngine.Interfaces.ArpHive.User,
+            ArpEntries.Evidence(Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64, "Tool")!.Hive);
+        Assert.Null(ArpEntries.Evidence(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64, new string('k', 256)));
+    }
+
+    [Fact]
     public void ThePeReaderAgreesWithWindowsOnVersionResources()
     {
         foreach (string file in new[] { Environment.ProcessPath!, typeof(object).Assembly.Location, typeof(WinInstallerTests).Assembly.Location })

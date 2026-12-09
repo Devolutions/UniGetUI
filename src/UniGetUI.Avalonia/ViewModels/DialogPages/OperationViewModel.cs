@@ -116,6 +116,12 @@ public sealed partial class OperationViewModel : ViewModelBase
         operation.StatusChanged += (_, status) =>
             Dispatcher.UIThread.Post(() => ApplyStatus(status));
 
+        OpMenu.Opening += (_, _) =>
+        {
+            _menuState = null;
+            RebuildMenu(Operation.Status);
+        };
+
         operation.BadgesChanged += (_, badges) =>
             Dispatcher.UIThread.Post(() =>
             {
@@ -305,7 +311,11 @@ public sealed partial class OperationViewModel : ViewModelBase
             {
                 var caps = pkgOp.Package.Manager.Capabilities;
 
-                if (OperatingSystem.IsWindows() && !pkgOp.Options.RunAsAdministrator && caps.CanRunAsAdmin)
+                if (PackageOperation.CanRetryClosingLockingApps(pkgOp))
+                    OpMenu.Items.Add(Item("Close the programs using its files and retry", "close_round.svg", true,
+                        () => Operation.Retry(AbstractOperation.RetryMode.Retry_CloseLockingApps)));
+
+                if (OperatingSystem.IsWindows() && !pkgOp.WillRunElevated && caps.CanRunAsAdmin)
                     OpMenu.Items.Add(Item("Retry as administrator", "uac.svg", true,
                         () => Operation.Retry(AbstractOperation.RetryMode.Retry_AsAdmin)));
 
@@ -317,6 +327,13 @@ public sealed partial class OperationViewModel : ViewModelBase
                         pkgOp.Package.Manager, pkgOp.Options, pkgOp.Role, pkgOp.WillRunElevated))
                     OpMenu.Items.Add(Item("Retry skipping integrity checks", "checksum.svg", true,
                         () => Operation.Retry(AbstractOperation.RetryMode.Retry_SkipIntegrity)));
+
+                if (RetryAfterRestartService.CanQueue(pkgOp))
+                    OpMenu.Items.Add(Item("Retry after the next restart", "reload.svg", true,
+                        () => RetryAfterRestartService.Queue(pkgOp)));
+                else if (RetryAfterRestartService.IsQueued(pkgOp))
+                    OpMenu.Items.Add(Item("Don't retry after the restart", "cross.svg", true,
+                        () => RetryAfterRestartService.Cancel(pkgOp)));
             }
             else if (Operation is DownloadOperation { HashMismatched: true })
             {

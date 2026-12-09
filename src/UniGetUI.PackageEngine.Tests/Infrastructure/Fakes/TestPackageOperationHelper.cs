@@ -16,6 +16,10 @@ public sealed class TestPackageOperationHelper(TestPackageManager manager)
 
     public Action<IPackage, InstallOptions, OperationType>? ElevationRequirementsAction { get; set; }
 
+    public bool AppliesWhenQueued { get; set; }
+
+    public override bool AppliesElevationRequirementsWhenQueued => AppliesWhenQueued;
+
     public override void ApplyElevationRequirements(
         IPackage package,
         InstallOptions options,

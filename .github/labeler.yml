@@ -40,6 +40,10 @@ vcpkg:
   - changed-files:
       - any-glob-to-any-file: src/UniGetUI.PackageEngine.Managers.Vcpkg/**
 
+microsoft-store:
+  - changed-files:
+      - any-glob-to-any-file: src/UniGetUI.PackageEngine.Managers.MicrosoftStore/**
+
 translations:
   - changed-files:
       - all-globs-to-any-file:

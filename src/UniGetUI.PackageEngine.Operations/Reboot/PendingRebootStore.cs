@@ -233,16 +233,7 @@ public static class PendingRebootStore
         PendingRebootEntry entry,
         string currentBootId,
         long currentUptimeTicks)
-    {
-        bool bootIdsKnown = currentBootId.Length > 0 && entry.BootId.Length > 0;
-        if (bootIdsKnown && !string.Equals(entry.BootId, currentBootId, StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        if (entry.UptimeTicks > 0)
-            return currentUptimeTicks < entry.UptimeTicks;
-
-        return !bootIdsKnown;
-    }
+        => BootSession.RecordedBeforeCurrentBoot(entry.BootId, entry.UptimeTicks, currentBootId, currentUptimeTicks);
 
     private static void SaveUnlocked()
     {

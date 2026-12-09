@@ -15,6 +15,7 @@ using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.Interface.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.ManagerClasses.Manager;
 using UniGetUI.PackageEngine.Managers.PipManager;
 #if WINDOWS
@@ -215,6 +216,28 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
 
     public bool InstalledVersionIsUnverified => Package.InstalledVersionIsUnverified;
     public string? InstalledVersionTooltip { get; private set; }
+
+    // The list price, from managers whose catalog sells packages (the Microsoft Store). It is
+    // read once: the manager answers from the search result the row was made from.
+    private PackagePrice? _price;
+    private bool _priceRead;
+
+    private PackagePrice? Price
+    {
+        get
+        {
+            if (!_priceRead)
+            {
+                _price = Package.Manager is IPackagePriceProvider prices ? prices.GetListPrice(Package) : null;
+                _priceRead = true;
+            }
+            return _price;
+        }
+    }
+
+    public string PriceText => Price?.Text ?? "";
+    public bool HasPrice => PriceText.Length > 0;
+    public decimal? PriceAmount => Price?.Amount;
 
     public string InstallerHostText { get; private set; } = "";
     public string? InstallerHostTooltip { get; private set; }
@@ -1080,6 +1103,7 @@ public sealed class ObservablePackageCollection : AvaloniaList<PackageWrapper>
         DownloadSize,
         ReleaseDate,
         InstallerHost,
+        Price,
     }
 
     public Sorter CurrentSorter { get; private set; } = Sorter.Name;
@@ -1192,6 +1216,7 @@ public sealed class ObservablePackageCollection : AvaloniaList<PackageWrapper>
         Sorter.DownloadSize => (a.DownloadSizeBytes > 0 ? 0 : 1).CompareTo(b.DownloadSizeBytes > 0 ? 0 : 1),
         Sorter.ReleaseDate => (a.ReleaseDate != default ? 0 : 1).CompareTo(b.ReleaseDate != default ? 0 : 1),
         Sorter.InstallerHost => (a.HasInstallerHost ? 0 : 1).CompareTo(b.HasInstallerHost ? 0 : 1),
+        Sorter.Price => (a.PriceAmount is not null ? 0 : 1).CompareTo(b.PriceAmount is not null ? 0 : 1),
         _ => 0,
     };
 
@@ -1204,6 +1229,7 @@ public sealed class ObservablePackageCollection : AvaloniaList<PackageWrapper>
         Sorter.Version => a.Package.NormalizedVersion.CompareTo(b.Package.NormalizedVersion),
         Sorter.DownloadSize => DownloadSizeSortKey(a).CompareTo(DownloadSizeSortKey(b)),
         Sorter.ReleaseDate => ReleaseDateSortKey(a).CompareTo(ReleaseDateSortKey(b)),
+        Sorter.Price => (a.PriceAmount ?? decimal.MaxValue).CompareTo(b.PriceAmount ?? decimal.MaxValue),
         Sorter.NewVersion => a.Package.NormalizedNewVersion.CompareTo(b.Package.NormalizedNewVersion),
         _ => string.Compare(GetSortKey(a, sorter), GetSortKey(b, sorter), StringComparison.OrdinalIgnoreCase),
     };

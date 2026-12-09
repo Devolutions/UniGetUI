@@ -13,6 +13,7 @@ using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
 #if WINDOWS
 using UniGetUI.PackageEngine.Managers.ChocolateyManager;
+using UniGetUI.PackageEngine.Managers.MicrosoftStoreManager;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
 using UniGetUI.PackageEngine.Managers.ScoopManager;
 using UniGetUI.PackageEngine.Managers.WingetManager;
@@ -39,6 +40,7 @@ namespace UniGetUI.PackageEngine
         private const int ManagerLoadTimeout = 60; // 60 seconds timeout for Package Manager initialization (in seconds)
 #if WINDOWS
         public static readonly WinGet? WinGet = Create(() => new WinGet());
+        public static readonly MicrosoftStore? MicrosoftStore = Create(() => new MicrosoftStore());
         public static readonly Scoop? Scoop = Create(() => new Scoop());
         public static readonly Chocolatey? Chocolatey = Create(() => new Chocolatey());
         public static readonly WinInstaller? WinInstaller = Create(() => new WinInstaller());
@@ -115,8 +117,15 @@ namespace UniGetUI.PackageEngine
         {
             List<IPackageManager?> candidates = [Npm, Bun, Pip, Uv, Cargo, Vcpkg, DotNet, PowerShell7];
 #if WINDOWS
-            candidates.InsertRange(0, [WinGet, WinInstaller, Scoop, Chocolatey]);
+            candidates.InsertRange(0, [WinGet, MicrosoftStore, WinInstaller, Scoop, Chocolatey]);
             candidates.Add(PowerShell);
+            if (WinGet is not null && MicrosoftStore is not null)
+            {
+                // WinGet comes first: the Microsoft Store manager leaves out the apps and updates
+                // WinGet already lists.
+                MicrosoftStore.WinGetInstalledRows = wait => WinGet.IsReady() ? WinGet.PeekInstalledRows(wait) : null;
+                MicrosoftStore.WinGetUpdateRows = wait => WinGet.IsReady() ? WinGet.PeekUpdateRows(wait) : null;
+            }
 #else
             candidates.Insert(0, Homebrew);
             if (OperatingSystem.IsMacOS())

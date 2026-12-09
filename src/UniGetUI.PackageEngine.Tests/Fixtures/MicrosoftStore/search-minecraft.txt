@@ -1,0 +1,89 @@
+# Microsoft Store CLI (store.exe) v22610.1401.18.0 - Preview, captured 2026-12-07 on Windows 11 (10.0.26300) with:
+#   store search minecraft
+# Exit code 0, nothing on stderr. Everything after these '#' lines is the verbatim stdout.
+Searching for "minecraft"…
+
+── Search Results for "minecraft" ──────────────────────────────────────────────
+
+┌──────────────┬──────────────┬─────────────┬─────────────┬─────────┬──────────┐
+│ Name         │ Product ID   │ Publisher   │ Categories  │ Price   │ Gamepass │
+├──────────────┼──────────────┼─────────────┼─────────────┼─────────┼──────────┤
+│ Minecraft    │ 9PM3J18QM4Q3 │ Xbox Game   │ Action &    │ 29,99 € │ Yes      │
+│ Dungeons II  │              │ Studios     │ adventure   │         │          │
+│ Minecraft    │ 9MZV840NDMBM │ Xbox Game   │ Action &    │ 49,99 € │ No       │
+│ Dungeons II  │              │ Studios     │ adventure   │         │          │
+│ Deluxe       │              │             │             │         │          │
+│ Edition      │              │             │             │         │          │
+│ Minecraft    │ 9NGKD5T4JRG9 │ Xbox Game   │ Action &    │ 19,99 € │ No       │
+│ Dungeons II  │              │ Studios     │ adventure   │         │          │
+│ Deluxe       │              │             │             │         │          │
+│ Upgrade      │              │             │             │         │          │
+│ Minecraft    │ 9PGW18NPBZV5 │ Microsoft   │ Action &    │ Free    │ Yes      │
+│ Launcher     │              │ Studios     │ adventure   │         │          │
+│ Minecraft:   │ 9NXP44L49SHJ │ Microsoft   │ Action &    │ 29,99 € │ Yes      │
+│ Java &       │              │ Studios     │ adventure   │         │          │
+│ Bedrock      │              │             │             │         │          │
+│ Edition for  │              │             │             │         │          │
+│ PC           │              │             │             │         │          │
+│ Minecraft    │ 9NZ12RV7B7R3 │ Xbox Game   │ Action &    │ 39,99 € │ No       │
+│ Dungeons     │              │ Studios     │ adventure   │         │          │
+│ Ultimate     │              │             │             │         │          │
+│ Edition for  │              │             │             │         │          │
+│ Windows      │              │             │             │         │          │
+│ Minecraft    │ 9NB6BVL3MTG4 │ Xbox Game   │ Action &    │ 19,99 € │ Yes      │
+│ Dungeons for │              │ Studios     │ adventure   │         │          │
+│ Windows +    │              │             │             │         │          │
+│ Launcher     │              │             │             │         │          │
+│ Minecraft    │ 9N5KX36SQJ9Q │ Xbox Game   │ Action &    │ 19,99 € │ No       │
+│ Dungeons     │              │ Studios     │ adventure   │         │          │
+│ Ultimate DLC │              │             │             │         │          │
+│ Bundle -     │              │             │             │         │          │
+│ Windows 10   │              │             │             │         │          │
+│ Diablo® IV   │ 9N0H62KZ3BXV │ Blizzard    │ Action &    │         │ No       │
+│ PC           │              │ Entertainme │ adventure,  │         │          │
+│              │              │ nt          │ Role…       │         │          │
+│ Kingdom      │ 9N4W31HSMVVD │ Deep Silver │ Role        │ 69,99 € │ Yes      │
+│ Come:        │              │             │ playing,    │         │          │
+│ Deliverance  │              │             │ Simulation, │         │          │
+│ II           │              │             │ …           │         │          │
+│ Minecraft    │ 9NM395CH685J │ Xbox Game   │ Action &    │ 39,69 € │ Yes      │
+│ Legends for  │              │ Studios     │ adventure   │         │          │
+│ Windows +    │              │             │             │         │          │
+│ Launcher     │              │             │             │         │          │
+│ Minecraft    │ 9NBLGGH4R2R6 │ Microsoft   │ Education   │ Free    │ No       │
+│ Education    │              │ Studios     │             │         │          │
+│ Minecraft:   │ 9N57DRSG4HNZ │ Xbox Game   │ Action &    │ 39,99 € │ No       │
+│ Java &       │              │ Studios     │ adventure   │         │          │
+│ Bedrock      │              │             │             │         │          │
+│ Edition      │              │             │             │         │          │
+│ Deluxe       │              │             │             │         │          │
+│ Collection   │              │             │             │         │          │
+│ (for PC)     │              │             │             │         │          │
+│ Minecraft:   │ 9NKHWG572L31 │ Xbox Game   │ Action &    │ 49,99 € │ No       │
+│ Java &       │              │ Studios     │ adventure   │         │          │
+│ Bedrock      │              │             │             │         │          │
+│ Edition      │              │             │             │         │          │
+│ Ultimate     │              │             │             │         │          │
+│ Collection   │              │             │             │         │          │
+│ (for PC)     │              │             │             │         │          │
+│ Slime        │ 9PHFJ0N31NV1 │ Monomi Park │ Action &    │ 26,99 € │ No       │
+│ Rancher 2    │              │             │ adventure,  │         │          │
+│              │              │             │ Shooter     │         │          │
+│ DRAGON BALL  │ BX03760D0QGN │ BANDAI      │ Action &    │ 19,99 € │ No       │
+│ XENOVERSE 2  │              │ NAMCO       │ adventure   │         │          │
+│              │              │ Entertainme │             │         │          │
+│              │              │ nt          │             │         │          │
+│ Sea of       │ 9NKD5GJTS6FH │ Microsoft   │ Action &    │ 59,99 € │ No       │
+│ Thieves:     │              │ Studios     │ adventure   │         │          │
+│ 2026 Premium │              │             │             │         │          │
+│ Edition      │              │             │             │         │          │
+│ Dungeon      │ 9NBLGGH0M1N0 │ Gameloft SE │ Action &    │ Free    │ No       │
+│ Hunter 5     │              │             │ adventure   │         │          │
+│ Sea of       │ 9N1WWHGKBX3P │ Microsoft   │ Action &    │ 49,99 € │ No       │
+│ Thieves:     │              │ Studios     │ adventure   │         │          │
+│ 2026 Deluxe  │              │             │             │         │          │
+│ Edition      │              │             │             │         │          │
+│ Sea of       │ 9P2N57MC619K │ Microsoft   │ Action &    │ 39,99 € │ Yes      │
+│ Thieves:     │              │ Studios     │ adventure   │         │          │
+│ 2026 Edition │              │             │             │         │          │
+└──────────────┴──────────────┴─────────────┴─────────────┴─────────┴──────────┘

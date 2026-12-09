@@ -175,7 +175,11 @@ public sealed class WinInstaller : PackageManager
 
     protected override IReadOnlyList<Package> GetInstalledPackages_UnSafe() =>
         ListInstalled()
-            .Select(p => new Package(p.Item.Name, p.Item.Id, p.Installed, p.Source, this))
+            .Select(p => new Package(p.Item.Name, p.Item.Id, p.Installed, p.Source, this)
+            {
+                InstalledEntry = p.Entry.Location,
+                InstallLocation = p.Entry.InstallLocation,
+            })
             .ToArray();
 
     protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe() =>

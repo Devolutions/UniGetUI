@@ -129,7 +129,7 @@ internal sealed class OperationsPage : UserControl, ITuiPage
                 TuiAction.Separator,
                 new(CoreTools.Translate("Retry"), "r", () => RetryAsync(AbstractOperation.RetryMode.Retry), () => finished),
                 new(CoreTools.Translate("Retry as administrator"), null, () => RetryAsync(AbstractOperation.RetryMode.Retry_AsAdmin),
-                    () => finished && (pkgOp?.Package.Manager.Capabilities.CanRunAsAdmin == true || op is SourceOperation)),
+                    () => finished && ((pkgOp?.Package.Manager.Capabilities.CanRunAsAdmin == true && !pkgOp.WillRunElevated) || op is SourceOperation)),
                 new(CoreTools.Translate("Retry interactively"), null, () => RetryAsync(AbstractOperation.RetryMode.Retry_Interactive),
                     () => finished && pkgOp?.Package.Manager.Capabilities.CanRunInteractively == true),
                 new(CoreTools.Translate("Retry skipping integrity checks"), null, () => RetryAsync(AbstractOperation.RetryMode.Retry_SkipIntegrity),

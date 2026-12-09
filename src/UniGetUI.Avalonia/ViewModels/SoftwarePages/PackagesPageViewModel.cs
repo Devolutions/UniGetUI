@@ -19,8 +19,10 @@ using UniGetUI.Avalonia.Views.Controls;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.Interface.Telemetry;
+using UniGetUI.PackageEngine;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
@@ -57,6 +59,8 @@ public struct PackagesPageData
     public bool DisableReload;
 
     public OperationType PageRole;
+    // Discover sets it: a Price column is offered while an enabled manager reports prices.
+    public bool ShowsPrices;
     public AbstractPackageLoader Loader;
 
     public string PageName;
@@ -158,6 +162,7 @@ public partial class PackagesPageViewModel : ViewModelBase
     public readonly bool RoleIsUpdateLike;
     public bool SimilarSearchEnabled { get; private set; }
     public readonly bool OptionalColumnsAvailable;
+    private readonly bool _showsPrices;
     // Settable so a page can say why it is empty; takes effect on the next list update.
     public string NoPackagesText { get; set; }
     public readonly string NoMatchesText;
@@ -250,6 +255,7 @@ public partial class PackagesPageViewModel : ViewModelBase
     [ObservableProperty] private bool _installerHostColumnVisible;
     [ObservableProperty] private bool _downloadSizeColumnVisible;
     [ObservableProperty] private bool _releaseDateColumnVisible;
+    [ObservableProperty] private bool _priceColumnVisible;
     [ObservableProperty] private bool _columnsFitToWindow;
     [ObservableProperty] private bool _reloadButtonVisible;
     [ObservableProperty] private string _reloadButtonTooltip = "";
@@ -270,6 +276,7 @@ public partial class PackagesPageViewModel : ViewModelBase
     [ObservableProperty] private string _installerHostHeaderText = "";
     [ObservableProperty] private string _downloadSizeHeaderText = "";
     [ObservableProperty] private string _releaseDateHeaderText = "";
+    [ObservableProperty] private string _priceHeaderText = "";
 
     // ─── Collections ──────────────────────────────────────────────────────────
     public ObservablePackageCollection FilteredPackages { get; } = new();
@@ -334,6 +341,7 @@ public partial class PackagesPageViewModel : ViewModelBase
         SimilarSearchEnabled = !data.DisableSuggestedResultsRadio;
         RoleIsUpdateLike = data.PageRole == OperationType.Update;
         OptionalColumnsAvailable = data.PageRole != OperationType.Uninstall;
+        _showsPrices = data.ShowsPrices;
         LoadColumnLayout();
         ColumnLayoutChanged += LoadColumnLayout;
         ReloadButtonVisible = !DisableReload;
@@ -366,11 +374,12 @@ public partial class PackagesPageViewModel : ViewModelBase
 
         // Restore per-page sort preferences (default: Name, ascending).
         int savedSortField = Settings.GetDictionaryItem<string, int>(Settings.K.PackageListSortFieldIndex, PageName);
-        if (savedSortField is < 0 or > 7
+        if (savedSortField is < 0 or > 8
             || (savedSortField is 3 && !RoleIsUpdateLike)
             || (savedSortField is 5 && !DownloadSizeColumnVisible)
             || (savedSortField is 6 && !ReleaseDateColumnVisible)
-            || (savedSortField is 7 && !InstallerHostColumnVisible))
+            || (savedSortField is 7 && !InstallerHostColumnVisible)
+            || (savedSortField is 8 && !PriceColumnVisible))
             savedSortField = 0;
         SortFieldIndex = savedSortField;
         SortAscending = !Settings.GetDictionaryItem<string, bool>(Settings.K.PackageListSortDescending, PageName);
@@ -878,6 +887,7 @@ public partial class PackagesPageViewModel : ViewModelBase
         5 => "Download size",
         6 => "Release date",
         7 => "Installer host",
+        8 => "Price",
         _ => "Name",
     });
 
@@ -890,6 +900,7 @@ public partial class PackagesPageViewModel : ViewModelBase
         5 => ObservablePackageCollection.Sorter.DownloadSize,
         6 => ObservablePackageCollection.Sorter.ReleaseDate,
         7 => ObservablePackageCollection.Sorter.InstallerHost,
+        8 => ObservablePackageCollection.Sorter.Price,
         _ => ObservablePackageCollection.Sorter.Name,
     };
 
@@ -903,6 +914,7 @@ public partial class PackagesPageViewModel : ViewModelBase
         DownloadSizeColumn => 5,
         ReleaseDateColumn => 6,
         InstallerHostColumn => 7,
+        PriceColumn => 8,
         _ => null,
     };
 
@@ -935,6 +947,7 @@ public partial class PackagesPageViewModel : ViewModelBase
     public const string InstallerHostColumn = "InstallerHost";
     public const string DownloadSizeColumn = "DownloadSize";
     public const string ReleaseDateColumn = "ReleaseDate";
+    public const string PriceColumn = "Price";
 
     private static event Action? ColumnLayoutChanged;
 
@@ -951,8 +964,9 @@ public partial class PackagesPageViewModel : ViewModelBase
         InstallerHostColumnVisible = OptionalColumnsAvailable && Settings.Get(Settings.K.ShowInstallerHostColumn);
         DownloadSizeColumnVisible = OptionalColumnsAvailable && Settings.Get(Settings.K.ShowDownloadSizeColumn);
         ReleaseDateColumnVisible = OptionalColumnsAvailable && Settings.Get(Settings.K.ShowReleaseDateColumn);
+        PriceColumnVisible = PriceColumnAvailable && !ColumnHidden(PriceColumn);
         if (!IdColumnVisible && !VersionColumnVisible && !NewVersionHeaderVisible && !SourceColumnVisible
-            && !InstallerHostColumnVisible && !DownloadSizeColumnVisible && !ReleaseDateColumnVisible)
+            && !InstallerHostColumnVisible && !DownloadSizeColumnVisible && !ReleaseDateColumnVisible && !PriceColumnVisible)
             NameColumnVisible = true;
         ColumnsFitToWindow = !Settings.Get(Settings.K.DisablePackageListColumnAutoFit);
     }
@@ -998,6 +1012,21 @@ public partial class PackagesPageViewModel : ViewModelBase
     {
         if (!value && SortFieldIndex == 7) SortFieldIndex = 0;
     }
+
+    partial void OnPriceColumnVisibleChanged(bool value)
+    {
+        if (!value && SortFieldIndex == 8) SortFieldIndex = 0;
+    }
+
+    // Discover offers a Price column while at least one enabled manager reports prices.
+    public bool PriceColumnAvailable =>
+        _showsPrices && PEInterface.Managers.Any(m => m is IPackagePriceProvider && m.IsEnabled());
+
+    /// <summary>
+    /// Called when a manager is turned on or off, so open pages offer or drop the columns that
+    /// depend on it.
+    /// </summary>
+    public static void NotifyManagersChanged() => ColumnLayoutChanged?.Invoke();
 
     partial void OnSortAscendingChanged(bool value)
     {
@@ -1277,6 +1306,7 @@ public partial class PackagesPageViewModel : ViewModelBase
         InstallerHostHeaderText = isList ? CoreTools.Translate("Installer host") : "";
         DownloadSizeHeaderText = isList ? CoreTools.Translate("Download size") : "";
         ReleaseDateHeaderText = isList ? CoreTools.Translate("Release date") : "";
+        PriceHeaderText = isList ? CoreTools.Translate("Price") : "";
     }
 
     public bool IsListViewMode => ViewMode == PackageViewMode.List;
@@ -1420,6 +1450,7 @@ public partial class PackagesPageViewModel : ViewModelBase
     [RelayCommand] private void SortByDownloadSize() => SortFieldIndex = 5;
     [RelayCommand] private void SortByReleaseDate() => SortFieldIndex = 6;
     [RelayCommand] private void SortByInstallerHost() => SortFieldIndex = 7;
+    [RelayCommand] private void SortByPrice() => SortFieldIndex = 8;
     [RelayCommand] private void SetSortAscending() => SortAscending = true;
     [RelayCommand] private void SetSortDescending() => SortAscending = false;
 

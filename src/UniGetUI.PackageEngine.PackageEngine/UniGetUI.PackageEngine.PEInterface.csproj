@@ -51,6 +51,11 @@
                           UndefineProperties="TargetFramework;RuntimeIdentifier;SelfContained">
             <ReferenceOutputAssembly Condition="'$(TargetFramework)' != '$(WindowsTargetFramework)'">false</ReferenceOutputAssembly>
         </ProjectReference>
+        <ProjectReference Include="..\UniGetUI.PackageEngine.Managers.MicrosoftStore\UniGetUI.PackageEngine.Managers.MicrosoftStore.csproj"
+                          SkipGetTargetFrameworkProperties="true"
+                          UndefineProperties="TargetFramework;RuntimeIdentifier;SelfContained">
+            <ReferenceOutputAssembly Condition="'$(TargetFramework)' != '$(WindowsTargetFramework)'">false</ReferenceOutputAssembly>
+        </ProjectReference>
         <ProjectReference Include="..\UniGetUI.PackageEngine.Managers.WinGet\UniGetUI.PackageEngine.Managers.WinGet.csproj"
                           SkipGetTargetFrameworkProperties="true"
                           UndefineProperties="TargetFramework;RuntimeIdentifier;SelfContained">

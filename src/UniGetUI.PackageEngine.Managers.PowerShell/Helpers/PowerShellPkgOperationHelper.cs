@@ -1,6 +1,7 @@
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Managers.PowerShellManager;
@@ -17,6 +18,35 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
         InstallOptions options,
         OperationType operation
     ) => _getOperationParameters(package, options, operation, standalone: false);
+
+    // Install-Module passes the scope chosen in the options before the detected one, and adds
+    // -AllowClobber after a retry for clobbered commands.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        bool usesInstallVerb = operation is OperationType.Install
+            || (operation is OperationType.Update && options.SkipHashCheck);
+        if (!usesInstallVerb)
+            return null;
+
+        string? scope = null;
+        if (!package.OverridenOptions.PowerShell_DoNotSetScopeParameter)
+        {
+            string chosen = options.InstallationScope.Length > 0
+                ? options.InstallationScope
+                : package.OverridenOptions.Scope ?? "";
+            if (operation is OperationType.Install || chosen.Length > 0)
+                scope = chosen == PackageScope.Global ? PackageScope.Machine : PackageScope.User;
+        }
+
+        return new LocalCommandShape
+        {
+            Scope = scope,
+            AddedArguments = package.OverridenOptions.PowerShell_AllowClobber ? ["-AllowClobber"] : [],
+        };
+    }
 
     protected override IReadOnlyList<string> _getOperationParameters(
         IPackage package,

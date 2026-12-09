@@ -9,6 +9,7 @@ using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Structs;
 using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
@@ -35,6 +36,19 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
             return $"--id {Selector(localIdentifier, "local identifier")} --exact";
 
         return GetIdNamePiece(package);
+    }
+
+    // The local identifier retry selects the installed entry, without scope or architecture.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        string? localIdentifier = operation is not OperationType.Install ? GetSelectedLocalIdentifier(package) : null;
+        bool drops = DropsArchAndScope(package, operation);
+        return localIdentifier is null && !drops
+            ? null
+            : new LocalCommandShape { PackageId = localIdentifier, DropsArchitectureAndScope = drops };
     }
 
     private static string? GetSelectedLocalIdentifier(IPackage package) =>

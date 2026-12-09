@@ -378,14 +378,18 @@ is left out of the request it is asked about (`BuildBareBrokerRequest`); any oth
 stays with the Agent, which reports why it refuses it.
 
 When the policy is what lets a run go here, it is asked about what would run here: with the
-privileges the command has here (an elevated UniGetUI passes its token on), and with the version
-the local command installs (`LocalTargetVersion`: an install's saved version if the manager
-honors it, an update's pinned version, otherwise unknown, since the manager may install a newer
-release than the one listed). An explicit rule against either keeps the Agent's route. What was
-asked about is remembered (`PolicyRequestKey`); an attempt that runs differently, such as a retry
-that changes the privileges (Chocolatey) or the scope (Pip), is asked about again
-(`LocalAttemptPolicyRefusalAsync`) and fails on an explicit refusal, or when the Agent cannot
-check it or does not answer, each with its own message.
+privileges the command has here (an elevated UniGetUI passes its token on), and as the local
+command selects it (`UseLocalCommand`): the version it installs (`LocalTargetVersion`: an
+install's saved version if the manager honors it, an update's pinned version, otherwise unknown,
+since the manager may install a newer release than the one listed), and whatever the manager's
+helper says its command selects (`IPackageOperationHelper.DescribeLocalCommand`): WinGet's
+local-identifier retry, which names the installed entry without scope or architecture;
+PowerShell's scope, where the saved one wins over the detected one the request carries, and its
+`-AllowClobber` retry; Cargo's pinned listed version. An explicit rule against any of it keeps the
+Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
+differently, such as a retry that changes the privileges (Chocolatey), the scope (Pip) or the
+arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
+refusal, or when the Agent cannot check it or does not answer, each with its own message.
 
 Whether an operation needs elevation here is asked of the command that would run here
 (`LocalAttemptNeedsElevation`), since some managers add it only while building that command
@@ -409,15 +413,19 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 - Automatic retries keep the run's route; the next run, retried or requested, decides again. A run
   built for the Agent that went local gives back the package overrides it learned here
   (elevation, `-AllowClobber`, WinGet's local identifier), field by field and only where they
-  changed, since the Agent's request guards refuse some of them; a run that goes local again
-  relearns them. Everything else, such as the scope the success handlers record, is kept.
+  changed and still hold what this run left (another operation's retry may have set them since),
+  since the Agent's request guards refuse some of them; a run that goes local again relearns them.
+  Everything else, such as the scope the success handlers record, is kept.
 - An update that runs here queues its uninstall-previous steps with `KeepsLocalRoute`: sent to the
   Agent, they would name no version and could select the copy the update just installed. With
-  delegation on, such a step still asks the policy about its uninstall and does not run when a
-  rule denies it.
+  delegation on, such a step still asks the policy about its uninstall, and is checked for
+  elevation the account cannot approve, before its kill actions and pre-command
+  (`RefusalBeforeStartAsync`) and again before each attempt; it does not run when a rule denies it.
 - An install whose uninstall prerequisite removes the package first, on the Agent's route, is
   refused before that uninstall runs unless the Agent allows the installation, so a denied
-  reinstall never leaves the package removed.
+  reinstall never leaves the package removed. What the uninstall learned on its retries (a Pip
+  scope, elevation) is given back once it succeeds, so the install runs as it was checked.
+- Whether an operation is built for the Agent is read once, so its fixed actions always match.
 - Programs locking the package's files are offered to be closed only after a run here, and closed
   only by a retry that runs here.
 - Manager helper calls that read or write a package's overrides take a per-package lock, so the

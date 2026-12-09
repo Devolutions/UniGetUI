@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
+using Devolutions.Now.Policy.Api;
 using UniGetUI.Avalonia.ViewModels;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSettings;
 using UniGetUI.Avalonia.Views;
@@ -8,6 +9,7 @@ using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.AgentBroker;
+using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageOperations;
@@ -96,12 +98,8 @@ internal static class ElevatedUpdatesTip
         {
             var setting = new ElevatedUpdatesSetting();
             ElevatedUpdatesStatus status = await setting.ReadAsync(CancellationToken.None);
-            // A rule that denies this very package would make its next update fail once the
-            // Agent runs them: the offer would promise the opposite. A later update of another
-            // package may still get it.
-            if (!status.CanTurnOn
-                || await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
-                    operation.Package, operation.Options, CancellationToken.None))
+            if (!await MayOfferAsync(status, () => PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                    operation.Package, operation.Options, CancellationToken.None)))
             {
                 LookAgainLater();
                 return;
@@ -124,6 +122,16 @@ internal static class ElevatedUpdatesTip
             LookAgainLater();
         }
     }
+
+    /// <summary>
+    /// Whether the tip may be offered: the setting can be turned on, and no rule denies the update
+    /// that just ran, which would make its next one fail once the Agent runs them. A later update
+    /// of another package may still get it. Without an active policy there is no rule to deny it,
+    /// and the Agent evaluates nothing, so it is not asked.
+    /// </summary>
+    internal static async Task<bool> MayOfferAsync(ElevatedUpdatesStatus status, Func<Task<bool>> policyDeniesThisUpdate) =>
+        status.CanTurnOn
+        && (status.Snapshot?.State != PolicyManagementState.Active || !await policyDeniesThisUpdate());
 
     private static void LookAgainLater()
     {
@@ -149,7 +157,7 @@ internal static class ElevatedUpdatesTip
             Title = CoreTools.Translate("Skip administrator prompts for updates?"),
             Message = CanApproveElevationHere()
                 ? CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. Turning this on asks for approval once.")
-                : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, installs and uninstalls that need administrator rights will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."),
+                : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, other operations that need administrator rights, such as installs, uninstalls, and interactive or pre-release updates, will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."),
             Severity = InfoBarSeverity.Informational,
             IsClosable = true,
             IsOpen = true,

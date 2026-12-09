@@ -3170,5 +3170,6 @@
   "Show less": "ಕಡಿಮೆ ತೋರಿಸಿ",
   "The following packages cannot be installed by this script and must be installed manually:": "ಈ ಸ್ಕ್ರಿಪ್ಟ್ ಮೂಲಕ ಕೆಳಗಿನ ಪ್ಯಾಕೇಜ್‌ಗಳನ್ನು install ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ; ಅವುಗಳನ್ನು ಕೈಯಾರೆ install ಮಾಡಬೇಕು:",
   "These packages were not installed by this script and must be installed manually:": "ಈ ಸ್ಕ್ರಿಪ್ಟ್ ಮೂಲಕ ಈ ಪ್ಯಾಕೇಜ್‌ಗಳನ್ನು install ಮಾಡಿಲ್ಲ; ಅವುಗಳನ್ನು ಕೈಯಾರೆ install ಮಾಡಬೇಕು:",
-  "{0} ({1}) from {2}": "{0} ({1}) — {2} ಇಂದ"
+  "{0} ({1}) from {2}": "{0} ({1}) — {2} ಇಂದ",
+  "Reset the navigation menu": "ನ್ಯಾವಿಗೇಶನ್ ಮೆನುವನ್ನು ಮರುಹೊಂದಿಸಿ"
 }

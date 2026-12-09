@@ -3170,5 +3170,6 @@
   "Show less": "Ipakita nang mas kaunti",
   "The following packages cannot be installed by this script and must be installed manually:": "Ang mga sumusunod na package ay hindi maaaring i-install ng script na ito at dapat i-install nang manu-mano:",
   "These packages were not installed by this script and must be installed manually:": "Ang mga package na ito ay hindi na-install ng script na ito at dapat i-install nang manu-mano:",
-  "{0} ({1}) from {2}": "{0} ({1}) mula sa {2}"
+  "{0} ({1}) from {2}": "{0} ({1}) mula sa {2}",
+  "Reset the navigation menu": "I-reset ang menu ng navigation"
 }

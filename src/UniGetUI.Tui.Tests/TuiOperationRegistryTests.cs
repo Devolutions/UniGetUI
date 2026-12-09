@@ -279,6 +279,59 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task History_TrackingAgainWhileACleanupRuns_KeepsRecordingLaterRuns()
+    {
+        var op = NewOperation("retracked-history", holdCompletion: true);
+        await Track(op);
+        int recorded = 0;
+        var second = Signal();
+        void Changed(object? sender, EventArgs args)
+        {
+            if (Interlocked.Increment(ref recorded) == 2) second.TrySetResult();
+        }
+        bool retracked = false;
+        // The card is tracked again on the UI thread while the cleanup of its removal runs on
+        // a worker: the cleanup must not detach the handlers that tracking adds.
+        TuiOperationRegistry.DetachingHistoryForTests = detached =>
+        {
+            if (detached != op || retracked) return;
+            retracked = true;
+            OnUi(() => TuiOperationRegistry.Track(op)).Wait(TimeSpan.FromMilliseconds(300));
+        };
+        OperationHistoryStore.Changed += Changed;
+        try
+        {
+            var run = Task.Run(op.MainThread);
+            _ownedTasks.Add(run);
+            var attempt = await op.NextRun();
+            attempt.Result.SetResult(OperationVeredict.Failure);
+            await attempt.CompletionEntered.Task;
+            await OnUi(TuiOperationRegistry.ClearFinished);
+            await Fence();
+
+            attempt.ReleaseCompletion.SetResult();
+            await run;
+            await Fence();
+            NAssert.That(retracked, Is.True);
+            NAssert.That(TuiOperationRegistry.Snapshot(), Does.Contain(op));
+
+            var retry = Task.Run(op.MainThread);
+            _ownedTasks.Add(retry);
+            var next = await op.NextRun();
+            next.Result.SetResult(OperationVeredict.Success);
+            next.ReleaseCompletion.SetResult();
+            await retry;
+            await second.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            NAssert.That(OperationHistoryStore.GetAll(), Has.Count.EqualTo(2));
+        }
+        finally
+        {
+            TuiOperationRegistry.DetachingHistoryForTests = null;
+            OperationHistoryStore.Changed -= Changed;
+        }
+    }
+
+    [Test]
     public async Task History_RetrySameInstance_DoesNotOverwritePreviousRunStatus()
     {
         // The approved helper deliberately accepts an independently controlled completion task.

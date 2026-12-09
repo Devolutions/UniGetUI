@@ -16,4 +16,7 @@ jobs:
 
     steps:
     - name: Hand the pull request to the labeler
-      run: echo "Pull request #${{ github.event.pull_request.number }} will be labeled by the Pull Request Labeler workflow."
+      env:
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        echo "Pull request #$PR_NUMBER will be labeled by the Pull Request Labeler workflow."

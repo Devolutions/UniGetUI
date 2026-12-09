@@ -774,7 +774,7 @@ public partial class AgentPolicyInspectorViewModel : ViewModelBase, IDisposable
         }
     }
 
-    private static string GetElevationEligibilityReason(
+    internal static string GetElevationEligibilityReason(
         PolicyWriteElevationEligibilityStatus status) =>
         status switch
         {
@@ -786,7 +786,7 @@ public partial class AgentPolicyInspectorViewModel : ViewModelBase, IDisposable
                 "This UniGetUI installation cannot securely launch the policy write helper. Reinstall UniGetUI for all users in an administrator-protected location to enable policy changes."),
         };
 
-    private static string GetAgentReadOnlyReason(PolicyReadOnlyReason reason) =>
+    internal static string GetAgentReadOnlyReason(PolicyReadOnlyReason reason) =>
         reason switch
         {
             PolicyReadOnlyReason.ManagementDisabled =>

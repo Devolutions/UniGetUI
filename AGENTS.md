@@ -420,10 +420,14 @@ The administrator settings page groups the Agent under one section (`Devolutions
 whose main switch is **Update installed apps without administrator prompts**
 (`ElevatedUpdatesSetting`). It is on when `UseAgentBroker` is on and the policy allows elevated
 updates (`ElevatedUpdatesRule.Inspect`): through another enabled Allow rule that covers every
-plain elevated update, through an Allow default decision, or through the rule UniGetUI manages
+plain update, elevated or not (one limited to elevated requests misses Chocolatey's first,
+unelevated one), through an Allow default decision, or through the rule UniGetUI manages
 (`unigetui-elevated-updates`), looked at last and only while it still matches what UniGetUI
-writes. An enabled Deny rule covering them (`BlockedByRule`) or audit mode, under which the Agent
-also runs what the policy denies, keeps the switch from being turned on. Turning it on adds the
+writes. An enabled Deny rule covering elevated updates (`BlockedByRule`), audit mode, under which
+the Agent also runs what the policy denies, or validity dates today falls outside of, under which
+the Agent refuses everything, keeps the switch from being turned on. Turning it off fails, without
+touching anything, when the policy cannot be read or another rule or the default allows the
+updates, which every read checks again, the one after a conflict included. Turning it on adds the
 managed rule when nothing allows such updates yet, creating a deny-by-default policy when the
 Agent has none, then turns on `UseAgentBroker`. The write goes through the policy editor's own
 path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC

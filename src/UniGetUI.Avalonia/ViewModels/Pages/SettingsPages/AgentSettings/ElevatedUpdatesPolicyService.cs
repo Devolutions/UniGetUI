@@ -64,9 +64,7 @@ public sealed class ElevatedUpdatesPolicyService
                 .GetManagementAsync(cancellationToken)
                 .ConfigureAwait(false);
             if (management is not { Status: BrokerPolicyManagementStatus.Retrieved, Snapshot: { } snapshot })
-            {
-                return Failed(CoreTools.Translate("Devolutions Agent could not report its package policy. Make sure that it is installed and running, then try again."));
-            }
+                return Failed(ElevatedUpdatesSetting.DescribeUnreadablePolicy());
 
             if (snapshot.WriteCapability != PolicyWriteCapability.Writable)
             {
@@ -86,12 +84,16 @@ public sealed class ElevatedUpdatesPolicyService
                     operation = PolicyReplacementOperation.Create;
                     break;
                 default:
-                    return Failed(CoreTools.Translate("The package policy of Devolutions Agent is invalid. Correct it in the policy editor first."));
+                    return Failed(ElevatedUpdatesSetting.DescribeInvalidPolicy());
             }
 
+            // Checked on every read, the one after a conflict included: the policy may have
+            // changed in a way that keeps the change from doing what was asked.
             ElevatedUpdatesInspection inspection = ElevatedUpdatesRule.Inspect(current);
             if (allowed && ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(inspection) is { } reason)
                 return Failed(reason);
+            if (!allowed && inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
+                return Failed(ElevatedUpdatesSetting.DescribeWhyAnotherRuleKeepsThemOn());
 
             bool isAllowedNow = inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI;
             if (isAllowedNow == allowed)
@@ -131,10 +133,7 @@ public sealed class ElevatedUpdatesPolicyService
             .ConfigureAwait(false);
         if (validation.Validation is not { IsValid: true, CanonicalDraft: { } canonical, ValidationReceipt: { Length: > 0 } receipt })
         {
-            string detail = validation.Validation?.Findings
-                .FirstOrDefault(finding => finding.Severity == PolicyFindingSeverity.Error)?.Message
-                ?? validation.ErrorCode?.ToString()
-                ?? CoreTools.Translate("Unknown error");
+            string detail = DescribeRejectedDraft(validation);
             Logger.Warn($"[ElevatedUpdates] The Agent did not accept the policy draft: {detail}");
             return Failed(CoreTools.Translate("Devolutions Agent did not accept the policy change: {0}", detail));
         }
@@ -176,6 +175,37 @@ public sealed class ElevatedUpdatesPolicyService
         Logger.Warn($"[ElevatedUpdates] The policy write failed: {write.FailureKind}, {write.Error?.Code}, {write.DiagnosticCode}");
         return Failed(PolicyEditorDialogViewModel.DescribeWriteFailure(write.FailureKind, write.Error?.Code, write.DiagnosticCode));
     }
+
+    /// <summary>
+    /// Why the Agent did not accept a draft, from the bounded, sanitized findings the validation
+    /// adapter produces; the Agent's raw text is never shown or logged as it came.
+    /// </summary>
+    internal static string DescribeRejectedDraft(PolicyEditorValidationOutcome validation)
+    {
+        if (validation.BoundedFindings?.FirstOrDefault(finding => finding.Severity == PolicyValidationSeverity.Error)
+            is { } bounded)
+            return bounded.Message;
+
+        if (validation.Validation?.Findings.FirstOrDefault(finding => finding.Severity == PolicyFindingSeverity.Error)
+            is { } raw)
+        {
+            string sanitized = PolicyFindingPresentation.SanitizeAgentText(raw.Message, MaxDetailLength);
+            if (!string.IsNullOrWhiteSpace(sanitized))
+                return sanitized;
+        }
+
+        return validation.ErrorCode switch
+        {
+            ErrorCode.PayloadTooLarge => CoreTools.Translate("The policy is too large for Devolutions Agent."),
+            ErrorCode.Forbidden or ErrorCode.Unauthorized or ErrorCode.Unauthenticated =>
+                CoreTools.Translate("Devolutions Agent refused to check the policy for this copy of UniGetUI."),
+            ErrorCode.UnsupportedEndpoint =>
+                CoreTools.Translate("Update Devolutions Agent to manage its package policy from UniGetUI."),
+            _ => CoreTools.Translate("Devolutions Agent could not check the policy."),
+        };
+    }
+
+    private const int MaxDetailLength = 500;
 
     private static ElevatedUpdatesChangeOutcome Failed(string message) =>
         new(ElevatedUpdatesChangeStatus.Failed, message);

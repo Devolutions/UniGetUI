@@ -28,11 +28,14 @@ public sealed record ElevatedUpdatesStatus(
         Inspection.State is not (ElevatedUpdatesPolicyState.NotAllowed or ElevatedUpdatesPolicyState.BlockedByRule);
 
     /// <summary>
-    /// Something in the policy outranks the setting: a Deny rule that denies these updates, or
-    /// audit mode, under which delegating lets through far more than plain updates.
+    /// Something in the policy outranks the setting: a Deny rule that denies these updates, audit
+    /// mode, under which delegating lets through far more than plain updates, or validity dates
+    /// that today falls outside of, under which the Agent refuses everything.
     /// </summary>
     public bool PolicyPreventsTurningOn =>
-        Inspection.State == ElevatedUpdatesPolicyState.BlockedByRule || Inspection.AuditMode;
+        Inspection.State == ElevatedUpdatesPolicyState.BlockedByRule
+        || Inspection.AuditMode
+        || Inspection.OutsideValidityWindow;
 
     /// <summary>Updates run through the Agent, and its policy lets elevated ones through.</summary>
     public bool IsOn => AllowedByPolicy && DelegationEnabled;
@@ -120,12 +123,15 @@ public sealed class ElevatedUpdatesSetting
     public async Task<ElevatedUpdatesChangeOutcome> TurnOffAsync(CancellationToken cancellationToken)
     {
         ElevatedUpdatesStatus status = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        // A policy that cannot be read says nothing about what is in effect: reporting the
+        // setting as off would be wrong as soon as the Agent answers again.
+        if (status.Snapshot is null)
+            return new(ElevatedUpdatesChangeStatus.Failed, DescribeUnreadablePolicy());
+        if (status.Snapshot.State is not (PolicyManagementState.Active or PolicyManagementState.Missing))
+            return new(ElevatedUpdatesChangeStatus.Failed, DescribeInvalidPolicy());
+
         if (status.Inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
-        {
-            return new(
-                ElevatedUpdatesChangeStatus.Failed,
-                CoreTools.Translate("Another rule of the package policy allows these updates. Change the policy to turn them off."));
-        }
+            return new(ElevatedUpdatesChangeStatus.Failed, DescribeWhyAnotherRuleKeepsThemOn());
 
         if (status.Inspection.State == ElevatedUpdatesPolicyState.NotAllowed)
             return new(ElevatedUpdatesChangeStatus.Applied);
@@ -154,6 +160,21 @@ public sealed class ElevatedUpdatesSetting
                 "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.");
         }
 
+        if (inspection.OutsideValidityWindow)
+        {
+            return CoreTools.Translate(
+                "The package policy is outside its validity dates, so Devolutions Agent refuses every operation. Change the dates in the policy before turning this on.");
+        }
+
         return null;
     }
+
+    internal static string DescribeWhyAnotherRuleKeepsThemOn() =>
+        CoreTools.Translate("Another rule of the package policy allows these updates. Change the policy to turn them off.");
+
+    internal static string DescribeUnreadablePolicy() =>
+        CoreTools.Translate("Devolutions Agent could not report its package policy. Make sure that it is installed and running, then try again.");
+
+    internal static string DescribeInvalidPolicy() =>
+        CoreTools.Translate("The package policy of Devolutions Agent is invalid. Correct it in the policy editor first.");
 }

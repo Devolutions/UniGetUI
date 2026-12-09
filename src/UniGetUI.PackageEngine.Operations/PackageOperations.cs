@@ -1023,7 +1023,8 @@ namespace UniGetUI.PackageEngine.Operations
             // The privileges it would have here: an elevated UniGetUI passes its token on.
             bool elevatedHere = needsElevation || ProcessIsElevated();
 
-            using var client = CreateBrokerClient(RequiresAdminRights());
+            AgentRequestSnapshot agent = SnapshotAgentRequest();
+            using var client = CreateBrokerClient(agent.Elevated);
             // A refusal of the evaluation itself can be a policy decision, not a refused client.
             bool evaluating = false;
             try
@@ -1033,13 +1034,7 @@ namespace UniGetUI.PackageEngine.Operations
 
                 await client.GetCapabilities(CancellationToken);
 
-                PackageOperationRequest request;
-                try
-                {
-                    request = BrokerRequestBuilder.Build(
-                        Package, Options, CommandRole, GetBrokerEffectiveInstallLocation());
-                }
-                catch (BrokerRequestValidationException rejected)
+                if (agent.Error is BrokerRequestValidationException rejected)
                 {
                     // The Agent cannot take this request, whatever its policy says: run it here
                     // as a request no rule covers would be, if the policy can be asked about it
@@ -1051,15 +1046,13 @@ namespace UniGetUI.PackageEngine.Operations
                     if (!LetsItRunHere(await EvaluateLocalAsync(local, elevatedHere)))
                         return null;
 
-                    _policyCheckedRequest = PolicyRequestKey(bare, elevatedHere);
+                    _policyCheckedRequest = LocalKey(local, elevatedHere);
                     Logger.Info($"[AgentBroker] The broker cannot take {Package.Id} as configured: {string.Join(" ", rejected.Issues)}");
                     return (CoreTools.Translate("Devolutions Agent cannot run this operation with its current options, so UniGetUI will run it itself and ask for administrator approval if it is needed."),
                         "the broker cannot take the request as configured");
                 }
-                catch (InvalidOperationException)
-                {
+                if (agent.Request is not { } request)
                     return null;
-                }
 
                 evaluating = true;
                 BrokerEvaluationResponse evaluation = await client.Evaluate(request, CancellationToken);
@@ -1073,8 +1066,8 @@ namespace UniGetUI.PackageEngine.Operations
                 // could not check would fail its first attempt, after the pre-operations.
                 if (local.Request is not { } localRequest)
                     return null;
-                string localKey = PolicyRequestKey(localRequest, elevatedHere);
-                if ((local.AnySource || localKey != PolicyRequestKey(request, RequiresAdminRights()))
+                string localKey = LocalKey(local, elevatedHere);
+                if ((local.Sources is not null || PolicyRequestKey(localRequest, elevatedHere) != PolicyRequestKey(request, agent.Elevated))
                     && !LetsItRunHere(await EvaluateLocalAsync(local, elevatedHere)))
                     return null;
 
@@ -1104,12 +1097,6 @@ namespace UniGetUI.PackageEngine.Operations
             catch (BrokerClientException ex)
             {
                 Logger.Warn($"[AgentBroker] Could not ask the broker whether it takes {Package.Id}: {ex.Message}");
-                return null;
-            }
-            catch (InvalidOperationException ex)
-            {
-                // The sources of a command that may use any of them could not be read.
-                Logger.Warn($"[AgentBroker] Could not list the sources of {Package.Manager.Name} to ask the broker about {Package.Id}: {ex.Message}");
                 return null;
             }
         }
@@ -1229,7 +1216,7 @@ namespace UniGetUI.PackageEngine.Operations
                 // adds its own (-AllowClobber, --break-system-packages) cannot be checked.
                 if (!BrokerRequestValidator.AcceptsCustomParameters(request.Manager))
                     throw new BrokerRequestValidationException([CoreTools.Translate(
-                        "The Devolutions Agent does not accept custom arguments for {0} packages ({1}). Remove them from the installation options of this package.",
+                        "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.",
                         Package.Manager.DisplayName,
                         string.Join(' ', shape.AddedArguments))]);
                 request.Options.CustomParameters = [.. request.Options.CustomParameters ?? [], .. shape.AddedArguments];
@@ -1349,8 +1336,11 @@ namespace UniGetUI.PackageEngine.Operations
                 return null;
 
             bool elevatedHere = needsElevation || ProcessIsElevated();
-            LocalPolicyRequest local = prebuilt ?? BuildLocalPolicyRequest();
-            if (local.Request is not { } request)
+            LocalPolicyRequest local;
+            // Under the lock: a probe of another operation sets and gives back overrides under it.
+            lock (OverridesLock)
+                local = prebuilt ?? BuildLocalPolicyRequest();
+            if (local.Request is not { })
             {
                 Exception ex = local.Error!;
                 string issues = ex is BrokerRequestValidationException rejected
@@ -1364,7 +1354,7 @@ namespace UniGetUI.PackageEngine.Operations
                         issues));
             }
 
-            string key = PolicyRequestKey(request, elevatedHere);
+            string key = LocalKey(local, elevatedHere);
             if (key == _policyCheckedRequest)
                 return null;
 
@@ -1406,12 +1396,7 @@ namespace UniGetUI.PackageEngine.Operations
                 _policyCheckedRequest = key;
                 return null;
             }
-            catch (InvalidOperationException ex)
-            {
-                // The sources of a command that may use any of them could not be read.
-                Line($"Could not list the sources to ask Devolutions Agent about: {ex.Message}", LineType.Error);
-                return Unchecked();
-            }
+
             catch (BrokerClientException ex)
             {
                 Line($"Could not ask Devolutions Agent about this attempt: {ex.Message}", LineType.Error);
@@ -1445,9 +1430,10 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 try
                 {
-                    decision = await EvaluateAsync(
-                        BrokerRequestBuilder.Build(Package, Options, CommandRole, GetBrokerEffectiveInstallLocation()),
-                        RequiresAdminRights());
+                    AgentRequestSnapshot agent = SnapshotAgentRequest();
+                    if (agent.Error is not null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(agent.Error);
+                    decision = await EvaluateAsync(agent.Request!, agent.Elevated);
                 }
                 catch (BrokerRequestValidationException rejected)
                 {
@@ -1528,14 +1514,16 @@ namespace UniGetUI.PackageEngine.Operations
             // machine-scope or elevation-requiring installers) before deciding the requested
             // elevation, mirroring the local execution path where this runs as part of
             // building the process parameters.
+            bool requestElevated;
             lock (OverridesLock)
             {
                 Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
                 Package.Manager.OperationHelper.ApplyOperationOverrides(Package, Options, CommandRole);
                 NoteOwnOverrides();
+                // Under the lock: a probe of another operation sets and gives back overrides under it.
+                requestElevated = RequiresAdminRights();
             }
 
-            bool requestElevated = RequiresAdminRights();
             _ranElevated = requestElevated ? 1 : 0;
             using var client = CreateBrokerClient(requestElevated);
 
@@ -1563,7 +1551,8 @@ namespace UniGetUI.PackageEngine.Operations
             PackageOperationRequest request;
             try
             {
-                request = BrokerRequestBuilder.Build(Package, Options, CommandRole, effectiveInstallLocation);
+                lock (OverridesLock)
+                    request = BrokerRequestBuilder.Build(Package, Options, CommandRole, effectiveInstallLocation);
             }
             catch (BrokerRequestValidationException ex)
             {
@@ -1781,24 +1770,26 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         private bool LocalAttemptNeedsElevation()
         {
-            if (RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself)
-                return true;
-
-            bool? route = _runRoute?.Value;
-            _runRoute?.Value = false;
-            try
+            // Under the lock throughout: a probe of another operation sets and gives back
+            // overrides under it.
+            lock (OverridesLock)
             {
-                lock (OverridesLock)
+                if (RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself)
+                    return true;
+
+                bool? route = _runRoute?.Value;
+                _runRoute?.Value = false;
+                try
                 {
                     Package.Manager.OperationHelper.GetParameters(Package, Options, CommandRole);
                     NoteOwnOverrides();
                 }
+                finally
+                {
+                    _runRoute?.Value = route;
+                }
+                return RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
             }
-            finally
-            {
-                _runRoute?.Value = route;
-            }
-            return RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
         }
 
         /// <summary>
@@ -1823,7 +1814,46 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         /// <summary>The request the policy is asked about for running this attempt here, or why none can be built.</summary>
-        private readonly record struct LocalPolicyRequest(PackageOperationRequest? Request, Exception? Error, bool AnySource = false);
+        private readonly record struct LocalPolicyRequest(
+            PackageOperationRequest? Request,
+            Exception? Error,
+            IReadOnlyList<LocalCommandSource>? Sources = null);
+
+        /// <summary>The Agent's request for this operation and the elevation it is sent with, read together.</summary>
+        private readonly record struct AgentRequestSnapshot(PackageOperationRequest? Request, Exception? Error, bool Elevated);
+
+        /// <summary>
+        /// Builds the Agent's request and reads its elevation under the overrides lock, so that
+        /// neither sees what another operation's probe sets for a moment.
+        /// </summary>
+        private AgentRequestSnapshot SnapshotAgentRequest()
+        {
+            lock (OverridesLock)
+            {
+                bool elevated = RequiresAdminRights();
+                try
+                {
+                    return new(
+                        BrokerRequestBuilder.Build(Package, Options, CommandRole, GetBrokerEffectiveInstallLocation()),
+                        null,
+                        elevated);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return new(null, ex, elevated);
+                }
+            }
+        }
+
+        /// <summary>
+        /// What the policy was asked about for a local request: the request, its elevation, and the
+        /// sources its command may use, so that a source added since is asked about before it runs.
+        /// </summary>
+        private static string LocalKey(LocalPolicyRequest local, bool elevated) =>
+            PolicyRequestKey(local.Request!, elevated)
+            + (local.Sources is { } sources
+                ? "\u001d" + string.Join('\u001e', sources.Select(source => source.Name + "\u001c" + source.Url))
+                : "");
 
         private LocalPolicyRequest BuildLocalPolicyRequest()
         {
@@ -1831,7 +1861,7 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 PackageOperationRequest request = BuildPolicyRequest();
                 UseLocalCommand(request, out LocalCommandShape? shape);
-                return new LocalPolicyRequest(request, null, shape?.SelectsAnySource is true);
+                return new LocalPolicyRequest(request, null, shape?.AnySourceOf);
             }
             catch (Exception ex) when (ex is BrokerRequestValidationException or InvalidOperationException)
             {
@@ -1842,23 +1872,23 @@ namespace UniGetUI.PackageEngine.Operations
         /// <summary>
         /// Asks the policy about a local request: as built, and, when its command may take the
         /// package from any configured source, as if from each of them. Returns the first decision
-        /// that does not let it run here, else the last one. Throws when the sources cannot be read.
+        /// that does not let it run here, else the last one.
         /// </summary>
         private async Task<BrokerDecisionInfo> EvaluateLocalAsync(BrokerClient client, LocalPolicyRequest local)
         {
             PackageOperationRequest request = local.Request!;
             BrokerDecisionInfo decision = (await client.Evaluate(request, CancellationToken)).Decision;
-            if (!local.AnySource || !LetsItRunHere(decision))
+            if (local.Sources is not { } sources || !LetsItRunHere(decision))
                 return decision;
 
             (string? name, string? url) named = (request.Source.Name, request.Source.Url);
             bool sendsUrl = BrokerRequestValidator.ManagerAcceptsSourceUrl(request.Manager);
             try
             {
-                foreach (IManagerSource source in Package.Manager.SourcesHelper.GetSources())
+                foreach (LocalCommandSource source in sources)
                 {
                     request.Source.Name = source.Name;
-                    request.Source.Url = sendsUrl ? source.Url?.ToString() : null;
+                    request.Source.Url = sendsUrl ? source.Url : null;
                     decision = (await client.Evaluate(request, CancellationToken)).Decision;
                     if (!LetsItRunHere(decision))
                         return decision;

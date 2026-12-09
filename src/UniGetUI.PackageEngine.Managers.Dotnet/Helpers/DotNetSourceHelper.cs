@@ -7,6 +7,7 @@ using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Manager.Providers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.Managers.Generic.NuGet;
 
@@ -87,11 +88,35 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
     protected override IReadOnlyList<IManagerSource> GetSources_UnSafe() =>
         GetConfiguration().Sources;
 
-    internal DotNetNuGetConfiguration GetConfiguration()
+    /// <summary>
+    /// Every enabled feed <c>dotnet tool</c> may use, under its key in the NuGet configuration and
+    /// under the name UniGetUI shows, read with the configuration files checked now. Throws when
+    /// the configuration cannot be read, rather than falling back to nuget.org alone.
+    /// </summary>
+    internal IReadOnlyList<LocalCommandSource> ListConfiguredSources()
+    {
+        DotNetNuGetConfiguration configuration = GetConfiguration(checkFilesNow: true);
+        if (!configuration.CanBeReused)
+            throw new InvalidOperationException($"Could not read the NuGet sources of {Manager.Name}");
+        return PolicySources(configuration.ConfiguredSources, configuration.Sources);
+    }
+
+    internal static IReadOnlyList<LocalCommandSource> PolicySources(
+        IReadOnlyList<NuGetConfiguredSource> configured,
+        IReadOnlyList<IManagerSource> shown) =>
+        [
+            .. configured
+                .Select(source => new LocalCommandSource(source.Key, source.Url.ToString()))
+                .Concat(shown.Select(source => new LocalCommandSource(source.Name, source.Url?.ToString())))
+                .Distinct(),
+        ];
+
+    internal DotNetNuGetConfiguration GetConfiguration(bool checkFilesNow = false)
     {
         lock (_configurationLock)
         {
-            if (_configuration is { } current && current.IsCurrent(MaxConfigurationAge, ConfigurationFileCheckInterval))
+            if (_configuration is { } current
+                && current.IsCurrent(MaxConfigurationAge, checkFilesNow ? TimeSpan.Zero : ConfigurationFileCheckInterval))
                 return current;
 
             _configuration = LoadConfiguration();

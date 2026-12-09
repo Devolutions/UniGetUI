@@ -389,9 +389,11 @@ for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, and its `
 retry; Pip's `--break-system-packages` retry; the version npm, Bun and Cargo pin, and the local
 name an npm alias uninstall selects. Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
-package from any configured source (`SelectsAnySource`: Chocolatey and .NET Tool installs and
-updates) is asked about with each source the manager lists, and a rule denying any of them keeps
-the Agent's route. Programs a retry closes first are asked about as kill
+package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
+updates) is asked about with each source its configuration lists, under its configured name and
+the name UniGetUI shows, read again before every attempt so that a source added since is asked
+about too. A rule denying any of them keeps the Agent's route; a list that cannot be read (rather
+than nuget.org alone, or nothing) means the policy cannot be asked. Programs a retry closes first are asked about as kill
 actions. The local request is built while what building the command changed (elevation, for one)
 still holds, so a command the Agent could not check keeps the Agent's route instead of failing
 after its pre-operations. A run held to the policy this way is marked

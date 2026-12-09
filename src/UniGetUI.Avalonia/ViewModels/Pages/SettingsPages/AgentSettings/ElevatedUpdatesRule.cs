@@ -247,14 +247,17 @@ public static class ElevatedUpdatesRule
     /// <summary>
     /// Whether <paramref name="match"/> matches a plain elevated update of any package from any
     /// source. A match narrowed in any way (a manager, a source, a package, a version, a scope, an
-    /// architecture, or a request characteristic a plain update does not have) does not count.
+    /// architecture, or a request characteristic a plain update does not have) does not count; a
+    /// package pattern list that includes a universal pattern (<c>*</c>, <c>**</c>) narrows nothing.
     /// </summary>
     private static bool CoversEveryPlainElevatedUpdate(PolicyEditorDraftMatch match) =>
         (match.Operations.Count == 0 || match.Operations.Contains(Operation.Update))
         && (match.ExecutionElevation.Count == 0 || match.ExecutionElevation.Contains(Elevation.Elevated))
         && match.Managers.Count == 0
         && match.SourceNames.Count == 0
-        && match.PackageIdentifierMode == PackageIdentifierMode.Omitted
+        && (match.PackageIdentifierMode == PackageIdentifierMode.Omitted
+            || (match.PackageIdentifierMode == PackageIdentifierMode.Patterns
+                && match.PackageIdentifierPatterns.Any(PolicyEditorAdvisories.IsUniversalPattern)))
         && match.VersionMode == PackageVersionMode.Omitted
         && match.Scopes.Count == 0
         && match.Architectures.Count == 0

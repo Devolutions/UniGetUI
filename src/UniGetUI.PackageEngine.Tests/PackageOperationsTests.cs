@@ -5273,6 +5273,37 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task AnElevationLearnedHereDoesNotSkipTheUnelevatedRequest()
+    {
+        // A Chocolatey update run here learned to elevate, but its saved options do not ask for
+        // it: the next update through the Agent starts unelevated, which a rule denies.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                ? null
+                : RuleDenial("no-standard-contoso"),
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        package.OverridenOptions.RunAsAdministrator = true;
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions(), CancellationToken.None));
+            Assert.Contains(transport.EvaluatedRequests,
+                request => request.Client?.RequestedElevation is BrokerApiElevation.Standard);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
     public async Task ARequestTheAgentCannotTakeStaysRefusedForAStandardUser()
     {
         var transport = new ScriptedBrokerTransport();

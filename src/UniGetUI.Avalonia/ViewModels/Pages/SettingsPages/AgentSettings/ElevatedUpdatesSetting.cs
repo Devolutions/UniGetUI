@@ -181,9 +181,9 @@ public sealed class ElevatedUpdatesSetting
         if (status.Inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
             return new(ElevatedUpdatesChangeStatus.Failed, DescribeWhyAnotherRuleKeepsThemOn());
 
-        if (status.Inspection.State == ElevatedUpdatesPolicyState.NotAllowed)
-            return new(ElevatedUpdatesChangeStatus.Applied);
-
+        // Also when nothing allows the updates any more (the managed rule was disabled or removed
+        // since the page was read): a disabled rule is still removed, and delegation is still
+        // stopped when the policy can no longer allow anything.
         ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(false, cancellationToken).ConfigureAwait(false);
         // With no Allow rule left and a Deny default, the Agent would only turn every request
         // down: stop sending them. An Allow default still lets it run other operations.

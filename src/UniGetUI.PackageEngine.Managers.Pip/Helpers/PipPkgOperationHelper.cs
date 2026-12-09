@@ -2,12 +2,22 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Managers.PipManager;
 
 internal sealed class PipPkgOperationHelper : BasePkgOperationHelper
 {
+    // The retry after externally-managed-environment adds --break-system-packages.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation) =>
+        package.OverridenOptions.Pip_BreakSystemPackages
+            ? new LocalCommandShape { AddedArguments = ["--break-system-packages"] }
+            : null;
+
     public PipPkgOperationHelper(Pip manager)
         : base(manager) { }
 

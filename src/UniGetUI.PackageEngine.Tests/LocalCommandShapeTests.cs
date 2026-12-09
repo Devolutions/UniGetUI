@@ -1,5 +1,8 @@
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Managers.BunManager;
 using UniGetUI.PackageEngine.Managers.CargoManager;
+using UniGetUI.PackageEngine.Managers.NpmManager;
+using UniGetUI.PackageEngine.Managers.PipManager;
 #if WINDOWS
 using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
@@ -28,7 +31,49 @@ public sealed class LocalCommandShapeTests
         Assert.Equal("14.1.0", shape?.Version);
     }
 
+    [Fact]
+    public void NpmAndBunPinTheListedVersions()
+    {
+        foreach (var manager in new UniGetUI.PackageEngine.ManagerClasses.Manager.PackageManager[] { new Npm(), new Bun() })
+        {
+            var package = new PackageBuilder().WithManager(manager).WithId("left-pad")
+                .WithVersion("1.0.0").WithNewVersion("1.3.0").Build();
+
+            Assert.Equal("1.3.0", manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.Version);
+            Assert.Equal("1.0.0", manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.Version);
+            Assert.Equal("1.2.0", manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { Version = "1.2.0" }, OperationType.Install)?.Version);
+        }
+    }
+
+    [Fact]
+    public void PipAddsBreakSystemPackagesAfterItsRetry()
+    {
+        var manager = new Pip();
+        var package = new PackageBuilder().WithManager(manager).WithId("black").Build();
+        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install));
+
+        package.OverridenOptions.Pip_BreakSystemPackages = true;
+
+        Assert.Contains("--break-system-packages",
+            manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)!.AddedArguments);
+    }
+
 #if WINDOWS
+    [Fact]
+    public void PowerShellWithoutItsScopeParameterPassesNoScope()
+    {
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module")
+            .WithOptions(new OverridenInstallationOptions(scope: PackageScope.Machine)).Build();
+        package.OverridenOptions.PowerShell_DoNotSetScopeParameter = true;
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install);
+
+        Assert.True(shape!.PassesNoScope);
+        Assert.Null(shape.Scope);
+    }
+
     [Fact]
     public void PowerShell7PassesTheSavedScopeRatherThanTheDetectedOne()
     {

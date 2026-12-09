@@ -1725,11 +1725,11 @@ namespace UniGetUI.PackageEngine.Operations
             );
 
             // The helper reads exit code 999 from the elevator as the prompt being dismissed.
-            // On Unix, sudo exits with 1 and says why when its password prompt was refused.
+            // On Unix, sudo and pkexec report a refused prompt in their own way.
             ElevationPromptDismissed = !RanThroughAgent
                 && !CancellationToken.IsCancellationRequested
                 && ((veredict is OperationVeredict.Canceled && ReturnCode is 999)
-                    || SudoRefusedToRunTheCommand(ReturnCode, Output));
+                    || ElevatorRefusedToRunTheCommand(ReturnCode, Output));
             FailedBecauseApplicationRunning = false;
             FailedBecauseUpdateNotSupported = false;
             FailureChangedPackage = false;

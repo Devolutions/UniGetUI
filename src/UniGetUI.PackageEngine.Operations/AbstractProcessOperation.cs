@@ -62,6 +62,9 @@ public abstract class AbstractProcessOperation : AbstractOperation
 
     private bool _requiresUACCache;
 
+    // This attempt's request for administrator rights was refused before its command started.
+    private bool _elevationRefusedBeforeStart;
+
     protected void RequestCachingOfUACPrompt()
     {
         _requiresUACCache = true;
@@ -143,11 +146,15 @@ public abstract class AbstractProcessOperation : AbstractOperation
             return OperationVeredict.Failure;
         }
 
+        _elevationRefusedBeforeStart = false;
         if (_requiresUACCache)
         {
             _requiresUACCache = false;
             if (!await CoreTools.CacheUACForCurrentProcess(CancellationToken))
+            {
+                _elevationRefusedBeforeStart = true;
                 KeepElevatorFromPromptingAgain();
+            }
         }
 
         CancellationToken.ThrowIfCancellationRequested();
@@ -279,23 +286,43 @@ public abstract class AbstractProcessOperation : AbstractOperation
     }
 
     /// <summary>
-    /// Whether the last process was sudo refusing to run its command because the user dismissed
-    /// or failed its password prompt, so nothing ran elevated although it returned an exit code.
+    /// Whether the last process was the elevator (sudo or pkexec) refusing to run its command
+    /// because the user dismissed or failed its prompt, so nothing ran elevated although it
+    /// returned an exit code.
     /// </summary>
-    protected bool SudoRefusedToRunTheCommand(int exitCode, IReadOnlyList<string> output) =>
-        exitCode == 1
-        && CoreData.ElevatorPath.Length > 0
+    protected bool ElevatorRefusedToRunTheCommand(int exitCode, IReadOnlyList<string> output) =>
+        CoreData.ElevatorPath.Length > 0
         && process.StartInfo.FileName == CoreData.ElevatorPath
-        && Path.GetFileName(CoreData.ElevatorPath) == "sudo"
-        && output.Any(IsSudoAuthenticationFailure);
+        && IsElevatorRefusal(Path.GetFileName(CoreData.ElevatorPath), exitCode, output, _elevationRefusedBeforeStart);
+
+    /// <summary>
+    /// pkexec reports a dismissed dialog with 126 and a refused or failed authentication with 127,
+    /// in place of its program's exit code. sudo exits with 1 and says why on a line it prefixes
+    /// with its own name, in the user's language: when this attempt's <c>sudo -v</c> was already
+    /// refused, any such line will do; otherwise only sudo's English password messages are
+    /// recognised, since a command sudo did run can also exit with 1.
+    /// </summary>
+    internal static bool IsElevatorRefusal(
+        string elevatorName,
+        int exitCode,
+        IReadOnlyList<string> output,
+        bool refusedBeforeStart) =>
+        elevatorName switch
+        {
+            "pkexec" => exitCode is 126 or 127,
+            "sudo" => exitCode == 1
+                && output.Any(line => refusedBeforeStart ? IsSudoLine(line) : IsSudoAuthenticationFailure(line)),
+            _ => false,
+        };
+
+    private static bool IsSudoLine(string line) => line.StartsWith("sudo: ", StringComparison.Ordinal);
 
     /// <summary>
     /// sudo's own report of a password that was not given or not accepted ("sudo: no password
     /// was provided", "sudo: a password is required", "sudo: 3 incorrect password attempts").
     /// </summary>
     internal static bool IsSudoAuthenticationFailure(string line) =>
-        line.StartsWith("sudo: ", StringComparison.Ordinal)
-        && line.Contains("password", StringComparison.OrdinalIgnoreCase);
+        IsSudoLine(line) && line.Contains("password", StringComparison.OrdinalIgnoreCase);
 
     // The user just declined or failed sudo's prompt: -n makes sudo fail instead of asking again,
     // while commands the sudoers file allows without a password still run.

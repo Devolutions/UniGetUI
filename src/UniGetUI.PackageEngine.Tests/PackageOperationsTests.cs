@@ -629,6 +629,25 @@ public sealed class PackageOperationsTests
     public void SudoRefusingThePasswordPromptIsRecognised(string line, bool refused)
     {
         Assert.Equal(refused, AbstractProcessOperation.IsSudoAuthenticationFailure(line));
+        Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal("sudo", 1, [line], refusedBeforeStart: false));
+    }
+
+    [Theory]
+    // A localized refusal counts once this attempt's sudo -v was refused.
+    [InlineData("sudo", 1, "sudo: Ein Passwort ist notwendig", true, true)]
+    [InlineData("sudo", 1, "sudo: Ein Passwort ist notwendig", false, false)]
+    // The command's own failure is not a refusal, whatever happened before.
+    [InlineData("sudo", 1, "E: Paket contoso kann nicht gefunden werden.", true, false)]
+    [InlineData("sudo", 100, "sudo: a password is required", true, false)]
+    // pkexec: 126 for a dismissed dialog, 127 for refused authentication, in any language.
+    [InlineData("pkexec", 126, "Fehler beim Ausführen des Befehls als anderer Benutzer: Anfrage abgelehnt", false, true)]
+    [InlineData("pkexec", 127, "Error executing command as another user: Not authorized", false, true)]
+    [InlineData("pkexec", 1, "E: Unable to locate package contoso", false, false)]
+    [InlineData("Elevator.exe", 126, "", false, false)]
+    public void AnElevatorRefusingItsPromptIsRecognisedInAnyLanguage(
+        string elevator, int exitCode, string line, bool refusedBeforeStart, bool refused)
+    {
+        Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal(elevator, exitCode, [line], refusedBeforeStart));
     }
 
     [Fact]

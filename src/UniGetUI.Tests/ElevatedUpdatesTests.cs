@@ -369,6 +369,25 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task TurningOffKeepsDelegatingWhenThePolicyDefaultStillAllows()
+    {
+        // A Deny rule hides the managed rule, so turning off removes it; the Allow default still
+        // lets the Agent run other operations, such as installs.
+        PolicyEditorDraftRule denyAll = DenyRule("deny-updates");
+        denyAll.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft(denyAll));
+        policy.Enforcement.DefaultDecision = Decision.Allow;
+        var harness = new Harness(Active(policy)) { Delegation = true };
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOffAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        PolicyDraftDocument written = PolicyDraftDocument.ParseJson(harness.Write.LastRequest!.Draft.GetRawText());
+        Assert.Equal(["deny-updates"], written.Rules.Select(rule => rule.Id));
+        Assert.True(harness.Delegation);
+    }
+
+    [Fact]
     public async Task TurningOffKeepsDelegatingWhenOtherAllowRulesRemain()
     {
         PolicyEditorDraftRule narrow = AllowRule("allow-contoso");

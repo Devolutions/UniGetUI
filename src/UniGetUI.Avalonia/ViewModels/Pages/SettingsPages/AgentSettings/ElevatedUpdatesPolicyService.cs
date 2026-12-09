@@ -24,7 +24,7 @@ public sealed record ElevatedUpdatesChangeOutcome(
     ElevatedUpdatesChangeStatus Status,
     string? Message = null,
     PolicyManagementSnapshot? Management = null,
-    bool PolicyHasAllowRules = false);
+    bool PolicyCanAllowRequests = false);
 
 /// <summary>
 /// Adds or removes <see cref="ElevatedUpdatesRule"/> in the active package broker policy, through
@@ -101,7 +101,7 @@ public sealed class ElevatedUpdatesPolicyService
                 return new(
                     ElevatedUpdatesChangeStatus.Applied,
                     Management: snapshot,
-                    PolicyHasAllowRules: current is not null && ElevatedUpdatesRule.HasEnabledAllowRule(current));
+                    PolicyCanAllowRequests: current is not null && ElevatedUpdatesRule.CanAllowAnyRequest(current));
             }
 
             // Asked only now: a policy that already says what was asked needs no write access.
@@ -169,7 +169,7 @@ public sealed class ElevatedUpdatesPolicyService
             return new(
                 ElevatedUpdatesChangeStatus.Applied,
                 Management: response.Management,
-                PolicyHasAllowRules: saved is not null && ElevatedUpdatesRule.HasEnabledAllowRule(saved));
+                PolicyCanAllowRequests: saved is not null && ElevatedUpdatesRule.CanAllowAnyRequest(saved));
         }
 
         if (write.FailureKind == PolicyWriteFailureKind.UacCanceled)

@@ -155,8 +155,9 @@ public sealed class ElevatedUpdatesSetting
             return new(ElevatedUpdatesChangeStatus.Applied);
 
         ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(false, cancellationToken).ConfigureAwait(false);
-        // With no Allow rule left, the Agent would only turn every request down: stop sending them.
-        if (outcome.Status == ElevatedUpdatesChangeStatus.Applied && !outcome.PolicyHasAllowRules)
+        // With no Allow rule left and a Deny default, the Agent would only turn every request
+        // down: stop sending them. An Allow default still lets it run other operations.
+        if (outcome.Status == ElevatedUpdatesChangeStatus.Applied && !outcome.PolicyCanAllowRequests)
             _setDelegation(false);
 
         return outcome;

@@ -385,8 +385,15 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
     /// Shared by the Installed list, update resolution and uninstalls; concurrent
     /// callers wait for one <c>store installed</c> run.
     /// </summary>
-    internal StoreInstalledSnapshot GetInstalledSnapshot(bool refresh)
+    /// <param name="refresh">Run <c>store installed</c> even when a recent listing is kept.</param>
+    /// <param name="resolveProductIds">
+    /// Ask the Store catalog for the Product IDs of MSIX apps the identity map does not know. It
+    /// is asked after the lock is released, so a slow or unreachable catalog only holds up the
+    /// callers that need those ids, and the current listing's cancellation stops it.
+    /// </param>
+    internal StoreInstalledSnapshot GetInstalledSnapshot(bool refresh, bool resolveProductIds = true)
     {
+        StoreInstalledSnapshot snapshot;
         lock (_snapshotLock)
         {
             DateTime now = UtcNow();
@@ -397,13 +404,80 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
                 && now - _snapshotTakenAt < InstalledSnapshotLifetime
             )
             {
-                return cached;
+                snapshot = cached;
             }
-
-            _snapshot = BuildInstalledSnapshot();
-            _snapshotTakenAt = UtcNow();
-            return _snapshot;
+            else
+            {
+                snapshot = BuildInstalledSnapshot();
+                _snapshot = snapshot;
+                _snapshotTakenAt = UtcNow();
+            }
         }
+
+        return resolveProductIds ? ResolveMissingProductIds(snapshot) : snapshot;
+    }
+
+    /// <summary>
+    /// Looks up the Product IDs of the snapshot's MSIX apps that have none, and returns the snapshot
+    /// with them, which also replaces the kept one; the same snapshot when none was found. Lookups
+    /// the catalog has answered recently, found or not, cost nothing, so callers sharing a snapshot
+    /// share its lookups.
+    /// </summary>
+    private StoreInstalledSnapshot ResolveMissingProductIds(StoreInstalledSnapshot snapshot)
+    {
+        List<string> families = snapshot
+            .Apps.Where(app => app.ProductId is null && app.Msix is not null)
+            .Select(app => app.Msix!.FamilyName)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (families.Count == 0)
+            return snapshot;
+
+        CancellationToken cancellationToken = ListingCancellationToken;
+        try
+        {
+            Parallel.ForEach(
+                families,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = MicrosoftStoreCatalog.MaxConcurrentDownloads,
+                    CancellationToken = cancellationToken,
+                },
+                family =>
+                {
+                    if (Catalog.LookupProductId(family, cancellationToken) is { } productId)
+                        Identities.RememberFamily(family, productId);
+                }
+            );
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The listing was canceled: keep what was found so far.
+        }
+
+        // The identity map now holds what was found, here or by a concurrent caller.
+        bool changed = false;
+        var apps = new StoreInstalledApp[snapshot.Apps.Count];
+        for (int i = 0; i < apps.Length; i++)
+        {
+            StoreInstalledApp app = snapshot.Apps[i];
+            apps[i] = app.ProductId is null && app.Msix is not null ? ResolveInstalledApp(app.Item, app.Msix) : app;
+            changed |= apps[i].ProductId is not null && !ReferenceEquals(apps[i], app);
+        }
+
+        if (!changed)
+            return snapshot;
+
+        Identities.Save();
+        RememberResolvedIdentities(apps);
+        var resolved = new StoreInstalledSnapshot(apps, null);
+        lock (_snapshotLock)
+        {
+            if (ReferenceEquals(_snapshot, snapshot))
+                _snapshot = resolved;
+        }
+
+        return resolved;
     }
 
     /// <summary>The last installed snapshot, without running <c>store installed</c>.</summary>
@@ -424,44 +498,43 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
         IReadOnlyList<StoreInstalledItem> items = MicrosoftStoreOutput.ParseInstalled(result.Output);
         InstalledAppx.Invalidate();
 
+        // Only what is known locally: the catalog is asked later, outside the snapshot lock.
         var apps = new StoreInstalledApp[items.Count];
-        Parallel.For(
-            0,
-            items.Count,
-            new ParallelOptions { MaxDegreeOfParallelism = MicrosoftStoreCatalog.MaxConcurrentDownloads },
-            i => apps[i] = ResolveInstalledApp(items[i])
-        );
+        for (int i = 0; i < items.Count; i++)
+            apps[i] = ResolveInstalledApp(items[i], FindMsixPackage(items[i]));
 
         Identities.Save();
+        RememberResolvedIdentities(apps);
+        return new StoreInstalledSnapshot(apps, null);
+    }
+
+    private void RememberResolvedIdentities(IEnumerable<StoreInstalledApp> apps)
+    {
         foreach (StoreInstalledApp app in apps)
         {
             RememberUpdateTarget(app.PackageId, app.UpdateTarget);
             if (!string.Equals(app.PackageId, app.Item.Id, StringComparison.Ordinal))
                 MoveIgnoredUpdates(app.Item.Id, app.PackageId);
         }
-
-        return new StoreInstalledSnapshot(apps, null);
     }
 
-    private StoreInstalledApp ResolveInstalledApp(StoreInstalledItem item)
+    private InstalledAppxPackage? FindMsixPackage(StoreInstalledItem item)
     {
         // An MSIX Store app's display name and version match its registered package; a Win32
         // Store app (Discord, OBS Studio, ...) has none, and the version check keeps an unrelated
         // MSIX package with the same display name from being taken for it.
         InstalledAppxPackage? msix = InstalledAppx.Find([], item.Name, item.Version);
-        if (msix is not null && !string.Equals(msix.Version, item.Version, StringComparison.OrdinalIgnoreCase))
-            msix = null;
+        return msix is not null && string.Equals(msix.Version, item.Version, StringComparison.OrdinalIgnoreCase)
+            ? msix
+            : null;
+    }
 
+    /// <summary>Resolves an app's identity from what is known locally; never asks the catalog.</summary>
+    private StoreInstalledApp ResolveInstalledApp(StoreInstalledItem item, InstalledAppxPackage? msix)
+    {
         string? productId = StoreProductIds.IsProductId(item.Id) ? item.Id.Trim().ToUpperInvariant() : null;
         if (productId is null && msix is not null)
-        {
             productId = Identities.ProductIdForFamily(msix.FamilyName);
-            if (productId is null && Catalog.LookupProductId(msix.FamilyName) is { } looked)
-            {
-                productId = looked;
-                Identities.RememberFamily(msix.FamilyName, looked);
-            }
-        }
 
         productId ??= msix is null ? Identities.ProductIdForName(item.Name) : null;
 
@@ -919,8 +992,10 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
     private StoreInstalledApp? FindInstalledApp(IPackage package, bool allowListing)
     {
+        // An uninstall needs the app's MSIX package, not its Product ID: it does not wait for the
+        // catalog, and the app is still found by name while its Product ID is being looked up.
         StoreInstalledSnapshot? snapshot = allowListing
-            ? GetInstalledSnapshot(refresh: false)
+            ? GetInstalledSnapshot(refresh: false, resolveProductIds: false)
             : PeekInstalledSnapshot();
         return snapshot?.FindByPackageId(package.Id) ?? snapshot?.Find(null, package.Name);
     }

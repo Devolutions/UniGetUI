@@ -424,7 +424,7 @@ public sealed class MicrosoftStoreManagerTests
         var manager = new MicrosoftStore { ExecutablePathOverride = "store.exe" };
         manager.InstalledAppx.LoadPackages = () => msix ?? [];
         manager.InstalledAppx.ResolveIndirectString = _ => null;
-        manager.Catalog.Download = download ?? (_ => null);
+        manager.Catalog.Download = (uri, _) => download?.Invoke(uri);
         manager.RunCommandOverride = (_, args) =>
             args is ["--version"] ? (Lines(VersionOutputFixture), "", 0) : run(args) ?? ([], "", 0);
         manager.Initialize();
@@ -1415,7 +1415,7 @@ public sealed class MicrosoftStoreManagerTests
                     _ => ([], "", 0),
                 };
             };
-            manager.Catalog.Download = uri =>
+            manager.Catalog.Download = (uri, _) =>
             {
                 catalogCalls++;
                 return uri.AbsoluteUri.Contains("CFQ7TTBZZCMC", StringComparison.OrdinalIgnoreCase)
@@ -1609,7 +1609,7 @@ public sealed class MicrosoftStoreManagerTests
         var catalog = new MicrosoftStoreCatalog
         {
             UtcNow = () => now,
-            Download = uri =>
+            Download = (uri, _) =>
             {
                 downloads++;
                 if (!online)
@@ -1671,13 +1671,100 @@ public sealed class MicrosoftStoreManagerTests
     }
 
     [Fact]
+    public void FamilyLookupFailuresAreRememberedLongerAndCancellationsAreNot()
+    {
+        DateTime now = new(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+        int downloads = 0;
+        bool online = false;
+        var catalog = new MicrosoftStoreCatalog
+        {
+            UtcNow = () => now,
+            Download = (_, token) =>
+            {
+                downloads++;
+                token.ThrowIfCancellationRequested();
+                return online ? CalculatorFamilyLookupPayload : throw new HttpRequestException("The request timed out.");
+            },
+        };
+        const string calculator = "Microsoft.WindowsCalculator_8wekyb3d8bbwe";
+
+        // Every installed-apps listing asks for each unknown family, so an unreachable catalog is
+        // remembered for half an hour, not a minute.
+        Assert.Null(catalog.LookupProductId(calculator));
+        online = true;
+        now = now.AddMinutes(29);
+        Assert.Null(catalog.LookupProductId(calculator));
+        Assert.Equal(1, downloads);
+        now = now.AddMinutes(2);
+        Assert.Equal("9WZDNCRFHVN5", catalog.LookupProductId(calculator));
+        Assert.Equal(2, downloads);
+
+        // A canceled lookup is not remembered as a failure: the next one asks again.
+        const string spotify = "SpotifyAB.SpotifyMusic_zpdnekdrzrea0";
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        Assert.Null(catalog.LookupProductId(spotify, canceled.Token));
+        Assert.NotNull(catalog.LookupProductId(spotify));
+        Assert.Equal(3, downloads);
+    }
+
+    [Fact]
+    public void ProductIdLookupsDoNotHoldTheInstalledSnapshot()
+    {
+        RunWithIsolatedSettings(() =>
+        {
+            using var lookupStarted = new ManualResetEventSlim();
+            using var releaseLookups = new ManualResetEventSlim();
+            var manager = CreateManager(
+                args => args is ["installed"] ? (Lines(InstalledOutputFixture), "", 0) : null,
+                TestMsixPackages,
+                uri =>
+                {
+                    if (!uri.AbsoluteUri.Contains("/products/lookup", StringComparison.Ordinal))
+                        return null;
+                    lookupStarted.Set();
+                    releaseLookups.Wait(TimeSpan.FromSeconds(30));
+                    return uri.AbsoluteUri.Contains("SpotifyAB.SpotifyMusic", StringComparison.Ordinal)
+                        ? CalculatorFamilyLookupPayload.Replace("9WZDNCRFHVN5", "9NCBCSZSJRSB", StringComparison.Ordinal)
+                        : EmptyFamilyLookupPayload;
+                }
+            );
+            List<string> removed = [];
+            manager.RemoveAppxPackage = (fullName, _, _) =>
+            {
+                removed.Add(fullName);
+                return 0;
+            };
+
+            // The Installed list waits on a slow catalog...
+            Task<IReadOnlyList<IPackage>> listing = Task.Run(manager.GetInstalledPackages);
+            Assert.True(lookupStarted.Wait(TimeSpan.FromSeconds(30)));
+
+            // ...but an uninstall does not wait for it: it needs the app's package, found by name.
+            IPackage spotify = new PackageBuilder()
+                .WithManager(manager)
+                .WithId("9NCBCSZSJRSB")
+                .WithName("Spotify - Music and Podcasts")
+                .Build();
+            var uninstall = Task.Run(() => manager.UninstallPackage(spotify, _ => { }, CancellationToken.None));
+            Assert.True(uninstall.Wait(TimeSpan.FromSeconds(10)), "the uninstall waited for the catalog");
+            Assert.Equal(OperationVeredict.Success, uninstall.Result);
+            Assert.Equal(["SpotifyAB.SpotifyMusic_1.312.2781.0_x64__zpdnekdrzrea0"], removed);
+
+            // Once the catalog answers, the listing has the Product ID it found.
+            releaseLookups.Set();
+            Assert.Contains("9NCBCSZSJRSB", listing.GetAwaiter().GetResult().Select(p => p.Id));
+        });
+    }
+
+    [Fact]
     public void CatalogBoundsItsCacheAndConcurrentDownloads()
     {
         int active = 0;
         int maxActive = 0;
         var catalog = new MicrosoftStoreCatalog
         {
-            Download = uri =>
+            Download = (uri, _) =>
             {
                 int now = Interlocked.Increment(ref active);
                 int seen;
@@ -1769,7 +1856,7 @@ public sealed class MicrosoftStoreManagerTests
                     _ => ([], "", 0),
                 };
             };
-            manager.Catalog.Download = uri =>
+            manager.Catalog.Download = (uri, _) =>
             {
                 if (uri.AbsoluteUri.Contains("9NCBCSZSJRSB", StringComparison.OrdinalIgnoreCase))
                     return spotifyCatalogJson;
@@ -2279,7 +2366,7 @@ public sealed class MicrosoftStoreManagerTests
                         _ => ([], "", 0),
                     };
                 };
-                manager.Catalog.Download = _ => null; // offline: the catalog has nothing
+                manager.Catalog.Download = (_, _) => null; // offline: the catalog has nothing
                 manager.InstalledAppx.LoadPackages = () =>
                 [
                     new("Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe", "ms-resource:AppStoreName", calculator),
@@ -2355,7 +2442,7 @@ public sealed class MicrosoftStoreManagerTests
                     [new("Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe", "Windows Calculator", calculator)];
 
                 bool catalogOnline = true;
-                manager.Catalog.Download = uri =>
+                manager.Catalog.Download = (uri, _) =>
                     catalogOnline && uri.AbsoluteUri.Contains("9WZDNCRFHVN5", StringComparison.OrdinalIgnoreCase)
                         ? """
                           {

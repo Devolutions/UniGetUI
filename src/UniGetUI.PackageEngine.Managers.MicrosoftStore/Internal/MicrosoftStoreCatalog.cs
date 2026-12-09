@@ -35,8 +35,11 @@ internal sealed record StoreCatalogRecord(
 /// A product the catalog does not know (HTTP 404, or a lookup with no products) is remembered for
 /// <see cref="NotFoundLifetime"/>; a timeout, a connection error, a 5xx answer or an unreadable
 /// body is remembered only for <see cref="TransientFailureLifetime"/>, keeping any record already
-/// fetched. Downloads are limited to <see cref="MaxConcurrentDownloads"/> at a time, because
-/// Discover asks for one product per row, and each cache keeps at most <see cref="MaxEntries"/>.
+/// fetched; for a family lookup, which every installed-apps listing makes for each MSIX app it has
+/// no Product ID for, such a failure is remembered for <see cref="FamilyLookupFailureLifetime"/>.
+/// A lookup canceled by its caller is not remembered. Downloads are limited to
+/// <see cref="MaxConcurrentDownloads"/> at a time, because Discover asks for one product per row,
+/// and each cache keeps at most <see cref="MaxEntries"/>.
 /// </remarks>
 internal sealed partial class MicrosoftStoreCatalog
 {
@@ -46,6 +49,7 @@ internal sealed partial class MicrosoftStoreCatalog
     internal static readonly TimeSpan RecordLifetime = TimeSpan.FromMinutes(30);
     internal static readonly TimeSpan NotFoundLifetime = TimeSpan.FromHours(6);
     internal static readonly TimeSpan TransientFailureLifetime = TimeSpan.FromMinutes(1);
+    internal static readonly TimeSpan FamilyLookupFailureLifetime = TimeSpan.FromMinutes(30);
 
     // A package family name a Store app can have: Name_PublisherId, where the publisher id is a
     // 13-character base32 hash. Win32 products report other values here (Discord reports
@@ -72,9 +76,10 @@ internal sealed partial class MicrosoftStoreCatalog
 
     /// <summary>
     /// Downloads a catalog URL. Returns null when the server says the product does not exist (404);
-    /// throws on any other failure. Replaceable for tests.
+    /// throws on any other failure, and <see cref="OperationCanceledException"/> when the token
+    /// fires. Replaceable for tests.
     /// </summary>
-    internal Func<Uri, string?> Download { get; set; } = DownloadString;
+    internal Func<Uri, CancellationToken, string?> Download { get; set; } = DownloadString;
 
     /// <summary>Clock for cache expiration. Replaceable for tests.</summary>
     internal Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
@@ -104,15 +109,15 @@ internal sealed partial class MicrosoftStoreCatalog
 
     /// <summary>
     /// Returns the Store Product ID that serves an MSIX package family, or null when the catalog
-    /// has none or cannot be reached.
+    /// has none, cannot be reached, or <paramref name="cancellationToken"/> fires first.
     /// </summary>
-    internal string? LookupProductId(string packageFamilyName)
+    internal string? LookupProductId(string packageFamilyName, CancellationToken cancellationToken = default)
     {
         if (!IsPackageFamilyName(packageFamilyName))
             return null;
 
         string pfn = packageFamilyName.Trim();
-        return _productIdsByFamilyName.GetOrFetch(pfn, () => FetchProductIdForFamily(pfn));
+        return _productIdsByFamilyName.GetOrFetch(pfn, () => FetchProductIdForFamily(pfn, cancellationToken));
     }
 
     private FetchResult<StoreCatalogRecord> FetchProduct(string productId)
@@ -120,7 +125,7 @@ internal sealed partial class MicrosoftStoreCatalog
         string? json;
         try
         {
-            json = DownloadGated(BuildProductUrl(productId));
+            json = DownloadGated(BuildProductUrl(productId), CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -141,17 +146,21 @@ internal sealed partial class MicrosoftStoreCatalog
             : FetchResult<StoreCatalogRecord>.Found(parsed);
     }
 
-    private FetchResult<string> FetchProductIdForFamily(string pfn)
+    private FetchResult<string> FetchProductIdForFamily(string pfn, CancellationToken cancellationToken)
     {
         string? json;
         try
         {
-            json = DownloadGated(BuildFamilyLookupUrl(pfn));
+            json = DownloadGated(BuildFamilyLookupUrl(pfn), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return FetchResult<string>.Canceled();
         }
         catch (Exception ex)
         {
             Logger.Warn($"Microsoft Store catalog lookup failed for {pfn}: {ex.Message}");
-            return FetchResult<string>.Transient();
+            return FetchResult<string>.Transient(FamilyLookupFailureLifetime);
         }
 
         if (json is null)
@@ -159,18 +168,18 @@ internal sealed partial class MicrosoftStoreCatalog
 
         JsonNode? root = TryParse(json, pfn);
         if (root is null)
-            return FetchResult<string>.Transient();
+            return FetchResult<string>.Transient(FamilyLookupFailureLifetime);
 
         string? productId = ParseFamilyLookupResponse(root);
         return productId is null ? FetchResult<string>.NotFound() : FetchResult<string>.Found(productId);
     }
 
-    private string? DownloadGated(Uri url)
+    private string? DownloadGated(Uri url, CancellationToken cancellationToken)
     {
-        _downloadGate.Wait();
+        _downloadGate.Wait(cancellationToken);
         try
         {
-            return Download(url);
+            return Download(url, cancellationToken);
         }
         finally
         {
@@ -453,18 +462,18 @@ internal sealed partial class MicrosoftStoreCatalog
             .Uri;
     }
 
-    private static string? DownloadString(Uri url)
+    private static string? DownloadString(Uri url, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.ParseAdd("application/json");
-        using HttpResponseMessage response = SharedHttpClient.Value.Send(request);
+        using HttpResponseMessage response = SharedHttpClient.Value.Send(request, cancellationToken);
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
             return null;
 
         // Anything else that is not a success (429, 5xx, a proxy error page) is a transient failure.
         response.EnsureSuccessStatusCode();
 
-        using Stream stream = response.Content.ReadAsStream();
+        using Stream stream = response.Content.ReadAsStream(cancellationToken);
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
     }
@@ -516,7 +525,11 @@ internal sealed partial class MicrosoftStoreCatalog
 
         public static FetchResult<T> NotFound() => new(null, NotFoundLifetime, false);
 
-        public static FetchResult<T> Transient() => new(null, TransientFailureLifetime, true);
+        public static FetchResult<T> Transient(TimeSpan? lifetime = null) =>
+            new(null, lifetime ?? TransientFailureLifetime, true);
+
+        /// <summary>Not remembered: the next request asks again.</summary>
+        public static FetchResult<T> Canceled() => new(null, TimeSpan.Zero, true);
     }
 
     /// <summary>

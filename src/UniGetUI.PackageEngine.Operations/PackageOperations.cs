@@ -461,8 +461,9 @@ namespace UniGetUI.PackageEngine.Operations
 
             _ranElevated = IsAdmin ? 1 : 0;
 
+            // The Agent runs with the elevation requested, whatever this process runs with.
             ApplyCapabilities(
-                IsAdmin,
+                _runRoutesThroughAgent is true ? RequiresAdminRights() : IsAdmin,
                 Options.InteractiveInstallation,
                 (Options.SkipHashCheck && Role is not OperationType.Uninstall),
                 Package.OverridenOptions.Scope ?? Options.InstallationScope,

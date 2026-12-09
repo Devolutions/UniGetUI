@@ -258,6 +258,14 @@ public abstract class AbstractProcessOperation : AbstractOperation
         return await GetProcessVeredict(process.ExitCode, output);
     }
 
+    protected override void OnRunStarting()
+    {
+        // A run refused or canceled before its process starts ran nothing: the previous
+        // attempt's exit code must not describe it.
+        LastReturnCode = null;
+        base.OnRunStarting();
+    }
+
     protected override void OnRunCompleted()
     {
         DisposeProcess();

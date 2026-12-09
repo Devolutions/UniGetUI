@@ -547,6 +547,50 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ARunRefusedBeforeItStartsHasNoExitCodeFromThePreviousRun()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
+        Settings.Set(Settings.K.ProhibitElevation, false);
+        try
+        {
+            var manager = new PackageManagerBuilder()
+                .WithName($"ExitCodeManager{Guid.NewGuid():N}")
+                .ConfigureManager(manager =>
+                {
+                    manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                    manager.ExecutableArguments = "/c";
+                })
+                .ConfigureCapabilities(capabilities => capabilities with { ElevatesItself = true })
+                .ConfigureOperation(helper =>
+                {
+                    helper.ParametersFactory = (_, _, _) => ["exit", "3"];
+                    helper.ResultFactory = (_, _, _, _) => OperationVeredict.Failure;
+                })
+                .Build();
+            var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+            InitializeLoaders();
+            using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+            await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.Equal(3, operation.LastReturnCode);
+
+            // The retry is refused before it starts a process.
+            Settings.Set(Settings.K.ProhibitElevation, true);
+            await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+            Assert.Equal(OperationStatus.Failed, operation.Status);
+            Assert.Null(operation.LastReturnCode);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.ProhibitElevation, originalProhibitElevation);
+        }
+    }
+
+    [Fact]
     public async Task PackageOperationsStartWithTheManagersProcessEnvironment()
     {
         if (!OperatingSystem.IsWindows())

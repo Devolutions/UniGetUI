@@ -384,9 +384,16 @@ install's saved version if the manager honors it, an update's pinned version, ot
 since the manager may install a newer release than the one listed), and whatever the manager's
 helper says its command selects (`IPackageOperationHelper.DescribeLocalCommand`): WinGet's
 local-identifier retry, which names the installed entry without scope or architecture;
-PowerShell's scope, where the saved one wins over the detected one the request carries, and its
-`-AllowClobber` retry; Cargo's pinned listed version. An explicit rule against any of it keeps the
-Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
+PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
+after its retry without `-Scope`, and its `-AllowClobber` retry; Pip's `--break-system-packages`
+retry; the version npm, Bun and Cargo pin. Programs a retry closes first are asked about as kill
+actions. The local request is built while what building the command changed (elevation, for one)
+still holds, so a command the Agent could not check keeps the Agent's route instead of failing
+after its pre-operations. A run held to the policy this way is marked
+(`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
+from the repository the policy was asked about. A managed installer that falls back to its process
+command is checked again, since it may have changed it (Cargo's preserved build arguments). An
+explicit rule against any of it keeps the Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
 differently, such as a retry that changes the privileges (Chocolatey), the scope (Pip) or the
 arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
 refusal, or when the Agent cannot check it or does not answer, each with its own message.
@@ -421,10 +428,13 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   delegation on, such a step still asks the policy about its uninstall, and is checked for
   elevation the account cannot approve, before its kill actions and pre-command
   (`RefusalBeforeStartAsync`) and again before each attempt; it does not run when a rule denies it.
+  It is never retried without its version (WinGet's retry when no manifest matches it), which could
+  select the copy the update just installed.
 - An install whose uninstall prerequisite removes the package first, on the Agent's route, is
   refused before that uninstall runs unless the Agent allows the installation, so a denied
-  reinstall never leaves the package removed. What the uninstall learned on its retries (a Pip
-  scope, elevation) is given back once it succeeds, so the install runs as it was checked.
+  reinstall never leaves the package removed. What the uninstall changed in the overrides, as they
+  stood when the install was checked (a Pip scope, elevation), is given back once it succeeds, so
+  the install runs as it was checked.
 - Whether an operation is built for the Agent is read once, so its fixed actions always match.
 - Programs locking the package's files are offered to be closed only after a run here, and closed
   only by a retry that runs here.

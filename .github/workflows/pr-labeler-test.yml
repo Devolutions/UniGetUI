@@ -1,0 +1,103 @@
+name: Pull Request Labeler Test
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize, ready_for_review]
+
+concurrency:
+  group: pr-labeler-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: read
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Find the pull request
+      id: pr
+      uses: actions/github-script@v9
+      env:
+        HEAD_OWNER: ${{ github.event.pull_request.head.repo.owner.login }}
+        HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      with:
+        script: |
+          const { HEAD_OWNER, HEAD_REPOSITORY, HEAD_BRANCH, HEAD_SHA } = process.env;
+          const { owner, repo } = context.repo;
+
+          if (!HEAD_OWNER || !HEAD_BRANCH || !HEAD_SHA) {
+            core.info('The run names no head repository, branch or commit; nothing to label.');
+            return;
+          }
+
+          const pulls = await github.paginate(github.rest.pulls.list, {
+            owner,
+            repo,
+            state: 'open',
+            head: `${HEAD_OWNER}:${HEAD_BRANCH}`,
+            per_page: 100,
+          });
+
+          const pr = pulls.find(p => p.head.sha === HEAD_SHA);
+          if (!pr) {
+            core.info(`No open pull request has ${HEAD_REPOSITORY}@${HEAD_SHA} as its head; a newer run will label it.`);
+            return;
+          }
+
+          core.info(`Labeling pull request #${pr.number}.`);
+          core.setOutput('number', String(pr.number));
+
+    - name: Label by changed files
+      if: steps.pr.outputs.number != ''
+      uses: actions/labeler@v7
+      with:
+        pr-number: ${{ steps.pr.outputs.number }}
+
+    - name: Copy the type label from linked issues
+      if: steps.pr.outputs.number != ''
+      uses: actions/github-script@v9
+      env:
+        PR_NUMBER: ${{ steps.pr.outputs.number }}
+      with:
+        script: |
+          const typeLabels = ['bug', 'new-feature', 'enhancement'];
+          const { owner, repo } = context.repo;
+          const number = Number(process.env.PR_NUMBER);
+
+          const result = await github.graphql(`
+            query($owner: String!, $repo: String!, $number: Int!) {
+              repository(owner: $owner, name: $repo) {
+                pullRequest(number: $number) {
+                  labels(first: 100) { nodes { name } }
+                  closingIssuesReferences(first: 20) {
+                    nodes { labels(first: 50) { nodes { name } } }
+                  }
+                }
+              }
+            }`, { owner, repo, number });
+
+          const pr = result.repository.pullRequest;
+          if (pr.labels.nodes.some(l => typeLabels.includes(l.name))) {
+            core.info('The pull request already has a type label.');
+            return;
+          }
+
+          const found = new Set(
+            pr.closingIssuesReferences.nodes
+              .flatMap(issue => issue.labels.nodes.map(l => l.name))
+              .filter(name => typeLabels.includes(name)));
+
+          if (found.size !== 1) {
+            core.info(`Linked issues carry ${found.size} distinct type labels; adding none.`);
+            return;
+          }
+
+          const [label] = found;
+          await github.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [label] });
+          core.info(`Added '${label}' from the linked issues.`);

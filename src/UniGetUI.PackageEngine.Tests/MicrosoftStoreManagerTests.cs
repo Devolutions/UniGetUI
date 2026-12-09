@@ -1076,6 +1076,65 @@ public sealed class MicrosoftStoreManagerTests
     }
 
     [Fact]
+    public void StoreCommandsCannotWaitForInput()
+    {
+        RunWithIsolatedSettings(() =>
+        {
+            var manager = CreateManager(_ => null);
+            manager.RunCommandOverride = null;
+            manager.ExecutablePathOverride = Path.Join(
+                Environment.SystemDirectory,
+                "WindowsPowerShell",
+                "v1.0",
+                "powershell.exe"
+            );
+            manager.Initialize();
+
+            // store updates asks whether to install what it found; store.exe must see no input
+            // rather than wait for an answer nobody can give.
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            StoreCommandResult result = manager.RunStore(
+                LoggableTaskType.ListUpdates,
+                TimeSpan.FromSeconds(30),
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "'redirected=' + [Console]::IsInputRedirected; 'read=' + ($null -eq [Console]::In.ReadLine())"
+            );
+            watch.Stop();
+
+            Assert.False(result.TimedOut);
+            Assert.Contains("redirected=True", result.Output);
+            Assert.Contains("read=True", result.Output);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"took {watch.Elapsed}");
+        });
+    }
+
+    [Fact]
+    public void UpdatesEndingWithTheUnansweredInstallPromptAreRead()
+    {
+        // `store updates` with no input: the table, then the prompt it could not ask.
+        const string output = """
+            Checking for updates…
+
+            ┌──────────────────────┬──────────────────────┬───────────────────┬────────────┐
+            │ Name                 │ Publisher            │ Version           │ Date       │
+            ├──────────────────────┼──────────────────────┼───────────────────┼────────────┤
+            │ Windows Clock        │ Microsoft            │ 1.1.192.0         │ 2026-11-28 │
+            │                      │ Corporation          │                   │            │
+            │ Xbox                 │ Microsoft            │ 2701.1001.36.0    │ 2026-12-04 │
+            │                      │ Corporation          │                   │            │
+            └──────────────────────┴──────────────────────┴───────────────────┴────────────┘
+
+            Would you like to install the 2 Store update(s) now? [y/n] (y):
+            Failed to read input in non-interactive mode.
+            """;
+        var result = new StoreCommandResult(Lines(output), "", 0, TimedOut: false);
+        Assert.True(result.Succeeded);
+        Assert.Equal(["Windows Clock", "Xbox"], MicrosoftStoreOutput.ParseUpdates(result.Output).Select(u => u.Name));
+    }
+
+    [Fact]
     public void StoreCommandsWithATimeoutAreKilled()
     {
         RunWithIsolatedSettings(() =>

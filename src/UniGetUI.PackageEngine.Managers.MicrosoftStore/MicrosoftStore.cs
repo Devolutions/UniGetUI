@@ -64,6 +64,10 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
     public override bool ExpectsInstalledPackages => false;
 
+    // A timed-out listing is retried after AttemptFastRepair, which this manager has none of:
+    // the retry would only run the same store.exe command again.
+    protected override bool RetryListingTasksOnTimeout => false;
+
     private readonly Lock _snapshotLock = new();
     private volatile StoreInstalledSnapshot? _snapshot;
     private DateTime _snapshotTakenAt;
@@ -873,6 +877,12 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                // `store updates` ends by asking "Would you like to install the N Store update(s)
+                // now? [y/n] (y)", and --apply false does not stop it. Started from a windowless
+                // app, store.exe gets a hidden console and waits there until the listing times
+                // out. With input redirected and closed it knows it cannot ask, prints "Failed to
+                // read input in non-interactive mode." and exits without installing anything.
+                RedirectStandardInput = true,
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
@@ -883,6 +893,7 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
         IProcessTaskLogger logger = TaskLogger.CreateNew(task, process);
         process.Start();
+        process.StandardInput.Close();
 
         using var timeoutSource = timeout is { } limit ? new CancellationTokenSource(limit) : null;
         using var stopSource = CancellationTokenSource.CreateLinkedTokenSource(

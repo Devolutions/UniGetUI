@@ -2341,7 +2341,10 @@ namespace UniGetUI.PackageEngine.Operations
                 OperationType.Update,
                 GetBrokerInstallLocation(package, options, OperationType.Update));
             // An update that starts unelevated (Chocolatey) is retried elevated: both are asked.
-            bool[] elevations = BrokerRequestValidator.RequestsElevation(package, options) ? [true] : [false, true];
+            // Only the saved options make the next update start elevated: an override a run here
+            // learned (Chocolatey's elevation after access was denied) need not hold for it.
+            bool startsElevated = options.RunAsAdministrator && BrokerRequestValidator.RequestsElevation(package, options);
+            bool[] elevations = startsElevated ? [true] : [false, true];
             foreach (bool elevated in elevations)
             {
                 using var client = CreateBrokerClient(requestedElevation: elevated);

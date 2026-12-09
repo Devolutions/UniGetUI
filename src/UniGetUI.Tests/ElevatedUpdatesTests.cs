@@ -124,6 +124,30 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal("deny-updates", inspection.CoveringRuleId);
     }
 
+    [Theory]
+    [InlineData("*")]
+    [InlineData("**")]
+    public void AUniversalPackagePatternNarrowsNothing(string pattern)
+    {
+        PolicyEditorDraftRule allowAll = AllowRule("allow-all-packages");
+        allowAll.Match.PackageIdentifierMode = PackageIdentifierMode.Patterns;
+        allowAll.Match.PackageIdentifierPatterns = ["Contoso.*", pattern];
+        PolicyEditorDraftRule denyAll = DenyRule("deny-all-packages");
+        denyAll.Match = new PolicyEditorDraftMatch
+        {
+            Operations = [Operation.Update],
+            PackageIdentifierMode = PackageIdentifierMode.Patterns,
+            PackageIdentifierPatterns = [pattern],
+        };
+
+        ElevatedUpdatesInspection allowed = ElevatedUpdatesRule.Inspect(Draft(allowAll));
+        ElevatedUpdatesInspection blocked = ElevatedUpdatesRule.Inspect(ElevatedUpdatesRule.WithRule(Draft(denyAll)));
+
+        Assert.Equal(ElevatedUpdatesPolicyState.AllowedByOtherRule, allowed.State);
+        Assert.Equal(ElevatedUpdatesPolicyState.BlockedByRule, blocked.State);
+        Assert.Equal("deny-all-packages", blocked.CoveringRuleId);
+    }
+
     [Fact]
     public void ADenyRuleForOnePackageDoesNotBlockThem()
     {

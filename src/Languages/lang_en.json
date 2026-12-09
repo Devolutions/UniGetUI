@@ -3193,5 +3193,13 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0} was waiting for your computer to restart, so UniGetUI is retrying it now",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now",
   "Retry after the next restart": "Retry after the next restart",
-  "Don't retry after the restart": "Don't retry after the restart"
+  "Don't retry after the restart": "Don't retry after the restart",
+  "The policy could not be checked": "The policy could not be checked",
+  "UniGetUI did not run this attempt because Devolutions Agent cannot check it against its policy: {0}": "UniGetUI did not run this attempt because Devolutions Agent cannot check it against its policy: {0}",
+  "UniGetUI did not run this attempt because it could not ask Devolutions Agent whether its policy allows it.": "UniGetUI did not run this attempt because it could not ask Devolutions Agent whether its policy allows it.",
+  "Devolutions Agent cannot run this installation": "Devolutions Agent cannot run this installation",
+  "Devolutions Agent could not be asked": "Devolutions Agent could not be asked",
+  "{0} was not uninstalled: Devolutions Agent cannot run the installation that would replace it. {1}": "{0} was not uninstalled: Devolutions Agent cannot run the installation that would replace it. {1}",
+  "{0} was not uninstalled: Devolutions Agent will not run the installation that would replace it. {1}": "{0} was not uninstalled: Devolutions Agent will not run the installation that would replace it. {1}",
+  "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it.": "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it."
 }

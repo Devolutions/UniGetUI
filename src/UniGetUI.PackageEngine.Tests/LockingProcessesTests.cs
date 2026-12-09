@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using UniGetUI.Core.SettingsEngine;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
@@ -213,6 +214,34 @@ public sealed class LockingProcessesTests : IDisposable
 
         Assert.Equal(OperationStatus.Succeeded, closeStep.Status);
         Assert.Equal([101], closed!.Select(process => process.ProcessId));
+    }
+
+    [Fact]
+    public void ARunHereWithDelegationOnStillOffersToCloseThePrograms()
+    {
+        // With delegation on, an operation the Agent would not take runs here, and can find
+        // programs locking its files like any other run here.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            UseLockingProcesses(Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window));
+            string folder = _installFolder;
+            var manager = new PackageManagerBuilder()
+                .WithName("Chocolatey")
+                .ConfigureDetails(helper => helper.InstallLocationFactory = _ => folder)
+                .Build();
+            using var operation = new InspectableUpdateOperation(CreatePackage(manager), new InstallOptions());
+
+            operation.GetProcessVeredictForTests(1, []);
+
+            Assert.False(operation.RanThroughAgent);
+            Assert.True(PackageOperation.CanRetryClosingLockingApps(operation));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+        }
     }
 
     [Fact]

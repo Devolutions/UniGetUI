@@ -119,6 +119,7 @@
                     </Panel>
                     <ToggleSwitch x:Name="UseAgentBrokerToggle"
                                   IsChecked="{Binding DelegationEnabled, Mode=TwoWay}"
+                                  IsEnabled="{Binding !IsApplying}"
                                   automation:AutomationProperties.Name="{t:Translate Delegate package operations to the Devolutions Agent broker}"/>
                 </StackPanel>
             </settings:SettingsCard.Content>

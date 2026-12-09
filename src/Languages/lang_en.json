@@ -3207,5 +3207,8 @@
   "Sent to Devolutions Agent": "Sent to Devolutions Agent",
   "UniGetUI asks Devolutions Agent to run this operation with administrator privileges, so Windows does not ask for approval.": "UniGetUI asks Devolutions Agent to run this operation with administrator privileges, so Windows does not ask for approval.",
   "UniGetUI asks Devolutions Agent to run this operation.": "UniGetUI asks Devolutions Agent to run this operation.",
-  "Its package policy decides whether it runs.": "Its package policy decides whether it runs."
+  "Its package policy decides whether it runs.": "Its package policy decides whether it runs.",
+  "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.": "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.",
+  "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.": "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.",
+  "The policy rule {0} denies these updates. Change the policy to allow them.": "The policy rule {0} denies these updates. Change the policy to allow them."
 }

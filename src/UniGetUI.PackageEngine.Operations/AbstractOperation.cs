@@ -1044,7 +1044,8 @@ public abstract partial class AbstractOperation : IDisposable
 
     /// <summary>
     /// Called when a run, first or retried, starts: before its cancellation and preflight
-    /// checks, so state describing the previous run never reaches this one's outcome.
+    /// checks, in the flow the whole run continues in, so state describing the previous run
+    /// never reaches this one's outcome.
     /// </summary>
     protected virtual void OnRunStarting() { }
 

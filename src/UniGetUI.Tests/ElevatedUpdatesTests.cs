@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Avalonia.Automation;
 using Devolutions.Now.Policy.Api;
 using Devolutions.Now.Policy.Model;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSettings;
@@ -80,13 +81,24 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
-    public void TheManagedRuleAllowsOnlyPlainElevatedUpdates()
+    public void TheManagedRuleMatchesOnlyPlainUpdates()
     {
         PolicyEditorDraftRule rule = ElevatedUpdatesRule.Create();
 
         Assert.Equal(Decision.Allow, rule.Decision);
         Assert.Equal([Operation.Update], rule.Match.Operations);
-        Assert.Equal([Elevation.Elevated], rule.Match.ExecutionElevation);
+        // Elevated or not: a manager that finds out partway that it needs elevation keeps the Agent.
+        Assert.Empty(rule.Match.ExecutionElevation);
+        // An update that is not plain does not match, so it gets the default decision (and so the
+        // administrator prompt) instead of being denied by this rule.
+        Assert.Equal(TriState.False, rule.Match.Interactive);
+        Assert.Equal(TriState.False, rule.Match.SkipHashCheck);
+        Assert.Equal(TriState.False, rule.Match.PreRelease);
+        Assert.Equal(TriState.False, rule.Match.HasCustomParameters);
+        Assert.Equal(TriState.False, rule.Match.HasCustomInstallLocation);
+        Assert.Equal(TriState.False, rule.Match.HasPrePostCommands);
+        Assert.Equal(TriState.False, rule.Match.HasKillBeforeOperation);
+        Assert.Equal(TriState.False, rule.Match.HasUninstallPrevious);
         // Without constraints an Allow rule would also take custom arguments, commands and locations.
         PolicyEditorDraftConstraints constraints = Assert.IsType<PolicyEditorDraftConstraints>(rule.Constraints);
         Assert.False(constraints.AllowCustomParameters);
@@ -97,6 +109,66 @@ public sealed class ElevatedUpdatesTests
         Assert.False(constraints.AllowKillBeforeOperation);
         Assert.False(constraints.AllowUninstallPrevious);
         Assert.False(constraints.AllowPreRelease);
+    }
+
+    [Fact]
+    public void ADenyRuleThatCoversEveryElevatedUpdateBlocksThemWhateverAllowsThem()
+    {
+        PolicyEditorDraftRule denyAll = DenyRule("deny-updates");
+        denyAll.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+
+        ElevatedUpdatesInspection inspection = ElevatedUpdatesRule.Inspect(
+            ElevatedUpdatesRule.WithRule(Draft(AllowRule("allow-everything"), denyAll)));
+
+        Assert.Equal(ElevatedUpdatesPolicyState.BlockedByRule, inspection.State);
+        Assert.Equal("deny-updates", inspection.CoveringRuleId);
+    }
+
+    [Fact]
+    public void ADenyRuleForOnePackageDoesNotBlockThem()
+    {
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft(DenyRule("block-contoso")));
+
+        Assert.Equal(ElevatedUpdatesPolicyState.AllowedByUniGetUI, ElevatedUpdatesRule.Inspect(policy).State);
+    }
+
+    [Fact]
+    public void AnEditedManagedRuleNoLongerCounts()
+    {
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());
+        policy.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Match.Managers = [ManagerName.Winget];
+
+        Assert.Equal(ElevatedUpdatesPolicyState.NotAllowed, ElevatedUpdatesRule.Inspect(policy).State);
+    }
+
+    [Fact]
+    public void AnotherRuleThatAllowsThemOutranksTheManagedRule()
+    {
+        // Removing the managed rule would not turn these updates off.
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft(AllowRule("allow-everything")));
+
+        ElevatedUpdatesInspection inspection = ElevatedUpdatesRule.Inspect(policy);
+
+        Assert.Equal(ElevatedUpdatesPolicyState.AllowedByOtherRule, inspection.State);
+        Assert.Equal("allow-everything", inspection.CoveringRuleId);
+    }
+
+    [Fact]
+    public void AnAllowByDefaultPolicyOutranksTheManagedRule()
+    {
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());
+        policy.Enforcement.DefaultDecision = Decision.Allow;
+
+        Assert.Equal(ElevatedUpdatesPolicyState.AllowedByDefault, ElevatedUpdatesRule.Inspect(policy).State);
+    }
+
+    [Fact]
+    public void AuditModeIsReported()
+    {
+        PolicyEditorDraftDocument policy = Draft();
+        policy.Enforcement.AuditMode = true;
+
+        Assert.True(ElevatedUpdatesRule.Inspect(policy).AuditMode);
     }
 
     [Fact]
@@ -145,7 +217,7 @@ public sealed class ElevatedUpdatesTests
     [Fact]
     public async Task AllowingAddsTheRuleToTheActivePolicy()
     {
-        PolicyDocument active = PolicyEditorTestFixtures.BuildDocument(rules: PolicyEditorTestFixtures.BuildFullRule("contoso"));
+        PolicyDocument active = Enforced(PolicyEditorTestFixtures.BuildDocument(rules: PolicyEditorTestFixtures.BuildFullRule("contoso")));
         var harness = new Harness(PolicyEditorTestFixtures.BuildActiveManagement(active, "token-1"));
 
         ElevatedUpdatesChangeOutcome outcome = await harness.Policy.SetAllowedAsync(true, CancellationToken.None);
@@ -186,7 +258,7 @@ public sealed class ElevatedUpdatesTests
     {
         var harness = new Harness(
             PolicyEditorTestFixtures.BuildMissingManagement("stale"),
-            PolicyEditorTestFixtures.BuildActiveManagement(PolicyEditorTestFixtures.BuildDocument(), "fresh"));
+            PolicyEditorTestFixtures.BuildActiveManagement(Enforced(PolicyEditorTestFixtures.BuildDocument()), "fresh"));
         harness.Write.Outcomes.Enqueue(PolicyWriteOutcome.Failure(
             PolicyWriteFailureKind.BrokerRejected,
             new ErrorResponse { Code = ErrorCode.StalePolicyStoreToken }));
@@ -197,6 +269,23 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal(2, harness.Write.CallCount);
         Assert.Equal("fresh", harness.Write.LastRequest!.ExpectedStoreToken);
         Assert.Equal(PolicyReplacementOperation.Update, harness.Write.LastRequest.Operation);
+    }
+
+    [Fact]
+    public async Task APolicyReplacedRightAfterItWasSavedIsReadAgain()
+    {
+        var harness = new Harness(
+            PolicyEditorTestFixtures.BuildMissingManagement("stale"),
+            PolicyEditorTestFixtures.BuildActiveManagement(Enforced(PolicyEditorTestFixtures.BuildDocument()), "fresh"));
+        harness.Write.Outcomes.Enqueue(PolicyWriteOutcome.Success(
+            PolicyEditorTestFixtures.BuildReplacementResponse(PolicyEditorTestFixtures.BuildDocument()),
+            savedThenSuperseded: true));
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Policy.SetAllowedAsync(true, CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        Assert.Equal(2, harness.Write.CallCount);
+        Assert.Equal("fresh", harness.Write.LastRequest!.ExpectedStoreToken);
     }
 
     [Fact]
@@ -310,6 +399,126 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task ADenyRuleKeepsItFromBeingTurnedOn()
+    {
+        PolicyEditorDraftRule denyAll = DenyRule("deny-updates");
+        denyAll.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        var harness = new Harness(Active(Draft(denyAll)));
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.False(status.CanTurnOn);
+        Assert.Contains("deny-updates", DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(0, harness.Write.CallCount);
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task AuditModeKeepsItFromBeingTurnedOn()
+    {
+        PolicyEditorDraftDocument policy = Draft();
+        policy.Enforcement.AuditMode = true;
+        var harness = new Harness(Active(policy));
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.False(status.CanTurnOn);
+        Assert.NotEmpty(DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(0, harness.Write.CallCount);
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task TurningOnWritesBackAManagedRuleAnAdministratorEdited()
+    {
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());
+        policy.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Match.Managers = [ManagerName.Winget];
+        var harness = new Harness(Active(policy));
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        Assert.Equal(1, harness.Write.CallCount);
+        Assert.True(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task TheNoteSaysWhyASwitchThatIsOnCannotBeTurnedOff()
+    {
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft())))
+        {
+            Delegation = true,
+            Eligibility = new(PolicyWriteElevationEligibilityStatus.ProtectedInstallRequired),
+        };
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.True(status.IsOn);
+        Assert.False(status.CanTurnOff);
+        Assert.NotEmpty(DevolutionsAgentSectionViewModel.DescribeNote(status));
+    }
+
+    [Fact]
+    public async Task TheNoteSaysNothingWhenTheSwitchCanBeTurnedOnWithoutAPolicyChange()
+    {
+        // The rule is there; turning delegation on is all it takes, and that needs no write.
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft())))
+        {
+            Eligibility = new(PolicyWriteElevationEligibilityStatus.ProtectedInstallRequired),
+        };
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.True(status.CanTurnOn);
+        Assert.Empty(DevolutionsAgentSectionViewModel.DescribeNote(status));
+    }
+
+    [Fact]
+    public async Task ChangingTheSwitchAnnouncesWhyItFlippedBack()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        harness.Write.NextOutcome = PolicyWriteOutcome.Failure(PolicyWriteFailureKind.BrokerRejected, new ErrorResponse { Code = ErrorCode.InternalError });
+        var announced = new TaskCompletionSource<(string? Message, AutomationLiveSetting Live)>();
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (message, live) => announced.TrySetResult((message, live)));
+        await viewModel.RefreshAsync();
+
+        viewModel.ElevatedUpdatesEnabled = true;
+        var (message, live) = await announced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(AutomationLiveSetting.Assertive, live);
+        Assert.Equal(viewModel.ElevatedUpdatesError, message);
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+    }
+
+    [Fact]
+    public async Task ChangingTheSwitchAnnouncesWhereItEndedUp()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        var announced = new TaskCompletionSource<(string? Message, AutomationLiveSetting Live)>();
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (message, live) => announced.TrySetResult((message, live)));
+        await viewModel.RefreshAsync();
+
+        viewModel.ElevatedUpdatesEnabled = true;
+        var (message, live) = await announced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(AutomationLiveSetting.Polite, live);
+        Assert.Contains("Enabled", message);
+        Assert.True(viewModel.ElevatedUpdatesEnabled);
+    }
+
+    [Fact]
     public async Task AnUnprotectedInstallationCannotTurnItOn()
     {
         var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement())
@@ -366,6 +575,13 @@ public sealed class ElevatedUpdatesTests
             ExactPackageIdentifiers = ["Contoso.App"],
         },
     };
+
+    // The shared fixture policy is in audit mode, which keeps the setting from being turned on.
+    private static PolicyDocument Enforced(PolicyDocument policy)
+    {
+        policy.Enforcement.AuditMode = false;
+        return policy;
+    }
 
     private static PolicyManagementSnapshot Active(PolicyEditorDraftDocument draft) =>
         PolicyEditorTestFixtures.BuildActiveManagement(

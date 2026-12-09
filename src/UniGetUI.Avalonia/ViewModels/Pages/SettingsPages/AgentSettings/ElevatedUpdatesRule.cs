@@ -17,9 +17,21 @@ public enum ElevatedUpdatesPolicyState
 
     /// <summary>The policy allows every request that no rule denies.</summary>
     AllowedByDefault,
+
+    /// <summary>An enabled Deny rule denies every elevated update, whatever allows them.</summary>
+    BlockedByRule,
 }
 
-public sealed record ElevatedUpdatesInspection(ElevatedUpdatesPolicyState State, string? CoveringRuleId = null)
+/// <param name="State">How the policy treats plain elevated updates.</param>
+/// <param name="CoveringRuleId">The rule that decides them, when one does.</param>
+/// <param name="AuditMode">
+/// The policy is in audit mode: the Agent lets through requests it would deny, so delegating
+/// to it allows far more than plain updates.
+/// </param>
+public sealed record ElevatedUpdatesInspection(
+    ElevatedUpdatesPolicyState State,
+    string? CoveringRuleId = null,
+    bool AuditMode = false)
 {
     public static ElevatedUpdatesInspection NotAllowed { get; } = new(ElevatedUpdatesPolicyState.NotAllowed);
 }
@@ -40,11 +52,14 @@ public static class ElevatedUpdatesRule
     public const string NewPolicyPublisher = "UniGetUI";
 
     /// <summary>
-    /// Builds the managed rule: it allows updates that run elevated, and only plain ones. Every
-    /// constraint is off, because an Allow rule without constraints would also let an update
-    /// through with custom installer arguments, pre/post commands or a custom install location,
-    /// which an administrator-level process must not take from an unprompted request. The broker
-    /// itself refuses an update of a package that is not already installed for the machine.
+    /// Builds the managed rule: it allows plain updates, elevated or not. A plain update has no
+    /// custom installer arguments, pre/post commands, custom install location, skipped hash
+    /// check, interactive or pre-release run, process to close or previous version to remove.
+    /// The match excludes the rest, so such an update is left to the default decision (and so to
+    /// the administrator prompt) instead of being denied by this rule; every constraint is off as
+    /// well, as a second guard. Matching non-elevated updates too lets a manager that finds out
+    /// partway that it needs elevation (Chocolatey retries elevated after access denied) keep the
+    /// Agent's route. The broker itself refuses an update of a package that is not installed.
     /// </summary>
     public static PolicyEditorDraftRule Create() => new()
     {
@@ -55,7 +70,14 @@ public static class ElevatedUpdatesRule
         Match = new PolicyEditorDraftMatch
         {
             Operations = [Operation.Update],
-            ExecutionElevation = [Elevation.Elevated],
+            Interactive = TriState.False,
+            SkipHashCheck = TriState.False,
+            PreRelease = TriState.False,
+            HasCustomParameters = TriState.False,
+            HasCustomInstallLocation = TriState.False,
+            HasPrePostCommands = TriState.False,
+            HasKillBeforeOperation = TriState.False,
+            HasUninstallPrevious = TriState.False,
         },
         Constraints = new PolicyEditorDraftConstraints(),
     };
@@ -74,24 +96,34 @@ public static class ElevatedUpdatesRule
         if (policy is null)
             return ElevatedUpdatesInspection.NotAllowed;
 
-        if (policy.Rules.Any(rule => rule.Enabled && IsManagedRule(rule)))
-            return new(ElevatedUpdatesPolicyState.AllowedByUniGetUI, RuleId);
+        bool auditMode = policy.Enforcement.AuditMode is true;
 
-        if (policy.Rules.FirstOrDefault(rule => rule.Enabled && AllowsEveryPlainElevatedUpdate(rule)) is { } covering)
-            return new(ElevatedUpdatesPolicyState.AllowedByOtherRule, covering.Id);
+        // A Deny rule is not outranked by an Allow rule, whatever their order.
+        if (policy.Rules.FirstOrDefault(rule =>
+                rule.Enabled && rule.Decision == Decision.Deny && CoversEveryPlainElevatedUpdate(rule.Match)) is { } denying)
+            return new(ElevatedUpdatesPolicyState.BlockedByRule, denying.Id, auditMode);
+
+        // Looked at before the managed rule: removing that one would not turn these updates off.
+        if (policy.Rules.FirstOrDefault(rule =>
+                rule.Enabled && !IsManagedRule(rule) && AllowsEveryPlainElevatedUpdate(rule)) is { } covering)
+            return new(ElevatedUpdatesPolicyState.AllowedByOtherRule, covering.Id, auditMode);
 
         if (policy.Enforcement.DefaultDecision == Decision.Allow)
-            return new(ElevatedUpdatesPolicyState.AllowedByDefault);
+            return new(ElevatedUpdatesPolicyState.AllowedByDefault, null, auditMode);
 
-        return ElevatedUpdatesInspection.NotAllowed;
+        // The managed rule counts only as long as it still allows them: an administrator may
+        // have edited it. Turning the setting on then writes it back as UniGetUI builds it.
+        if (policy.Rules.Any(rule => rule.Enabled && IsManagedRule(rule) && AllowsEveryPlainElevatedUpdate(rule)))
+            return new(ElevatedUpdatesPolicyState.AllowedByUniGetUI, RuleId, auditMode);
+
+        return new(ElevatedUpdatesPolicyState.NotAllowed, null, auditMode);
     }
 
     /// <summary>
     /// Returns a copy of <paramref name="policy"/> with the managed rule present and enabled, after
-    /// every other rule, so that a rule an administrator wrote is evaluated first: a Deny rule
-    /// keeps winning over it. Rules are kept in evaluation order and serialized with priorities
-    /// numbered by position (<see cref="PolicyEditorRawSyntax.ToCanonicalRaw"/>), as the policy
-    /// editor saves them.
+    /// every other rule, so that a rule an administrator wrote is evaluated first. Rules are kept
+    /// in evaluation order and serialized with priorities numbered by position
+    /// (<see cref="PolicyEditorRawSyntax.ToCanonicalRaw"/>), as the policy editor saves them.
     /// </summary>
     public static PolicyEditorDraftDocument WithRule(PolicyEditorDraftDocument policy)
     {
@@ -117,30 +149,29 @@ public static class ElevatedUpdatesRule
     private static bool IsManagedRule(PolicyEditorDraftRule rule) =>
         string.Equals(rule.Id, RuleId, StringComparison.Ordinal);
 
+    private static bool AllowsEveryPlainElevatedUpdate(PolicyEditorDraftRule rule) =>
+        rule.Decision == Decision.Allow && CoversEveryPlainElevatedUpdate(rule.Match);
+
     /// <summary>
-    /// Whether <paramref name="rule"/> allows a plain elevated update of any package from any
-    /// source. A rule narrowed in any way (a manager, a source, a package, a version, a scope, an
+    /// Whether <paramref name="match"/> matches a plain elevated update of any package from any
+    /// source. A match narrowed in any way (a manager, a source, a package, a version, a scope, an
     /// architecture, or a request characteristic a plain update does not have) does not count.
     /// </summary>
-    private static bool AllowsEveryPlainElevatedUpdate(PolicyEditorDraftRule rule)
-    {
-        PolicyEditorDraftMatch match = rule.Match;
-        return rule.Decision == Decision.Allow
-            && (match.Operations.Count == 0 || match.Operations.Contains(Operation.Update))
-            && (match.ExecutionElevation.Count == 0 || match.ExecutionElevation.Contains(Elevation.Elevated))
-            && match.Managers.Count == 0
-            && match.SourceNames.Count == 0
-            && match.PackageIdentifierMode == PackageIdentifierMode.Omitted
-            && match.VersionMode == PackageVersionMode.Omitted
-            && match.Scopes.Count == 0
-            && match.Architectures.Count == 0
-            && match.Interactive != TriState.True
-            && match.SkipHashCheck != TriState.True
-            && match.PreRelease != TriState.True
-            && match.HasCustomParameters != TriState.True
-            && match.HasCustomInstallLocation != TriState.True
-            && match.HasPrePostCommands != TriState.True
-            && match.HasKillBeforeOperation != TriState.True
-            && match.HasUninstallPrevious != TriState.True;
-    }
+    private static bool CoversEveryPlainElevatedUpdate(PolicyEditorDraftMatch match) =>
+        (match.Operations.Count == 0 || match.Operations.Contains(Operation.Update))
+        && (match.ExecutionElevation.Count == 0 || match.ExecutionElevation.Contains(Elevation.Elevated))
+        && match.Managers.Count == 0
+        && match.SourceNames.Count == 0
+        && match.PackageIdentifierMode == PackageIdentifierMode.Omitted
+        && match.VersionMode == PackageVersionMode.Omitted
+        && match.Scopes.Count == 0
+        && match.Architectures.Count == 0
+        && match.Interactive != TriState.True
+        && match.SkipHashCheck != TriState.True
+        && match.PreRelease != TriState.True
+        && match.HasCustomParameters != TriState.True
+        && match.HasCustomInstallLocation != TriState.True
+        && match.HasPrePostCommands != TriState.True
+        && match.HasKillBeforeOperation != TriState.True
+        && match.HasUninstallPrevious != TriState.True;
 }

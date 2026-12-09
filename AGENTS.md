@@ -358,15 +358,18 @@ With `UseAgentBroker` on, `PackageOperation.PerformBrokerOperation` sends suppor
 the Devolutions Agent package broker instead of running them, so that its policy can allow
 elevated operations without a UAC prompt.
 
-When the broker will not run an operation, a user who could approve the elevation prompt (a
-member of Administrators, or UniGetUI already elevated) gets it run by UniGetUI itself, as if the
-broker were off, unless `ProhibitElevation` is set. Such a user could run the package manager as
-administrator anyway, so the broker is a convenience for them, not a boundary. This applies only
-when the broker would refuse the request before evaluating any rule - the Agent is unreachable,
-refuses this copy of UniGetUI, or has no valid policy - or through the policy's default decision
-(rule id `<default>`: no rule covers it). A request an explicit rule denies, or that the broker
-refuses before evaluating rules (`<validation-failure>`), still fails, so an administrator can
-still ban something for everyone. Standard users keep the broker's verdict.
+When the broker will not run an operation, UniGetUI runs it itself, as if the broker were off,
+when that needs no prompt the user could not approve: the operation needs no elevation (it is not
+requested elevated and the manager does not elevate itself; with `ProhibitElevation` set nothing
+is requested elevated), or the user could approve the elevation prompt (a member of
+Administrators, or UniGetUI already elevated) and `ProhibitElevation` is off. Anyone can run an
+unelevated operation, and such a user could run the package manager as administrator anyway, so
+the broker is a convenience for them, not a boundary. This applies only when the broker would
+refuse the request before evaluating any rule - the Agent is unreachable, refuses this copy of
+UniGetUI, or has no valid policy - or through the policy's default decision (rule id `<default>`:
+no rule covers it). A request an explicit rule denies, or that the broker refuses before
+evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
+something for everyone. Standard users keep the broker's verdict on elevated operations.
 
 The route is decided once per run, before any pre-operation (`ResolveRouteAsync`, called from
 `RefusalBeforeStartAsync`), by asking the Agent without running anything
@@ -376,15 +379,26 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   never reinstalls on update. It also builds those local actions, which `GetAttemptPreOperations`
   and `GetRunPostOperations` add when its run goes local. An update that would reinstall when run
   here keeps the Agent's route, since that needs the uninstall step planned at construction.
-- `OverridenInstallationOptions.RoutedThroughAgent` carries the route to manager helpers; WinGet
-  reads it instead of the setting (portable-link elevation, the local-identifier retry).
-- Automatic retries keep the run's route; the next run, retried or requested, decides again.
+- `OperationRoute.ThroughAgent` carries the route to manager helpers; WinGet reads it instead of
+  the setting (portable-link elevation, the local-identifier retry). It is held per asynchronous
+  flow, started by `OnRunStarting`, so two operations on one package never see each other's route
+  and code outside a run (the install options dialog) follows the setting.
+- Automatic retries keep the run's route; the next run, retried or requested, decides again. A run
+  built for the Agent that went local gives back the package overrides it learned here
+  (elevation, `-AllowClobber`, WinGet's local identifier), since the Agent's request guards refuse
+  some of them; a run that goes local again relearns them.
+- An update that runs here queues its uninstall-previous steps with `KeepsLocalRoute`: sent to the
+  Agent, they would name no version and could select the copy the update just installed.
 - Only an operation built for the Agent asks it. One built for the local route that finds the
   setting turned on since keeps the previous behaviour (Agent route, and a reinstall step refuses).
 - Once the route is the Agent, its verdict is final: a broker that goes away, or a policy that
   disappears, between the decision and the request fails the operation, and a request whose
   connection drops after it was sent never runs here, since the broker may already be running it.
 - Managers that serialize their operations (`SerializesOperations`) take their turn on both routes.
+  An Agent operation whose tracking timed out, or whose cancellation could not be confirmed, keeps
+  its manager busy until the Agent reports it ended or is gone (`BrokerUnresolvedOperationWait`).
+- A refusal of the evaluation request itself is left to the Agent path to report: unlike a refused
+  capabilities request, it can be a policy decision.
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went. Once the route is
 decided, before the pre-operations, an operation the Agent runs raises its badges with
@@ -394,25 +408,35 @@ history keeps `OperationHistoryRecord.RanThroughAgent`, shown in the status tool
 The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
 whose main switch is **Update installed apps without administrator prompts**
 (`ElevatedUpdatesSetting`). It is on when `UseAgentBroker` is on and the policy allows elevated
-updates (`ElevatedUpdatesRule.Inspect`): through the rule UniGetUI manages
-(`unigetui-elevated-updates`), through another enabled Allow rule that covers every plain
-elevated update, or through an Allow default decision. Turning it on adds the managed rule when
-nothing allows such updates yet, creating a deny-by-default policy when the Agent has none, then
-turns on `UseAgentBroker`. The write goes through the policy editor's own path
-(`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC prompt)
-and reads the policy again once if someone changed it meanwhile. Turning it off removes the
-managed rule only, and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the
-administrator wrote is never touched.
+updates (`ElevatedUpdatesRule.Inspect`): through another enabled Allow rule that covers every
+plain elevated update, through an Allow default decision, or through the rule UniGetUI manages
+(`unigetui-elevated-updates`), looked at last and only while it still matches what UniGetUI
+writes. An enabled Deny rule covering them (`BlockedByRule`) or audit mode, under which the Agent
+also runs what the policy denies, keeps the switch from being turned on. Turning it on adds the
+managed rule when nothing allows such updates yet, creating a deny-by-default policy when the
+Agent has none, then turns on `UseAgentBroker`. The write goes through the policy editor's own
+path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC
+prompt) and reads the policy again once if someone changed it meanwhile, including a write that
+another writer superseded right after it was saved. Turning it off removes the managed rule only,
+and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the administrator wrote
+is never touched.
 
-- The managed rule goes last, so every rule an administrator wrote is evaluated before it, and
-  all its constraints are false, so it allows only plain updates (no custom arguments, commands,
-  locations, hash skipping, interactive or pre-release runs). A policy rule must name at least one
-  criterion, so "allow everything" is written as every operation.
+- The managed rule goes last, so every rule an administrator wrote is evaluated before it. It
+  matches plain updates only, elevated or not: its match excludes custom arguments, commands,
+  locations, hash skipping, interactive and pre-release runs, processes to close and
+  uninstall-previous, so such an update gets the default decision and the administrator prompt
+  instead of an explicit denial, and its constraints are all false as a second guard. Matching
+  unelevated updates too keeps the Agent's route for a manager that asks for elevation only after
+  access is denied (Chocolatey). A policy rule must name at least one criterion, so "allow
+  everything" is written as every operation.
+- The **Delegate package operations** switch is disabled while the main switch applies a change,
+  and the result of a change, or why it was undone, is announced to screen readers.
 - Policy writes need an installation standard users cannot replace
   (`PackagedPolicyWriteElevationEligibility`), so a development build shows the switch disabled.
 - After an update succeeds that UniGetUI ran elevated itself, `ElevatedUpdatesTip` offers once
   (`ElevatedUpdatesTipShown`) to turn the switch on, only when the Agent answers and the switch can
-  be turned on from here.
+  be turned on from here. It counts as shown only once the window was visible to show it, so
+  automatic updates in the background do not use it up.
 
 ## Third-party notices
 

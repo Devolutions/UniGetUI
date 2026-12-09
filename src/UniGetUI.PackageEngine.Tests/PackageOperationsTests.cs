@@ -670,8 +670,9 @@ public sealed class PackageOperationsTests
         OperationStatus? statusWhenEnded = null;
         operation.RunEnded += (_, _) =>
         {
-            Task run = started.Task.Result;
-            runTaskCompletedWhenEnded = run.IsCompleted;
+            // A run that ends before MainThread() returns has not handed its task to anyone yet,
+            // so nothing awaiting it can have resumed; blocking on it here would deadlock.
+            runTaskCompletedWhenEnded = started.Task.IsCompleted && started.Task.Result.IsCompleted;
             statusWhenEnded = operation.Status;
         };
 

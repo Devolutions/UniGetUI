@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Devolutions.Now.Policy.Api;
 using UniGetUI.Avalonia.Infrastructure;
+using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.PolicyEditor;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
@@ -23,6 +24,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     private readonly Action<bool> _setDelegation;
     private readonly Action<string?, AutomationLiveSetting> _announce;
     private bool _applyingFromStatus;
+    private bool _changing;
     private long _refreshGeneration;
 
     public event EventHandler? OpenPolicyRequested;
@@ -106,6 +108,14 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     partial void OnDelegationEnabledChanged(bool value)
     {
         if (_applyingFromStatus) return;
+        // A change of the setting under way (from the tip) sets delegation itself when it ends:
+        // show what is in effect instead of racing it.
+        if (ElevatedUpdatesSetting.IsChanging)
+        {
+            _ = RefreshAsync();
+            return;
+        }
+
         _setDelegation(value);
         _announce(
             CoreTools.Translate("{0} is now {1}",
@@ -115,9 +125,23 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         _ = RefreshAsync();
     }
 
+    /// <summary>
+    /// Called when the setting starts changing anywhere, such as from the tip: both switches stay
+    /// disabled until the change ends and the section reads it again.
+    /// </summary>
+    public void OnChangeStarted()
+    {
+        UpdateApplying();
+        if (IsApplying)
+            CanChangeElevatedUpdates = false;
+    }
+
+    private void UpdateApplying() => IsApplying = _changing || ElevatedUpdatesSetting.IsChanging;
+
     private async Task ChangeElevatedUpdatesAsync(bool enable)
     {
-        IsApplying = true;
+        _changing = true;
+        UpdateApplying();
         CanChangeElevatedUpdates = false;
         ElevatedUpdatesError = "";
         HasElevatedUpdatesError = false;
@@ -141,7 +165,8 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         }
         finally
         {
-            IsApplying = false;
+            _changing = false;
+            UpdateApplying();
         }
 
         // Show what is actually in effect now, which also undoes the switch when nothing changed.
@@ -177,6 +202,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
             _applyingFromStatus = false;
         }
 
+        UpdateApplying();
         CanChangeElevatedUpdates = !IsApplying && (status.CanTurnOn || status.CanTurnOff);
         ElevatedUpdatesNote = DescribeNote(status);
         HasElevatedUpdatesNote = ElevatedUpdatesNote.Length > 0;
@@ -216,9 +242,30 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
             BrokerPolicyManagementStatus.UnsupportedPlatform => (
                 CoreTools.Translate("Devolutions Agent is available on Windows only"),
                 ""),
+            BrokerPolicyManagementStatus.AccessDenied => (
+                CoreTools.Translate("Access to policy management was denied"),
+                CoreTools.Translate("Devolutions Agent did not authorize UniGetUI to manage the package policy.")),
+            BrokerPolicyManagementStatus.InvalidResponse => (
+                CoreTools.Translate("The policy management response is invalid"),
+                CoreTools.Translate("Devolutions Agent returned a malformed or incompatible policy management response.")),
+            BrokerPolicyManagementStatus.UnsafePolicyPath => (
+                CoreTools.Translate("The configured policy path is unsafe"),
+                CoreTools.Translate("Devolutions Agent refused to manage the configured policy path because it is considered unsafe (for example, a path traversal or reparse point).")),
+            BrokerPolicyManagementStatus.UnsupportedPolicyFormat => (
+                CoreTools.Translate("The policy file format is unsupported"),
+                CoreTools.Translate("Devolutions Agent reported that the configured policy file format is not supported for management.")),
+            BrokerPolicyManagementStatus.UnsupportedPolicyFilesystem => (
+                CoreTools.Translate("The policy file system is unsupported"),
+                CoreTools.Translate("Devolutions Agent reported that the file system hosting the configured policy path is not supported for management.")),
+            BrokerPolicyManagementStatus.PolicyUnavailable => (
+                CoreTools.Translate("The policy management state is unavailable"),
+                CoreTools.Translate("Devolutions Agent supports policy management but could not provide the current state. Review the Agent configuration and try again.")),
+            // The Agent's own text: bounded, and without control characters.
             _ => (
                 CoreTools.Translate("Devolutions Agent could not report its package policy"),
-                status.Management.ErrorMessage ?? ""),
+                PolicyFindingPresentation.SanitizeAgentText(
+                    status.Management.ErrorMessage,
+                    BrokerPolicyManagementLimits.MaxSanitizedTextLength)),
         };
 
         static (string, string) ToTuple(BrokerFailureDescription description) =>

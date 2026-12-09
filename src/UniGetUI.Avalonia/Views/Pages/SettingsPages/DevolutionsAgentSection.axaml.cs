@@ -24,6 +24,7 @@ public sealed partial class DevolutionsAgentSection : UserControl
         if (OperatingSystem.IsWindows() && DataContext is DevolutionsAgentSectionViewModel viewModel)
         {
             ElevatedUpdatesSetting.Changed += OnSettingChanged;
+            ElevatedUpdatesSetting.ChangeStarted += OnSettingChangeStarted;
             _ = viewModel.RefreshAsync();
         }
     }
@@ -31,8 +32,16 @@ public sealed partial class DevolutionsAgentSection : UserControl
     protected override void OnUnloaded(RoutedEventArgs e)
     {
         ElevatedUpdatesSetting.Changed -= OnSettingChanged;
+        ElevatedUpdatesSetting.ChangeStarted -= OnSettingChangeStarted;
         base.OnUnloaded(e);
     }
+
+    private void OnSettingChangeStarted(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (DataContext is DevolutionsAgentSectionViewModel viewModel)
+                viewModel.OnChangeStarted();
+        });
 
     // Changed elsewhere (the tip), or by this section: either way, show what is now in effect.
     private void OnSettingChanged(object? sender, EventArgs e) =>

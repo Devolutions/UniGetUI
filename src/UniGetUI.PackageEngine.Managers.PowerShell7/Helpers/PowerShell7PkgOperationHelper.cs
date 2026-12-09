@@ -4,6 +4,7 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Managers.PowerShell7Manager;
@@ -72,6 +73,13 @@ internal sealed partial class PowerShell7PkgOperationHelper : BasePkgOperationHe
 
         return parameters;
     }
+
+    // The scope the command passes, which can differ from the detected one the package carries.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation) =>
+        new() { Scope = TargetsAllUsers(package, options, operation) ? PackageScope.Machine : PackageScope.User };
 
     // Uninstall targets the scope the copy was detected in; otherwise the scope chosen in the
     // options dialog wins, falling back to the auto-detected install scope

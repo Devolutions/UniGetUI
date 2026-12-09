@@ -98,5 +98,36 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// without touching the Python section keeps the interpreter the tool runs on.
         /// </summary>
         public PythonInterpreterOptions? GetLastUsedPythonOptions(IPackage package) => null;
+
+        /// <summary>
+        /// What the command this helper builds would select that differs from the package and
+        /// options as they stand: the identifier, version and scope it passes, and arguments it
+        /// adds on its own. A policy check of an operation that runs here is asked about this
+        /// command rather than about the package. Null when the command selects nothing else.
+        /// </summary>
+        public LocalCommandShape? DescribeLocalCommand(
+            IPackage package,
+            InstallOptions options,
+            OperationType operation
+        ) => null;
+    }
+
+    /// <summary>What a locally built command selects; see <see cref="IPackageOperationHelper.DescribeLocalCommand"/>.</summary>
+    public sealed record LocalCommandShape
+    {
+        /// <summary>The identifier the command selects, when it is not the package's.</summary>
+        public string? PackageId { get; init; }
+
+        /// <summary>The version the command pins, when the helper picks one itself.</summary>
+        public string? Version { get; init; }
+
+        /// <summary>The scope the command passes (a <see cref="PackageScope"/> value), when it passes one.</summary>
+        public string? Scope { get; init; }
+
+        /// <summary>Whether the command passes neither a scope nor an architecture.</summary>
+        public bool DropsArchitectureAndScope { get; init; }
+
+        /// <summary>Arguments the command adds on its own, beyond the custom ones in the options.</summary>
+        public IReadOnlyList<string> AddedArguments { get; init; } = [];
     }
 }

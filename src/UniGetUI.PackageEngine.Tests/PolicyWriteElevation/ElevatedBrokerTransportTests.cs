@@ -6,6 +6,7 @@ using Devolutions.Now.Policy.Api;
 using Devolutions.Now.Policy.Client;
 using Devolutions.Now.Policy.Model;
 using UniGetUI.AgentPolicy.ElevatedHelper;
+using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation.Interop;
 using ApiElevation = Devolutions.Now.Policy.Api.Elevation;
 using ModelDecision = Devolutions.Now.Policy.Model.Decision;
 
@@ -396,8 +397,13 @@ public class ElevatedBrokerTransportTests
             timeout.Token);
         await server;
 
-        // This test process is not elevated, so it is not identified as an Agent server.
-        Assert.Null(image);
+        // The server is this test process: identified only when the tests run elevated.
+        Assert.True(
+            image is null
+            || WindowsProcessInspector.PathsAreEqual(
+                image,
+                WindowsProcessInspector.TryGetCanonicalPath(Environment.ProcessPath!)),
+            image);
         Assert.Equal(0, received);
     }
 

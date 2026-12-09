@@ -144,6 +144,46 @@ internal static partial class MicrosoftStoreOutput
     /// True for a price the Store asks money for. An empty price is unknown, and the Store shows a
     /// free app as "Free" or "Free (with free trial)".
     /// </summary>
+    /// <summary>
+    /// Reads the amount of a price in any market's format ("29,99 €", "$1,299.00", "1.299 kr"),
+    /// for sorting only: a separator followed by one or two digits is the decimal one.
+    /// </summary>
+    internal static decimal? ParsePriceAmount(string? price)
+    {
+        if (string.IsNullOrWhiteSpace(price))
+            return null;
+
+        StringBuilder number = new();
+        foreach (char c in price)
+        {
+            if (char.IsAsciiDigit(c) || c is ',' or '.')
+                number.Append(c);
+        }
+
+        string digits = number.ToString().Trim(',', '.');
+        if (digits.Length == 0)
+            return null;
+
+        string integral = digits;
+        string fraction = "";
+        int lastSeparator = digits.LastIndexOfAny([',', '.']);
+        if (lastSeparator >= 0 && digits.Length - lastSeparator - 1 is 1 or 2)
+        {
+            integral = digits[..lastSeparator];
+            fraction = digits[(lastSeparator + 1)..];
+        }
+
+        integral = integral.Replace(",", "").Replace(".", "");
+        return decimal.TryParse(
+            fraction.Length > 0 ? $"{integral}.{fraction}" : integral,
+            System.Globalization.NumberStyles.AllowDecimalPoint,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out decimal amount
+        )
+            ? amount
+            : null;
+    }
+
     internal static bool IsFreePrice(string? price) =>
         price?.Trim().StartsWith("Free", StringComparison.OrdinalIgnoreCase) == true;
 

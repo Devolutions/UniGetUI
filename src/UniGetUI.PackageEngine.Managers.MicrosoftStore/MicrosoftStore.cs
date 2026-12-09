@@ -10,6 +10,7 @@ using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Packages.Classes;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.ManagerClasses.Manager;
 using UniGetUI.PackageEngine.Managers.MicrosoftStoreManager.Internal;
@@ -17,7 +18,7 @@ using UniGetUI.PackageEngine.PackageClasses;
 
 namespace UniGetUI.PackageEngine.Managers.MicrosoftStoreManager;
 
-public sealed partial class MicrosoftStore : PackageManager
+public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvider
 {
     public const string ManagerId = "msstore";
 
@@ -207,11 +208,13 @@ public sealed partial class MicrosoftStore : PackageManager
         if (trimmedQuery.Length == 0)
             return [];
 
-        string unknownVersion = CoreTools.Translate("Unknown");
+        // The Store reports no version before an app is installed; "Unknown" is left for a row
+        // store.exe could not describe at all.
+        string notYetKnown = CoreTools.Translate("Available once installed");
 
         if (StoreProductIds.IsProductId(trimmedQuery))
         {
-            Package? exact = TryResolveExactProduct(trimmedQuery, unknownVersion);
+            Package? exact = TryResolveExactProduct(trimmedQuery, notYetKnown);
             if (exact is not null)
                 return [exact];
         }
@@ -228,7 +231,7 @@ public sealed partial class MicrosoftStore : PackageManager
                 new Package(
                     item.Name,
                     item.ProductId,
-                    item.PaidLabel ?? PriceLabel(item.Price, unknownVersion),
+                    notYetKnown,
                     Properties.DefaultSource!,
                     this
                 )
@@ -238,12 +241,7 @@ public sealed partial class MicrosoftStore : PackageManager
         return packages;
     }
 
-    private static string PriceLabel(string? price, string unknownVersion) =>
-        MicrosoftStoreOutput.IsPaidPrice(price) ? price!.Trim()
-        : MicrosoftStoreOutput.IsFreePrice(price) ? CoreTools.Translate("Free")
-        : unknownVersion;
-
-    private Package? TryResolveExactProduct(string productId, string unknownVersion)
+    private Package? TryResolveExactProduct(string productId, string notYetKnown)
     {
         StoreCommandResult show = RunStore(LoggableTaskType.FindPackages, InteractiveCommandTimeout, "show", productId);
         StoreProductDetails? shown = show.Succeeded ? MicrosoftStoreOutput.ParseShow(show.Output) : null;
@@ -267,7 +265,7 @@ public sealed partial class MicrosoftStore : PackageManager
                 RememberUpdateTarget(resolvedId, shown.Pfn!);
             }
 
-            return new Package(shown.Name, resolvedId, PriceLabel(shown.Price, unknownVersion), Properties.DefaultSource!, this);
+            return new Package(shown.Name, resolvedId, notYetKnown, Properties.DefaultSource!, this);
         }
 
         StoreCatalogRecord? catalogRecord = Catalog.Get(productId);
@@ -291,7 +289,7 @@ public sealed partial class MicrosoftStore : PackageManager
                 RememberUpdateTarget(resolvedId, catalogRecord.Pfn);
             }
 
-            return new Package(catalogRecord.Title, resolvedId, unknownVersion, Properties.DefaultSource!, this);
+            return new Package(catalogRecord.Title, resolvedId, CoreTools.Translate("Unknown"), Properties.DefaultSource!, this);
         }
 
         return null;
@@ -827,6 +825,19 @@ public sealed partial class MicrosoftStore : PackageManager
 
     internal bool TryGetSearchMetadata(IPackage package, out StoreSearchItem? item) =>
         Identities.TryGetSearchResult(package.Id, out item);
+
+    public PackagePrice? GetListPrice(IPackage package)
+    {
+        if (!TryGetSearchMetadata(package, out StoreSearchItem? item) || item is null)
+            return null;
+
+        if (MicrosoftStoreOutput.IsFreePrice(item.Price))
+            return new PackagePrice(CoreTools.Translate("Free"), 0m);
+
+        return item.PaidLabel is { } label
+            ? new PackagePrice(label, MicrosoftStoreOutput.ParsePriceAmount(item.Price))
+            : null;
+    }
 
     private StoreInstalledApp? FindInstalledApp(IPackage package, bool allowListing)
     {

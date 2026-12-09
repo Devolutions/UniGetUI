@@ -39,6 +39,7 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
         PageTitle = CoreTools.Translate("Discover Packages"),
         IconName = "DiscoverPackage",
         PageRole = OperationType.Install,
+        ShowsPrices = true,
         Loader = DiscoverablePackagesLoader.Instance ?? new DiscoverablePackagesLoader([]),
         MegaQueryBlockEnabled = true,
         DisableSuggestedResultsRadio = false,

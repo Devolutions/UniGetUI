@@ -93,10 +93,14 @@ Settings page.
 UniGetUI finds `store.exe` on `PATH`, and also checks `%LOCALAPPDATA%\Microsoft\WindowsApps\store.exe`.
 It is offered on Windows only.
 
-Store search reports no versions, so search results show the app's list price in the version column
-instead (`27,99 € · Game Pass` for a game included in Game Pass, **Free** for a free app). It is
-the list price whether or not you already own the app: the Store CLI cannot tell. Installing an app you have not bought fails with a message saying it must
-first be bought in the Microsoft Store app.
+While the Microsoft Store manager is enabled, **Discover Packages** has a **Price** column with each
+Store app's list price (`27,99 €`, `27,99 € · Game Pass` for a game included in Game Pass, **Free**).
+It is the list price whether or not you already own the app: the Store CLI cannot tell. Hide it
+like any other column, by right-clicking a column header. The Store reports no version before an
+app is installed, so its search results show **Available once installed** as their version.
+
+Installing an app you have not bought fails with a message saying it must first be bought in the
+Microsoft Store app.
 
 The Store CLI supports searching the catalog, inspecting product details, listing installed Store apps,
 installing apps, and checking for and applying updates (`store update ... --apply`). It has no

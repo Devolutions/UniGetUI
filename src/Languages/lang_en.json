@@ -3170,6 +3170,8 @@
   "{0} does not support uninstalling packages.": "{0} does not support uninstalling packages.",
   "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages.": "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages.",
   "Free": "Free",
+  "Price": "Price",
+  "Available once installed": "Available once installed",
   "{0} must be bought in the Microsoft Store app before it can be installed": "{0} must be bought in the Microsoft Store app before it can be installed",
   "{0} is a paid app. If you have not bought it, buy it in the Microsoft Store app, then install it again": "{0} is a paid app. If you have not bought it, buy it in the Microsoft Store app, then install it again"
 }

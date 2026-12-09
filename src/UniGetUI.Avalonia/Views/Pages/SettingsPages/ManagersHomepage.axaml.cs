@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using UniGetUI.Avalonia.Infrastructure;
 using UniGetUI.Avalonia.ViewModels;
+using UniGetUI.Avalonia.ViewModels.Pages;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages;
 using UniGetUI.Avalonia.Views.Controls;
 using UniGetUI.Avalonia.Views.Controls.Settings;
@@ -68,6 +69,7 @@ public sealed partial class ManagersHomepage : UserControl, ISettingsPage
             {
                 if (_isLoadingToggles) return;
                 CoreSettings.SetDictionaryItem(CoreSettings.K.DisabledManagers, manager.Name, toggle.IsChecked != true);
+                PackagesPageViewModel.NotifyManagersChanged();
                 await Task.Run(manager.Initialize);
                 ApplyStatusBadge(manager, toggle, badge);
                 (MainWindow.Instance?.DataContext as MainWindowViewModel)?.ReloadPagesWithoutReadyManager();

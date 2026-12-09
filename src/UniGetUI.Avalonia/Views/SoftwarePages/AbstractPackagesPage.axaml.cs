@@ -74,6 +74,7 @@ public abstract partial class AbstractPackagesPage : UserControl,
         OrderByDownloadSize_Menu.IsVisible = ViewModel.DownloadSizeColumnVisible;
         OrderByReleaseDate_Menu.IsVisible = ViewModel.ReleaseDateColumnVisible;
         OrderByInstallerHost_Menu.IsVisible = ViewModel.InstallerHostColumnVisible;
+        OrderByPrice_Menu.IsVisible = ViewModel.PriceColumnVisible;
         PopulateColumnsSubmenu();
         if (OrderByButton.Flyout is MenuFlyout orderByFlyout)
             orderByFlyout.Opening += (_, _) => PopulateColumnsSubmenu();
@@ -95,6 +96,8 @@ public abstract partial class AbstractPackagesPage : UserControl,
                 OrderByReleaseDate_Menu.IsVisible = ViewModel.ReleaseDateColumnVisible;
             if (args.PropertyName is nameof(PackagesPageViewModel.InstallerHostColumnVisible))
                 OrderByInstallerHost_Menu.IsVisible = ViewModel.InstallerHostColumnVisible;
+            if (args.PropertyName is nameof(PackagesPageViewModel.PriceColumnVisible))
+                OrderByPrice_Menu.IsVisible = ViewModel.PriceColumnVisible;
             if (args.PropertyName is nameof(PackagesPageViewModel.InstallerHostColumnVisible)
                                   or nameof(PackagesPageViewModel.DownloadSizeColumnVisible)
                                   or nameof(PackagesPageViewModel.ReleaseDateColumnVisible))
@@ -567,6 +570,7 @@ public abstract partial class AbstractPackagesPage : UserControl,
         OrderByDownloadSize_Menu.Icon = Check(ViewModel.SortFieldIndex == 5);
         OrderByReleaseDate_Menu.Icon = Check(ViewModel.SortFieldIndex == 6);
         OrderByInstallerHost_Menu.Icon = Check(ViewModel.SortFieldIndex == 7);
+        OrderByPrice_Menu.Icon = Check(ViewModel.SortFieldIndex == 8);
         OrderByAscending_Menu.Icon = Check(ViewModel.SortAscending);
         OrderByDescending_Menu.Icon = Check(!ViewModel.SortAscending);
     }
@@ -736,6 +740,8 @@ public abstract partial class AbstractPackagesPage : UserControl,
             items.Add(ColumnMenuItem(CoreTools.Translate("Download size"), PackagesPageViewModel.DownloadSizeColumn, vm.DownloadSizeColumnVisible));
             items.Add(ColumnMenuItem(CoreTools.Translate("Release date"), PackagesPageViewModel.ReleaseDateColumn, vm.ReleaseDateColumnVisible));
         }
+        if (vm.PriceColumnAvailable)
+            items.Add(ColumnMenuItem(CoreTools.Translate("Price"), PackagesPageViewModel.PriceColumn, vm.PriceColumnVisible));
 
         var shown = items.OfType<MenuItem>().Where(item => item.IsChecked).ToList();
         if (shown.Count == 1) shown[0].IsEnabled = false;

@@ -465,7 +465,8 @@ public sealed class MicrosoftStoreManagerTests
             var searchPackages = manager.FindPackages("Visual Studio Code");
             Assert.Equal(6, searchPackages.Count);
             Assert.Equal("XP9KHM4BK9FZ7Q", searchPackages[1].Id);
-            Assert.Equal(CoreTools.Translate("Free"), searchPackages[1].VersionString);
+            Assert.Equal(CoreTools.Translate("Available once installed"), searchPackages[1].VersionString);
+            Assert.Equal(CoreTools.Translate("Free"), manager.GetListPrice(searchPackages[1])?.Text);
 
             // Updates load before the Installed page: the installed listing is loaded for them.
             var updates = manager.GetAvailableUpdates();
@@ -1210,7 +1211,8 @@ public sealed class MicrosoftStoreManagerTests
             var whatsApp = Assert.Single(exactViaShow);
             Assert.Equal("WhatsApp", whatsApp.Name);
             Assert.Equal("9WZDNCRDFX7F", whatsApp.Id);
-            Assert.Equal(CoreTools.Translate("Free"), whatsApp.VersionString);
+            Assert.Equal(CoreTools.Translate("Available once installed"), whatsApp.VersionString);
+            Assert.Equal(CoreTools.Translate("Free"), manager.GetListPrice(whatsApp)?.Text);
             Assert.Single(commands);
             Assert.Equal(["show", "9WZDNCRDFX7F"], commands[0]);
             Assert.Equal(0, catalogCalls);

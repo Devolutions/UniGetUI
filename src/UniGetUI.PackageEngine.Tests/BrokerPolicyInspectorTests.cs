@@ -186,6 +186,7 @@ public class BrokerPolicyInspectorTests
     [Theory]
     [InlineData(BrokerClientErrorKind.BrokerUnavailable)]
     [InlineData(BrokerClientErrorKind.Timeout)]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
     public async Task InspectAsync_ClassifiesTransportFailureAsUnavailable(BrokerClientErrorKind kind)
     {
         var inspector = CreateInspector(new FakeTransport(exception: new BrokerClientException(kind, "offline")));

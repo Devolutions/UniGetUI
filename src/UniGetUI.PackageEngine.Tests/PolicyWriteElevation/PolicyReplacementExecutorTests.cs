@@ -9,34 +9,17 @@ namespace UniGetUI.PackageEngine.Tests.PolicyWriteElevation;
 public class PolicyReplacementExecutorTests
 {
     [Fact]
-    public void ElevatedBrokerTransportLimitsImpersonationAndAuthenticatesBeforeWriting()
+    public void ReplacementUsesTheSdkTransportWithTheAgentServerAuthenticator()
     {
-        string root = FindRepositoryRoot();
-        string source = File.ReadAllText(Path.Combine(
-            root,
-            "src",
-            "UniGetUI.AgentPolicy.ElevatedHelper",
-            "AuthenticatedBrokerTransport.cs"));
+        string helper = Path.Combine(FindRepositoryRoot(), "src", "UniGetUI.AgentPolicy.ElevatedHelper");
+        string executor = File.ReadAllText(Path.Combine(helper, "PolicyReplacementExecutor.cs"));
+        string transport = File.ReadAllText(Path.Combine(helper, "ElevatedBrokerTransport.cs"));
 
-        Assert.Contains("TokenImpersonationLevel.Identification", source);
-        int authenticate = source.IndexOf(
-            "AuthenticatedBrokerServer.Authenticate",
-            StringComparison.Ordinal);
-        int write = source.IndexOf("WriteRequestAsync", StringComparison.Ordinal);
-        Assert.True(authenticate >= 0 && write > authenticate);
-        Assert.Contains("GetNamedPipeServerProcessId", source);
-        Assert.Contains("VerifyExecutable(imagePath)", source);
-        Assert.DoesNotContain("PolicyElevationSignerBinding.Bind", source);
+        Assert.Contains("new NamedPipeBrokerTransport(ElevatedBrokerTransport.Options)", executor);
+        Assert.Contains("VerifyExecutable(imagePath)", transport);
+        Assert.Contains("WindowsAuthenticodeTrustVerifier", transport);
+        Assert.DoesNotContain("PolicyElevationSignerBinding.Bind", transport);
     }
-
-    [Fact]
-    public void ElevatedBrokerTransportBudgetsTheCompleteReplacementResponse()
-    {
-        Assert.True(
-            AuthenticatedBrokerTransport.MaxPolicyManagementResponseBytes
-            > BrokerApi.MaxPolicyManagementBodyBytes * 3);
-    }
-
     [Fact]
     public void PrivilegedTrustChecksUseQueryOnlyTokensAndOnlineWholeChainRevocation()
     {
@@ -84,6 +67,18 @@ public class PolicyReplacementExecutorTests
         Assert.Contains("|| !isAdministrator", helper);
         Assert.Contains("RequireElevatedAdministrator = false", host);
         Assert.Contains("RequireSignerBinding = false", host);
+    }
+
+    [Theory]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
+    [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
+    public void UnverifiedBroker_KeepsTheUnknownOutcomeOfTheFormerTransport(BrokerClientErrorKind kind)
+    {
+        var exception = new BrokerClientException(kind, "not the Agent", "/v1/policy");
+
+        Assert.Equal(
+            PolicyElevationDisposition.Unknown,
+            PolicyReplacementExecutor.GetFailureDisposition(exception));
     }
 
     [Fact]

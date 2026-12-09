@@ -11,7 +11,7 @@ using ModelDecision = Devolutions.Now.Policy.Model.Decision;
 
 namespace UniGetUI.PackageEngine.Tests.PolicyWriteElevation;
 
-public class AuthenticatedBrokerTransportTests
+public class ElevatedBrokerTransportTests
 {
     [Fact]
     public async Task ReplacePolicy_ReachesPutEndpointAndParsesStructuredResponse()
@@ -125,14 +125,16 @@ public class AuthenticatedBrokerTransportTests
             pipeName,
             async _ => await disposed.Task.WaitAsync(timeout.Token),
             timeout.Token);
-        using var transport = new AuthenticatedBrokerTransport(
-            pipeName,
-            (_, _) =>
+        using var transport = new NamedPipeBrokerTransport(TestOptions(pipeName) with
+        {
+            ServerAuthenticator = (_, _) =>
             {
                 started.TrySetResult();
                 release.Wait(CancellationToken.None);
-                return new CallbackDisposable(() => disposed.TrySetResult());
-            });
+                return ValueTask.FromResult<IDisposable?>(
+                    new CallbackDisposable(() => disposed.TrySetResult()));
+            },
+        });
 
         Task<BrokerTransportResponse> pending = transport.Send(
             new BrokerTransportRequest
@@ -161,8 +163,32 @@ public class AuthenticatedBrokerTransportTests
         await server;
     }
 
-    private static AuthenticatedBrokerTransport TestTransport(string pipeName) =>
-        new(pipeName, (_, _) => new NoopDisposable());
+    [Fact]
+    public void Options_VerifyTheAgentAndNeverResendAReplacement()
+    {
+        NamedPipeBrokerTransportOptions options = ElevatedBrokerTransport.Options;
+
+        Assert.True(options.VerifyServer);
+        Assert.Equal<BrokerPipeServerAuthenticator?>(
+            ElevatedBrokerTransport.AuthenticateServer,
+            options.ServerAuthenticator);
+        Assert.Equal(System.Security.Principal.TokenImpersonationLevel.Identification, options.ImpersonationLevel);
+        Assert.Equal(0, options.MaxBusyRetries);
+        Assert.Equal(BrokerClientErrorKind.BrokerUnavailable, options.IncompleteResponseErrorKind);
+        Assert.True(options.MaxResponseBodyBytes > BrokerApi.MaxPolicyManagementBodyBytes * 3);
+    }
+
+    // The production options, against a test pipe server that is not the Agent service.
+    private static NamedPipeBrokerTransportOptions TestOptions(string pipeName) =>
+        ElevatedBrokerTransport.Options with
+        {
+            PipeName = pipeName,
+            VerifyServer = false,
+            ServerAuthenticator = (_, _) => ValueTask.FromResult<IDisposable?>(new NoopDisposable()),
+        };
+
+    private static NamedPipeBrokerTransport TestTransport(string pipeName) =>
+        new(TestOptions(pipeName));
 
     private static BrokerClientOptions ClientOptions(IBrokerTransport transport) => new()
     {

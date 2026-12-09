@@ -1,6 +1,6 @@
+using System.ComponentModel;
 using Devolutions.Now.Policy.Api;
 using Devolutions.Now.Policy.Client;
-using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation;
 
 namespace UniGetUI.PackageEngine.AgentBroker;
 
@@ -14,6 +14,9 @@ public enum BrokerUnreachableCause
 public static class BrokerReachability
 {
     private const int DiagnosticResponseBodyBytes = 65536;
+    private const int ErrorBrokenPipe = 109;
+    private const int ErrorNoData = 232;
+    private const int ErrorPipeNotConnected = 233;
 
     public static bool BrokerPipeExists()
     {
@@ -35,10 +38,27 @@ public static class BrokerReachability
         if (!brokerPipeExists())
             return BrokerUnreachableCause.NotListening;
 
-        return exception.InnerException is BrokerConnectionClosedException
+        return IsConnectionClosed(exception)
             ? BrokerUnreachableCause.ConnectionClosed
             : BrokerUnreachableCause.Unknown;
     }
+
+    // The SDK transport reports a connection the broker closed before answering as BrokerUnavailable,
+    // without a status, caused by end of stream (no inner exception) or a pipe the server closed. An
+    // inaccessible pipe, a failed server verification or a timeout is reported otherwise.
+    private static bool IsConnectionClosed(BrokerClientException exception) =>
+        exception.Kind == BrokerClientErrorKind.BrokerUnavailable
+        && exception.StatusCode is null
+        && exception.InnerException switch
+        {
+            null => true,
+            Win32Exception win32 => IsPipeClosedError(win32.NativeErrorCode),
+            IOException io => IsPipeClosedError(io.HResult & 0xFFFF),
+            _ => false,
+        };
+
+    private static bool IsPipeClosedError(int error) =>
+        error is ErrorBrokenPipe or ErrorNoData or ErrorPipeNotConnected;
 
     public static Task<BrokerUnreachableCause> DiagnoseAsync(CancellationToken cancellationToken) =>
         OperatingSystem.IsWindows()
@@ -65,8 +85,11 @@ public static class BrokerReachability
         }
     }
 
+    internal static NamedPipeBrokerTransportOptions DiagnosticTransportOptions { get; } = new()
+    {
+        MaxResponseBodyBytes = DiagnosticResponseBodyBytes,
+    };
+
     private static BrokerClient CreateDiagnosticClient() =>
-        BrokerClientFactory.Create(
-            Elevation.Standard,
-            new BoundedNamedPipeBrokerTransport(DiagnosticResponseBodyBytes));
+        BrokerClientFactory.Create(Elevation.Standard, namedPipeTransport: DiagnosticTransportOptions);
 }

@@ -1,11 +1,14 @@
 using System.IO.Pipes;
+#if WINDOWS
+using System.Security.AccessControl;
+using System.Security.Principal;
+#endif
 using System.Text;
 using System.Text.Json;
 using Devolutions.Now.Policy.Api;
 using Devolutions.Now.Policy.Client;
 using UniGetUI.PackageEngine.AgentBroker;
 using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
-using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation;
 
 namespace UniGetUI.PackageEngine.Tests;
 
@@ -90,7 +93,7 @@ public class BrokerPolicyTransportTests
         {
             var service = new BrokerPolicyManagementService(() => client, () => true, () => brokerPipeExists);
             return (await service.GetManagementAsync(token)).Status.ToString();
-        }, boundedTransport: true);
+        }, BrokerPolicyManagementService.TransportOptions);
 
         Assert.Equal(expectedStatus, status);
     }
@@ -99,12 +102,13 @@ public class BrokerPolicyTransportTests
     [InlineData(null, BrokerUnreachableCause.ConnectionClosed)]
     [InlineData("", BrokerUnreachableCause.ConnectionClosed)]
     [InlineData("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{", BrokerUnreachableCause.Unknown)]
-    public async Task Reachability_DiagnosesARefusedConnectionOverTheBoundedTransport(
+    public async Task Reachability_DiagnosesARefusedConnection(
         string? wireResponse,
         BrokerUnreachableCause expectedCause)
     {
         BrokerUnreachableCause cause = await WithPipeAsync(wireResponse, (client, token) =>
-            BrokerReachability.DiagnoseAsync(() => true, () => client, token), boundedTransport: true);
+            BrokerReachability.DiagnoseAsync(() => true, () => client, token),
+            BrokerReachability.DiagnosticTransportOptions);
 
         Assert.Equal(expectedCause, cause);
     }
@@ -135,12 +139,13 @@ public class BrokerPolicyTransportTests
         BrokerClientException exception = await WithPipeAsync(wireResponse, (client, token) =>
             Assert.ThrowsAsync<BrokerClientException>(() => client.GetPolicyManagement(token)));
 
-        // A GET closed before any response byte is retried by the SDK; this one-shot test pipe is
-        // gone by then, so it ends unreachable or timed out. A started response is incomplete.
-        if (wireResponse.Length == 0)
-            Assert.Contains(exception.Kind, new[] { BrokerClientErrorKind.BrokerUnavailable, BrokerClientErrorKind.Timeout });
-        else
-            Assert.Equal(BrokerClientErrorKind.InvalidResponse, exception.Kind);
+        // A GET closed before any response byte is retried, then reported unavailable. A started
+        // response is incomplete.
+        Assert.Equal(
+            wireResponse.Length == 0
+                ? BrokerClientErrorKind.BrokerUnavailable
+                : BrokerClientErrorKind.InvalidResponse,
+            exception.Kind);
         Assert.Null(exception.StatusCode);
         Assert.Null(exception.BrokerError);
     }
@@ -162,45 +167,26 @@ public class BrokerPolicyTransportTests
 
             using JsonDocument draft = JsonDocument.Parse("{}");
             return (await service.ValidateAsync(draft.RootElement, token)).Status.ToString();
-        }, boundedTransport: true);
+        }, BrokerPolicyManagementService.TransportOptions);
 
         Assert.Equal("InvalidResponse", status);
     }
 
-    [Fact]
-    public async Task PolicyManagementFraming_RejectsActualBodyBeyondDeclaredLength()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("x")]
+    public async Task PolicyManagementTransport_RejectsBodyBeyondDeclaredLength(string? trailing)
     {
-        byte[] response = Encoding.UTF8.GetBytes(
-            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}x");
-        using var stream = new MemoryStream(response);
+        // Either in the same write as the body, or after the declared body was read.
+        string response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}" + (trailing is null ? "x" : "");
 
-        BrokerClientException exception = await Assert.ThrowsAsync<BrokerClientException>(() =>
-            BoundedNamedPipeBrokerTransport.ReadResponseAsync(
-                stream,
-                "/v1/policy/management",
-                BrokerPolicyManagementLimits.MaxResponseBodyBytes,
-                BrokerClientErrorKind.InvalidResponse,
-                CancellationToken.None));
+        string status = await WithPipeAsync(response, async (client, token) =>
+        {
+            var service = new BrokerPolicyManagementService(() => client, () => true);
+            return (await service.GetManagementAsync(token)).Status.ToString();
+        }, BrokerPolicyManagementService.TransportOptions, trailing);
 
-        Assert.Equal(BrokerClientErrorKind.InvalidResponse, exception.Kind);
-    }
-
-    [Fact]
-    public async Task PolicyManagementFraming_RejectsChunkedBodyBeyondDeclaredLength()
-    {
-        using var stream = new ChunkedReadStream(
-            Encoding.UTF8.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"),
-            Encoding.UTF8.GetBytes("x"));
-
-        BrokerClientException exception = await Assert.ThrowsAsync<BrokerClientException>(() =>
-            BoundedNamedPipeBrokerTransport.ReadResponseAsync(
-                stream,
-                "/v1/policy/management",
-                BrokerPolicyManagementLimits.MaxResponseBodyBytes,
-                BrokerClientErrorKind.InvalidResponse,
-                CancellationToken.None));
-
-        Assert.Equal(BrokerClientErrorKind.InvalidResponse, exception.Kind);
+        Assert.Equal("InvalidResponse", status);
     }
 
     [Fact]
@@ -211,25 +197,135 @@ public class BrokerPolicyTransportTests
             > BrokerApi.MaxPolicyManagementBodyBytes * 3);
     }
 
+    [Fact]
+    public void StandardPolicyClients_VerifyTheAgentServiceAndBoundResponses()
+    {
+        Assert.True(BrokerPolicyManagementService.TransportOptions.VerifyServer);
+        Assert.Equal(
+            BrokerPolicyManagementLimits.MaxResponseBodyBytes,
+            BrokerPolicyManagementService.TransportOptions.MaxResponseBodyBytes);
+        Assert.True(BrokerReachability.DiagnosticTransportOptions.VerifyServer);
+        Assert.Equal(65536, BrokerReachability.DiagnosticTransportOptions.MaxResponseBodyBytes);
+    }
+
+    [Fact]
+    public void BrokerPipesAreOnlyOpenedByTheSdkTransport()
+    {
+        // A client stream opened here with PipeDirection.InOut asks for GENERIC_WRITE, which the
+        // Agent's pipe ACL denies to standard users (UNI-44). The helper's
+        // Program.cs connects to UniGetUI's own elevation channel, not to the broker.
+        string src = Path.Combine(FindRepositoryRoot(), "src");
+        string elevationChannel = Path.Combine(src, "UniGetUI.AgentPolicy.ElevatedHelper", "Program.cs");
+        string[] offenders =
+        [
+            .. new[] { "UniGetUI.PackageEngine.AgentBroker", "UniGetUI.AgentPolicy.ElevatedHelper" }
+                .SelectMany(project => Directory.EnumerateFiles(
+                    Path.Combine(src, project), "*.cs", SearchOption.AllDirectories))
+                .Where(file => !file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                    && !file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")
+                    && !string.Equals(file, elevationChannel, StringComparison.OrdinalIgnoreCase))
+                .Where(file => File.ReadAllText(file).Contains("NamedPipeClientStream", StringComparison.Ordinal)),
+        ];
+
+        Assert.Empty(offenders);
+    }
+
+#if WINDOWS
+    public static IEnumerable<object[]> StandardClientTransports()
+    {
+        yield return ["management"];
+        yield return ["reachability"];
+    }
+
+    [Theory]
+    [MemberData(nameof(StandardClientTransports))]
+    public async Task StandardClient_ReachesAPipeThatDeniesCreatingInstances(string client)
+    {
+        NamedPipeBrokerTransportOptions options = client == "management"
+            ? BrokerPolicyManagementService.TransportOptions
+            : BrokerReachability.DiagnosticTransportOptions;
+        string pipeName = $"unigetui-policy-tests-{Guid.NewGuid():N}";
+
+        // The Agent's pipe DACL for BUILTIN\Users (Gateway #2029): FILE_GENERIC_READ, FILE_WRITE_DATA
+        // and FILE_WRITE_ATTRIBUTES, which GENERIC_WRITE exceeds.
+        SecurityIdentifier user = WindowsIdentity.GetCurrent().User!;
+        var security = new PipeSecurity();
+        security.AddAccessRule(new PipeAccessRule(
+            user,
+            PipeAccessRights.Read | PipeAccessRights.WriteData | PipeAccessRights.WriteAttributes
+                | PipeAccessRights.Synchronize,
+            AccessControlType.Allow));
+
+        BrokerClientException exception = await WithPipeAsync(
+            HttpResponse(404, ""),
+            async (brokerClient, token) =>
+            {
+                // The legacy transport's open is refused, as it was for standard users.
+                using (var legacy = new NamedPipeClientStream(
+                           ".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
+                {
+                    await Assert.ThrowsAsync<UnauthorizedAccessException>(() => legacy.ConnectAsync(2000, token));
+                }
+
+                return await Assert.ThrowsAsync<BrokerClientException>(
+                    () => brokerClient.GetPolicyManagement(token));
+            },
+            options,
+            createServer: name => NamedPipeServerStreamAcl.Create(
+                name,
+                PipeDirection.InOut,
+                1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous,
+                0,
+                0,
+                security),
+            pipeName: pipeName);
+
+        // The request reached the server, which answered.
+        Assert.Equal(404, exception.StatusCode);
+    }
+#endif
+
     private static string HttpResponse(int status, string body) =>
         $"HTTP/1.1 {status} Test\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\n\r\n{body}";
 
+    private static string FindRepositoryRoot()
+    {
+        for (DirectoryInfo? directory = new(AppContext.BaseDirectory);
+             directory is not null;
+             directory = directory.Parent)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "src", "UniGetUI.Windows.slnx")))
+                return directory.FullName;
+        }
+
+        throw new DirectoryNotFoundException("Repository root was not found.");
+    }
+
+    /// <summary>
+    /// Serves <paramref name="wireResponse"/> on every connection until <paramref name="action"/>
+    /// completes, since the SDK resends a request that the broker closed without answering. A null
+    /// response disconnects before reading the request; <paramref name="trailing"/> is written after
+    /// the client has read the response.
+    /// </summary>
     private static async Task<T> WithPipeAsync<T>(
         string? wireResponse,
         Func<BrokerClient, CancellationToken, Task<T>> action,
-        bool boundedTransport = false)
+        NamedPipeBrokerTransportOptions? options = null,
+        string? trailing = null,
+        Func<string, NamedPipeServerStream>? createServer = null,
+        string? pipeName = null)
     {
-        string pipeName = $"unigetui-policy-tests-{Guid.NewGuid():N}";
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        using var server = new NamedPipeServerStream(
+        pipeName ??= $"unigetui-policy-tests-{Guid.NewGuid():N}";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var server = createServer?.Invoke(pipeName) ?? new NamedPipeServerStream(
             pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-        using IBrokerTransport transport = boundedTransport
-            ? new BoundedNamedPipeBrokerTransport(
-                BrokerPolicyManagementLimits.MaxResponseBodyBytes,
-                pipeName)
-            : new NamedPipeBrokerTransport(new NamedPipeBrokerTransportOptions
+        using var transport = new NamedPipeBrokerTransport(
+            (options ?? new NamedPipeBrokerTransportOptions()) with
             {
                 PipeName = pipeName,
+                // The test pipe server is not the Agent service.
                 VerifyServer = false,
             });
         using var client = new BrokerClient(new BrokerClientOptions
@@ -241,82 +337,73 @@ public class BrokerPolicyTransportTests
             ClientVersion = "tests",
         });
 
-        Task serve = ServeAsync();
-        Task<T> result = action(client, timeout.Token);
-        await Task.WhenAll(serve, result);
-        return await result;
-
-        async Task ServeAsync()
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        Task serve = ServeAsync(stop.Token);
+        bool completed = false;
+        try
         {
-            await server.WaitForConnectionAsync(timeout.Token);
-            if (wireResponse is not null)
+            T result = await action(client, timeout.Token);
+            completed = true;
+            return result;
+        }
+        finally
+        {
+            stop.Cancel();
+            try
             {
-                // Drain the ASCII test request so closing the pipe models response EOF, not a write failure.
-                using var reader = new StreamReader(server, Encoding.ASCII, leaveOpen: true);
-                int contentLength = 0;
-                while (true)
-                {
-                    string? line = await reader.ReadLineAsync(timeout.Token);
-                    Assert.NotNull(line);
-                    if (line.Length == 0)
-                        break;
-                    if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
-                        contentLength = int.Parse(line["Content-Length:".Length..].Trim());
-                }
-
-                if (contentLength > 0)
-                {
-                    char[] requestBody = new char[contentLength];
-                    Assert.Equal(contentLength, await reader.ReadBlockAsync(requestBody.AsMemory(), timeout.Token));
-                }
-
-                if (wireResponse.Length > 0)
-                {
-                    await server.WriteAsync(Encoding.UTF8.GetBytes(wireResponse), timeout.Token);
-                    await server.FlushAsync(timeout.Token);
-                    if (OperatingSystem.IsWindows())
-                        server.WaitForPipeDrain();
-                }
+                await serve;
             }
-
-            server.Disconnect();
+            // A failure of the action is the one to report, not how the server noticed it.
+            catch (Exception ex) when (!completed || ex is OperationCanceledException or IOException)
+            {
+            }
         }
-    }
 
-    private sealed class ChunkedReadStream(params byte[][] chunks) : Stream
-    {
-        private readonly Queue<byte[]> _chunks = new(chunks);
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position
+        async Task ServeAsync(CancellationToken token)
         {
-            get => throw new NotSupportedException();
-            set => throw new NotSupportedException();
+            while (true)
+            {
+                await server.WaitForConnectionAsync(token);
+                if (wireResponse is not null)
+                {
+                    // Drain the ASCII test request so closing the pipe models response EOF, not a write failure.
+                    using var reader = new StreamReader(server, Encoding.ASCII, leaveOpen: true);
+                    int contentLength = 0;
+                    while (true)
+                    {
+                        string? line = await reader.ReadLineAsync(token);
+                        Assert.NotNull(line);
+                        if (line.Length == 0)
+                            break;
+                        if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                            contentLength = int.Parse(line["Content-Length:".Length..].Trim());
+                    }
+
+                    if (contentLength > 0)
+                    {
+                        char[] requestBody = new char[contentLength];
+                        Assert.Equal(contentLength, await reader.ReadBlockAsync(requestBody.AsMemory(), token));
+                    }
+
+                    if (wireResponse.Length > 0)
+                    {
+                        await server.WriteAsync(Encoding.UTF8.GetBytes(wireResponse), token);
+                        await server.FlushAsync(token);
+                        if (OperatingSystem.IsWindows())
+                            server.WaitForPipeDrain();
+                    }
+
+                    if (trailing is not null)
+                    {
+                        await server.WriteAsync(Encoding.UTF8.GetBytes(trailing), token);
+                        await server.FlushAsync(token);
+                        if (OperatingSystem.IsWindows())
+                            server.WaitForPipeDrain();
+                    }
+                }
+
+                server.Disconnect();
+            }
         }
-
-        public override ValueTask<int> ReadAsync(
-            Memory<byte> buffer,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (_chunks.Count == 0)
-                return ValueTask.FromResult(0);
-
-            byte[] chunk = _chunks.Dequeue();
-            Assert.True(chunk.Length <= buffer.Length);
-            chunk.CopyTo(buffer);
-            return ValueTask.FromResult(chunk.Length);
-        }
-
-        public override int Read(byte[] buffer, int offset, int count) =>
-            throw new NotSupportedException();
-        public override void Flush() => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) =>
-            throw new NotSupportedException();
     }
 }

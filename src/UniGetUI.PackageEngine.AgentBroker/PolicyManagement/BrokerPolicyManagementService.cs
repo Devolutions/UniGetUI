@@ -37,10 +37,16 @@ public sealed partial class BrokerPolicyManagementService : IBrokerPolicyManagem
     {
     }
 
+    // The SDK transport opens the pipe with read and write-data access only, not GENERIC_WRITE,
+    // which the Agent's pipe ACL denies to standard users, and verifies that the server is the
+    // Agent service.
+    internal static NamedPipeBrokerTransportOptions TransportOptions { get; } = new()
+    {
+        MaxResponseBodyBytes = BrokerPolicyManagementLimits.MaxResponseBodyBytes,
+    };
+
     private static BrokerClient CreateStandardClient() =>
-        BrokerClientFactory.Create(
-            ApiElevation.Standard,
-            new BoundedNamedPipeBrokerTransport(BrokerPolicyManagementLimits.MaxResponseBodyBytes));
+        BrokerClientFactory.Create(ApiElevation.Standard, namedPipeTransport: TransportOptions);
 
     public BrokerPolicyManagementService(
         Func<BrokerClient> clientFactory,

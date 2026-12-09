@@ -8,7 +8,7 @@ internal static class BrokerPolicyFailure
 {
     public static bool IsTransportUnavailable(BrokerClientException exception) =>
         exception.Kind is BrokerClientErrorKind.BrokerUnavailable or BrokerClientErrorKind.Timeout
-        // The pipe server is not the Agent service, or that could not be established.
+            // The pipe server is not the Agent service, or that could not be established.
             or BrokerClientErrorKind.ServerVerificationFailed
         // Client 2026.9.3 reports named-pipe EOF (including a truncated body) as InvalidResponse
         // without a status. Errors parsing a received body always carry its HTTP status.

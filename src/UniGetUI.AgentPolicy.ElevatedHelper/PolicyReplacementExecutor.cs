@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Devolutions.Now.Policy.Api;
 using Devolutions.Now.Policy.Client;
-using UniGetUI.PackageEngine.AgentBroker;
 using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation;
 using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation.Interop;
 
@@ -25,7 +24,7 @@ internal static class PolicyReplacementExecutor
 
         try
         {
-            using var transport = new AuthenticatedBrokerTransport();
+            using var transport = new NamedPipeBrokerTransport(ElevatedBrokerTransport.Options);
             BrokerClientOptions options = CreateClientOptions(effectiveUser, transport);
             using var client = new BrokerClient(options);
 
@@ -88,7 +87,7 @@ internal static class PolicyReplacementExecutor
     internal static string GetBrokerErrorCode(BrokerClientException exception) =>
         exception.BrokerError is null
             ? exception.Kind.ToString()
-            : BrokerPolicyFailure.IsBusy(exception)
+            : BrokerBusyReply.Is(exception)
                 ? nameof(ErrorCode.BrokerBusy)
                 : exception.BrokerError.Code.ToString();
 
@@ -100,6 +99,9 @@ internal static class PolicyReplacementExecutor
                 or BrokerClientErrorKind.Timeout
                 or BrokerClientErrorKind.EmptyResponse
                 or BrokerClientErrorKind.InvalidResponse
+                // Nothing was sent, but the write was not refused by the Agent either.
+                or BrokerClientErrorKind.ServerVerificationFailed
+                or BrokerClientErrorKind.ServerAuthenticationFailed
             || (exception.Kind == BrokerClientErrorKind.BrokerError
                 && exception.BrokerError is null)
                     ? PolicyElevationDisposition.Unknown

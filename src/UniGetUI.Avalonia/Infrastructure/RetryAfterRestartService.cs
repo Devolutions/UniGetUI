@@ -19,6 +19,9 @@ internal static class RetryAfterRestartService
 
     public static void Queue(PackageOperation operation)
     {
+        if (!CanQueue(operation))
+            return;
+
         RetryAfterRestartStore.Queue(operation);
         MainWindow.Instance?.UpdateSystemTrayStatus();
 

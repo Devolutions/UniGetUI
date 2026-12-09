@@ -8,6 +8,7 @@ using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
 using UniGetUI.PackageOperations;
 
 namespace UniGetUI.Avalonia.Infrastructure;
@@ -105,31 +106,23 @@ internal static class OperationHistoryActionService
         string? packageScope = null)
     {
         string name = DisplayName(record);
+        OverridenInstallationOptions? scope = string.IsNullOrEmpty(packageScope) ? null : new(packageScope);
         return record.Kind switch
         {
             "install-package" => new InstallPackageOperation(
-                WithScope(new Package(name, record.PackageId, InstalledVersion(record), source, manager), packageScope), options),
+                new Package(name, record.PackageId, InstalledVersion(record), source, manager, scope), options),
             "uninstall-package" => new UninstallPackageOperation(
-                WithScope(new Package(name, record.PackageId, InstalledVersion(record), source, manager), packageScope), options),
+                new Package(name, record.PackageId, InstalledVersion(record), source, manager, scope), options),
             "update-package" => new UpdatePackageOperation(
                 UpdateVersionPin.KeepRecordedTarget(
-                    WithScope(
-                        new Package(name, record.PackageId, record.VersionBefore, record.VersionAfter, source, manager)
-                        {
-                            RequiresReinstallToUpdate = record.RequiresReinstallToUpdate is true,
-                        },
-                        packageScope),
+                    new Package(name, record.PackageId, record.VersionBefore, record.VersionAfter, source, manager, scope)
+                    {
+                        RequiresReinstallToUpdate = record.RequiresReinstallToUpdate is true,
+                    },
                     options),
                 options),
             _ => null,
         };
-    }
-
-    private static Package WithScope(Package package, string? scope)
-    {
-        if (!string.IsNullOrEmpty(scope))
-            package.OverridenOptions.Scope = scope;
-        return package;
     }
 
     public static async Task RevertAsync(OperationHistoryRecord record)

@@ -515,6 +515,8 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             List<Package> packages = [];
             Dictionary<string, string> pinnedInstalls = [];
             IReadOnlyList<int>? columns = null;
+            ScoopRoots roots = ResolveRoots(_scoopScript, Environment.GetEnvironmentVariable, ReadFileIfExists,
+                Environment.GetFolderPath);
             foreach (string rawLine in lines)
             {
                 string line = ScoopTable.StripAnsiSequences(rawLine);
@@ -566,11 +568,122 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                         this,
                         options
                     )
+                    {
+                        InstallLocation = AppLocation(id, options.Scope, roots),
+                    }
                 );
             }
 
             _pinnedInstalls = pinnedInstalls;
             return packages;
+        }
+
+        // The scoop.ps1 the manager runs, which sits in the shims folder of its root.
+        private string? _scoopScript;
+
+        /// <summary>The user and global roots Scoop lists apps from; null where they cannot be told.</summary>
+        internal sealed record ScoopRoots(string? User, string? Global);
+
+        /// <summary>
+        /// Scoop's own precedence: <c>SCOOP</c>, then the configuration's <c>root_path</c>, then the
+        /// root Scoop is installed in, then the user profile folder; <c>SCOOP_GLOBAL</c>, then
+        /// <c>global_path</c>, then the common application data folder.
+        /// </summary>
+        internal static ScoopRoots ResolveRoots(
+            string? scoopScript,
+            Func<string, string?> getEnvironmentVariable,
+            Func<string, string?> readFile,
+            Func<Environment.SpecialFolder, string?> getFolderPath
+        )
+        {
+            static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+            // The root Scoop is installed in, from <root>\shims\scoop.ps1 or the script itself,
+            // <root>\apps\scoop\current\bin\scoop.ps1, as Scoop's own installer lays them out.
+            string? installRoot = null;
+            if (IPackage.NormalizeInstallLocation(scoopScript) is { } script
+                && script.LastIndexOf('\\') is > 2 and var file)
+            {
+                string folder = script[..file];
+                foreach (string layout in new[] { @"\shims", @"\apps\scoop\current\bin" })
+                {
+                    if (folder.EndsWith(layout, StringComparison.OrdinalIgnoreCase) && folder.Length > layout.Length)
+                    {
+                        installRoot = folder[..^layout.Length];
+                        break;
+                    }
+                }
+            }
+
+            string? configHome = NonEmpty(getEnvironmentVariable("XDG_CONFIG_HOME"))
+                ?? (NonEmpty(getEnvironmentVariable("USERPROFILE")) is { } profile ? $@"{profile}\.config" : null);
+            string? portableConfig = installRoot is null ? null : $@"{installRoot}\config.json";
+
+            string? rootPath = null, globalPath = null;
+            // readFile returns null for a missing file and throws when it cannot read one.
+            bool configUnreadable = false;
+            try
+            {
+                string? configText = (portableConfig is null ? null : readFile(portableConfig))
+                    ?? (configHome is null ? null : readFile($@"{configHome}\scoop\config.json"));
+                // Scoop reads its configuration through PowerShell, whose property names ignore case.
+                if (configText is not null && JsonNode.Parse(configText) is JsonObject config)
+                {
+                    string? Property(string name) =>
+                        config.FirstOrDefault(p => string.Equals(p.Key, name, StringComparison.OrdinalIgnoreCase))
+                            .Value?.GetValue<string>();
+                    rootPath = NonEmpty(Property("root_path"));
+                    globalPath = NonEmpty(Property("global_path"));
+                }
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException
+                or FormatException or IOException or UnauthorizedAccessException)
+            {
+                // Which root the configuration names is then unknown here.
+                configUnreadable = true;
+            }
+
+            // A Scoop whose own root cannot be told from its script path, such as one on a share,
+            // may have a portable configuration this cannot read, so its defaults are not trusted.
+            bool rootsUnknown = configUnreadable || (!string.IsNullOrWhiteSpace(scoopScript) && installRoot is null);
+
+            string? user = NonEmpty(getEnvironmentVariable("SCOOP"))
+                ?? (rootsUnknown ? null : rootPath ?? installRoot
+                    ?? (NonEmpty(getFolderPath(Environment.SpecialFolder.UserProfile)) is { } home ? $@"{home}\scoop" : null));
+            string? global = NonEmpty(getEnvironmentVariable("SCOOP_GLOBAL"))
+                ?? (rootsUnknown ? null : globalPath
+                    ?? (NonEmpty(getFolderPath(Environment.SpecialFolder.CommonApplicationData)) is { } data ? $@"{data}\scoop" : null));
+            return new ScoopRoots(Root(user), Root(global));
+
+            // A drive root may arrive as E:\ or, from the folder above Scoop's shims, as E:.
+            static string? Root(string? path) =>
+                IPackage.NormalizeInstallLocation(path is [_, ':'] ? path + @"\" : path)?.TrimEnd('\\');
+        }
+
+        // Null only when the file does not exist; a file that exists but cannot be read throws.
+        internal static string? ReadFileIfExists(string path)
+        {
+            try
+            {
+                return File.ReadAllText(path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The folder Scoop keeps an app's versions in, under the root of the scope it was listed in.
+        /// </summary>
+        internal static string? AppLocation(string id, string? scope, ScoopRoots roots)
+        {
+            if (!CoreTools.IsValidPackageIdentifier(id) || id.IndexOfAny(['/', '\\', ':']) >= 0 || id is "." or "..")
+                return null;
+
+            string? root = scope is PackageScope.Global ? roots.Global : roots.User;
+            // A drive root such as E:\ is trimmed to E:, which still forms E:\apps\<id>.
+            return root is { Length: >= 2 } ? IPackage.NormalizeInstallLocation($@"{root}\apps\{id}") : null;
         }
 
         protected override IReadOnlyList<Package> FindPackages_UnSafe(string query)
@@ -768,6 +881,7 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
 
             var (_found, executable) = GetExecutableFile();
             found = _found;
+            _scoopScript = _found ? executable : null;
             callArguments =
                 $"-NoProfile -ExecutionPolicy Bypass -Command \"{executable.Replace(" ", "` ")}\" ";
         }

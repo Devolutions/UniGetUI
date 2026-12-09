@@ -138,10 +138,12 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
         }
 
         // Resolve the command before clearing errors so handled PowerShellGet startup errors
-        // do not count as package listing failures.
+        // do not count as package listing failures. Redirected output otherwise uses the OEM code
+        // page, which garbles non-ASCII module paths.
         internal const string InstalledListingCommand =
-            "$null = Get-Command Get-InstalledModule -ErrorAction Stop;"
-            + " $Error.Clear(); Get-InstalledModule | ForEach-Object { $_.Name + [char]9 + $_.Version + [char]9 + $_.Repository };"
+            "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {};"
+            + " $null = Get-Command Get-InstalledModule -ErrorAction Stop;"
+            + " $Error.Clear(); Get-InstalledModule | ForEach-Object { $_.Name + [char]9 + $_.Version + [char]9 + $_.Repository + [char]9 + $_.InstalledLocation };"
             + " if (@($Error | Where-Object { -not ($_.Exception -is [Management.Automation.ArgumentTransformationMetadataException]"
             + " -and $_.InvocationInfo.Line -match '^\\s*\\$(Installed|Updated)Date\\s*=\\s*\\$null\\s*$') }).Count -gt 0) { exit 1 }";
 
@@ -254,6 +256,11 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                         manager.SourcesHelper.Factory.GetSourceOrDefault(elements[2]),
                         manager
                     )
+                    {
+                        InstallLocation = elements.Length > 3
+                            ? UniGetUI.PackageEngine.Managers.PowerShellManager.PowerShellModuleLocation.From(elements[3], elements[0], elements[1])
+                            : null,
+                    }
                 );
             }
 

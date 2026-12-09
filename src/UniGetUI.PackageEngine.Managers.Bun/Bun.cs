@@ -223,7 +223,7 @@ namespace UniGetUI.PackageEngine.Managers.BunManager
             string strContents = stdoutTask.Result;
             logger.AddToStdOut(strContents);
 
-            Packages.AddRange(ParseInstalledPackages(strContents, DefaultSource, this, new OverridenInstallationOptions(PackageScope.Global)));
+            Packages.AddRange(ParseInstalledPackages(strContents, DefaultSource, this, new OverridenInstallationOptions(PackageScope.Global), globalDir));
 
             logger.AddToStdErr(stderrTask.Result);
             p.WaitForExit();
@@ -373,7 +373,8 @@ namespace UniGetUI.PackageEngine.Managers.BunManager
             string output,
             IManagerSource source,
             IPackageManager manager,
-            OverridenInstallationOptions options)
+            OverridenInstallationOptions options,
+            string? globalDir = null)
         {
             List<Package> packages = [];
 
@@ -396,10 +397,26 @@ namespace UniGetUI.PackageEngine.Managers.BunManager
                 if (string.IsNullOrWhiteSpace(packageName) || string.IsNullOrWhiteSpace(version)) continue;
 
                 packages.Add(new Package(CoreTools.FormatAsName(packageName), packageName, version,
-                    source, manager, options));
+                    source, manager, options)
+                {
+                    InstallLocation = globalDir is null ? null : ModuleLocation(globalDir, packageName),
+                });
             }
 
             return packages;
+        }
+
+        // A module's folder under a node_modules directory, or null for a name that would leave it.
+        internal static string? ModuleLocation(string packagesDirectory, string packageName)
+        {
+            string[] parts = packageName.Split('/');
+            bool scoped = parts.Length == 2 && parts[0].StartsWith('@') && parts[0].Length > 1;
+            if (IPackage.NormalizeInstallLocation(packagesDirectory) is not { } root
+                || !(parts.Length == 1 || scoped)
+                || parts.Any(part => part is "" or "." or ".." || part.IndexOfAny(['\\', ':', '\0']) >= 0))
+                return null;
+
+            return IPackage.NormalizeInstallLocation($@"{root.TrimEnd('\\')}\node_modules\{string.Join('\\', parts)}");
         }
 
         /// <summary>

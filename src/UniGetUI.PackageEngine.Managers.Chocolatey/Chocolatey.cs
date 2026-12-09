@@ -487,6 +487,13 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
             )
                 return null;
 
+            return RootFolder(executablePath, configuredRoot) is { } root
+                ? IPackage.NormalizeInstallLocation($@"{root}\lib\{packageId}")
+                : null;
+        }
+
+        internal static string? RootFolder(string? executablePath, string? configuredRoot)
+        {
             string? root = IPackage.NormalizeInstallLocation(configuredRoot)?.TrimEnd('\\');
             if (string.IsNullOrWhiteSpace(configuredRoot))
             {
@@ -502,7 +509,7 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
                     root = root[..^4];
             }
 
-            return root is { Length: >= 2 } ? IPackage.NormalizeInstallLocation($@"{root}\lib\{packageId}") : null;
+            return root is { Length: >= 2 } ? root : null;
         }
 
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()

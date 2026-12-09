@@ -445,7 +445,7 @@ public static class IpcOperationApi
         {
             case PackageOperation packageOperation:
                 if (
-                    !packageOperation.Options.RunAsAdministrator
+                    !packageOperation.WillRunElevated
                     && packageOperation.Package.Manager.Capabilities.CanRunAsAdmin
                 )
                 {

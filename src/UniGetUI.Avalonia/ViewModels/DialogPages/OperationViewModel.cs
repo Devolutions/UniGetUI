@@ -305,7 +305,7 @@ public sealed partial class OperationViewModel : ViewModelBase
             {
                 var caps = pkgOp.Package.Manager.Capabilities;
 
-                if (OperatingSystem.IsWindows() && !pkgOp.Options.RunAsAdministrator && caps.CanRunAsAdmin)
+                if (OperatingSystem.IsWindows() && !pkgOp.WillRunElevated && caps.CanRunAsAdmin)
                     OpMenu.Items.Add(Item("Retry as administrator", "uac.svg", true,
                         () => Operation.Retry(AbstractOperation.RetryMode.Retry_AsAdmin)));
 

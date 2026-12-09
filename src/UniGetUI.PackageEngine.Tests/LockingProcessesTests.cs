@@ -9,6 +9,7 @@ using UniGetUI.PackageOperations;
 
 namespace UniGetUI.PackageEngine.Tests;
 
+[Collection(nameof(OperationOrchestrationTestCollection))]
 public sealed class LockingProcessesTests : IDisposable
 {
     private readonly string _installFolder;

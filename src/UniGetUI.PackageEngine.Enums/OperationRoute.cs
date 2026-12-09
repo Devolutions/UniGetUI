@@ -32,6 +32,29 @@ public static class OperationRoute
         return held;
     }
 
+    private static readonly AsyncLocal<bool> _probing = new();
+
+    /// <summary>
+    /// Whether the calling code builds a command only to see what it would need or select, not to
+    /// run it: helpers then leave the state they keep for the attempt that runs alone, since an
+    /// attempt of another operation on the package may be waiting for it.
+    /// </summary>
+    public static bool Probing => _probing.Value;
+
+    /// <summary>Marks the calling flow as probing until the result is disposed; call it from a synchronous method.</summary>
+    public static ProbeScope BeginProbe()
+    {
+        bool before = _probing.Value;
+        _probing.Value = true;
+        return new ProbeScope(before);
+    }
+
+    /// <summary>Ends a probe started by <see cref="BeginProbe"/>.</summary>
+    public readonly struct ProbeScope(bool before) : IDisposable
+    {
+        public void Dispose() => _probing.Value = before;
+    }
+
     /// <summary>Whether <paramref name="route"/> is the route of the calling flow.</summary>
     public static bool IsCurrent(StrongBox<bool?> route) => ReferenceEquals(_current.Value, route);
 

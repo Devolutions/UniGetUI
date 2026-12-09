@@ -94,9 +94,9 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
     /// the last read counts too, as it does for <c>dotnet tool</c>. Throws when
     /// the configuration cannot be read, rather than falling back to nuget.org alone.
     /// </summary>
-    internal IReadOnlyList<LocalCommandSource> ListConfiguredSources()
+    internal IReadOnlyList<LocalCommandSource> ListConfiguredSources(CancellationToken cancellationToken = default)
     {
-        DotNetNuGetConfiguration configuration = GetConfiguration(reload: true);
+        DotNetNuGetConfiguration configuration = GetConfiguration(reload: true, cancellationToken);
         if (!configuration.CanBeReused)
             throw new InvalidOperationException($"Could not read the NuGet sources of {Manager.Name}");
         return PolicySources(configuration.ConfiguredSources, configuration.Sources);
@@ -112,7 +112,7 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
                 .Distinct(),
         ];
 
-    internal DotNetNuGetConfiguration GetConfiguration(bool reload = false)
+    internal DotNetNuGetConfiguration GetConfiguration(bool reload = false, CancellationToken cancellationToken = default)
     {
         lock (_configurationLock)
         {
@@ -121,16 +121,17 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
                 && current.IsCurrent(MaxConfigurationAge, ConfigurationFileCheckInterval))
                 return current;
 
-            _configuration = LoadConfiguration();
+            // A cancelled read throws and keeps the configuration read before.
+            _configuration = LoadConfiguration(cancellationToken);
             return _configuration;
         }
     }
 
-    private DotNetNuGetConfiguration LoadConfiguration()
+    private DotNetNuGetConfiguration LoadConfiguration(CancellationToken cancellationToken)
     {
         try
         {
-            var (sourcesExitCode, sourceLines) = RunNuGet("list source --format Detailed");
+            var (sourcesExitCode, sourceLines) = RunNuGet("list source --format Detailed", cancellationToken);
             IReadOnlyList<NuGetConfiguredSource>? configured =
                 sourcesExitCode is 0 ? ParseSources(sourceLines) : null;
             if (configured is null)
@@ -141,7 +142,7 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
                 return Fallback();
             }
 
-            var (pathsExitCode, pathLines) = RunNuGet("config paths");
+            var (pathsExitCode, pathLines) = RunNuGet("config paths", cancellationToken);
             IReadOnlyList<string> files =
                 pathsExitCode is 0
                     ? [.. pathLines.Select(line => line.Trim()).Where(File.Exists)]
@@ -158,7 +159,7 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
                 canBeReused: true
             );
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             Logger.Warn($"Could not read the NuGet configuration of {Manager.Name}");
             Logger.Warn(ex);
@@ -217,7 +218,7 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
         }
     }
 
-    private (int ExitCode, List<string> Lines) RunNuGet(string arguments)
+    private (int ExitCode, List<string> Lines) RunNuGet(string arguments, CancellationToken cancellationToken = default)
     {
         using Process p = new()
         {
@@ -237,6 +238,19 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
 
         IProcessTaskLogger logger = Manager.TaskLogger.CreateNew(LoggableTaskType.ListSources, p);
         p.Start();
+        // A read that is no longer wanted (it took too long) does not leave dotnet running, nor
+        // the configuration lock held.
+        using CancellationTokenRegistration stop = cancellationToken.Register(() =>
+        {
+            try
+            {
+                p.Kill(entireProcessTree: true);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+            {
+                // It has exited already.
+            }
+        });
 
         Task<string> stdErr = p.StandardError.ReadToEndAsync();
         List<string> lines = [];
@@ -250,6 +264,7 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
         logger.AddToStdErr(stdErr.GetAwaiter().GetResult());
         p.WaitForExit();
         logger.Close(p.ExitCode);
+        cancellationToken.ThrowIfCancellationRequested();
         return (p.ExitCode, lines);
     }
 

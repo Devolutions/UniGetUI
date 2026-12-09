@@ -48,6 +48,7 @@ using BrokerApiOperation = Devolutions.Now.Policy.Api.Operation;
 using BrokerApiOperationStatus = Devolutions.Now.Policy.Api.OperationStatus;
 using BrokerApiOperationSubmission = Devolutions.Now.Policy.Api.OperationSubmission;
 using BrokerApiPackageRequest = Devolutions.Now.Policy.Api.PackageRequest;
+using BrokerApiScope = Devolutions.Now.Policy.Api.Scope;
 using BrokerApiServerContext = Devolutions.Now.Policy.Api.ServerContext;
 using BrokerApiStatusResponse = Devolutions.Now.Policy.Api.StatusResponse;
 using BrokerClientErrorKind = Devolutions.Now.Policy.Client.BrokerClientErrorKind;
@@ -4527,7 +4528,7 @@ public sealed class PackageOperationsTests
         var result = await RunBrokeredOperationAllowingLocalFallback(
             transport,
             userCanApproveElevation: true,
-            describe: _ => new LocalCommandShape { AnySourceOf = () => [new("community", null), new("internal", null)] });
+            describe: _ => new LocalCommandShape { AnySourceOf = _ => [new("community", null), new("internal", null)] });
 
         Assert.False(result.RanLocally);
         Assert.Contains(transport.EvaluatedRequests, request => request.Source.Name == "internal");
@@ -4542,7 +4543,7 @@ public sealed class PackageOperationsTests
         var result = await RunBrokeredOperationAllowingLocalFallback(
             transport,
             userCanApproveElevation: true,
-            describe: _ => new LocalCommandShape { AnySourceOf = () => [new("community", null), new("internal", null)] });
+            describe: _ => new LocalCommandShape { AnySourceOf = _ => [new("community", null), new("internal", null)] });
 
         Assert.True(result.RanLocally);
         Assert.Contains(transport.EvaluatedRequests, request => request.Source.Name == "community");
@@ -4573,7 +4574,7 @@ public sealed class PackageOperationsTests
             attempts: 2,
             describe: _ => new LocalCommandShape
             {
-                AnySourceOf = () => internalFeedAdded
+                AnySourceOf = _ => internalFeedAdded
                     ? [new("community", null), new("internal", null)]
                     : [new("community", null)],
             });
@@ -4594,7 +4595,7 @@ public sealed class PackageOperationsTests
             userCanApproveElevation: true,
             describe: _ => new LocalCommandShape
             {
-                AnySourceOf = () =>
+                AnySourceOf = _ =>
                 {
                     listings++;
                     return [new("community", null)];
@@ -4616,7 +4617,7 @@ public sealed class PackageOperationsTests
             userCanApproveElevation: true,
             describe: _ => new LocalCommandShape
             {
-                AnySourceOf = () => throw new System.ComponentModel.Win32Exception(2),
+                AnySourceOf = _ => throw new System.ComponentModel.Win32Exception(2),
             });
 
         Assert.False(result.RanLocally);
@@ -4629,6 +4630,7 @@ public sealed class PackageOperationsTests
         TimeSpan original = PackageOperation.SourceListingTimeout;
         PackageOperation.SourceListingTimeout = TimeSpan.FromMilliseconds(100);
         using var release = new ManualResetEventSlim();
+        CancellationToken listingToken = default;
         try
         {
             var result = await RunBrokeredOperationAllowingLocalFallback(
@@ -4636,14 +4638,17 @@ public sealed class PackageOperationsTests
                 userCanApproveElevation: true,
                 describe: _ => new LocalCommandShape
                 {
-                    AnySourceOf = () =>
+                    AnySourceOf = token =>
                     {
+                        listingToken = token;
                         release.Wait(TimeSpan.FromSeconds(5));
                         return [new("community", null)];
                     },
                 });
 
             Assert.False(result.RanLocally);
+            // The listing, and the process it runs, is told to stop rather than left running.
+            Assert.True(listingToken.IsCancellationRequested);
         }
         finally
         {
@@ -4668,7 +4673,7 @@ public sealed class PackageOperationsTests
         var result = await RunBrokeredOperationAllowingLocalFallback(
             transport,
             userCanApproveElevation: true,
-            describe: _ => new LocalCommandShape { AnySourceOf = () => [new("internal", null)] });
+            describe: _ => new LocalCommandShape { AnySourceOf = _ => [new("internal", null)] });
 
         Assert.False(result.RanLocally);
         Assert.True(evaluations > 1);
@@ -4776,6 +4781,189 @@ public sealed class PackageOperationsTests
             PackageOperation.BrokerUnreachableDiagnosis = null;
             PackageOperation.LocalElevationAvailability = null;
         }
+    }
+
+    [Fact]
+    public async Task ACommandThatPassesNoScopeIsAskedAboutAtEveryScope()
+    {
+        // Update-Module acts on whichever copy it finds: a rule against machine-wide changes applies.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Options?.Scope == BrokerApiScope.Machine
+                ? RuleDenial("no-machine-wide-changes")
+                : DefaultDenial(),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            describe: _ => new LocalCommandShape { PassesNoScope = true });
+
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests, request => request.Options?.Scope == BrokerApiScope.User);
+    }
+
+    [Fact]
+    public async Task OnlyARunThePolicyWasAskedAboutIsHeldToIt()
+    {
+        // Held, PowerShell names the repository the policy was asked about; with the Agent away
+        // nothing was asked, and the module may come from any repository, as without the Agent.
+        bool held = true;
+        var away = await RunBrokeredOperationAllowingLocalFallback(
+            new ScriptedBrokerTransport { Unreachable = true },
+            userCanApproveElevation: true,
+            onParameters: _ => held = UniGetUI.PackageEngine.Structs.OperationRoute.HeldToAgentPolicy);
+
+        Assert.True(away.RanLocally);
+        Assert.False(held);
+
+        var asked = await RunBrokeredOperationAllowingLocalFallback(
+            new ScriptedBrokerTransport { Denial = DefaultDenial() },
+            userCanApproveElevation: true,
+            onParameters: _ => held = UniGetUI.PackageEngine.Structs.OperationRoute.HeldToAgentPolicy);
+
+        Assert.True(asked.RanLocally);
+        Assert.True(held);
+    }
+
+    [Fact]
+    public async Task AStepRunWhileTheAgentIsAwayMayRetryWithNewPrivileges()
+    {
+        // Nothing was allowed while the Agent was away, so a retry asking for elevation (Chocolatey
+        // after access was denied) changes nothing the policy decided, and runs for a user who can
+        // approve it.
+        PackageOperation.ProcessElevationForTests = () => false;
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
+        int localRuns = 0;
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m,
+                    (_, _) =>
+                    {
+                        localRuns++;
+                        return Task.CompletedTask;
+                    },
+                    veredict: package =>
+                    {
+                        if (localRuns > 1)
+                            return OperationVeredict.Success;
+                        package.OverridenOptions.RunAsAdministrator = true;
+                        return OperationVeredict.AutoRetry;
+                    }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => new ScriptedBrokerTransport { Unreachable = true };
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        Settings.Set(Settings.K.ProhibitElevation, false);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions())
+            {
+                KeepsLocalRoute = true,
+            };
+
+            Assert.Equal(
+                OperationVeredict.AutoRetry,
+                await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Equal(
+                OperationVeredict.Success,
+                await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Equal(2, localRuns);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            Settings.Set(Settings.K.ProhibitElevation, originalProhibitElevation);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+            PackageOperation.ProcessElevationForTests = null;
+        }
+    }
+
+    [Fact]
+    public async Task AnUninstallThroughTheAgentIsNotRetriedOnceTheInstallReplacingItCannotRun()
+    {
+        // The install runs here (no rule covers it); its uninstall prerequisite goes through the
+        // Agent, and that uninstall's retry learns what makes the install uncheckable (an argument
+        // the Agent refuses). The retry must not remove the package the install cannot replace.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Operation == BrokerApiOperation.Install ? DefaultDenial() : null,
+        };
+        // Each uninstall sent to the Agent ends, with exit code 0, for the helper to read.
+        transport.StatusScript.Enqueue(BrokerApiOperationStatus.Completed);
+        transport.StatusScript.Enqueue(BrokerApiOperationStatus.Completed);
+        LearnsOnRetryHelper? helper = null;
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                helper = new LearnsOnRetryHelper(m);
+                m.SetOperationHelper(helper);
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var uninstall = new UninstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+            using var install = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true, req: uninstall);
+
+            await install.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.True(helper!.Learned);
+            Assert.Equal(1, transport.RequestedPaths.Count(path => path == "/v1/package-operations/execute"));
+            Assert.NotEqual(OperationStatus.Succeeded, uninstall.Status);
+            Assert.Contains(uninstall.GetOutput(), line => line.Item1.Contains("installation that would replace", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    /// <summary>Asks for a retry once, after which its install command adds an argument the Agent refuses.</summary>
+    private sealed class LearnsOnRetryHelper(TestPackageManager manager) : BasePkgOperationHelper(manager)
+    {
+        private int _results;
+
+        public bool Learned { get; private set; }
+
+        protected override IReadOnlyList<string> _getOperationParameters(
+            IPackage package, InstallOptions options, OperationType operation) => [];
+
+        protected override OperationVeredict _getOperationResult(
+            IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode)
+        {
+            if (++_results > 1)
+                return OperationVeredict.Success;
+            Learned = true;
+            return OperationVeredict.AutoRetry;
+        }
+
+        public override LocalCommandShape? DescribeLocalCommand(
+            IPackage package, InstallOptions options, OperationType operation) =>
+            Learned && operation is OperationType.Install
+                ? new LocalCommandShape { AddedArguments = ["--force"] }
+                : null;
     }
 
     [Fact]
@@ -5615,6 +5803,56 @@ public sealed class PackageOperationsTests
             // The next retry starts over.
             operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry);
             Assert.DoesNotContain("Contoso.exe", operation.Options.KillBeforeOperation);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+            LockingProcessFinder.FindOverride = null;
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task AProgramWhoseExecutableIsUnknownIsNotClosedOnThePolicysWord()
+    {
+        // A rule names a program by its executable: closing one by its process id instead cannot
+        // be asked about, so the retry keeps the Agent's route, which closes only what it can name.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        string folder = Path.Join(Path.GetTempPath(), "UniGetUI-locking-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .ConfigureDetails(helper => helper.InstallLocationFactory = _ => folder)
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        LockingProcessFinder.FindOverride = _ =>
+        [
+            new LockingProcess(101, 0, "Contoso", "Contoso.exe", LockingProcessKind.Window),
+            new LockingProcess(102, 0, "Contoso Console", "", LockingProcessKind.Console),
+        ];
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingUpdatePackageOperation(package, new InstallOptions());
+            operation.GetProcessVeredictForTests(1, []);
+            operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseLockingApps);
+
+            await operation.InvokeRefusalBeforeStartForTests();
+
+            Assert.DoesNotContain(transport.EvaluatedRequests, request =>
+                request.Options?.KillBeforeOperation?.Contains("Contoso Console") == true);
+            Assert.Contains("Contoso.exe", operation.Options.KillBeforeOperation);
         }
         finally
         {

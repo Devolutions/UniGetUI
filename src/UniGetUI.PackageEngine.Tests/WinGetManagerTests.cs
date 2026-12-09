@@ -3194,6 +3194,24 @@ public sealed class WinGetManagerTests : IDisposable
         return parameters;
     }
 
+    [Fact]
+    public void AProbedCommandDoesNotReplaceWhatTheRunningAttemptTrusts()
+    {
+        var (manager, package) = CreateTrustTestPackage("Contoso.TrustedProbe");
+
+        var recorded = RecordTrustedHosts(() =>
+        {
+            // An update runs while another operation's route decision builds an install command
+            // for the same package, only to see whether it needs elevation.
+            manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Update);
+            using (UniGetUI.PackageEngine.Structs.OperationRoute.BeginProbe())
+                manager.OperationHelper.GetParameters(package, new InstallOptions { Version = "1.5.0" }, OperationType.Install);
+            manager.OperationHelper.GetResult(package, OperationType.Update, [], 0);
+        });
+
+        Assert.Equal("2.0.0", Assert.Single(recorded).Version);
+    }
+
     private static (WinGet Manager, IPackage Package) CreateTrustTestPackage(string id)
     {
         var manager = new WinGet();

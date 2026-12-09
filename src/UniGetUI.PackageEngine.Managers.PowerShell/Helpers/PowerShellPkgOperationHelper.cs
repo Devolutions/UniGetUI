@@ -1,3 +1,4 @@
+using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
@@ -10,6 +11,10 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager;
 internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
 {
     internal const string ErrorVariableName = "UniGetUIOperationError";
+
+    /// <summary>The version an uninstall removes, or null when the listed one is not a version.</summary>
+    private static string? UninstalledVersion(IPackage package) =>
+        CoreTools.IsValidPackageVersion(package.VersionString) ? package.VersionString : null;
 
     public PowerShellPkgOperationHelper(PowerShell manager)
         : base(manager) { }
@@ -29,9 +34,13 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
     {
         bool usesInstallVerb = operation is OperationType.Install
             || (operation is OperationType.Update && options.SkipHashCheck);
-        // Update-Module and Uninstall-Module take no -Scope.
+        // Update-Module and Uninstall-Module take no -Scope; Uninstall-Module names the version.
         if (!usesInstallVerb)
-            return new LocalCommandShape { PassesNoScope = true };
+            return new LocalCommandShape
+            {
+                PassesNoScope = true,
+                Version = operation is OperationType.Uninstall ? UninstalledVersion(package) : null,
+            };
 
         string? scope = null;
         if (!package.OverridenOptions.PowerShell_DoNotSetScopeParameter)
@@ -111,6 +120,11 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
                     );
             }
         }
+
+        // Without it Uninstall-Module removes the newest copy, which, after an update that keeps
+        // the old one side by side, is the version just installed rather than the one listed.
+        if (operation is OperationType.Uninstall && UninstalledVersion(package) is { } version)
+            parameters.AddRange(["-RequiredVersion", version]);
 
         if (usesInstallVerb)
         {

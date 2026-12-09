@@ -122,12 +122,12 @@ public sealed partial class OperationViewModel : ViewModelBase
                 Badges.Clear();
                 if (badges.ThroughAgent)
                     Badges.Add(new(
-                        CoreTools.Translate("Run by Devolutions Agent"),
+                        CoreTools.Translate("Sent to Devolutions Agent"),
                         "avares://UniGetUI/Assets/Symbols/clipboard_list.svg",
                         badges.AsAdministrator
-                            ? CoreTools.Translate("Devolutions Agent runs this operation with administrator privileges, so Windows does not ask for approval.")
-                            : CoreTools.Translate("Devolutions Agent runs this operation."),
-                        CoreTools.Translate("Its package policy allowed it.")
+                            ? CoreTools.Translate("UniGetUI asks Devolutions Agent to run this operation with administrator privileges, so Windows does not ask for approval.")
+                            : CoreTools.Translate("UniGetUI asks Devolutions Agent to run this operation."),
+                        CoreTools.Translate("Its package policy decides whether it runs.")
                     ));
                 else if (badges.AsAdministrator)
                     Badges.Add(new(

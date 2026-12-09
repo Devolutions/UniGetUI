@@ -565,6 +565,13 @@ namespace UniGetUI.PackageEngine.Operations
             }
         }
 
+        protected override void OnRunStarting()
+        {
+            // A run canceled or refused before it reaches the Agent did not run through it.
+            RanThroughAgent = false;
+            base.OnRunStarting();
+        }
+
         protected override void OnRunCompleted()
         {
             // The next run, retried or requested by the user, looks at the Agent again.

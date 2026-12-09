@@ -4382,6 +4382,46 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ARunRefusedBeforeItStartsDoesNotKeepThePreviousRunsAgentRoute()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
+        var transport = new ScriptedBrokerTransport();
+        transport.StatusScript.Enqueue(BrokerApiOperationStatus.Completed);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .ConfigureCapabilities(capabilities => capabilities with { ElevatesItself = true })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => false;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        Settings.Set(Settings.K.ProhibitElevation, false);
+        try
+        {
+            InitializeLoaders();
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(operation.RanThroughAgent);
+
+            // The next run is refused before it reaches the Agent.
+            Settings.Set(Settings.K.ProhibitElevation, true);
+            await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Equal(OperationStatus.Failed, operation.Status);
+            Assert.False(operation.RanThroughAgent);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            Settings.Set(Settings.K.ProhibitElevation, originalProhibitElevation);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
     public async Task BrokerRequestThatTheBrokerWouldRejectIsNotSent()
     {
         var transport = new ScriptedBrokerTransport();

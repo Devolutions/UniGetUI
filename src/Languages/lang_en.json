@@ -3202,10 +3202,10 @@
   "Refresh the Devolutions Agent status": "Refresh the Devolutions Agent status",
   "Update installed apps without administrator prompts": "Update installed apps without administrator prompts",
   "Devolutions Agent": "Devolutions Agent",
-  "Run by Devolutions Agent": "Run by Devolutions Agent",
-  "Devolutions Agent runs this operation with administrator privileges, so Windows does not ask for approval.": "Devolutions Agent runs this operation with administrator privileges, so Windows does not ask for approval.",
-  "Devolutions Agent runs this operation.": "Devolutions Agent runs this operation.",
-  "Its package policy allowed it.": "Its package policy allowed it.",
   "Run by Devolutions Agent, without an administrator prompt": "Run by Devolutions Agent, without an administrator prompt",
-  "Run with administrator privileges": "Run with administrator privileges"
+  "Run with administrator privileges": "Run with administrator privileges",
+  "Sent to Devolutions Agent": "Sent to Devolutions Agent",
+  "UniGetUI asks Devolutions Agent to run this operation with administrator privileges, so Windows does not ask for approval.": "UniGetUI asks Devolutions Agent to run this operation with administrator privileges, so Windows does not ask for approval.",
+  "UniGetUI asks Devolutions Agent to run this operation.": "UniGetUI asks Devolutions Agent to run this operation.",
+  "Its package policy decides whether it runs.": "Its package policy decides whether it runs."
 }

@@ -26,9 +26,24 @@ public sealed class OperationHistoryRouteTests
         {
             Status = OperationHistoryRecord.StatusSucceeded,
             RanElevated = true,
+            ExitCode = 0,
         });
 
         Assert.Equal("Run with administrator privileges", row.RouteLabel);
+    }
+
+    [Fact]
+    public void AnElevatedRequestThatNeverRanSaysNothingAboutHowItRan()
+    {
+        // An elevated request the Agent refused: elevation was requested, nothing ran.
+        var row = new OperationHistoryRowViewModel(new OperationHistoryRecord
+        {
+            Status = OperationHistoryRecord.StatusFailed,
+            RanElevated = true,
+        });
+
+        Assert.Null(row.RouteLabel);
+        Assert.Equal(row.StatusLabel, row.StatusTooltip);
     }
 
     [Fact]

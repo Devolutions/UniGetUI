@@ -91,7 +91,7 @@ internal sealed partial class ChocolateyPkgOperationHelper : BasePkgOperationHel
         IPackage package,
         InstallOptions options,
         OperationType operation) =>
-        operation is OperationType.Uninstall ? null : new LocalCommandShape { AnySourceOf = ListSources(Manager) };
+        operation is OperationType.Uninstall ? null : new LocalCommandShape { AnySourceOf = () => ListSources(Manager) };
 
     /// <summary>Lists the configured sources, as choco reports them; tests replace it.</summary>
     internal static Func<IPackageManager, IReadOnlyList<LocalCommandSource>> ListSources { get; set; } =

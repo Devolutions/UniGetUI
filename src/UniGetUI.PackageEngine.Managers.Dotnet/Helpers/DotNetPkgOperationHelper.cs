@@ -19,7 +19,7 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
         IPackage package,
         InstallOptions options,
         OperationType operation) =>
-        operation is OperationType.Uninstall ? null : new LocalCommandShape { AnySourceOf = ListSources(Manager) };
+        operation is OperationType.Uninstall ? null : new LocalCommandShape { AnySourceOf = () => ListSources(Manager) };
 
     /// <summary>Lists the enabled feeds of the NuGet configuration; tests replace it.</summary>
     internal static Func<IPackageManager, IReadOnlyList<LocalCommandSource>> ListSources { get; set; } =

@@ -1,4 +1,6 @@
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Managers.BunManager;
 using UniGetUI.PackageEngine.Managers.CargoManager;
 using UniGetUI.PackageEngine.Managers.DotNetManager;
@@ -59,14 +61,48 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
-    public void DotNetToolInstallsMayUseAnySource()
+    public void DotNetToolInstallsMayUseEveryConfiguredFeed()
     {
         var manager = new DotNet();
         var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
+        LocalCommandSource[] feeds = [new("internal", "https://feeds.example.test/v3/index.json")];
+        var original = DotNetPkgOperationHelper.ListSources;
+        DotNetPkgOperationHelper.ListSources = _ => feeds;
+        try
+        {
+            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf);
+            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf);
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
+        }
+        finally
+        {
+            DotNetPkgOperationHelper.ListSources = original;
+        }
+    }
 
-        Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.SelectsAnySource);
-        Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.SelectsAnySource);
-        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
+    [Fact]
+    public void DotNetFeedsThatCannotBeReadAreNotReplacedByNuGetOrg()
+    {
+        // No dotnet executable: the configuration falls back to nuget.org alone, which the
+        // policy must not be asked about as if it were every feed.
+        var manager = new DotNet();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            Assert.IsType<DotNetSourceHelper>(manager.SourcesHelper).ListConfiguredSources());
+    }
+
+    [Fact]
+    public void DotNetFeedsAreAskedAboutUnderTheirConfiguredKeyAndTheShownName()
+    {
+        var manager = new DotNet();
+        IManagerSource nugetOrg = manager.Properties.DefaultSource;
+
+        var sources = DotNetSourceHelper.PolicySources(
+            [new NuGetConfiguredSource("nuget", nugetOrg.Url)],
+            [nugetOrg]);
+
+        Assert.Contains(sources, source => source.Name == "nuget");
+        Assert.Contains(sources, source => source.Name == nugetOrg.Name);
     }
 
     [Fact]
@@ -84,13 +120,42 @@ public sealed class LocalCommandShapeTests
 
 #if WINDOWS
     [Fact]
-    public void ChocolateyInstallsMayUseAnySource()
+    public void ChocolateyInstallsMayUseEveryConfiguredSource()
     {
         var manager = new Chocolatey();
         var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+        LocalCommandSource[] sources = [new("internal repo", "https://packages.example.test/api/v2/")];
+        var original = ChocolateyPkgOperationHelper.ListSources;
+        ChocolateyPkgOperationHelper.ListSources = _ => sources;
+        try
+        {
+            Assert.Equal(sources, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf);
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
+        }
+        finally
+        {
+            ChocolateyPkgOperationHelper.ListSources = original;
+        }
+    }
 
-        Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.SelectsAnySource);
-        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
+    [Fact]
+    public void ChocolateySourcesAreAskedAboutUnderTheirConfiguredName()
+    {
+        var sources = ChocolateySourceHelper.ParseConfiguredSources(
+            [
+                "Chocolatey v2.4.3",
+                "chocolatey - https://community.chocolatey.org/api/v2/ | Priority 0|Bypass Proxy - false|Self-Service - false|Admin Only - false",
+                "internal repo - https://packages.example.test/api/v2/ (Authenticated)| Priority 10|Bypass Proxy - false|Self-Service - false|Admin Only - false",
+                "invalid source line",
+            ]);
+
+        Assert.Equal(
+            [
+                new LocalCommandSource("chocolatey", "https://community.chocolatey.org/api/v2/"),
+                new LocalCommandSource("community", "https://community.chocolatey.org/api/v2/"),
+                new LocalCommandSource("internal repo", "https://packages.example.test/api/v2/"),
+            ],
+            sources);
     }
 
     [Fact]

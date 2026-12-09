@@ -3,6 +3,7 @@ using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Manager.Providers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 
 namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
@@ -51,7 +52,41 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
             return ReturnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure;
         }
 
-        protected override IReadOnlyList<IManagerSource> GetSources_UnSafe()
+        protected override IReadOnlyList<IManagerSource> GetSources_UnSafe() =>
+            ParseSources(RunSourceList().Lines);
+
+        /// <summary>
+        /// Every source <c>choco install</c> and <c>choco upgrade</c> may use, under the name its
+        /// configuration gives it and, for the community feed, also under the name UniGetUI shows.
+        /// Throws when the list cannot be read, rather than leaving a source out.
+        /// </summary>
+        internal IReadOnlyList<LocalCommandSource> ListConfiguredSources()
+        {
+            (int exitCode, List<string> lines) = RunSourceList();
+            if (exitCode is not 0)
+                throw new InvalidOperationException($"choco source list exited with code {exitCode}");
+            return ParseConfiguredSources(lines);
+        }
+
+        internal static IReadOnlyList<LocalCommandSource> ParseConfiguredSources(IEnumerable<string> lines)
+        {
+            List<LocalCommandSource> sources = [];
+            foreach (string line in lines)
+            {
+                if (string.IsNullOrEmpty(line) || !line.Contains(" - ") || !line.Contains("| "))
+                    continue;
+
+                string[] parts = line.Trim().Split('|')[0].Trim().Split(" - ", 2);
+                string url = ExtractSourceUrl(parts[1]);
+                sources.Add(new LocalCommandSource(parts[0].Trim(), url));
+                if (url is "https://community.chocolatey.org/api/v2/" or "https://chocolatey.org/api/v2/")
+                    sources.Add(new LocalCommandSource("community", "https://community.chocolatey.org/api/v2/"));
+            }
+
+            return [.. sources.Distinct()];
+        }
+
+        private (int ExitCode, List<string> Lines) RunSourceList()
         {
             using Process p = new()
             {
@@ -90,7 +125,7 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
             p.WaitForExit();
             logger.Close(p.ExitCode);
 
-            return ParseSources(lines);
+            return (p.ExitCode, lines);
         }
 
         internal IReadOnlyList<IManagerSource> ParseSources(IEnumerable<string> lines)

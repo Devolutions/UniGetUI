@@ -4525,12 +4525,7 @@ public sealed class PackageOperationsTests
         var result = await RunBrokeredOperationAllowingLocalFallback(
             transport,
             userCanApproveElevation: true,
-            describe: _ => new LocalCommandShape { SelectsAnySource = true },
-            sources: _ =>
-            [
-                new SourceBuilder().WithName("community").Build(),
-                new SourceBuilder().WithName("internal").Build(),
-            ]);
+            describe: _ => new LocalCommandShape { AnySourceOf = [new("community", null), new("internal", null)] });
 
         Assert.False(result.RanLocally);
         Assert.Contains(transport.EvaluatedRequests, request => request.Source.Name == "internal");
@@ -4545,16 +4540,58 @@ public sealed class PackageOperationsTests
         var result = await RunBrokeredOperationAllowingLocalFallback(
             transport,
             userCanApproveElevation: true,
-            describe: _ => new LocalCommandShape { SelectsAnySource = true },
-            sources: _ =>
-            [
-                new SourceBuilder().WithName("community").Build(),
-                new SourceBuilder().WithName("internal").Build(),
-            ]);
+            describe: _ => new LocalCommandShape { AnySourceOf = [new("community", null), new("internal", null)] });
 
         Assert.True(result.RanLocally);
         Assert.Contains(transport.EvaluatedRequests, request => request.Source.Name == "community");
         Assert.Contains(transport.EvaluatedRequests, request => request.Source.Name == "internal");
+    }
+
+    [Fact]
+    public async Task ASourceAddedBeforeARetryIsAskedAboutBeforeItRuns()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Source.Name == "internal" ? RuleDenial("no-internal-feed") : DefaultDenial(),
+        };
+        bool internalFeedAdded = false;
+        int localAttempts = 0;
+
+        // The first attempt may only use the community feed; the internal one, which a rule
+        // denies, is configured before the retry.
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            localVeredict: _ =>
+            {
+                localAttempts++;
+                internalFeedAdded = true;
+                return OperationVeredict.AutoRetry;
+            },
+            attempts: 2,
+            describe: _ => new LocalCommandShape
+            {
+                AnySourceOf = internalFeedAdded
+                    ? [new("community", null), new("internal", null)]
+                    : [new("community", null)],
+            });
+
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.Equal(1, localAttempts);
+        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task SourcesThatCannotBeListedKeepTheAgentsRoute()
+    {
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            describe: _ => throw new InvalidOperationException("choco source list exited with code 1"));
+
+        Assert.False(result.RanLocally);
     }
 
     [Fact]

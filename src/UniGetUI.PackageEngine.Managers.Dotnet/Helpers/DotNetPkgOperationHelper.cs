@@ -2,6 +2,7 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
 
@@ -11,6 +12,14 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
 {
     public DotNetPkgOperationHelper(DotNet manager)
         : base(manager) { }
+
+    // dotnet tool install and update read every enabled feed of the NuGet configuration: the
+    // policy is asked about each configured source.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation) =>
+        operation is OperationType.Uninstall ? null : new LocalCommandShape { SelectsAnySource = true };
 
     protected override IReadOnlyList<string> _getOperationParameters(
         IPackage package,

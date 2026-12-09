@@ -731,6 +731,26 @@ public sealed class PowerShellManagerTests
             manager));
 
     [Fact]
+    public void GetParameters_InstallHeldToTheAgentPolicyNamesItsRepository()
+    {
+        var manager = new PowerShell();
+        var package = BuildInstalledPackage(manager);
+
+        // Install-Module takes the module from any registered repository unless told: a run held
+        // to the policy installs from the one it was asked about. Run in its own flow, so the
+        // hold does not outlive the test.
+        IReadOnlyList<string> held = Task.Run(() =>
+        {
+            UniGetUI.PackageEngine.Structs.OperationRoute.BeginPolicyHold().Value = true;
+            return manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Install);
+        }).GetAwaiter().GetResult();
+        IReadOnlyList<string> plain = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Install);
+
+        Assert.Contains("-Repository", held);
+        Assert.DoesNotContain("-Repository", plain);
+    }
+
+    [Fact]
     public void GetParameters_InstallRespectsExplicitScope()
     {
         var manager = new PowerShell();

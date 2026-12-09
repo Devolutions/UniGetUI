@@ -274,6 +274,9 @@ public static partial class BrokerRequestValidator
     /// The managers whose broker command builder refuses every custom parameter. This is an
     /// explicit list: managers not listed here (WinGet, Scoop and others) pass them through.
     /// </summary>
+    /// <summary>Whether the Agent takes custom arguments for this manager's operations.</summary>
+    public static bool AcceptsCustomParameters(ManagerName manager) => !ManagerRejectsCustomParameters(manager);
+
     internal static bool ManagerRejectsCustomParameters(ManagerName manager) =>
         manager
             is ManagerName.Chocolatey
@@ -290,7 +293,7 @@ public static partial class BrokerRequestValidator
     /// Whether the broker accepts a package source URL for this manager. The other managers
     /// identify their source by name only and refuse a URL, or only accept their default one.
     /// </summary>
-    internal static bool ManagerAcceptsSourceUrl(ManagerName manager) =>
+    public static bool ManagerAcceptsSourceUrl(ManagerName manager) =>
         manager
             is not (ManagerName.Chocolatey
                 or ManagerName.PowerShell

@@ -4118,7 +4118,8 @@ public sealed class PackageOperationsTests
         Func<IPackage, OperationVeredict>? localVeredict = null,
         int attempts = 1,
         Func<IPackage, LocalCommandShape?>? describe = null,
-        Func<UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities, UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities>? capabilities = null)
+        Func<UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities, UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities>? capabilities = null,
+        Func<TestPackageManager, IReadOnlyList<IManagerSource>>? sources = null)
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
         bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
@@ -4136,6 +4137,7 @@ public sealed class PackageOperationsTests
                 }, onParameters, localVeredict, describe));
             })
             .ConfigureCapabilities(capabilities ?? (c => c))
+            .WithSources(sources ?? (m => [m.DefaultSource]))
             .Build();
         var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
         BrokerFailureDescription? notified = null;
@@ -4511,6 +4513,88 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ACommandThatMayUseAnySourceIsAskedAboutEachOfThem()
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Source.Name == "internal" ? RuleDenial("no-internal-feed") : DefaultDenial(),
+        };
+
+        // The command does not name a source, as choco install does not: it may take the package
+        // from the internal feed, which a rule denies.
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            describe: _ => new LocalCommandShape { SelectsAnySource = true },
+            sources: _ =>
+            [
+                new SourceBuilder().WithName("community").Build(),
+                new SourceBuilder().WithName("internal").Build(),
+            ]);
+
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests, request => request.Source.Name == "internal");
+        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+    }
+
+    [Fact]
+    public async Task ACommandThatMayUseAnySourceRunsHereWhenNoneIsDenied()
+    {
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            describe: _ => new LocalCommandShape { SelectsAnySource = true },
+            sources: _ =>
+            [
+                new SourceBuilder().WithName("community").Build(),
+                new SourceBuilder().WithName("internal").Build(),
+            ]);
+
+        Assert.True(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests, request => request.Source.Name == "community");
+        Assert.Contains(transport.EvaluatedRequests, request => request.Source.Name == "internal");
+    }
+
+    [Fact]
+    public async Task ARetryWithNewPrivilegesDoesNotRunWhenTheAgentCannotBeAsked()
+    {
+        // Run as from an unelevated UniGetUI, also on an elevated test host.
+        PackageOperation.ProcessElevationForTests = () => false;
+        try
+        {
+            var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+            int localAttempts = 0;
+
+            // The first attempt was allowed; its retry asks for elevation (Chocolatey's retry after
+            // access was denied) when the Agent no longer answers.
+            var result = await RunBrokeredOperationAllowingLocalFallback(
+                transport,
+                userCanApproveElevation: true,
+                localVeredict: package =>
+                {
+                    localAttempts++;
+                    package.OverridenOptions.RunAsAdministrator = true;
+                    transport.EvaluateException = new BrokerClientException(
+                        BrokerClientErrorKind.Timeout,
+                        "Simulated broker timeout",
+                        "/v1/package-operations/evaluate");
+                    return OperationVeredict.AutoRetry;
+                },
+                attempts: 2);
+
+            Assert.Equal(OperationVeredict.Failure, result.Veredict);
+            Assert.Equal(1, localAttempts);
+            Assert.Equal(CoreTools.Translate("The policy could not be checked"), result.FailureTitle);
+        }
+        finally
+        {
+            PackageOperation.ProcessElevationForTests = null;
+        }
+    }
+
+    [Fact]
     public async Task ARetryTheAgentCannotCheckIsNotReportedAsAPolicyDenial()
     {
         // Run as from an unelevated UniGetUI, also on an elevated test host.
@@ -4544,7 +4628,7 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
-    public async Task ARetryThatAddsAnArgumentIsAskedAboutAgain()
+    public async Task ARetryThatAddsAnArgumentTheAgentRefusesDoesNotRun()
     {
         var transport = new ScriptedBrokerTransport
         {
@@ -4568,9 +4652,13 @@ public sealed class PackageOperationsTests
             attempts: 2,
             describe: _ => clobber ? new LocalCommandShape { AddedArguments = ["-AllowClobber"] } : null);
 
+        // The Agent takes no arguments for this manager, so the policy cannot be asked about the
+        // retry: it does not run, and is not reported as a denial.
         Assert.Equal(OperationVeredict.Failure, result.Veredict);
         Assert.Equal(1, localAttempts);
-        Assert.Equal(CoreTools.Translate("Operation denied by policy"), result.FailureTitle);
+        Assert.Equal(CoreTools.Translate("The policy could not be checked"), result.FailureTitle);
+        Assert.DoesNotContain(transport.EvaluatedRequests,
+            request => request.Options?.CustomParameters?.Contains("-AllowClobber") is true);
     }
 
     [Fact]
@@ -4601,10 +4689,10 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
-    public async Task AnUninstallPrerequisiteGivesBackWhatItLearned()
+    public async Task AnUninstallPrerequisiteRunHereKeepsWhatItLearned()
     {
-        // A Pip uninstall that retries for the user scope: the install that follows keeps the
-        // scope it was checked with.
+        // An uninstall that retries with another scope, as Scoop's --global retry does: the
+        // install that follows, run here, installs where the package was.
         var manager = new PackageManagerBuilder()
             .ConfigureManager(m => m.SetOperationHelper(new ControlledManagedOperationHelper(m, (package, _) =>
             {
@@ -4620,7 +4708,48 @@ public sealed class PackageOperationsTests
         await uninstall.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.Equal(OperationStatus.Succeeded, uninstall.Status);
-        Assert.Null(package.OverridenOptions.Scope);
+        Assert.Equal(PackageScope.User, package.OverridenOptions.Scope);
+    }
+
+    [Fact]
+    public async Task AnUninstallPrerequisiteGivesBackWhatItLearnedToAnInstallForTheAgent()
+    {
+        // The install was checked with the Agent as it stood before the uninstall: it runs so.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.SetOperationHelper(new ControlledManagedOperationHelper(m, (package, _) =>
+            {
+                package.OverridenOptions.Scope = PackageScope.User;
+                return Task.CompletedTask;
+            })))
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        PackageOperation.BrokerTransportFactory = () => new ScriptedBrokerTransport { Denial = DefaultDenial() };
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var uninstall = new UninstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true)
+            {
+                KeepsLocalRoute = true,
+            };
+            using var install = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true, req: uninstall);
+
+            await uninstall.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Equal(OperationStatus.Succeeded, uninstall.Status);
+            Assert.Null(package.OverridenOptions.Scope);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
     }
 
     [Fact]

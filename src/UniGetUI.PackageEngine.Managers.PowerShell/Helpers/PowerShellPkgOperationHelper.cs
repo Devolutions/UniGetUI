@@ -3,6 +3,7 @@ using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
 
 namespace UniGetUI.PackageEngine.Managers.PowerShellManager;
 
@@ -28,8 +29,9 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
     {
         bool usesInstallVerb = operation is OperationType.Install
             || (operation is OperationType.Update && options.SkipHashCheck);
+        // Update-Module and Uninstall-Module take no -Scope.
         if (!usesInstallVerb)
-            return null;
+            return new LocalCommandShape { PassesNoScope = true };
 
         string? scope = null;
         if (!package.OverridenOptions.PowerShell_DoNotSetScopeParameter)
@@ -79,7 +81,10 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
 
         bool shellInterpreted = standalone || Manager.Status.OperationCallArgs.Count is 0;
 
-        if (updatesThroughInstall && package.Source.Name.Length > 0)
+        // Install-Module takes the module from any registered repository unless told: a run held
+        // to the Agent's policy installs from the one the policy was asked about.
+        if ((updatesThroughInstall || (usesInstallVerb && OperationRoute.HeldToAgentPolicy))
+            && package.Source.Name.Length > 0)
             parameters.AddRange(
                 [
                     "-Repository",

@@ -12,10 +12,11 @@ namespace UniGetUI.AgentPolicy.ElevatedHelper;
 /// impersonation, and verifies that the server is the Agent service running as LocalSystem. On
 /// top of that, the server's executable must run elevated as an administrator from a protected,
 /// Authenticode-trusted location. Authenticode may go online for revocation, which can take longer
-/// than the broker waits for a request on a connected pipe, so the running Agent service's
-/// executable is verified before connecting (<see cref="VerifiedBrokerExecutable"/>), and the
-/// connected server only has to match it. A replacement is not idempotent, so it is never resent,
-/// and a connection closed mid-response leaves its outcome unknown.
+/// than the broker waits for a request on a connected pipe. So the helper first connects without
+/// sending anything to learn which executable serves the pipe, verifies that executable with no
+/// such limit (<see cref="VerifiedBrokerExecutable"/>), then connects again, and the connected
+/// server only has to match it. A replacement is not idempotent, so it is never resent, and a
+/// connection closed mid-response leaves its outcome unknown.
 /// </remarks>
 internal static class ElevatedBrokerTransport
 {
@@ -97,30 +98,68 @@ internal static class ElevatedBrokerTransport
         return ValueTask.FromResult(AuthenticateImage(
             imagePath,
             verified,
-            path,
             image => VerifyExecutable(image, path, cancellationToken)));
     }
 
     /// <summary>
-    /// Accepts a server whose executable was verified before connecting, and refuses one whose
-    /// executable failed that verification. Any other executable, for example after an Agent
-    /// service restarted from another path, is verified in band.
+    /// Accepts a server whose executable was verified before connecting. Any other executable,
+    /// for example after the Agent service restarted from another path, is verified in band.
     /// </summary>
     internal static IDisposable? AuthenticateImage(
         string imagePath,
         VerifiedBrokerExecutable? verified,
-        string path,
-        Func<string, IDisposable> verifyInBand)
+        Func<string, IDisposable> verifyInBand) =>
+        verified?.IsVerified(imagePath) is true ? null : verifyInBand(imagePath);
+
+    /// <summary>
+    /// Connects to the broker pipe and reads the executable of the process serving it, then drops
+    /// the connection before sending anything. The SDK checks that the server is the Agent service
+    /// (<see cref="NamedPipeBrokerTransportOptions.VerifyServer"/>) before the executable is read.
+    /// Returns null when the pipe cannot be reached or its server cannot be identified, which
+    /// leaves verification to the real connection.
+    /// </summary>
+    internal static async Task<string?> FindPipeServerImageAsync(
+        NamedPipeBrokerTransportOptions options,
+        CancellationToken cancellationToken)
     {
-        if (verified?.IsVerified(imagePath) is true)
-            return null;
+        string? image = null;
+        using var transport = new NamedPipeBrokerTransport(options with
+        {
+            MaxBusyRetries = 0,
+            ServerAuthenticator = (context, _) =>
+            {
+                if (context.ServerProcess is { IsInvalid: false } process
+                    && context.ServerProcessId is { } serverProcessId
+                    && WindowsProcessInspector.TryGetProcessId(process.DangerousGetHandle(), out uint heldProcessId)
+                    && heldProcessId == (uint)serverProcessId)
+                {
+                    image = TryReadElevatedImagePath(process.DangerousGetHandle());
+                }
 
-        if (verified?.IsRejected(imagePath) is true)
-            throw Failure($"The package broker executable could not be verified for {path}.", path);
+                // Refusing the server here is what keeps the request from being written.
+                throw new PipeServerIdentified();
+            },
+        });
 
-        return verifyInBand(imagePath);
+        try
+        {
+            await transport.Send(
+                new BrokerTransportRequest
+                {
+                    Method = "GET",
+                    Path = "/v1/health",
+                    Headers = new Dictionary<string, string>(),
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (BrokerClientException)
+        {
+        }
+
+        return image;
     }
 
+    private sealed class PipeServerIdentified : Exception;
     /// <summary>The canonical image path of a process running elevated as an administrator, or null.</summary>
     internal static string? TryReadElevatedImagePath(nint process) =>
         WindowsProcessInspector.TryGetImagePath(process, out string? imagePath)
@@ -173,180 +212,47 @@ internal static class ElevatedBrokerTransport
 }
 
 /// <summary>
-/// The executables of the running Agent services, verified before the broker pipe is opened, and
-/// pinned (with their directories) until this is disposed. Either service may serve the pipe, so
-/// every running one is checked; the connected server is then matched against them.
+/// The executable of the process serving the broker pipe, verified before the real connection
+/// is opened, and pinned (with its directories) until this is disposed.
 /// </summary>
 internal sealed class VerifiedBrokerExecutable : IDisposable
 {
-    private readonly IReadOnlyList<(string Path, IDisposable Pin)> _verified;
-    private readonly IReadOnlyList<string> _rejected;
+    private readonly IDisposable _pin;
 
-    private VerifiedBrokerExecutable(
-        IReadOnlyList<(string Path, IDisposable Pin)> verified,
-        IReadOnlyList<string> rejected)
+    private VerifiedBrokerExecutable(string canonicalPath, IDisposable pin)
     {
-        _verified = verified;
-        _rejected = rejected;
+        CanonicalPath = canonicalPath;
+        _pin = pin;
     }
+
+    public string CanonicalPath { get; }
 
     public bool IsVerified(string imagePath) =>
-        _verified.Any(entry => WindowsProcessInspector.PathsAreEqual(entry.Path, imagePath));
-
-    public bool IsRejected(string imagePath) =>
-        _rejected.Any(rejected => WindowsProcessInspector.PathsAreEqual(rejected, imagePath));
+        WindowsProcessInspector.PathsAreEqual(CanonicalPath, imagePath);
 
     /// <summary>
-    /// How long the other services' checks may still run once one service's executable is
-    /// verified. A check still running then is left to the connection, in case that service
-    /// serves the pipe.
+    /// Finds the executable serving the broker pipe and verifies it, without the few seconds'
+    /// limit of a connected pipe. Returns null when the server could not be identified, which
+    /// leaves verification to the connection, and throws a
+    /// <see cref="BrokerClientErrorKind.ServerVerificationFailed"/> failure when it is untrusted.
     /// </summary>
-    internal static readonly TimeSpan OtherServicesBudget = TimeSpan.FromSeconds(15);
-
-    /// <summary>
-    /// Verifies the executable of every running Agent service. Returns null when none runs, which
-    /// leaves verification to the connection.
-    /// </summary>
-    public static VerifiedBrokerExecutable? Create(string path, CancellationToken cancellationToken) =>
-        Create(
-            () => FindRunningServiceImages(ElevatedBrokerTransport.Options.ServerServiceNames),
-            image => ElevatedBrokerTransport.VerifyExecutable(image, path, cancellationToken),
-            OtherServicesBudget);
+    public static async Task<VerifiedBrokerExecutable?> CreateAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        string? image = await ElevatedBrokerTransport
+            .FindPipeServerImageAsync(ElevatedBrokerTransport.Options, cancellationToken)
+            .ConfigureAwait(false);
+        return Create(image, executable => ElevatedBrokerTransport.VerifyExecutable(executable, path, cancellationToken));
+    }
 
     /// <param name="verifyExecutable">
-    /// Returns a pin for a trusted executable, and throws a
-    /// <see cref="BrokerClientErrorKind.ServerVerificationFailed"/> failure for an untrusted one.
-    /// </param>
-    /// <param name="otherServicesBudget">
-    /// How long to keep waiting for the remaining checks once one executable is verified.
+    /// Returns a pin for a trusted executable, and throws for an untrusted one.
     /// </param>
     internal static VerifiedBrokerExecutable? Create(
-        Func<IReadOnlyList<string>> findServiceImages,
-        Func<string, IDisposable> verifyExecutable,
-        TimeSpan otherServicesBudget)
-    {
-        var images = new List<string>();
-        foreach (string image in findServiceImages())
-        {
-            if (!images.Any(known => WindowsProcessInspector.PathsAreEqual(known, image)))
-                images.Add(image);
-        }
+        string? imagePath,
+        Func<string, IDisposable> verifyExecutable) =>
+        imagePath is null ? null : new(imagePath, verifyExecutable(imagePath));
 
-        if (images.Count == 0)
-            return null;
-
-        // Checked concurrently, so that a slow revocation check of a service that does not serve
-        // the pipe cannot use up the time the one that does needs.
-        Task<IDisposable>[] checks =
-        [
-            .. images.Select(image => Task.Run(() => verifyExecutable(image), CancellationToken.None)),
-        ];
-        WaitForChecks(checks, otherServicesBudget);
-
-        var verified = new List<(string Path, IDisposable Pin)>();
-        var rejected = new List<string>();
-        Exception? failure = null;
-        for (int index = 0; index < checks.Length; index++)
-        {
-            Task<IDisposable> check = checks[index];
-            // One snapshot: a pending check may complete while it is being classified.
-            switch (check.Status)
-            {
-                case TaskStatus.RanToCompletion:
-                    verified.Add((images[index], check.Result));
-                    break;
-                case TaskStatus.Faulted
-                    when check.Exception!.InnerException is BrokerClientException
-                    {
-                        Kind: BrokerClientErrorKind.ServerVerificationFailed,
-                    }:
-                    // Only matters if this service serves the pipe; the other one may.
-                    rejected.Add(images[index]);
-                    break;
-                case TaskStatus.Faulted:
-                    failure ??= check.Exception!.InnerException ?? check.Exception;
-                    break;
-                case TaskStatus.Canceled:
-                    failure ??= new OperationCanceledException();
-                    break;
-                default:
-                    // Still running: release its pin when it completes, even if that is right
-                    // now. The connected server is verified in band if it runs this executable.
-                    _ = check.ContinueWith(
-                        static late =>
-                        {
-                            if (late.IsCompletedSuccessfully)
-                                late.Result.Dispose();
-                            else
-                                _ = late.Exception;
-                        },
-                        CancellationToken.None,
-                        TaskContinuationOptions.ExecuteSynchronously,
-                        TaskScheduler.Default);
-                    break;
-            }
-        }
-
-        if (failure is not null)
-        {
-            foreach ((_, IDisposable pin) in verified)
-                pin.Dispose();
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
-        }
-
-        return new VerifiedBrokerExecutable(verified, rejected);
-    }
-
-    /// <summary>
-    /// Waits for every check, but no longer than <paramref name="otherServicesBudget"/> after the
-    /// first executable is verified.
-    /// </summary>
-    private static void WaitForChecks(Task<IDisposable>[] checks, TimeSpan otherServicesBudget)
-    {
-        Task all = Task.WhenAll(checks);
-        var firstVerified = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        foreach (Task<IDisposable> check in checks)
-        {
-            _ = check.ContinueWith(
-                completed =>
-                {
-                    if (completed.IsCompletedSuccessfully)
-                        firstVerified.TrySetResult();
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
-        }
-
-        Task.WaitAny(all, firstVerified.Task);
-        if (!all.IsCompleted)
-            Task.WaitAny([all], otherServicesBudget);
-    }
-    private static List<string> FindRunningServiceImages(IReadOnlyList<string> serviceNames)
-    {
-        var images = new List<string>();
-        foreach (string serviceName in serviceNames)
-        {
-            if (!WindowsProcessInspector.TryGetRunningServiceProcessId(serviceName, out uint processId))
-                continue;
-
-            using var process = PolicyElevationNative.OpenProcess(
-                PolicyElevationNative.ProcessQueryLimitedInformation,
-                false,
-                processId);
-            if (process.IsInvalid)
-                continue;
-
-            if (ElevatedBrokerTransport.TryReadElevatedImagePath(process.DangerousGetHandle()) is { } imagePath)
-                images.Add(imagePath);
-        }
-
-        return images;
-    }
-
-    public void Dispose()
-    {
-        foreach ((_, IDisposable pin) in _verified)
-            pin.Dispose();
-    }
+    public void Dispose() => _pin.Dispose();
 }

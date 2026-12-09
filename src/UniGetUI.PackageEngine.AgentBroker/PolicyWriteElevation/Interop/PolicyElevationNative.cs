@@ -154,55 +154,6 @@ internal static partial class PolicyElevationNative
         [MarshalAs(UnmanagedType.Bool)] bool inheritHandle,
         uint processId);
 
-    // ---- Service control manager ------------------------------------------------------------
-
-    internal const uint ScManagerConnect = 0x0001;
-    internal const uint ServiceQueryStatus = 0x0004;
-    internal const int ScStatusProcessInfo = 0;
-    internal const uint ServiceRunning = 0x00000004;
-
-    /// <summary><c>SERVICE_STATUS_PROCESS</c>.</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct ServiceStatusProcess
-    {
-        public uint dwServiceType;
-        public uint dwCurrentState;
-        public uint dwControlsAccepted;
-        public uint dwWin32ExitCode;
-        public uint dwServiceSpecificExitCode;
-        public uint dwCheckPoint;
-        public uint dwWaitHint;
-        public uint dwProcessId;
-        public uint dwServiceFlags;
-    }
-
-    [LibraryImport(
-        "advapi32.dll",
-        EntryPoint = "OpenSCManagerW",
-        SetLastError = true,
-        StringMarshalling = StringMarshalling.Utf16)]
-    internal static partial nint OpenSCManager(string? machineName, string? databaseName, uint desiredAccess);
-
-    [LibraryImport(
-        "advapi32.dll",
-        EntryPoint = "OpenServiceW",
-        SetLastError = true,
-        StringMarshalling = StringMarshalling.Utf16)]
-    internal static partial nint OpenService(nint serviceManager, string serviceName, uint desiredAccess);
-
-    [LibraryImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool QueryServiceStatusEx(
-        nint service,
-        int infoLevel,
-        out ServiceStatusProcess buffer,
-        uint bufferSize,
-        out uint bytesNeeded);
-
-    [LibraryImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    internal static partial bool CloseServiceHandle(nint handle);
-
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool GetExitCodeProcess(nint process, out uint exitCode);

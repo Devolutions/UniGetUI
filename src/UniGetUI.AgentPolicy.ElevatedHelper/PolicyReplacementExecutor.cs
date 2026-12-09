@@ -88,8 +88,8 @@ internal static class PolicyReplacementExecutor
     }
 
     /// <summary>
-    /// Verifies the running Agent service's executable before the broker pipe is opened, within
-    /// the exchange budget rather than the few seconds the broker waits for a request.
+    /// Verifies the executable serving the broker pipe before the request connection is opened,
+    /// within the exchange budget rather than the few seconds the broker waits for a request.
     /// </summary>
     private static async Task<VerifiedBrokerExecutable?> VerifyBrokerExecutableAsync(
         CancellationToken cancellationToken)
@@ -97,7 +97,8 @@ internal static class PolicyReplacementExecutor
         const string path = "/v1/policy";
         PolicyElevationHelperSynchronousStageResult<VerifiedBrokerExecutable?> verification =
             await PolicyElevationHelperSynchronousStageRunner.RunAsync(
-                () => VerifiedBrokerExecutable.Create(path, cancellationToken),
+                // WinVerifyTrust cannot be cancelled, so it runs where it can be abandoned.
+                () => VerifiedBrokerExecutable.CreateAsync(path, cancellationToken).GetAwaiter().GetResult(),
                 cancellationToken,
                 static abandoned => abandoned?.Dispose()).ConfigureAwait(false);
         return verification.Completed

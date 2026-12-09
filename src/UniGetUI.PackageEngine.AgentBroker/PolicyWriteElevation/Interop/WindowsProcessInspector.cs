@@ -56,51 +56,6 @@ public static class WindowsProcessInspector
     public static bool TryGetSessionId(uint processId, out uint sessionId)
         => PolicyElevationNative.ProcessIdToSessionId(processId, out sessionId);
 
-    /// <summary>Reads the process id of a running Windows service; false when it is not installed or not running.</summary>
-    public static bool TryGetRunningServiceProcessId(string serviceName, out uint processId)
-    {
-        processId = 0;
-        nint manager = PolicyElevationNative.OpenSCManager(null, null, PolicyElevationNative.ScManagerConnect);
-        if (manager == 0)
-            return false;
-
-        try
-        {
-            nint service = PolicyElevationNative.OpenService(
-                manager,
-                serviceName,
-                PolicyElevationNative.ServiceQueryStatus);
-            if (service == 0)
-                return false;
-
-            try
-            {
-                if (!PolicyElevationNative.QueryServiceStatusEx(
-                        service,
-                        PolicyElevationNative.ScStatusProcessInfo,
-                        out PolicyElevationNative.ServiceStatusProcess status,
-                        (uint)Marshal.SizeOf<PolicyElevationNative.ServiceStatusProcess>(),
-                        out _)
-                    || status.dwCurrentState != PolicyElevationNative.ServiceRunning
-                    || status.dwProcessId == 0)
-                {
-                    return false;
-                }
-
-                processId = status.dwProcessId;
-                return true;
-            }
-            finally
-            {
-                PolicyElevationNative.CloseServiceHandle(service);
-            }
-        }
-        finally
-        {
-            PolicyElevationNative.CloseServiceHandle(manager);
-        }
-    }
-
     public static bool TryGetImagePath(nint processHandle, out string? imagePath)
     {
         imagePath = null;

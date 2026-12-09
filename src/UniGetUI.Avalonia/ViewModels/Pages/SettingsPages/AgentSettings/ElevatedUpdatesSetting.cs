@@ -1,0 +1,129 @@
+using Devolutions.Now.Policy.Api;
+using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.PolicyEditor;
+using UniGetUI.Core.SettingsEngine;
+using UniGetUI.Core.Tools;
+using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
+using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation;
+
+namespace UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSettings;
+
+/// <summary>What the Agent and this copy of UniGetUI allow for the elevated-updates setting.</summary>
+public sealed record ElevatedUpdatesStatus(
+    BrokerPolicyManagementResult Management,
+    PolicyWriteElevationEligibility WriteEligibility,
+    ElevatedUpdatesInspection Inspection,
+    bool DelegationEnabled)
+{
+    public PolicyManagementSnapshot? Snapshot =>
+        Management.Status == BrokerPolicyManagementStatus.Retrieved ? Management.Snapshot : null;
+
+    public bool AgentAvailable => Snapshot is not null;
+
+    /// <summary>Whether UniGetUI can change the policy itself, through its elevated helper.</summary>
+    public bool CanWritePolicy =>
+        Snapshot is { WriteCapability: PolicyWriteCapability.Writable, State: PolicyManagementState.Active or PolicyManagementState.Missing }
+        && WriteEligibility.IsEligible;
+
+    public bool AllowedByPolicy => Inspection.State != ElevatedUpdatesPolicyState.NotAllowed;
+
+    /// <summary>Updates run through the Agent, and its policy lets elevated ones through.</summary>
+    public bool IsOn => AllowedByPolicy && DelegationEnabled;
+
+    public bool CanTurnOn => !IsOn && AgentAvailable && (AllowedByPolicy || CanWritePolicy);
+
+    /// <summary>Only the rule UniGetUI manages can be removed here; another rule is the administrator's.</summary>
+    public bool CanTurnOff => IsOn && Inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI && CanWritePolicy;
+}
+
+/// <summary>
+/// The "update installed apps without administrator prompts" setting. It is on when updates are
+/// delegated to the Devolutions Agent (<see cref="Settings.K.UseAgentBroker"/>) and the Agent's
+/// policy allows elevated updates. Turning it on adds <see cref="ElevatedUpdatesRule"/> to the
+/// policy when nothing allows them yet; turning it off removes that rule only.
+/// </summary>
+public sealed class ElevatedUpdatesSetting
+{
+    private readonly IBrokerPolicyManagementService _management;
+    private readonly IPolicyWriteElevationEligibility _writeEligibility;
+    private readonly ElevatedUpdatesPolicyService _policy;
+    private readonly Func<bool> _getDelegation;
+    private readonly Action<bool> _setDelegation;
+
+    public ElevatedUpdatesSetting()
+        : this(
+            new BrokerPolicyManagementService(),
+            new PackagedPolicyWriteElevationEligibility(),
+            new ElevatedUpdatesPolicyService(),
+            () => Settings.Get(Settings.K.UseAgentBroker),
+            value => Settings.Set(Settings.K.UseAgentBroker, value))
+    {
+    }
+
+    public ElevatedUpdatesSetting(
+        IBrokerPolicyManagementService management,
+        IPolicyWriteElevationEligibility writeEligibility,
+        ElevatedUpdatesPolicyService policy,
+        Func<bool> getDelegation,
+        Action<bool> setDelegation)
+    {
+        _management = management;
+        _writeEligibility = writeEligibility;
+        _policy = policy;
+        _getDelegation = getDelegation;
+        _setDelegation = setDelegation;
+    }
+
+    public async Task<ElevatedUpdatesStatus> ReadAsync(CancellationToken cancellationToken)
+    {
+        Task<BrokerPolicyManagementResult> management = _management.GetManagementAsync(cancellationToken);
+        Task<PolicyWriteElevationEligibility> eligibility = _writeEligibility.EvaluateAsync(cancellationToken);
+        BrokerPolicyManagementResult result = await management.ConfigureAwait(false);
+        PolicyEditorDraftDocument? policy =
+            result is { Status: BrokerPolicyManagementStatus.Retrieved, Snapshot: { State: PolicyManagementState.Active, Policy: { } document } }
+                ? PolicyEditorMapper.ToDraft(document)
+                : null;
+        return new ElevatedUpdatesStatus(
+            result,
+            await eligibility.ConfigureAwait(false),
+            ElevatedUpdatesRule.Inspect(policy),
+            _getDelegation());
+    }
+
+    public async Task<ElevatedUpdatesChangeOutcome> TurnOnAsync(CancellationToken cancellationToken)
+    {
+        ElevatedUpdatesStatus status = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (status.IsOn)
+            return new(ElevatedUpdatesChangeStatus.Applied);
+
+        if (!status.AllowedByPolicy)
+        {
+            ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(true, cancellationToken).ConfigureAwait(false);
+            if (outcome.Status != ElevatedUpdatesChangeStatus.Applied)
+                return outcome;
+        }
+
+        _setDelegation(true);
+        return new(ElevatedUpdatesChangeStatus.Applied);
+    }
+
+    public async Task<ElevatedUpdatesChangeOutcome> TurnOffAsync(CancellationToken cancellationToken)
+    {
+        ElevatedUpdatesStatus status = await ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (status.Inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
+        {
+            return new(
+                ElevatedUpdatesChangeStatus.Failed,
+                CoreTools.Translate("Another rule of the package policy allows these updates. Change the policy to turn them off."));
+        }
+
+        if (status.Inspection.State == ElevatedUpdatesPolicyState.NotAllowed)
+            return new(ElevatedUpdatesChangeStatus.Applied);
+
+        ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(false, cancellationToken).ConfigureAwait(false);
+        // With no Allow rule left, the Agent would only turn every request down: stop sending them.
+        if (outcome.Status == ElevatedUpdatesChangeStatus.Applied && !outcome.PolicyHasAllowRules)
+            _setDelegation(false);
+
+        return outcome;
+    }
+}

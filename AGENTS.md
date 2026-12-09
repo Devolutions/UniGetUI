@@ -388,6 +388,29 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went.
 
+The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
+whose main switch is **Update installed apps without administrator prompts**
+(`ElevatedUpdatesSetting`). It is on when `UseAgentBroker` is on and the policy allows elevated
+updates (`ElevatedUpdatesRule.Inspect`): through the rule UniGetUI manages
+(`unigetui-elevated-updates`), through another enabled Allow rule that covers every plain
+elevated update, or through an Allow default decision. Turning it on adds the managed rule when
+nothing allows such updates yet, creating a deny-by-default policy when the Agent has none, then
+turns on `UseAgentBroker`. The write goes through the policy editor's own path
+(`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC prompt)
+and reads the policy again once if someone changed it meanwhile. Turning it off removes the
+managed rule only, and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the
+administrator wrote is never touched.
+
+- The managed rule goes last, so every rule an administrator wrote is evaluated before it, and
+  all its constraints are false, so it allows only plain updates (no custom arguments, commands,
+  locations, hash skipping, interactive or pre-release runs). A policy rule must name at least one
+  criterion, so "allow everything" is written as every operation.
+- Policy writes need an installation standard users cannot replace
+  (`PackagedPolicyWriteElevationEligibility`), so a development build shows the switch disabled.
+- After an update succeeds that UniGetUI ran elevated itself, `ElevatedUpdatesTip` offers once
+  (`ElevatedUpdatesTipShown`) to turn the switch on, only when the Agent answers and the switch can
+  be turned on from here.
+
 ## Third-party notices
 
 Every release ships `THIRD-PARTY-NOTICES.txt` and `.json` next to the binaries, generated from the

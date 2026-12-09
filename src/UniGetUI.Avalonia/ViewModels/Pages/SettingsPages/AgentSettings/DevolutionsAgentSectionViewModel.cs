@@ -1,0 +1,231 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Devolutions.Now.Policy.Api;
+using UniGetUI.Core.Logging;
+using UniGetUI.Core.SettingsEngine;
+using UniGetUI.Core.Tools;
+using UniGetUI.PackageEngine.AgentBroker;
+using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
+
+namespace UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSettings;
+
+/// <summary>
+/// The Devolutions Agent section of the administrator settings: what the Agent is doing, the
+/// "update installed apps without administrator prompts" setting, and whether operations are
+/// delegated to it at all.
+/// </summary>
+public partial class DevolutionsAgentSectionViewModel : ViewModelBase
+{
+    private readonly ElevatedUpdatesSetting _setting;
+    private readonly Func<bool> _getDelegation;
+    private readonly Action<bool> _setDelegation;
+    private bool _applyingFromStatus;
+    private long _refreshGeneration;
+
+    public event EventHandler? OpenPolicyRequested;
+
+    [ObservableProperty] private bool _isLoading;
+    [ObservableProperty] private string _statusTitle = CoreTools.Translate("Checking Devolutions Agent...");
+    [ObservableProperty] private string _statusDetail = "";
+
+    [ObservableProperty] private bool _elevatedUpdatesEnabled;
+    [ObservableProperty] private bool _canChangeElevatedUpdates;
+    [ObservableProperty] private bool _isApplying;
+    [ObservableProperty] private string _elevatedUpdatesNote = "";
+    [ObservableProperty] private bool _hasElevatedUpdatesNote;
+    [ObservableProperty] private string _elevatedUpdatesError = "";
+    [ObservableProperty] private bool _hasElevatedUpdatesError;
+
+    [ObservableProperty] private bool _delegationEnabled;
+
+    public DevolutionsAgentSectionViewModel()
+        : this(
+            new ElevatedUpdatesSetting(),
+            () => Settings.Get(Settings.K.UseAgentBroker),
+            value => Settings.Set(Settings.K.UseAgentBroker, value))
+    {
+    }
+
+    public DevolutionsAgentSectionViewModel(
+        ElevatedUpdatesSetting setting,
+        Func<bool> getDelegation,
+        Action<bool> setDelegation)
+    {
+        _setting = setting;
+        _getDelegation = getDelegation;
+        _setDelegation = setDelegation;
+        _applyingFromStatus = true;
+        _delegationEnabled = getDelegation();
+        _applyingFromStatus = false;
+    }
+
+    [RelayCommand]
+    public async Task RefreshAsync()
+    {
+        long generation = Interlocked.Increment(ref _refreshGeneration);
+        IsLoading = true;
+        try
+        {
+            ElevatedUpdatesStatus status = await _setting.ReadAsync(CancellationToken.None);
+            if (generation == Interlocked.Read(ref _refreshGeneration))
+                Apply(status);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("[ElevatedUpdates] Could not read the Devolutions Agent status");
+            Logger.Warn(ex);
+            if (generation == Interlocked.Read(ref _refreshGeneration))
+            {
+                StatusTitle = CoreTools.Translate("Devolutions Agent could not report its package policy");
+                StatusDetail = ex.Message;
+                CanChangeElevatedUpdates = false;
+            }
+        }
+        finally
+        {
+            if (generation == Interlocked.Read(ref _refreshGeneration))
+                IsLoading = false;
+        }
+    }
+
+    [RelayCommand]
+    private void OpenPolicy() => OpenPolicyRequested?.Invoke(this, EventArgs.Empty);
+
+    partial void OnElevatedUpdatesEnabledChanged(bool value)
+    {
+        if (_applyingFromStatus) return;
+        _ = ChangeElevatedUpdatesAsync(value);
+    }
+
+    partial void OnDelegationEnabledChanged(bool value)
+    {
+        if (_applyingFromStatus) return;
+        _setDelegation(value);
+        _ = RefreshAsync();
+    }
+
+    private async Task ChangeElevatedUpdatesAsync(bool enable)
+    {
+        IsApplying = true;
+        CanChangeElevatedUpdates = false;
+        ElevatedUpdatesError = "";
+        HasElevatedUpdatesError = false;
+        try
+        {
+            ElevatedUpdatesChangeOutcome outcome = enable
+                ? await _setting.TurnOnAsync(CancellationToken.None)
+                : await _setting.TurnOffAsync(CancellationToken.None);
+            if (outcome is { Status: ElevatedUpdatesChangeStatus.Failed, Message: { } message })
+            {
+                ElevatedUpdatesError = message;
+                HasElevatedUpdatesError = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("[ElevatedUpdates] Could not change the elevated updates setting");
+            Logger.Error(ex);
+            ElevatedUpdatesError = CoreTools.Translate("The package policy could not be changed: {0}", ex.Message);
+            HasElevatedUpdatesError = true;
+        }
+        finally
+        {
+            IsApplying = false;
+        }
+
+        // Show what is actually in effect now, which also undoes the switch when nothing changed.
+        await RefreshAsync();
+    }
+
+    private void Apply(ElevatedUpdatesStatus status)
+    {
+        (StatusTitle, StatusDetail) = DescribeStatus(status);
+
+        _applyingFromStatus = true;
+        try
+        {
+            ElevatedUpdatesEnabled = status.IsOn;
+            DelegationEnabled = status.DelegationEnabled;
+        }
+        finally
+        {
+            _applyingFromStatus = false;
+        }
+
+        CanChangeElevatedUpdates = !IsApplying && (status.CanTurnOn || status.CanTurnOff);
+        ElevatedUpdatesNote = DescribeNote(status);
+        HasElevatedUpdatesNote = ElevatedUpdatesNote.Length > 0;
+    }
+
+    internal static (string Title, string Detail) DescribeStatus(ElevatedUpdatesStatus status)
+    {
+        if (status.Snapshot is { } snapshot)
+        {
+            string title = CoreTools.Translate("Devolutions Agent is running");
+            return snapshot.State switch
+            {
+                PolicyManagementState.Active when snapshot.Policy is { } policy => (
+                    title,
+                    CoreTools.Translate("Package policy: {0}, with {1} rules", policy.Metadata.Id, policy.Rules.Count)),
+                PolicyManagementState.Missing => (
+                    title,
+                    CoreTools.Translate("It has no package policy yet.")),
+                _ => (
+                    title,
+                    CoreTools.Translate("Its package policy is invalid. Open the policy to see why.")),
+            };
+        }
+
+        return status.Management.Status switch
+        {
+            BrokerPolicyManagementStatus.AgentUnavailable or BrokerPolicyManagementStatus.BrokerNotRunning => (
+                CoreTools.Translate("Devolutions Agent is not running"),
+                CoreTools.Translate("Install or start Devolutions Agent to update apps without administrator prompts.")),
+            BrokerPolicyManagementStatus.ClientRejected =>
+                ToTuple(BrokerFailureDescriber.DescribeClientRejected()),
+            BrokerPolicyManagementStatus.ClientNotAuthorized =>
+                ToTuple(BrokerFailureDescriber.DescribeClientNotAuthorized()),
+            BrokerPolicyManagementStatus.Unsupported => (
+                CoreTools.Translate("Devolutions Agent is out of date"),
+                CoreTools.Translate("Update Devolutions Agent to manage its package policy from UniGetUI.")),
+            BrokerPolicyManagementStatus.UnsupportedPlatform => (
+                CoreTools.Translate("Devolutions Agent is available on Windows only"),
+                ""),
+            _ => (
+                CoreTools.Translate("Devolutions Agent could not report its package policy"),
+                status.Management.ErrorMessage ?? ""),
+        };
+
+        static (string, string) ToTuple(BrokerFailureDescription description) =>
+            (description.Title, description.Message);
+    }
+
+    internal static string DescribeNote(ElevatedUpdatesStatus status)
+    {
+        if (!status.AgentAvailable)
+            return "";
+
+        switch (status.Inspection.State)
+        {
+            case ElevatedUpdatesPolicyState.AllowedByOtherRule:
+                return status.DelegationEnabled
+                    ? CoreTools.Translate("The policy rule {0} allows these updates. Change the policy to turn them off.", status.Inspection.CoveringRuleId ?? "")
+                    : CoreTools.Translate("The policy rule {0} already allows these updates.", status.Inspection.CoveringRuleId ?? "");
+            case ElevatedUpdatesPolicyState.AllowedByDefault:
+                return status.DelegationEnabled
+                    ? CoreTools.Translate("The policy allows every operation that no rule denies. Change the policy to turn these updates off.")
+                    : CoreTools.Translate("The policy already allows every operation that no rule denies.");
+        }
+
+        if (status.IsOn || status.CanWritePolicy)
+            return "";
+
+        if (status.Snapshot is { State: PolicyManagementState.Invalid })
+            return CoreTools.Translate("Correct the package policy before changing this setting.");
+
+        if (status.Snapshot?.WriteCapability != PolicyWriteCapability.Writable)
+            return CoreTools.Translate("Devolutions Agent does not allow changes to its package policy on this computer.");
+
+        return CoreTools.Translate("Policy changes are disabled because this UniGetUI installation is not administrator-protected. Reinstall UniGetUI for all users in an administrator-protected location to enable them.");
+    }
+}

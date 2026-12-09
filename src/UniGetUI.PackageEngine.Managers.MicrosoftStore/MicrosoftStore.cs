@@ -44,7 +44,7 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
     /// <summary>How long an uninstall may run <c>Remove-AppxPackage</c>.</summary>
     internal static readonly TimeSpan UninstallTimeout = TimeSpan.FromMinutes(10);
 
-    /// <summary>How long a <c>store installed</c> listing is reused by update checks and WinGet.</summary>
+    /// <summary>How long a <c>store installed</c> listing is reused by update checks and uninstalls.</summary>
     internal static readonly TimeSpan InstalledSnapshotLifetime = TimeSpan.FromMinutes(5);
 
     /// <summary>
@@ -372,7 +372,7 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
     /// <summary>
     /// The apps <c>store installed</c> lists, with their MSIX package and Product ID when known.
-    /// Shared by the Installed list, update resolution and WinGet's duplicate check; concurrent
+    /// Shared by the Installed list, update resolution and uninstalls; concurrent
     /// callers wait for one <c>store installed</c> run.
     /// </summary>
     internal StoreInstalledSnapshot GetInstalledSnapshot(bool refresh)
@@ -391,24 +391,6 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
     /// <summary>The last installed snapshot, without running <c>store installed</c>.</summary>
     internal StoreInstalledSnapshot? PeekInstalledSnapshot() => _snapshot;
-
-    /// <summary>
-    /// The last installed snapshot, waiting up to <paramref name="wait"/> for a listing in progress;
-    /// null when there is none or the listing takes longer.
-    /// </summary>
-    internal StoreInstalledSnapshot? PeekInstalledSnapshot(TimeSpan wait)
-    {
-        if (!_snapshotLock.TryEnter(wait))
-            return null;
-        try
-        {
-            return _snapshot;
-        }
-        finally
-        {
-            _snapshotLock.Exit();
-        }
-    }
 
     internal void InvalidateInstalledSnapshot()
     {

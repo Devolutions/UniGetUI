@@ -343,6 +343,10 @@ namespace UniGetUI.PackageEngine.Operations
 
         private volatile int _ranElevated = -1;
 
+        // Whether the command this run would run here needs elevation, as the route decision
+        // found by building it, for the badges of a run that goes here.
+        private bool _localCommandNeedsElevation;
+
         /// <summary>
         /// Whether the last attempt of this operation was accepted and run by the Devolutions
         /// Agent broker, rather than by UniGetUI itself.
@@ -532,13 +536,16 @@ namespace UniGetUI.PackageEngine.Operations
 
         /// <summary>
         /// Shows what the operation will run with. Once the route is decided, an operation the
-        /// Agent runs shows the Agent instead of a UAC prompt; until then, what a local run needs.
+        /// Agent runs shows the Agent instead of a UAC prompt, and one that runs here what its
+        /// command will have: the elevation it requests, including what the route decision found
+        /// building that command (Scoop's global scope), or this process's own. Until then (queued),
+        /// only the elevation the manager's helpers requested.
         /// </summary>
         private void ApplyRouteCapabilities() =>
             ApplyCapabilities(
-                _runRoutesThroughAgent is true
-                    ? RequiresAdminRights()
-                    : RequiresAdminRights() || CoreTools.IsAdministrator(),
+                _runRoutesThroughAgent is false
+                    ? RequiresAdminRights() || _localCommandNeedsElevation || CoreTools.IsAdministrator()
+                    : RequiresAdminRights(),
                 Options.InteractiveInstallation,
                 (Options.SkipHashCheck && Role is not OperationType.Uninstall),
                 Package.OverridenOptions.Scope ?? Options.InstallationScope,
@@ -770,6 +777,7 @@ namespace UniGetUI.PackageEngine.Operations
             RanThroughAgent = false;
             ElevationPromptDismissed = false;
             CompletedInProcess = false;
+            _localCommandNeedsElevation = false;
             base.OnRunStarting();
         }
 
@@ -839,6 +847,9 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 try
                 {
+                    // The installer code says whether it started anything elevated (an MSI
+                    // through runas), which the command line this operation built does not.
+                    var elevated = ManagedRunElevation.Begin();
                     var result = await managed.TryPerformAsync(Package, Options, CommandRole,
                         message => Line(message, LineType.Information), ReportProgress, CancellationToken);
                     if (result is not null)
@@ -846,6 +857,8 @@ namespace UniGetUI.PackageEngine.Operations
                         // Only a success is known to have run: a failure may be a refusal from
                         // the checks made before anything is installed.
                         CompletedInProcess = result.Value is OperationVeredict.Success;
+                        if (CompletedInProcess)
+                            _ranElevated = elevated.Value || CoreTools.IsAdministrator() ? 1 : 0;
                         return result.Value;
                     }
                     // Resolution may have pinned an initially unversioned request before fallback.
@@ -931,6 +944,8 @@ namespace UniGetUI.PackageEngine.Operations
             // Asked of the command that would run here, which some managers make elevated only
             // while building it; the Agent is then asked with its own request.
             bool needsElevation = ProbeLocalAttemptNeedsElevation();
+            // The probe gives back the overrides it set; the badge still shows what it found.
+            _localCommandNeedsElevation = needsElevation;
             // Running it here takes approving the elevation prompt only when it needs elevation.
             // Anyone can run the rest here, Agent or not, so the Agent is no boundary for them.
             if (needsElevation && !CanRunLocallyInsteadOfBroker())

@@ -175,6 +175,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
 
         PrepareProcessEnvironment();
         _processOutput.Clear();
+        Interlocked.Exchange(ref _recordedSudoLines, 0);
         process.Start();
         if (CancellationToken.IsCancellationRequested)
         {
@@ -306,10 +307,28 @@ public abstract class AbstractProcessOperation : AbstractOperation
         && process.StartInfo.FileName == CoreData.ElevatorPath
         && IsElevatorRefusal(Path.GetFileName(CoreData.ElevatorPath), exitCode, LastProcessOutput, _elevationRefusedBeforeStart);
 
+    // Only what the elevator classifier reads is kept: whether the process printed more than a
+    // few lines, and sudo's own lines. A long run's output, progress frames included, is not.
+    private const int MaxRecordedLines = MaxPkexecRefusalLines + 1;
+    private const int MaxRecordedSudoLines = 16;
+    private int _recordedSudoLines;
+
     private void RecordProcessLine(string line)
     {
-        if (!string.IsNullOrWhiteSpace(line))
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+
+        bool sudoLine = IsSudoLine(line);
+        if (_processOutput.Count < MaxRecordedLines)
+        {
             _processOutput.Enqueue(line);
+            if (sudoLine)
+                Interlocked.Increment(ref _recordedSudoLines);
+        }
+        else if (sudoLine && Interlocked.Increment(ref _recordedSudoLines) <= MaxRecordedSudoLines)
+        {
+            _processOutput.Enqueue(line);
+        }
     }
 
     /// <summary>

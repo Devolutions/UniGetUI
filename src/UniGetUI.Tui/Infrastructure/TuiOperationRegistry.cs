@@ -85,6 +85,7 @@ internal static class TuiOperationRegistry
         op.OperationSucceeded += OnOpSucceeded;
         op.OperationFailed += OnOpFailed;
         op.OperationFinished += OnOpFinished;
+        op.RunEnded += OnOpRunEnded;
         op.LogLineAdded += OnOpLogLine;
         if (op.Status is OperationStatus.InQueue or OperationStatus.Running) TrackBatchRun(op);
         RaiseChanged();
@@ -103,6 +104,8 @@ internal static class TuiOperationRegistry
         op.OperationSucceeded -= OnOpSucceeded;
         op.OperationFailed -= OnOpFailed;
         op.OperationFinished -= OnOpFinished;
+        op.RunEnded -= OnOpRunEnded;
+        _historyPending.TryRemove(op, out _);
         op.LogLineAdded -= OnOpLogLine;
         if (op.Status is OperationStatus.Succeeded or OperationStatus.Failed or OperationStatus.Canceled)
             FinishBatchRun(op, op.Status);
@@ -221,19 +224,36 @@ internal static class TuiOperationRegistry
     {
         if (sender is not AbstractOperation op) return;
 
-        // The terminal line is appended after the finished events fire; record once the run task is done.
-        OperationStatus completedStatus = op.Status;
-        _ = RecordHistoryAfterCompletionAsync(op, op.MainThread(), completedStatus);
+        // The terminal line is appended after the finished events fire: the record is taken when
+        // the run ends, which comes after it and before a retry can reset what describes the run.
+        _historyPending[op] = op.Status;
         RaiseChanged();
     }
 
+    private static void OnOpRunEnded(object? sender, EventArgs e)
+    {
+        if (sender is AbstractOperation op && _historyPending.TryRemove(op, out OperationStatus completedStatus))
+            _ = RecordHistoryAfterCompletionAsync(op, Task.CompletedTask, completedStatus);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<AbstractOperation, OperationStatus> _historyPending = new();
+
     private static void OnOpLogLine(object? sender, (string, AbstractOperation.LineType) line) => RaiseChanged();
 
+    /// <summary>
+    /// Takes the operation's history record now, so that a retry cannot change it, and writes it
+    /// on a worker once <paramref name="completion"/> is done.
+    /// </summary>
     internal static Task RecordHistoryAfterCompletionAsync(
         AbstractOperation op, Task completion, OperationStatus completedStatus)
-        => completion.ContinueWith(_ => RecordHistory(op, completedStatus), TaskScheduler.Default);
+    {
+        OperationHistoryRecord? record = CaptureHistory(op, completedStatus);
+        return record is null
+            ? Task.CompletedTask
+            : completion.ContinueWith(_ => SaveHistory(record), TaskScheduler.Default);
+    }
 
-    private static void RecordHistory(AbstractOperation op, OperationStatus completedStatus)
+    private static OperationHistoryRecord? CaptureHistory(AbstractOperation op, OperationStatus completedStatus)
     {
         try
         {
@@ -244,7 +264,21 @@ internal static class TuiOperationRegistry
                 OperationStatus.Canceled => OperationHistoryRecord.StatusCanceled,
                 _ => completedStatus.ToString().ToLowerInvariant(),
             };
-            OperationHistoryStore.Add(OperationHistoryRecord.FromOperation(op, status));
+            return OperationHistoryRecord.FromOperation(op, status);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Failed to read the operation for its history");
+            Logger.Warn(ex);
+            return null;
+        }
+    }
+
+    private static void SaveHistory(OperationHistoryRecord record)
+    {
+        try
+        {
+            OperationHistoryStore.Add(record);
         }
         catch (Exception ex)
         {

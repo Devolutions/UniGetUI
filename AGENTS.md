@@ -445,9 +445,15 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 decided, before the pre-operations, the badges are raised again for either route, since asking the
 Agent applies the manager's elevation requirements: an operation the Agent runs raises them with
 `BadgeCollection.ThroughAgent`, so its card shows the Agent instead of the UAC shield, and the
-history keeps `OperationHistoryRecord.RanThroughAgent`, shown in the status tooltip. The history
-says an operation ran with administrator privileges only when it did run here: a process reported
-an exit code, or the manager's own installer code completed it (`CompletedInProcess`).
+history keeps `OperationHistoryRecord.RanThroughAgent`, shown in the status tooltip. A queued
+card shows only the elevation the manager's helpers requested; one that runs here also shows what
+the route decision found building its command (Scoop's global scope) and this process's own. The
+history says an operation ran with administrator privileges only when it did run here: a process
+reported an exit code, or the manager's own installer code completed it (`CompletedInProcess`),
+reporting through `ManagedRunElevation` whether it started anything elevated (an MSI through
+`runas`). A canceled record with exit code 999 is a dismissed prompt, even one written before
+`ElevationPromptDismissed` existed. Both front-ends take the history record when the run ends
+(`RunEnded`), before a retry can change the operation, and write it on a worker.
 
 The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
 whose main switch is **Update installed apps without administrator prompts**

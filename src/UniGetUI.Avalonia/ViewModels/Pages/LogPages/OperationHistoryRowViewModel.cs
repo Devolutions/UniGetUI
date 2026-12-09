@@ -104,6 +104,9 @@ public partial class OperationHistoryRowViewModel : ViewModelBase
     {
         { RanThroughAgent: true } => CoreTools.Translate("Run by Devolutions Agent, without an administrator prompt"),
         { ElevationPromptDismissed: true } => null,
+        // Records written before ElevationPromptDismissed existed: exit code 999 on a canceled
+        // run is the elevator reporting the dismissed prompt, so nothing ran elevated.
+        { Status: OperationHistoryRecord.StatusCanceled, ExitCode: 999 } => null,
         { RanElevated: true, ExitCode: not null } or { RanElevated: true, CompletedInProcess: true }
             => CoreTools.Translate("Run with administrator privileges"),
         _ => null,

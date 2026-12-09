@@ -116,10 +116,13 @@ public static class AvaloniaOperationRegistry
             _ = RunElevationCleanupAsync();
             Interlocked.Exchange(ref historyPending, 1);
         };
+        // RunEnded may run on the UI thread (a run refused before it starts): the record is taken
+        // there, before a retry can change the operation, and written on a worker.
         op.RunEnded += (_, _) =>
         {
-            if (Interlocked.Exchange(ref historyPending, 0) == 1)
-                RecordOperationHistory(op, StatusStringFor(op.Status));
+            if (Interlocked.Exchange(ref historyPending, 0) == 1
+                && CaptureOperationHistory(op, StatusStringFor(op.Status)) is { } record)
+                _ = Task.Run(() => SaveOperationHistory(record));
         };
     }
 
@@ -331,11 +334,25 @@ public static class AvaloniaOperationRegistry
         _ => status.ToString().ToLowerInvariant(),
     };
 
-    private static void RecordOperationHistory(AbstractOperation op, string status)
+    private static OperationHistoryRecord? CaptureOperationHistory(AbstractOperation op, string status)
     {
         try
         {
-            OperationHistoryStore.Add(OperationHistoryRecord.FromOperation(op, status));
+            return OperationHistoryRecord.FromOperation(op, status);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Failed to read the operation for its history");
+            Logger.Warn(ex);
+            return null;
+        }
+    }
+
+    private static void SaveOperationHistory(OperationHistoryRecord record)
+    {
+        try
+        {
+            OperationHistoryStore.Add(record);
         }
         catch (Exception ex)
         {

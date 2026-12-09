@@ -4,6 +4,7 @@ using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Managers.InstallerFeeds;
+using UniGetUI.PackageEngine.Structs;
 
 namespace UniGetUI.PackageEngine.Managers.WinInstallerManager.Internal;
 
@@ -197,6 +198,9 @@ internal static class WinInstallerRunner
                 + "and elevation is prohibited in UniGetUI's settings.");
         try
         {
+            // An installer started through runas runs elevated whatever this process runs with.
+            if (process.Elevated)
+                ManagedRunElevation.ReportElevated();
             return await RunProcess(process);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorElevationRequired && !process.Elevated)

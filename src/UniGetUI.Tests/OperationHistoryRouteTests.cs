@@ -61,6 +61,20 @@ public sealed class OperationHistoryRouteTests
     }
 
     [Fact]
+    public void AnOlderRecordOfADismissedPromptSaysNothingAboutHowItRan()
+    {
+        // Written before ElevationPromptDismissed was recorded: the elevator's exit code 999.
+        var row = new OperationHistoryRowViewModel(new OperationHistoryRecord
+        {
+            Status = OperationHistoryRecord.StatusCanceled,
+            RanElevated = true,
+            ExitCode = 999,
+        });
+
+        Assert.Null(row.RouteLabel);
+    }
+
+    [Fact]
     public void AnUnelevatedOperationAddsNothingToItsStatus()
     {
         var row = new OperationHistoryRowViewModel(new OperationHistoryRecord

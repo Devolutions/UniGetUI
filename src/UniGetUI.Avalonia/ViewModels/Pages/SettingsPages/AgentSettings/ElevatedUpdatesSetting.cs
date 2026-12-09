@@ -33,9 +33,7 @@ public sealed record ElevatedUpdatesStatus(
     /// that today falls outside of, under which the Agent refuses everything.
     /// </summary>
     public bool PolicyPreventsTurningOn =>
-        Inspection.State == ElevatedUpdatesPolicyState.BlockedByRule
-        || Inspection.AuditMode
-        || Inspection.OutsideValidityWindow;
+        ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(Inspection) is not null;
 
     /// <summary>Updates run through the Agent, and its policy lets elevated ones through.</summary>
     public bool IsOn => AllowedByPolicy && DelegationEnabled;
@@ -164,6 +162,15 @@ public sealed class ElevatedUpdatesSetting
         {
             return CoreTools.Translate(
                 "The package policy is outside its validity dates, so Devolutions Agent refuses every operation. Change the dates in the policy before turning this on.");
+        }
+
+        // Turning it on would replace the edited rule, and what it allows with it. Once it allows
+        // these updates on its own, it counts as another rule and needs no change.
+        if (inspection.ManagedRuleEdited && inspection.State == ElevatedUpdatesPolicyState.NotAllowed)
+        {
+            return CoreTools.Translate(
+                "The policy rule {0} was changed outside UniGetUI. Change it back or remove it in the policy before turning this on.",
+                ElevatedUpdatesRule.RuleId);
         }
 
         return null;

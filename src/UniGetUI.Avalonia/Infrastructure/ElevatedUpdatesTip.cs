@@ -19,7 +19,13 @@ namespace UniGetUI.Avalonia.Infrastructure;
 /// </summary>
 internal static class ElevatedUpdatesTip
 {
-    private static int _considered;
+    // Set while a check runs, so that an update batch asks the Agent once, not once per package.
+    private static int _checking;
+
+    // When the last check found the setting could not be turned on, or failed: the Agent may be
+    // started or the policy fixed meanwhile, so a later update looks again after a while.
+    private static long _retryAfter;
+    internal static TimeSpan RetryDelay = TimeSpan.FromMinutes(10);
 
     public static void Watch(AbstractOperation operation)
     {
@@ -44,9 +50,8 @@ internal static class ElevatedUpdatesTip
         if (!IsWorthSuggestingAfter(operation))
             return;
 
-        // One look at the Agent per run is enough: an update batch would otherwise ask it once
-        // per package.
-        if (Interlocked.Exchange(ref _considered, 1) == 1)
+        if (Environment.TickCount64 < Interlocked.Read(ref _retryAfter)
+            || Interlocked.Exchange(ref _checking, 1) == 1)
             return;
 
         try
@@ -54,24 +59,40 @@ internal static class ElevatedUpdatesTip
             var setting = new ElevatedUpdatesSetting();
             ElevatedUpdatesStatus status = await setting.ReadAsync(CancellationToken.None);
             if (!status.CanTurnOn)
+            {
+                LookAgainLater();
                 return;
+            }
 
             // Operations report success from their own thread.
             Dispatcher.UIThread.Post(() =>
             {
                 if (Show(setting))
                     Settings.Set(Settings.K.ElevatedUpdatesTipShown, true);
-                else
-                    // Hidden (automatic updates in the background): offer it after a later update.
-                    Interlocked.Exchange(ref _considered, 0);
+                // Hidden (automatic updates in the background): offer it after a later update.
+                Interlocked.Exchange(ref _checking, 0);
             });
         }
         catch (Exception ex)
         {
             Logger.Warn("[ElevatedUpdates] Could not check whether to suggest updates without prompts");
             Logger.Warn(ex);
+            LookAgainLater();
         }
     }
+
+    private static void LookAgainLater()
+    {
+        Interlocked.Exchange(ref _retryAfter, Environment.TickCount64 + (long)RetryDelay.TotalMilliseconds);
+        Interlocked.Exchange(ref _checking, 0);
+    }
+
+    /// <summary>
+    /// Whether this account can approve an elevation prompt itself: an operation Devolutions Agent
+    /// does not run, such as an install once the policy denies by default, can then still run here.
+    /// </summary>
+    private static bool CanApproveElevationHere() =>
+        CoreTools.IsAdministrator() || TokenElevation.CanElevateAsCurrentAccount();
 
     /// <summary>Shows the tip, unless the window is hidden or minimized. Returns whether it did.</summary>
     private static bool Show(ElevatedUpdatesSetting setting)
@@ -82,7 +103,9 @@ internal static class ElevatedUpdatesTip
         var toast = new InfoBarViewModel
         {
             Title = CoreTools.Translate("Skip administrator prompts for updates?"),
-            Message = CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. Turning this on asks for approval once."),
+            Message = CanApproveElevationHere()
+                ? CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. Turning this on asks for approval once.")
+                : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, installing and uninstalling apps will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."),
             Severity = InfoBarSeverity.Informational,
             IsClosable = true,
             IsOpen = true,

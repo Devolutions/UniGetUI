@@ -370,6 +370,10 @@ UniGetUI, or has no valid policy - or through the policy's default decision (rul
 no rule covers it). A request an explicit rule denies, or that the broker refuses before
 evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
 something for everyone. Standard users keep the broker's verdict on elevated operations.
+A request the Agent cannot take whatever its policy says (`BrokerRequestValidator`: pre/post
+commands on an elevated run, custom arguments a manager's broker builder refuses, and so on) is
+treated like one no rule covers: the policy is asked about the same request without those options
+(`BuildBareBrokerRequest`), and only an explicit decision against it keeps it from running here.
 
 Whether an operation needs elevation here is asked of the command that would run here
 (`LocalAttemptNeedsElevation`), since some managers add it only while building that command
@@ -422,8 +426,10 @@ whose main switch is **Update installed apps without administrator prompts**
 updates (`ElevatedUpdatesRule.Inspect`): through another enabled Allow rule that covers every
 plain update, elevated or not (one limited to elevated requests misses Chocolatey's first,
 unelevated one), through an Allow default decision, or through the rule UniGetUI manages
-(`unigetui-elevated-updates`), looked at last and only while it still matches what UniGetUI
-writes. An enabled Deny rule covering elevated updates (`BlockedByRule`), audit mode, under which
+(`unigetui-elevated-updates`), looked at last and only while its decision, match and constraints
+are still what UniGetUI writes. A rule with that id an administrator edited is theirs: it counts as
+another rule when it allows the updates, and otherwise keeps the switch from being turned on, so it
+is never replaced or removed. An enabled Deny rule covering elevated updates (`BlockedByRule`), audit mode, under which
 the Agent also runs what the policy denies, or validity dates today falls outside of, under which
 the Agent refuses everything, keeps the switch from being turned on. Turning it off fails, without
 touching anything, when the policy cannot be read or another rule or the default allows the
@@ -434,7 +440,8 @@ path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated
 prompt) and reads the policy again once if someone changed it meanwhile, including a write that
 another writer superseded right after it was saved. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the administrator wrote
-is never touched.
+is never touched. On a standard account, delegation also means that installs and uninstalls no
+rule allows are refused instead of prompting, which the description and the tip say.
 
 - The managed rule goes last, so every rule an administrator wrote is evaluated before it. It
   matches plain updates only, elevated or not: its match excludes custom arguments, commands,

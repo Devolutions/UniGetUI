@@ -32,11 +32,16 @@ public enum ElevatedUpdatesPolicyState
 /// Today is outside the policy's validity dates: the Agent refuses every operation, whatever its
 /// rules say, until the policy is valid again.
 /// </param>
+/// <param name="ManagedRuleEdited">
+/// A rule carries the managed rule's id but no longer matches what UniGetUI writes: an
+/// administrator changed it, so UniGetUI neither replaces nor removes it.
+/// </param>
 public sealed record ElevatedUpdatesInspection(
     ElevatedUpdatesPolicyState State,
     string? CoveringRuleId = null,
     bool AuditMode = false,
-    bool OutsideValidityWindow = false)
+    bool OutsideValidityWindow = false,
+    bool ManagedRuleEdited = false)
 {
     public static ElevatedUpdatesInspection NotAllowed { get; } = new(ElevatedUpdatesPolicyState.NotAllowed);
 }
@@ -103,26 +108,26 @@ public static class ElevatedUpdatesRule
 
         bool auditMode = policy.Enforcement.AuditMode is true;
         bool outsideValidity = IsOutsideValidityWindow(policy, now ?? DateTimeOffset.UtcNow);
+        bool edited = policy.Rules.Any(rule => HasManagedId(rule) && !IsManagedRule(rule));
 
         // A Deny rule is not outranked by an Allow rule, whatever their order.
         if (policy.Rules.FirstOrDefault(rule =>
                 rule.Enabled && rule.Decision == Decision.Deny && CoversEveryPlainElevatedUpdate(rule.Match)) is { } denying)
-            return new(ElevatedUpdatesPolicyState.BlockedByRule, denying.Id, auditMode, outsideValidity);
+            return new(ElevatedUpdatesPolicyState.BlockedByRule, denying.Id, auditMode, outsideValidity, edited);
 
         // Looked at before the managed rule: removing that one would not turn these updates off.
+        // A managed rule an administrator edited is theirs, and counts here.
         if (policy.Rules.FirstOrDefault(rule =>
                 rule.Enabled && !IsManagedRule(rule) && AllowsEveryPlainUpdate(rule)) is { } covering)
-            return new(ElevatedUpdatesPolicyState.AllowedByOtherRule, covering.Id, auditMode, outsideValidity);
+            return new(ElevatedUpdatesPolicyState.AllowedByOtherRule, covering.Id, auditMode, outsideValidity, edited);
 
         if (policy.Enforcement.DefaultDecision == Decision.Allow)
-            return new(ElevatedUpdatesPolicyState.AllowedByDefault, null, auditMode, outsideValidity);
+            return new(ElevatedUpdatesPolicyState.AllowedByDefault, null, auditMode, outsideValidity, edited);
 
-        // The managed rule counts only as long as it still allows them: an administrator may
-        // have edited it. Turning the setting on then writes it back as UniGetUI builds it.
-        if (policy.Rules.Any(rule => rule.Enabled && IsManagedRule(rule) && AllowsEveryPlainUpdate(rule)))
-            return new(ElevatedUpdatesPolicyState.AllowedByUniGetUI, RuleId, auditMode, outsideValidity);
+        if (policy.Rules.Any(rule => rule.Enabled && IsManagedRule(rule)))
+            return new(ElevatedUpdatesPolicyState.AllowedByUniGetUI, RuleId, auditMode, outsideValidity, edited);
 
-        return new(ElevatedUpdatesPolicyState.NotAllowed, null, auditMode, outsideValidity);
+        return new(ElevatedUpdatesPolicyState.NotAllowed, null, auditMode, outsideValidity, edited);
     }
 
     /// <summary>The same validity window the policy editor warns about, and the Agent enforces.</summary>
@@ -145,7 +150,10 @@ public static class ElevatedUpdatesRule
         return updated;
     }
 
-    /// <summary>Returns a copy of <paramref name="policy"/> without the managed rule.</summary>
+    /// <summary>
+    /// Returns a copy of <paramref name="policy"/> without the managed rule. A rule that carries its
+    /// id but was edited is kept: what it allows is no longer only what UniGetUI wrote.
+    /// </summary>
     public static PolicyEditorDraftDocument WithoutRule(PolicyEditorDraftDocument policy)
     {
         PolicyEditorDraftDocument updated = policy.Clone();
@@ -157,8 +165,63 @@ public static class ElevatedUpdatesRule
     public static bool HasEnabledAllowRule(PolicyEditorDraftDocument policy) =>
         policy.Rules.Any(rule => rule.Enabled && rule.Decision == Decision.Allow);
 
-    private static bool IsManagedRule(PolicyEditorDraftRule rule) =>
+    private static bool HasManagedId(PolicyEditorDraftRule rule) =>
         string.Equals(rule.Id, RuleId, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Whether <paramref name="rule"/> is the managed rule as UniGetUI writes it, enabled or not:
+    /// its id, decision, match and constraints. Its priority and reason are not compared.
+    /// </summary>
+    private static bool IsManagedRule(PolicyEditorDraftRule rule)
+    {
+        if (!HasManagedId(rule))
+            return false;
+
+        PolicyEditorDraftRule template = Create();
+        return rule.Decision == template.Decision
+            && SameMatch(rule.Match, template.Match)
+            && SameConstraints(rule.Constraints ?? new(), template.Constraints ?? new());
+    }
+
+    private static bool SameSet<T>(IReadOnlyCollection<T> a, IReadOnlyCollection<T> b) =>
+        a.Count == b.Count && a.ToHashSet().SetEquals(b);
+
+    private static bool SameMatch(PolicyEditorDraftMatch a, PolicyEditorDraftMatch b) =>
+        SameSet(a.Operations, b.Operations)
+        && SameSet(a.Managers, b.Managers)
+        && SameSet(a.SourceNames, b.SourceNames)
+        && a.PackageIdentifierMode == b.PackageIdentifierMode
+        && SameSet(a.ExactPackageIdentifiers, b.ExactPackageIdentifiers)
+        && SameSet(a.PackageIdentifierPatterns, b.PackageIdentifierPatterns)
+        && a.VersionMode == b.VersionMode
+        && SameSet(a.ExactVersions, b.ExactVersions)
+        && a.VersionRange is null == b.VersionRange is null
+        && SameSet(a.Scopes, b.Scopes)
+        && SameSet(a.Architectures, b.Architectures)
+        && SameSet(a.ExecutionElevation, b.ExecutionElevation)
+        && a.Interactive == b.Interactive
+        && a.SkipHashCheck == b.SkipHashCheck
+        && a.PreRelease == b.PreRelease
+        && a.HasCustomParameters == b.HasCustomParameters
+        && a.HasCustomInstallLocation == b.HasCustomInstallLocation
+        && a.HasPrePostCommands == b.HasPrePostCommands
+        && a.HasKillBeforeOperation == b.HasKillBeforeOperation
+        && a.HasUninstallPrevious == b.HasUninstallPrevious;
+
+    private static bool SameConstraints(PolicyEditorDraftConstraints a, PolicyEditorDraftConstraints b) =>
+        a.AllowInteractive == b.AllowInteractive
+        && a.AllowSkipHashCheck == b.AllowSkipHashCheck
+        && a.AllowPreRelease == b.AllowPreRelease
+        && a.AllowCustomInstallLocation == b.AllowCustomInstallLocation
+        && SameSet(a.AllowedInstallLocationPatterns, b.AllowedInstallLocationPatterns)
+        && a.AllowCustomParameters == b.AllowCustomParameters
+        && SameSet(a.AllowedCustomParameters, b.AllowedCustomParameters)
+        && SameSet(a.AllowedCustomParameterPatterns, b.AllowedCustomParameterPatterns)
+        && SameSet(a.DeniedCustomParameters, b.DeniedCustomParameters)
+        && a.AllowPrePostCommands == b.AllowPrePostCommands
+        && a.AllowKillBeforeOperation == b.AllowKillBeforeOperation
+        && a.AllowUninstallPrevious == b.AllowUninstallPrevious
+        && a.AllowUpgrade == b.AllowUpgrade;
 
     /// <summary>
     /// Whether <paramref name="rule"/> allows every plain update, elevated or not, as the managed

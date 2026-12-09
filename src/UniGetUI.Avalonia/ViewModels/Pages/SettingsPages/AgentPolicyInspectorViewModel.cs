@@ -677,6 +677,11 @@ public partial class AgentPolicyInspectorViewModel : ViewModelBase, IDisposable
                     BrokerFailureDescriber.DescribeBusy(),
                     InfoBarSeverity.Warning);
                 break;
+            case BrokerPolicyManagementStatus.ServerNotVerified:
+                SetManagementStatus(
+                    BrokerFailureDescriber.DescribeServerNotVerified(),
+                    InfoBarSeverity.Error);
+                break;
             default:
                 SetManagementStatus(
                     CoreTools.Translate("The policy management response is invalid"),

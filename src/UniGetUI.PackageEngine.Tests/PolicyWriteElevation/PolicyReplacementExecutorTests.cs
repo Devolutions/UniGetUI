@@ -9,17 +9,23 @@ namespace UniGetUI.PackageEngine.Tests.PolicyWriteElevation;
 public class PolicyReplacementExecutorTests
 {
     [Fact]
-    public void ReplacementUsesTheSdkTransportWithTheAgentServerAuthenticator()
+    public void ReplacementVerifiesTheAgentExecutableBeforeOpeningThePipe()
     {
         string helper = Path.Combine(FindRepositoryRoot(), "src", "UniGetUI.AgentPolicy.ElevatedHelper");
         string executor = File.ReadAllText(Path.Combine(helper, "PolicyReplacementExecutor.cs"));
         string transport = File.ReadAllText(Path.Combine(helper, "ElevatedBrokerTransport.cs"));
 
-        Assert.Contains("new NamedPipeBrokerTransport(ElevatedBrokerTransport.Options)", executor);
+        // Authenticode can go online for revocation, longer than the broker waits for a request.
+        int verify = executor.IndexOf("await VerifyBrokerExecutableAsync(", StringComparison.Ordinal);
+        int connect = executor.IndexOf(
+            "new NamedPipeBrokerTransport(ElevatedBrokerTransport.For(verified))",
+            StringComparison.Ordinal);
+        Assert.True(verify >= 0 && connect > verify);
         Assert.Contains("VerifyExecutable(imagePath)", transport);
         Assert.Contains("WindowsAuthenticodeTrustVerifier", transport);
         Assert.DoesNotContain("PolicyElevationSignerBinding.Bind", transport);
     }
+
     [Fact]
     public void PrivilegedTrustChecksUseQueryOnlyTokensAndOnlineWholeChainRevocation()
     {
@@ -72,13 +78,14 @@ public class PolicyReplacementExecutorTests
     [Theory]
     [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
     [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
-    public void UnverifiedBroker_KeepsTheUnknownOutcomeOfTheFormerTransport(BrokerClientErrorKind kind)
+    public void UnverifiedBroker_IsRejectedBecauseNothingWasSent(BrokerClientErrorKind kind)
     {
         var exception = new BrokerClientException(kind, "not the Agent", "/v1/policy");
 
         Assert.Equal(
-            PolicyElevationDisposition.Unknown,
+            PolicyElevationDisposition.Rejected,
             PolicyReplacementExecutor.GetFailureDisposition(exception));
+        Assert.Equal(kind.ToString(), PolicyReplacementExecutor.GetBrokerErrorCode(exception));
     }
 
     [Fact]

@@ -178,6 +178,117 @@ public class ElevatedBrokerTransportTests
         Assert.True(options.MaxResponseBodyBytes > BrokerApi.MaxPolicyManagementBodyBytes * 3);
     }
 
+    [Fact]
+    public void PreverifiedExecutable_KeepsEverySettingButTheAuthenticator()
+    {
+        using VerifiedBrokerExecutable verified = Verified(@"C:\Program Files\Devolutions\Agent\DevolutionsAgent.exe");
+
+        NamedPipeBrokerTransportOptions options = ElevatedBrokerTransport.For(verified);
+
+        Assert.Same(ElevatedBrokerTransport.Options, ElevatedBrokerTransport.For(null));
+        Assert.NotNull(options.ServerAuthenticator);
+        Assert.NotEqual<BrokerPipeServerAuthenticator?>(
+            ElevatedBrokerTransport.AuthenticateServer,
+            options.ServerAuthenticator);
+        Assert.Equal(
+            ElevatedBrokerTransport.Options with { ServerAuthenticator = options.ServerAuthenticator },
+            options);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Program Files\Devolutions\Agent\DevolutionsAgent.exe")]
+    [InlineData(@"c:\program files\devolutions\agent\devolutionsagent.exe")]
+    public void ConnectedServer_MatchingThePreverifiedExecutableIsNotVerifiedAgain(string serverImage)
+    {
+        bool verifiedInBand = false;
+
+        IDisposable? pin = ElevatedBrokerTransport.AuthenticateImage(
+            serverImage,
+            @"C:\Program Files\Devolutions\Agent\DevolutionsAgent.exe",
+            _ =>
+            {
+                verifiedInBand = true;
+                return new NoopDisposable();
+            });
+
+        Assert.Null(pin);
+        Assert.False(verifiedInBand);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(@"C:\Program Files\Devolutions\Agent\DevolutionsAgent.exe")]
+    public void ConnectedServer_FromAnotherExecutableIsVerifiedInBand(string? preverifiedPath)
+    {
+        const string serverImage = @"C:\Program Files\Devolutions\Agent2\DevolutionsAgent.exe";
+        string? verifiedImage = null;
+        var inBandPin = new NoopDisposable();
+
+        IDisposable? pin = ElevatedBrokerTransport.AuthenticateImage(
+            serverImage,
+            preverifiedPath,
+            image =>
+            {
+                verifiedImage = image;
+                return inBandPin;
+            });
+
+        Assert.Same(inBandPin, pin);
+        Assert.Equal(serverImage, verifiedImage);
+    }
+
+    [Fact]
+    public void Preverification_PinsTheServiceExecutableUntilDisposed()
+    {
+        const string image = @"C:\Program Files\Devolutions\Agent\DevolutionsAgent.exe";
+        string? verifiedImage = null;
+        bool released = false;
+
+        VerifiedBrokerExecutable? verified = VerifiedBrokerExecutable.Create(
+            () => image,
+            path =>
+            {
+                verifiedImage = path;
+                return new CallbackDisposable(() => released = true);
+            });
+
+        Assert.NotNull(verified);
+        Assert.Equal(image, verified.CanonicalPath);
+        Assert.Equal(image, verifiedImage);
+        Assert.False(released);
+        verified.Dispose();
+        Assert.True(released);
+    }
+
+    [Fact]
+    public void Preverification_LeavesVerificationToTheConnectionWithoutARunningService()
+    {
+        bool verified = false;
+
+        Assert.Null(VerifiedBrokerExecutable.Create(
+            () => null,
+            _ =>
+            {
+                verified = true;
+                return new NoopDisposable();
+            }));
+        Assert.False(verified);
+    }
+
+    [Fact]
+    public void Preverification_OfAnUntrustedExecutableFailsBeforeConnecting()
+    {
+        BrokerClientException exception = Assert.Throws<BrokerClientException>(() =>
+            VerifiedBrokerExecutable.Create(
+                () => @"C:\Users\Public\DevolutionsAgent.exe",
+                _ => throw ElevatedBrokerTransport.Failure("untrusted", "/v1/policy")));
+
+        Assert.Equal(BrokerClientErrorKind.ServerVerificationFailed, exception.Kind);
+    }
+
+    private static VerifiedBrokerExecutable Verified(string image) =>
+        VerifiedBrokerExecutable.Create(() => image, _ => new NoopDisposable())!;
+
     // The production options, against a test pipe server that is not the Agent service.
     private static NamedPipeBrokerTransportOptions TestOptions(string pipeName) =>
         ElevatedBrokerTransport.Options with

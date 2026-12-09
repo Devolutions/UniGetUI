@@ -303,6 +303,7 @@ public class AgentPolicyInspectorViewModelTests
     [InlineData(BrokerPolicyManagementStatus.UnsafePolicyPath, "The configured policy path is unsafe")]
     [InlineData(BrokerPolicyManagementStatus.PolicyUnavailable, "The policy management state is unavailable")]
     [InlineData(BrokerPolicyManagementStatus.Busy, "The Devolutions Agent is busy")]
+    [InlineData(BrokerPolicyManagementStatus.ServerNotVerified, "UniGetUI could not verify the Devolutions Agent")]
     public async Task PageRefresh_ManagementFailureDoesNotCallInspection(
         BrokerPolicyManagementStatus status,
         string expectedTitle)

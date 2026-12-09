@@ -1268,6 +1268,21 @@ public class PolicyEditorStructuredInputGuardTests
         Assert.Contains("No changes were saved", message);
     }
 
+    [Theory]
+    [InlineData("ServerVerificationFailed")]
+    [InlineData("ServerAuthenticationFailed")]
+    public void UnverifiedBrokerRejection_SaysNothingWasSentRatherThanUnknown(string diagnosticCode)
+    {
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
+            PolicyWriteFailureKind.BrokerRejected,
+            null,
+            diagnosticCode);
+
+        Assert.Contains("could not verify", message);
+        Assert.Contains("No changes were saved", message);
+        Assert.DoesNotContain("unknown", message, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task CompletedSaveSuccess_IsAnnouncedPolitely()
     {

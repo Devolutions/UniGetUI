@@ -3944,6 +3944,18 @@ public sealed class PackageOperationsTests
         Assert.Contains(transport.RequestedPaths, path => path != "/v1/health");
     }
 
+    [Theory]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
+    [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
+    public async Task BrokerOperationExplainsAPipeServerThatFailsVerification(BrokerClientErrorKind kind)
+    {
+        var transport = new FakeBrokerTransport(healthy: true, kind);
+
+        await AssertBrokerUnavailableFailure(transport, "UniGetUI could not verify the Devolutions Agent");
+
+        Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+    }
+
     private static async Task<(OperationVeredict Veredict, string? Title, string? Message)> RunBrokeredOperationCapturingFailure(
         ScriptedBrokerTransport transport,
         string? packageId = null)
@@ -4625,7 +4637,9 @@ public sealed class PackageOperationsTests
         public Task<OperationVeredict> InvokePerformOperationForTests() => PerformOperation();
     }
 
-    private sealed class FakeBrokerTransport(bool healthy) : IBrokerTransport
+    private sealed class FakeBrokerTransport(
+        bool healthy,
+        BrokerClientErrorKind failure = BrokerClientErrorKind.BrokerUnavailable) : IBrokerTransport
     {
         public List<string> RequestedPaths { get; } = [];
 
@@ -4643,7 +4657,7 @@ public sealed class PackageOperationsTests
             }
 
             throw new BrokerClientException(
-                BrokerClientErrorKind.BrokerUnavailable,
+                failure,
                 "Simulated broker outage",
                 request.Path);
         }

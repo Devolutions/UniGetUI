@@ -464,6 +464,10 @@ public sealed class PolicyEditorDialogViewModel : ObservableObject, IDisposable
                 CoreTools.Translate("Communication with the elevated helper failed."),
             PolicyWriteFailureKind.HelperFailed =>
                 CoreTools.Translate("The elevated helper stopped unexpectedly."),
+            PolicyWriteFailureKind.BrokerRejected
+                when diagnosticCode is nameof(Devolutions.Now.Policy.Client.BrokerClientErrorKind.ServerVerificationFailed)
+                    or nameof(Devolutions.Now.Policy.Client.BrokerClientErrorKind.ServerAuthenticationFailed) =>
+                CoreTools.Translate("UniGetUI could not verify that the package broker is the Devolutions Agent service, so the policy was not sent. No changes were saved."),
             PolicyWriteFailureKind.BrokerRejected or PolicyWriteFailureKind.None
                 when errorCode == ErrorCode.BrokerBusy =>
                 CoreTools.Translate("Devolutions Agent is handling too many requests right now. No changes were saved. Wait a moment, then try again."),

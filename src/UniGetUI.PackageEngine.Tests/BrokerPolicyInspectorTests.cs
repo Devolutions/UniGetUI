@@ -186,7 +186,6 @@ public class BrokerPolicyInspectorTests
     [Theory]
     [InlineData(BrokerClientErrorKind.BrokerUnavailable)]
     [InlineData(BrokerClientErrorKind.Timeout)]
-    [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
     public async Task InspectAsync_ClassifiesTransportFailureAsUnavailable(BrokerClientErrorKind kind)
     {
         var inspector = CreateInspector(new FakeTransport(exception: new BrokerClientException(kind, "offline")));
@@ -194,6 +193,18 @@ public class BrokerPolicyInspectorTests
         BrokerPolicyInspectionResult result = await inspector.InspectAsync(CancellationToken.None);
 
         Assert.Equal(BrokerPolicyInspectionStatus.AgentUnavailable, result.Status);
+    }
+
+    [Theory]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
+    [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
+    public async Task InspectAsync_ReportsAnUnverifiedPipeServer(BrokerClientErrorKind kind)
+    {
+        var inspector = CreateInspector(new FakeTransport(exception: new BrokerClientException(kind, "not the Agent service")));
+
+        BrokerPolicyInspectionResult result = await inspector.InspectAsync(CancellationToken.None);
+
+        Assert.Equal(BrokerPolicyInspectionStatus.ServerNotVerified, result.Status);
     }
 
     [Fact]

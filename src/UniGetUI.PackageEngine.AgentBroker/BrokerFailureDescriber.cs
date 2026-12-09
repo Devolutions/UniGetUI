@@ -99,11 +99,26 @@ public static class BrokerFailureDescriber
             CoreTools.Translate(
                 "The Devolutions Agent is handling too many requests right now. Wait a moment, then try again."));
 
+    /// <summary>
+    /// True when UniGetUI refused the pipe server before sending anything, because it could not
+    /// confirm that the server is the Devolutions Agent service.
+    /// </summary>
+    public static bool IsServerNotVerified(BrokerClientException exception) =>
+        exception.Kind is BrokerClientErrorKind.ServerVerificationFailed
+            or BrokerClientErrorKind.ServerAuthenticationFailed;
+
+    public static BrokerFailureDescription DescribeServerNotVerified() =>
+        new(
+            CoreTools.Translate("UniGetUI could not verify the Devolutions Agent"),
+            CoreTools.Translate(
+                "The package broker is not served by the Devolutions Agent service, or UniGetUI could not confirm that it is, so nothing was sent to it. Make sure that Devolutions Agent is installed and running as a service, then try again. If the problem persists, contact your administrator."));
+
     public static BrokerFailureDescription? DescribeUnreachable(BrokerUnreachableCause cause) =>
         cause switch
         {
             BrokerUnreachableCause.NotListening => DescribeBrokerNotRunning(),
             BrokerUnreachableCause.ConnectionClosed => DescribeClientRejected(),
+            BrokerUnreachableCause.ServerNotVerified => DescribeServerNotVerified(),
             _ => null,
         };
 
@@ -112,6 +127,9 @@ public static class BrokerFailureDescriber
     {
         if (DescribeAccessFailure(exception) is { } accessFailure)
             return accessFailure;
+
+        if (IsServerNotVerified(exception))
+            return DescribeServerNotVerified();
 
         ErrorResponse? error = exception.BrokerError;
         string? brokerMessage = string.IsNullOrWhiteSpace(error?.Message) ? null : error.Message.Trim();

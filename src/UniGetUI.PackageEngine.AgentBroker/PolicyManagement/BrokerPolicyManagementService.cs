@@ -217,6 +217,11 @@ public sealed partial class BrokerPolicyManagementService : IBrokerPolicyManagem
             return BrokerPolicyManagementStatus.Busy;
         }
 
+        if (BrokerFailureDescriber.IsServerNotVerified(ex))
+        {
+            return BrokerPolicyManagementStatus.ServerNotVerified;
+        }
+
         return ex.Kind switch
         {
             _ when BrokerPolicyFailure.IsTransportUnavailable(ex) => MapUnreachable(ex),

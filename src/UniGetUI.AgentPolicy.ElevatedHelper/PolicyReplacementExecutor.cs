@@ -24,7 +24,9 @@ internal static class PolicyReplacementExecutor
 
         try
         {
-            using var transport = new NamedPipeBrokerTransport(ElevatedBrokerTransport.Options);
+            using VerifiedBrokerExecutable? verified = await VerifyBrokerExecutableAsync(cancellationToken)
+                .ConfigureAwait(false);
+            using var transport = new NamedPipeBrokerTransport(ElevatedBrokerTransport.For(verified));
             BrokerClientOptions options = CreateClientOptions(effectiveUser, transport);
             using var client = new BrokerClient(options);
 
@@ -80,6 +82,26 @@ internal static class PolicyReplacementExecutor
     }
 
     /// <summary>
+    /// Verifies the running Agent service's executable before the broker pipe is opened, within
+    /// the exchange budget rather than the few seconds the broker waits for a request.
+    /// </summary>
+    private static async Task<VerifiedBrokerExecutable?> VerifyBrokerExecutableAsync(
+        CancellationToken cancellationToken)
+    {
+        const string path = "/v1/policy";
+        PolicyElevationHelperSynchronousStageResult<VerifiedBrokerExecutable?> verification =
+            await PolicyElevationHelperSynchronousStageRunner.RunAsync(
+                () => VerifiedBrokerExecutable.Create(path, cancellationToken),
+                cancellationToken,
+                static abandoned => abandoned?.Dispose()).ConfigureAwait(false);
+        return verification.Completed
+            ? verification.Value
+            : throw ElevatedBrokerTransport.Failure(
+                $"Verifying the package broker executable did not finish in time for {path}; nothing was sent.",
+                path);
+    }
+
+    /// <summary>
     /// The code the unelevated editor receives. Only the code crosses the elevation channel, so an
     /// older broker's busy reply, which reuses BrokerPaused, is reported as BrokerBusy here while
     /// its message is still available.
@@ -99,12 +121,11 @@ internal static class PolicyReplacementExecutor
                 or BrokerClientErrorKind.Timeout
                 or BrokerClientErrorKind.EmptyResponse
                 or BrokerClientErrorKind.InvalidResponse
-                // Nothing was sent, but the write was not refused by the Agent either.
-                or BrokerClientErrorKind.ServerVerificationFailed
-                or BrokerClientErrorKind.ServerAuthenticationFailed
             || (exception.Kind == BrokerClientErrorKind.BrokerError
                 && exception.BrokerError is null)
                     ? PolicyElevationDisposition.Unknown
+                    // Includes a pipe server that failed verification: that is checked before any
+                    // request byte is written, so nothing was sent and nothing was saved.
                     : PolicyElevationDisposition.Rejected;
     }
 

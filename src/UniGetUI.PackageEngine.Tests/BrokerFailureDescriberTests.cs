@@ -140,12 +140,37 @@ public class BrokerFailureDescriberTests
     [InlineData(BrokerClientErrorKind.RequestTooLarge, "The request is too large")]
     [InlineData(BrokerClientErrorKind.BrokerUnavailable, "Agent broker unavailable")]
     [InlineData(BrokerClientErrorKind.InvalidResponse, "Broker communication error")]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed, "UniGetUI could not verify the Devolutions Agent")]
+    [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed, "UniGetUI could not verify the Devolutions Agent")]
     public void Describe_ClientFailures(BrokerClientErrorKind kind, string expectedTitle)
     {
         var description = BrokerFailureDescriber.Describe(new BrokerClientException(kind, "client failure"));
 
         Assert.Equal(CoreTools.Translate(expectedTitle), description.Title);
         Assert.False(string.IsNullOrWhiteSpace(description.Message));
+    }
+
+    [Fact]
+    public void DescribeUnreachable_ExplainsAnUnverifiedPipeServer()
+    {
+        Assert.Equal(
+            BrokerFailureDescriber.DescribeServerNotVerified(),
+            BrokerFailureDescriber.DescribeUnreachable(BrokerUnreachableCause.ServerNotVerified));
+    }
+
+    [Theory]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed, true, BrokerUnreachableCause.ServerNotVerified)]
+    [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed, true, BrokerUnreachableCause.ServerNotVerified)]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed, false, BrokerUnreachableCause.NotListening)]
+    [InlineData(BrokerClientErrorKind.Timeout, true, BrokerUnreachableCause.Unknown)]
+    public void Reachability_DiagnosesAnUnverifiedPipeServer(
+        BrokerClientErrorKind kind,
+        bool pipeExists,
+        BrokerUnreachableCause expected)
+    {
+        Assert.Equal(
+            expected,
+            BrokerReachability.Diagnose(new BrokerClientException(kind, "client failure"), () => pipeExists));
     }
 
     [Fact]

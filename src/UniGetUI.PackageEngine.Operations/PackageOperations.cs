@@ -741,6 +741,11 @@ namespace UniGetUI.PackageEngine.Operations
                 Line("Broker operation was canceled.", LineType.Information);
                 return OperationVeredict.Canceled;
             }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsServerNotVerified(ex))
+            {
+                Logger.Error($"[AgentBroker] The broker pipe server could not be verified during the operation: {ex}");
+                return HandleBrokerNotVerified();
+            }
             catch (BrokerClientException ex) when (ex.Kind is BrokerClientErrorKind.BrokerUnavailable)
             {
                 // The broker can stop between the availability probe and the request itself;
@@ -782,6 +787,11 @@ namespace UniGetUI.PackageEngine.Operations
                 FailWith(accessFailure);
                 BrokerUnavailable?.Invoke(this, accessFailure);
                 return OperationVeredict.Failure;
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsServerNotVerified(ex))
+            {
+                Logger.Error($"[AgentBroker] The broker pipe server could not be verified while reading its capabilities: {ex}");
+                return HandleBrokerNotVerified();
             }
             catch (BrokerClientException ex) when (ex.Kind is BrokerClientErrorKind.BrokerUnavailable)
             {
@@ -1131,6 +1141,19 @@ namespace UniGetUI.PackageEngine.Operations
         /// actions are owned by the broker. Sets the failure metadata and raises
         /// <see cref="BrokerUnavailable"/> so the UI can notify the user.
         /// </summary>
+        /// <summary>
+        /// UniGetUI refused the pipe server before sending anything: like an unavailable broker,
+        /// the operation does not run, but the reason is that the server is not the Agent service.
+        /// </summary>
+        private OperationVeredict HandleBrokerNotVerified()
+        {
+            Line("The agent broker could not be verified. The operation cannot continue.", LineType.Error);
+            BrokerFailureDescription failure = BrokerFailureDescriber.DescribeServerNotVerified();
+            FailWith(failure);
+            BrokerUnavailable?.Invoke(this, failure);
+            return OperationVeredict.Failure;
+        }
+
         private async Task<OperationVeredict> HandleBrokerUnavailable()
         {
             Line("Agent broker is not available. The operation cannot continue.", LineType.Error);

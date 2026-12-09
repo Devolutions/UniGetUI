@@ -377,6 +377,19 @@ public class BrokerPolicyManagementServiceTests
     }
 
     [Theory]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
+    [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
+    public async Task GetManagementAsync_ReportsAnUnverifiedPipeServer(BrokerClientErrorKind kind)
+    {
+        var transport = new FakeTransport(exception: new BrokerClientException(kind, "not the Agent service"));
+        var service = new BrokerPolicyManagementService(() => CreateClient(transport), () => true, () => true);
+
+        BrokerPolicyManagementResult result = await service.GetManagementAsync(CancellationToken.None);
+
+        Assert.Equal(BrokerPolicyManagementStatus.ServerNotVerified, result.Status);
+    }
+
+    [Theory]
     [InlineData(BrokerClientErrorKind.BrokerUnavailable)]
     [InlineData(BrokerClientErrorKind.Timeout)]
     public async Task GetManagementAsync_ReportsBrokerNotRunningWhenItsPipeIsMissing(BrokerClientErrorKind kind)

@@ -9,6 +9,8 @@ public enum BrokerUnreachableCause
     Unknown,
     NotListening,
     ConnectionClosed,
+    /// <summary>The pipe server could not be confirmed to be the Devolutions Agent service; nothing was sent.</summary>
+    ServerNotVerified,
 }
 
 public static class BrokerReachability
@@ -37,6 +39,9 @@ public static class BrokerReachability
     {
         if (!brokerPipeExists())
             return BrokerUnreachableCause.NotListening;
+
+        if (BrokerFailureDescriber.IsServerNotVerified(exception))
+            return BrokerUnreachableCause.ServerNotVerified;
 
         return IsConnectionClosed(exception)
             ? BrokerUnreachableCause.ConnectionClosed

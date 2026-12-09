@@ -3201,5 +3201,8 @@
   "Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. Installing and uninstalling still ask. Changing this setting asks for administrator approval once.": "Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. Installing and uninstalling still ask. Changing this setting asks for administrator approval once.",
   "Refresh the Devolutions Agent status": "Refresh the Devolutions Agent status",
   "Update installed apps without administrator prompts": "Update installed apps without administrator prompts",
-  "Devolutions Agent": "Devolutions Agent"
+  "Devolutions Agent": "Devolutions Agent",
+  "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.": "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.",
+  "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.": "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.",
+  "The policy rule {0} denies these updates. Change the policy to allow them.": "The policy rule {0} denies these updates. Change the policy to allow them."
 }

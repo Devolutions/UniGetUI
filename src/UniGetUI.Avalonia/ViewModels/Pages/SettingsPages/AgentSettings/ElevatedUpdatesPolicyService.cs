@@ -89,7 +89,11 @@ public sealed class ElevatedUpdatesPolicyService
                     return Failed(CoreTools.Translate("The package policy of Devolutions Agent is invalid. Correct it in the policy editor first."));
             }
 
-            bool isAllowedNow = ElevatedUpdatesRule.Inspect(current).State == ElevatedUpdatesPolicyState.AllowedByUniGetUI;
+            ElevatedUpdatesInspection inspection = ElevatedUpdatesRule.Inspect(current);
+            if (allowed && ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(inspection) is { } reason)
+                return Failed(reason);
+
+            bool isAllowedNow = inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI;
             if (isAllowedNow == allowed)
             {
                 return new(
@@ -146,6 +150,11 @@ public sealed class ElevatedUpdatesPolicyService
                     receipt),
                 cancellationToken)
             .ConfigureAwait(false);
+
+        // Another writer replaced the policy right after this one was saved: what is in effect is
+        // theirs, which may not have this change. Read it again like any other conflict.
+        if (write.Response is not null && write.SavedThenSuperseded)
+            return null;
 
         if (write.Response is { } response)
         {

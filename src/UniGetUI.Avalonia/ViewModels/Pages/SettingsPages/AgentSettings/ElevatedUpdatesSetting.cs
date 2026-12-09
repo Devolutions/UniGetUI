@@ -24,12 +24,20 @@ public sealed record ElevatedUpdatesStatus(
         Snapshot is { WriteCapability: PolicyWriteCapability.Writable, State: PolicyManagementState.Active or PolicyManagementState.Missing }
         && WriteEligibility.IsEligible;
 
-    public bool AllowedByPolicy => Inspection.State != ElevatedUpdatesPolicyState.NotAllowed;
+    public bool AllowedByPolicy =>
+        Inspection.State is not (ElevatedUpdatesPolicyState.NotAllowed or ElevatedUpdatesPolicyState.BlockedByRule);
+
+    /// <summary>
+    /// Something in the policy outranks the setting: a Deny rule that denies these updates, or
+    /// audit mode, under which delegating lets through far more than plain updates.
+    /// </summary>
+    public bool PolicyPreventsTurningOn =>
+        Inspection.State == ElevatedUpdatesPolicyState.BlockedByRule || Inspection.AuditMode;
 
     /// <summary>Updates run through the Agent, and its policy lets elevated ones through.</summary>
     public bool IsOn => AllowedByPolicy && DelegationEnabled;
 
-    public bool CanTurnOn => !IsOn && AgentAvailable && (AllowedByPolicy || CanWritePolicy);
+    public bool CanTurnOn => !IsOn && AgentAvailable && !PolicyPreventsTurningOn && (AllowedByPolicy || CanWritePolicy);
 
     /// <summary>Only the rule UniGetUI manages can be removed here; another rule is the administrator's.</summary>
     public bool CanTurnOff => IsOn && Inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI && CanWritePolicy;
@@ -95,6 +103,9 @@ public sealed class ElevatedUpdatesSetting
         if (status.IsOn)
             return new(ElevatedUpdatesChangeStatus.Applied);
 
+        if (DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason)
+            return new(ElevatedUpdatesChangeStatus.Failed, reason);
+
         if (!status.AllowedByPolicy)
         {
             ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(true, cancellationToken).ConfigureAwait(false);
@@ -125,5 +136,24 @@ public sealed class ElevatedUpdatesSetting
             _setDelegation(false);
 
         return outcome;
+    }
+
+    /// <summary>Why the policy keeps the setting from being turned on, or null when it does not.</summary>
+    internal static string? DescribeWhyThePolicyPreventsTurningOn(ElevatedUpdatesInspection inspection)
+    {
+        if (inspection.State == ElevatedUpdatesPolicyState.BlockedByRule)
+        {
+            return CoreTools.Translate(
+                "The policy rule {0} denies these updates. Change the policy to allow them.",
+                inspection.CoveringRuleId ?? "");
+        }
+
+        if (inspection.AuditMode)
+        {
+            return CoreTools.Translate(
+                "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.");
+        }
+
+        return null;
     }
 }

@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using UniGetUI.Avalonia.ViewModels;
@@ -50,9 +51,15 @@ internal static class ElevatedUpdatesTip
             if (!status.CanTurnOn)
                 return;
 
-            Settings.Set(Settings.K.ElevatedUpdatesTipShown, true);
             // Operations report success from their own thread.
-            Dispatcher.UIThread.Post(() => Show(setting));
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (Show(setting))
+                    Settings.Set(Settings.K.ElevatedUpdatesTipShown, true);
+                else
+                    // Hidden (automatic updates in the background): offer it after a later update.
+                    Interlocked.Exchange(ref _considered, 0);
+            });
         }
         catch (Exception ex)
         {
@@ -61,10 +68,11 @@ internal static class ElevatedUpdatesTip
         }
     }
 
-    private static void Show(ElevatedUpdatesSetting setting)
+    /// <summary>Shows the tip, unless the window is hidden or minimized. Returns whether it did.</summary>
+    private static bool Show(ElevatedUpdatesSetting setting)
     {
-        if (MainWindow.Instance?.DataContext is not MainWindowViewModel main)
-            return;
+        if (MainWindow.Instance is not { IsVisible: true, WindowState: not WindowState.Minimized, DataContext: MainWindowViewModel main })
+            return false;
 
         var toast = new InfoBarViewModel
         {
@@ -82,6 +90,7 @@ internal static class ElevatedUpdatesTip
         });
         toast.OnClosed = () => main.DismissToast(toast);
         main.ShowToast(toast);
+        return true;
     }
 
     private static async Task TurnOnAsync(ElevatedUpdatesSetting setting, MainWindowViewModel main)

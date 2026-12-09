@@ -405,25 +405,35 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
 whose main switch is **Update installed apps without administrator prompts**
 (`ElevatedUpdatesSetting`). It is on when `UseAgentBroker` is on and the policy allows elevated
-updates (`ElevatedUpdatesRule.Inspect`): through the rule UniGetUI manages
-(`unigetui-elevated-updates`), through another enabled Allow rule that covers every plain
-elevated update, or through an Allow default decision. Turning it on adds the managed rule when
-nothing allows such updates yet, creating a deny-by-default policy when the Agent has none, then
-turns on `UseAgentBroker`. The write goes through the policy editor's own path
-(`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC prompt)
-and reads the policy again once if someone changed it meanwhile. Turning it off removes the
-managed rule only, and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the
-administrator wrote is never touched.
+updates (`ElevatedUpdatesRule.Inspect`): through another enabled Allow rule that covers every
+plain elevated update, through an Allow default decision, or through the rule UniGetUI manages
+(`unigetui-elevated-updates`), looked at last and only while it still matches what UniGetUI
+writes. An enabled Deny rule covering them (`BlockedByRule`) or audit mode, under which the Agent
+also runs what the policy denies, keeps the switch from being turned on. Turning it on adds the
+managed rule when nothing allows such updates yet, creating a deny-by-default policy when the
+Agent has none, then turns on `UseAgentBroker`. The write goes through the policy editor's own
+path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC
+prompt) and reads the policy again once if someone changed it meanwhile, including a write that
+another writer superseded right after it was saved. Turning it off removes the managed rule only,
+and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the administrator wrote
+is never touched.
 
-- The managed rule goes last, so every rule an administrator wrote is evaluated before it, and
-  all its constraints are false, so it allows only plain updates (no custom arguments, commands,
-  locations, hash skipping, interactive or pre-release runs). A policy rule must name at least one
-  criterion, so "allow everything" is written as every operation.
+- The managed rule goes last, so every rule an administrator wrote is evaluated before it. It
+  matches plain updates only, elevated or not: its match excludes custom arguments, commands,
+  locations, hash skipping, interactive and pre-release runs, processes to close and
+  uninstall-previous, so such an update gets the default decision and the administrator prompt
+  instead of an explicit denial, and its constraints are all false as a second guard. Matching
+  unelevated updates too keeps the Agent's route for a manager that asks for elevation only after
+  access is denied (Chocolatey). A policy rule must name at least one criterion, so "allow
+  everything" is written as every operation.
+- The **Delegate package operations** switch is disabled while the main switch applies a change,
+  and the result of a change, or why it was undone, is announced to screen readers.
 - Policy writes need an installation standard users cannot replace
   (`PackagedPolicyWriteElevationEligibility`), so a development build shows the switch disabled.
 - After an update succeeds that UniGetUI ran elevated itself, `ElevatedUpdatesTip` offers once
   (`ElevatedUpdatesTipShown`) to turn the switch on, only when the Agent answers and the switch can
-  be turned on from here.
+  be turned on from here. It counts as shown only once the window was visible to show it, so
+  automatic updates in the background do not use it up.
 
 ## Third-party notices
 

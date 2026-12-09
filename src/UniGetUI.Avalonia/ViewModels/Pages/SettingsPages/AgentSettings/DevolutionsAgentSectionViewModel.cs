@@ -1,6 +1,8 @@
+using Avalonia.Automation;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Devolutions.Now.Policy.Api;
+using UniGetUI.Avalonia.Infrastructure;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
@@ -19,6 +21,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     private readonly ElevatedUpdatesSetting _setting;
     private readonly Func<bool> _getDelegation;
     private readonly Action<bool> _setDelegation;
+    private readonly Action<string?, AutomationLiveSetting> _announce;
     private bool _applyingFromStatus;
     private long _refreshGeneration;
 
@@ -42,18 +45,21 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         : this(
             new ElevatedUpdatesSetting(),
             () => Settings.Get(Settings.K.UseAgentBroker),
-            value => Settings.Set(Settings.K.UseAgentBroker, value))
+            value => Settings.Set(Settings.K.UseAgentBroker, value),
+            AccessibilityAnnouncementService.Announce)
     {
     }
 
     public DevolutionsAgentSectionViewModel(
         ElevatedUpdatesSetting setting,
         Func<bool> getDelegation,
-        Action<bool> setDelegation)
+        Action<bool> setDelegation,
+        Action<string?, AutomationLiveSetting>? announce = null)
     {
         _setting = setting;
         _getDelegation = getDelegation;
         _setDelegation = setDelegation;
+        _announce = announce ?? ((_, _) => { });
         _applyingFromStatus = true;
         _delegationEnabled = getDelegation();
         _applyingFromStatus = false;
@@ -135,6 +141,20 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
 
         // Show what is actually in effect now, which also undoes the switch when nothing changed.
         await RefreshAsync();
+
+        // The switch may have flipped back: say why, or say where it ended up.
+        if (HasElevatedUpdatesError)
+        {
+            _announce(ElevatedUpdatesError, AutomationLiveSetting.Assertive);
+        }
+        else
+        {
+            _announce(
+                CoreTools.Translate("{0} is now {1}",
+                    CoreTools.Translate("Update installed apps without administrator prompts"),
+                    ElevatedUpdatesEnabled ? CoreTools.Translate("Enabled") : CoreTools.Translate("Disabled")),
+                AutomationLiveSetting.Polite);
+        }
     }
 
     private void Apply(ElevatedUpdatesStatus status)
@@ -217,7 +237,18 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                     : CoreTools.Translate("The policy already allows every operation that no rule denies.");
         }
 
-        if (status.IsOn || status.CanWritePolicy)
+        if (ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason
+            && (!status.IsOn || status.Inspection.State == ElevatedUpdatesPolicyState.BlockedByRule))
+            return reason;
+
+        if (status.IsOn && status.Inspection.AuditMode)
+        {
+            return CoreTools.Translate(
+                "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.");
+        }
+
+        // Explain only a switch that cannot be changed: one that can needs no note.
+        if (status.CanTurnOn || status.CanTurnOff)
             return "";
 
         if (status.Snapshot is { State: PolicyManagementState.Invalid })

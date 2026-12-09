@@ -297,7 +297,9 @@ public abstract class AbstractProcessOperation : AbstractOperation
 
     /// <summary>
     /// pkexec reports a dismissed dialog with 126 and a refused or failed authentication with 127,
-    /// in place of its program's exit code. sudo exits with 1 and says why on a line it prefixes
+    /// in place of its program's exit code, and prints at most its own error and a notice that the
+    /// incident was reported; a command it did start and that returned either code would have
+    /// printed more, as package managers do before failing. sudo exits with 1 and says why on a line it prefixes
     /// with its own name, in the user's language: when this attempt's <c>sudo -v</c> was already
     /// refused, any such line will do; otherwise only sudo's English password messages are
     /// recognised, since a command sudo did run can also exit with 1.
@@ -309,11 +311,14 @@ public abstract class AbstractProcessOperation : AbstractOperation
         bool refusedBeforeStart) =>
         elevatorName switch
         {
-            "pkexec" => exitCode is 126 or 127,
+            "pkexec" => exitCode is 126 or 127
+                && output.Count(line => !string.IsNullOrWhiteSpace(line)) <= MaxPkexecRefusalLines,
             "sudo" => exitCode == 1
                 && output.Any(line => refusedBeforeStart ? IsSudoLine(line) : IsSudoAuthenticationFailure(line)),
             _ => false,
         };
+
+    private const int MaxPkexecRefusalLines = 2;
 
     private static bool IsSudoLine(string line) => line.StartsWith("sudo: ", StringComparison.Ordinal);
 

@@ -651,6 +651,18 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public void PkexecRefusingTheRequestIsToldApartFromACommandThatReturned126()
+    {
+        // pkexec's own report: its error, and on some systems a notice that it was reported.
+        Assert.True(AbstractProcessOperation.IsElevatorRefusal(
+            "pkexec", 127, ["Error executing command as another user: Not authorized", "", "This incident has been reported."], false));
+
+        // The package manager started and failed with 126 after saying what it was doing.
+        Assert.False(AbstractProcessOperation.IsElevatorRefusal(
+            "pkexec", 126, ["Reading package lists...", "Building dependency tree...", "E: contoso: permission denied"], false));
+    }
+
+    [Fact]
     public async Task PackageOperationsStartWithTheManagersProcessEnvironment()
     {
         if (!OperatingSystem.IsWindows())

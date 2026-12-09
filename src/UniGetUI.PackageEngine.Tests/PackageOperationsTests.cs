@@ -591,6 +591,35 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ADismissedElevationPromptIsRecordedAsSuch()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // What the elevator reports when the user dismisses the prompt.
+        var manager = new PackageManagerBuilder()
+            .WithName($"DismissedPromptManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) =>
+                ["echo", "Error:", "The", "operation", "was", "canceled", "by", "the", "user.&", "exit", "999"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Canceled, operation.Status);
+        Assert.True(operation.ElevationPromptDismissed);
+        Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(
+            operation, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusCanceled).ElevationPromptDismissed);
+    }
+
+    [Fact]
     public async Task PackageOperationsStartWithTheManagersProcessEnvironment()
     {
         if (!OperatingSystem.IsWindows())

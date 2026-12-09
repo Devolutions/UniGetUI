@@ -103,6 +103,7 @@ public partial class OperationHistoryRowViewModel : ViewModelBase
     public string? RouteLabel => Record switch
     {
         { RanThroughAgent: true } => CoreTools.Translate("Run by Devolutions Agent, without an administrator prompt"),
+        { ElevationPromptDismissed: true } => null,
         { RanElevated: true, ExitCode: not null } => CoreTools.Translate("Run with administrator privileges"),
         _ => null,
     };

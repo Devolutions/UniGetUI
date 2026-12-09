@@ -58,4 +58,19 @@ public sealed class OperationHistoryRouteTests
         Assert.Null(row.RouteLabel);
         Assert.Equal(row.StatusLabel, row.StatusTooltip);
     }
+
+    [Fact]
+    public void AnOperationWhoseElevationPromptWasDismissedSaysNothingAboutHowItRan()
+    {
+        // The elevator returns an exit code even when the prompt is dismissed.
+        var row = new OperationHistoryRowViewModel(new OperationHistoryRecord
+        {
+            Status = OperationHistoryRecord.StatusCanceled,
+            RanElevated = true,
+            ExitCode = 999,
+            ElevationPromptDismissed = true,
+        });
+
+        Assert.Null(row.RouteLabel);
+    }
 }

@@ -309,6 +309,12 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         public bool RanThroughAgent { get; private set; }
 
+        /// <summary>
+        /// Whether the last attempt ended because the user dismissed the elevation prompt: the
+        /// elevator reported an exit code, but nothing ran elevated.
+        /// </summary>
+        public bool ElevationPromptDismissed { get; private set; }
+
         public virtual bool WillRunElevated =>
             _ranElevated switch
             {
@@ -512,6 +518,7 @@ namespace UniGetUI.PackageEngine.Operations
             );
 
             RanThroughAgent = false;
+            ElevationPromptDismissed = false;
             if (WaitsForWindowsInstallerBeforeNextAttempt && !await WaitForWindowsInstallerAsync())
                 return OperationVeredict.Canceled;
 
@@ -668,6 +675,7 @@ namespace UniGetUI.PackageEngine.Operations
             _overridesAtRunStart = Package.OverridenOptions;
             // A run canceled or refused before it reaches the Agent did not run through it.
             RanThroughAgent = false;
+            ElevationPromptDismissed = false;
             base.OnRunStarting();
         }
 
@@ -1609,6 +1617,11 @@ namespace UniGetUI.PackageEngine.Operations
                 Options
             );
 
+            // The helper reads exit code 999 from the elevator as the prompt being dismissed.
+            ElevationPromptDismissed = veredict is OperationVeredict.Canceled
+                && ReturnCode is 999
+                && !RanThroughAgent
+                && !CancellationToken.IsCancellationRequested;
             FailedBecauseApplicationRunning = false;
             FailedBecauseUpdateNotSupported = false;
             FailureChangedPackage = false;

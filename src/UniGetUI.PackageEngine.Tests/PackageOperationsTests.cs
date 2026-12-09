@@ -2527,7 +2527,8 @@ public sealed class PackageOperationsTests
 
     private sealed class ControlledManagedOperationHelper(
         TestPackageManager manager,
-        Func<IPackage, CancellationToken, Task> perform
+        Func<IPackage, CancellationToken, Task> perform,
+        Action<IPackage>? onParameters = null
     ) : BasePkgOperationHelper(manager), IManagedPackageOperationHelper
     {
         public async Task<OperationVeredict?> TryPerformAsync(
@@ -2547,7 +2548,11 @@ public sealed class PackageOperationsTests
             IPackage package,
             InstallOptions options,
             OperationType operation
-        ) => [];
+        )
+        {
+            onParameters?.Invoke(package);
+            return [];
+        }
 
         protected override OperationVeredict _getOperationResult(
             IPackage package,
@@ -4386,6 +4391,8 @@ public sealed class PackageOperationsTests
                     routeSeenByTheManager = OperationRoute.ThroughAgent;
                     // Something only the local path needs, such as elevation after access denied.
                     package.OverridenOptions.RunAsAdministrator = true;
+                    // What the run established about the package, which its success handler records.
+                    package.OverridenOptions.Scope = PackageScope.Machine;
                     return Task.CompletedTask;
                 }));
             })
@@ -4405,6 +4412,7 @@ public sealed class PackageOperationsTests
             Assert.False(routeSeenByTheManager);
             Assert.Null(OperationRoute.ThroughAgent);
             Assert.Null(package.OverridenOptions.RunAsAdministrator);
+            Assert.Equal(PackageScope.Machine, package.OverridenOptions.Scope);
         }
         finally
         {
@@ -4456,6 +4464,236 @@ public sealed class PackageOperationsTests
             PackageOperation.BrokerStatusPollIntervalMs = originalPollInterval;
             PackageOperation.BrokerOperationTimeout = originalOperationTimeout;
             PackageOperation.BrokerUnresolvedOperationWait = originalUnresolvedWait;
+        }
+    }
+
+    [Fact]
+    public async Task AnAgentThatCannotBeReachedDoesNotEndTheWaitForAnOperationItMayStillRun()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        int originalPollInterval = PackageOperation.BrokerStatusPollIntervalMs;
+        TimeSpan originalOperationTimeout = PackageOperation.BrokerOperationTimeout;
+        TimeSpan originalUnresolvedWait = PackageOperation.BrokerUnresolvedOperationWait;
+        string managerName = "Chocolatey";
+        var transport = new ScriptedBrokerTransport { StatusAfterCancel = BrokerApiOperationStatus.Running };
+        var manager = new PackageManagerBuilder()
+            .WithName(managerName)
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .ConfigureCapabilities(capabilities => capabilities with { SerializesOperations = true })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => false;
+        PackageOperation.BrokerStatusPollIntervalMs = 5;
+        PackageOperation.BrokerOperationTimeout = TimeSpan.FromMilliseconds(200);
+        PackageOperation.BrokerUnresolvedOperationWait = TimeSpan.FromSeconds(30);
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(PackageOperation.ManagerIsBusyForTests(managerName));
+
+            // A broker that cannot be reached may still be running the operation.
+            transport.FailStatusQueries = true;
+            int queries = transport.StatusQueryCount;
+            await WaitForConditionAsync(() => transport.StatusQueryCount > queries + 3);
+            Assert.True(PackageOperation.ManagerIsBusyForTests(managerName));
+
+            transport.FailStatusQueries = false;
+            transport.StatusAfterCancel = BrokerApiOperationStatus.Completed;
+            await WaitForConditionAsync(() => !PackageOperation.ManagerIsBusyForTests(managerName));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+            PackageOperation.BrokerStatusPollIntervalMs = originalPollInterval;
+            PackageOperation.BrokerOperationTimeout = originalOperationTimeout;
+            PackageOperation.BrokerUnresolvedOperationWait = originalUnresolvedWait;
+        }
+    }
+
+    [Fact]
+    public async Task AnAgentRequestWhoseAnswerWasLostKeepsItsManagerBusyForTheBoundedWait()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        TimeSpan originalUnresolvedWait = PackageOperation.BrokerUnresolvedOperationWait;
+        string managerName = "Chocolatey";
+        var transport = new ScriptedBrokerTransport { DropConnectionOnExecute = true };
+        var manager = new PackageManagerBuilder()
+            .WithName(managerName)
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .ConfigureCapabilities(capabilities => capabilities with { SerializesOperations = true })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => false;
+        PackageOperation.BrokerUnresolvedOperationWait = TimeSpan.FromMilliseconds(500);
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(
+                package, new InstallOptions { RunAsAdministrator = true });
+            OperationVeredict veredict =
+                await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(OperationVeredict.Failure, veredict);
+            // There is no operation id to ask about: only the bounded wait ends it.
+            Assert.True(PackageOperation.ManagerIsBusyForTests(managerName));
+            await WaitForConditionAsync(() => !PackageOperation.ManagerIsBusyForTests(managerName));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+            PackageOperation.BrokerUnresolvedOperationWait = originalUnresolvedWait;
+        }
+    }
+
+    [Fact]
+    public async Task ARetryHereThatNowNeedsElevationFailsForAUserWhoCannotApproveIt()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        int localRuns = 0;
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(m, (package, _) =>
+                {
+                    localRuns++;
+                    // What Chocolatey learns when access is denied, before it retries.
+                    package.OverridenOptions.RunAsAdministrator = true;
+                    return Task.CompletedTask;
+                }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => false;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            OperationVeredict first =
+                await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(OperationVeredict.Success, first);
+            Assert.Equal(1, localRuns);
+
+            // The automatic retry keeps the run's route, and now needs elevation.
+            OperationVeredict retry =
+                await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(OperationVeredict.Failure, retry);
+            Assert.Equal(1, localRuns);
+            Assert.Equal(CoreTools.Translate("The operation needs administrator privileges"), operation.Metadata.FailureTitle);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
+    public async Task ARequestThatNeedsElevationOnlyWhenBuiltHereStaysWithTheAgentForAStandardUser()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        int localRuns = 0;
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m,
+                    (_, _) =>
+                    {
+                        localRuns++;
+                        return Task.CompletedTask;
+                    },
+                    // Like WinGet's portable links: elevated only when built for the local route.
+                    package =>
+                    {
+                        if (OperationRoute.ThroughAgent is false)
+                            package.OverridenOptions.RunAsAdministrator = true;
+                    }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => false;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            OperationVeredict veredict =
+                await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.Equal(OperationVeredict.Failure, veredict);
+            Assert.Equal(0, localRuns);
+            Assert.Contains("/v1/package-operations/execute", transport.RequestedPaths);
+            // The probe of the local command leaves the Agent's request as it was.
+            Assert.Null(package.OverridenOptions.RunAsAdministrator);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
+    public async Task AnUpdateBuiltForTheLocalRouteLeavesUninstallPreviousToTheAgent()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var transport = new ScriptedBrokerTransport();
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        try
+        {
+            InitializeLoaders();
+            await InstalledPackagesLoader.Instance.AddForeign(
+                new PackageBuilder().WithManager(manager).WithId("Contoso.Test").WithVersion("0.9.0").Build());
+            using var operation = new BrokerProbingUpdatePackageOperation(
+                package, new InstallOptions { UninstallPreviousVersionsOnUpdate = true });
+            var uninstall = Assert.Single(
+                GetInnerOperations(operation, "PostOperations"),
+                inner => inner.Operation is UninstallPackageOperation);
+            Assert.True(operation.RunsFixedPostOperationForTests(uninstall));
+
+            // Delegation turned on after the update was queued: the Agent runs it.
+            Settings.Set(Settings.K.UseAgentBroker, true);
+            await operation.InvokeRefusalBeforeStartForTests();
+
+            Assert.False(operation.RunsFixedPostOperationForTests(uninstall));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
         }
     }
 
@@ -5275,6 +5513,15 @@ public sealed class PackageOperationsTests
         public IReadOnlyList<InnerOperation> RunPostOperationsForTests() => GetRunPostOperations();
     }
 
+    private sealed class BrokerProbingUpdatePackageOperation(IPackage package, InstallOptions options)
+        : UpdatePackageOperation(package, options, IgnoreParallelInstalls: true)
+    {
+        public Task<string?> InvokeRefusalBeforeStartForTests() => RefusalBeforeStartAsync();
+
+        public bool RunsFixedPostOperationForTests(InnerOperation postOperation) =>
+            RunsFixedPostOperation(postOperation);
+    }
+
     private sealed class FakeBrokerTransport(bool healthy) : IBrokerTransport
     {
         public List<string> RequestedPaths { get; } = [];
@@ -5345,6 +5592,9 @@ public sealed class PackageOperationsTests
         /// <summary>When set, the connection drops while the execute request is being sent.</summary>
         public bool DropConnectionOnExecute { get; set; }
 
+        /// <summary>When set, status queries fail as if the broker could not be reached.</summary>
+        public bool FailStatusQueries { get; set; }
+
         private bool cancelReceived;
 
         public BrokerTransportKind Kind => BrokerTransportKind.HttpNamedPipe;
@@ -5414,6 +5664,14 @@ public sealed class PackageOperationsTests
         {
             StatusQueryCount++;
             OnStatusQueried?.Invoke();
+            if (FailStatusQueries)
+            {
+                throw new BrokerClientException(
+                    BrokerClientErrorKind.BrokerUnavailable,
+                    "Simulated broker outage",
+                    "/v1/package-operations/get-status");
+            }
+
             BrokerApiOperationStatus status =
                 cancelReceived || StatusScript.Count == 0
                     ? StatusAfterCancel

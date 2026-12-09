@@ -67,7 +67,18 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         _applyingFromStatus = false;
     }
 
+    /// <summary>
+    /// Refreshes at the user's request and announces the result, since it may change only the
+    /// detail under a title that stays the same.
+    /// </summary>
     [RelayCommand]
+    internal async Task RefreshAndAnnounceAsync()
+    {
+        await RefreshAsync();
+        string message = string.IsNullOrEmpty(StatusDetail) ? StatusTitle : $"{StatusTitle}. {StatusDetail}";
+        _announce(message, AutomationLiveSetting.Polite);
+    }
+
     public async Task RefreshAsync()
     {
         long generation = Interlocked.Increment(ref _refreshGeneration);

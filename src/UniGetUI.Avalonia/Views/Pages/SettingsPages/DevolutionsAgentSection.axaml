@@ -54,7 +54,7 @@
                     <ProgressBar IsIndeterminate="True" Width="60" VerticalAlignment="Center"
                                  IsVisible="{Binding IsLoading}"/>
                     <Button x:Name="RefreshAgentStatusButton"
-                            Command="{Binding RefreshCommand}"
+                            Command="{Binding RefreshAndAnnounceCommand}"
                             Content="{t:Translate Refresh}"
                             IsEnabled="{Binding !IsLoading}"
                             automation:AutomationProperties.Name="{t:Translate Refresh the Devolutions Agent status}"/>

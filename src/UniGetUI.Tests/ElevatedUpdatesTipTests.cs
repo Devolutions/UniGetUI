@@ -91,6 +91,17 @@ public sealed class ElevatedUpdatesTipTests
     }
 
     [Fact]
+    public void AnUpdateRetriedWithoutArchitectureAndScopeIsNotOne()
+    {
+        // The policy would be asked about a request with neither, which no fresh update sends.
+        var package = Update();
+        package.OverridenOptions.WinGet_DropArchAndScope = true;
+        using var operation = new UpdatePackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        Assert.False(ElevatedUpdatesTip.IsPlainUpdate(operation));
+    }
+
+    [Fact]
     public void AnUpdateThatUninstallsFirstIsNotOne()
     {
         // The Agent never uninstalls before updating, so delegating changes what this update does.

@@ -124,6 +124,13 @@ public static class ElevatedUpdatesRule
                 rule.Enabled && !IsManagedRule(rule) && AllowsEveryPlainUpdate(rule)) is { } covering)
             return new(ElevatedUpdatesPolicyState.AllowedByOtherRule, covering.Id, auditMode, outsideValidity, edited);
 
+        // Two rules may share the work, one for standard requests and one for elevated ones.
+        List<PolicyEditorDraftRule> otherAllows = [.. policy.Rules.Where(rule =>
+            rule.Enabled && !IsManagedRule(rule) && rule.Decision == Decision.Allow)];
+        if (otherAllows.FirstOrDefault(rule => CoversEveryPlainUpdate(rule.Match, Elevation.Elevated)) is { } elevatedAllow
+            && otherAllows.Any(rule => CoversEveryPlainUpdate(rule.Match, Elevation.Standard)))
+            return new(ElevatedUpdatesPolicyState.AllowedByOtherRule, elevatedAllow.Id, auditMode, outsideValidity, edited);
+
         if (policy.Enforcement.DefaultDecision == Decision.Allow)
             return new(ElevatedUpdatesPolicyState.AllowedByDefault, null, auditMode, outsideValidity, edited);
 

@@ -29,6 +29,12 @@ public sealed record ElevatedUpdatesStatus(
         Inspection.State is not (ElevatedUpdatesPolicyState.NotAllowed or ElevatedUpdatesPolicyState.BlockedByRule);
 
     /// <summary>
+    /// The policy allows these updates and is in force today: outside its validity dates the Agent
+    /// refuses everything, whatever its rules allow.
+    /// </summary>
+    public bool AllowedInEffect => AllowedByPolicy && !Inspection.OutsideValidityWindow;
+
+    /// <summary>
     /// Something in the policy outranks the setting: a Deny rule that denies these updates, audit
     /// mode, under which delegating lets through far more than plain updates, or validity dates
     /// that today falls outside of, under which the Agent refuses everything.
@@ -37,10 +43,11 @@ public sealed record ElevatedUpdatesStatus(
         ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(Inspection) is not null;
 
     /// <summary>
-    /// Updates run through the Agent, and its policy lets elevated ones through. With elevation
-    /// prohibited, UniGetUI asks the Agent for no elevated update at all: it is not on.
+    /// Updates run through the Agent, and its policy, in force today, lets elevated ones through.
+    /// With elevation prohibited, UniGetUI asks the Agent for no elevated update at all: it is not
+    /// on. A managed rule in a policy outside its validity dates is removed in the policy editor.
     /// </summary>
-    public bool IsOn => AllowedByPolicy && DelegationEnabled && !ElevationProhibited;
+    public bool IsOn => AllowedInEffect && DelegationEnabled && !ElevationProhibited;
 
     public bool CanTurnOn =>
         !IsOn && !ElevationProhibited && AgentAvailable && !PolicyPreventsTurningOn && (AllowedByPolicy || CanWritePolicy);
@@ -181,6 +188,11 @@ public sealed class ElevatedUpdatesSetting
             if (outcome.Status != ElevatedUpdatesChangeStatus.Applied)
                 return outcome;
         }
+
+        // Elevation may have been prohibited while the policy was read or written: delegating then
+        // would report it on while UniGetUI asks the Agent for no elevated update.
+        if (_getElevationProhibited())
+            return new(ElevatedUpdatesChangeStatus.Failed, DescribeElevationProhibited());
 
         _setDelegation(true);
         return new(ElevatedUpdatesChangeStatus.Applied);

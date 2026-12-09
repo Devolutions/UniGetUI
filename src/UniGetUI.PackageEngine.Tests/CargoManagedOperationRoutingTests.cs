@@ -94,7 +94,8 @@ public sealed class CargoManagedOperationRoutingTests
         try
         {
             var manager = new ManagedCargo();
-            using var operation = CreateOperation(manager, "fixture-tool");
+            // An elevated request: anyone may run one that needs no elevation here.
+            using var operation = CreateOperation(manager, "fixture-tool", elevated: true);
             Assert.Equal(OperationVeredict.Failure, await operation.Run());
             Assert.Empty(manager.Helper.Calls);
             Assert.False(operation.ProcessWasStarted);
@@ -109,10 +110,13 @@ public sealed class CargoManagedOperationRoutingTests
         }
     }
 
-    private static ProbeOperation CreateOperation(ManagedCargo manager, string id) =>
-        new(new PackageBuilder().WithManager(manager).WithId(id).WithVersion("1.2.3").Build());
+    private static ProbeOperation CreateOperation(ManagedCargo manager, string id, bool elevated = false) =>
+        new(
+            new PackageBuilder().WithManager(manager).WithId(id).WithVersion("1.2.3").Build(),
+            new InstallOptions { RunAsAdministrator = elevated });
 
-    private sealed class ProbeOperation(IPackage package) : InstallPackageOperation(package, new InstallOptions(), true)
+    private sealed class ProbeOperation(IPackage package, InstallOptions options)
+        : InstallPackageOperation(package, options, true)
     {
         internal Task<OperationVeredict> Run() => PerformOperation();
         internal bool ProcessWasStarted => process.StartInfo.FileName != ""

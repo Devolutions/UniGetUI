@@ -433,17 +433,41 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
-    public async Task TurningOnWritesBackAManagedRuleAnAdministratorEdited()
+    public async Task TurningOnDoesNotReplaceAManagedRuleAnAdministratorEdited()
     {
+        // Narrowed to WinGet, but it may allow something else for it: replacing it would lose that.
         PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());
         policy.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Match.Managers = [ManagerName.Winget];
         var harness = new Harness(Active(policy));
 
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
         ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
 
-        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
-        Assert.Equal(1, harness.Write.CallCount);
+        Assert.False(status.CanTurnOn);
+        Assert.Contains(ElevatedUpdatesRule.RuleId, DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(0, harness.Write.CallCount);
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task AManagedRuleEditedToAllowMoreIsTheAdministratorsAndIsNeverRemoved()
+    {
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());
+        policy.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Match.Operations =
+            [Operation.Install, Operation.Update, Operation.Uninstall];
+        var harness = new Harness(Active(policy)) { Delegation = true };
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOffAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesPolicyState.AllowedByOtherRule, status.Inspection.State);
+        Assert.True(status.IsOn);
+        Assert.False(status.CanTurnOff);
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(0, harness.Write.CallCount);
         Assert.True(harness.Delegation);
+        Assert.Single(ElevatedUpdatesRule.WithoutRule(policy).Rules, rule => rule.Id == ElevatedUpdatesRule.RuleId);
     }
 
     [Fact]

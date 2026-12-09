@@ -70,7 +70,7 @@
             <settings:SettingsCard.Description>
                 <StackPanel Spacing="4">
                     <TextBlock Classes="help"
-                               Text="{t:Translate 'Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. Installing and uninstalling still ask. Changing this setting asks for administrator approval once.'}"/>
+                               Text="{t:Translate Text='Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. On an administrator account, installing and uninstalling still ask; on a standard account, the Agent refuses them unless its policy allows them. Changing this setting asks for administrator approval once.'}"/>
                     <TextBlock x:Name="ElevatedUpdatesNoteText" Classes="help"
                                Text="{Binding ElevatedUpdatesNote}" IsVisible="{Binding HasElevatedUpdatesNote}"/>
                     <TextBlock x:Name="ElevatedUpdatesErrorText" Classes="validation-error"

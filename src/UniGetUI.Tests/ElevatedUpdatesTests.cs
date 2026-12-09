@@ -735,6 +735,77 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal("The policy is too large for Devolutions Agent.", ElevatedUpdatesPolicyService.DescribeRejectedDraft(transport));
     }
 
+    [Fact]
+    public void AManagedRuleWhoseConstraintsWereRemovedIsTheAdministrators()
+    {
+        PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());
+        policy.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Constraints = null;
+
+        ElevatedUpdatesInspection inspection = ElevatedUpdatesRule.Inspect(policy);
+
+        Assert.Equal(ElevatedUpdatesPolicyState.AllowedByOtherRule, inspection.State);
+        Assert.False(ElevatedUpdatesRule.HasManagedRule(policy));
+    }
+
+    [Fact]
+    public async Task TurningOffRemovesTheManagedRuleEvenWhileADenyRuleHidesIt()
+    {
+        // Removing the Deny rule later would otherwise bring the updates back.
+        PolicyEditorDraftRule denyAll = DenyRule("deny-updates");
+        denyAll.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft(denyAll)))) { Delegation = true };
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Policy.SetAllowedAsync(false, CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        PolicyDraftDocument written = PolicyDraftDocument.ParseJson(harness.Write.LastRequest!.Draft.GetRawText());
+        Assert.Equal(["deny-updates"], written.Rules.Select(rule => rule.Id));
+    }
+
+    [Fact]
+    public async Task AllowingWritesNothingWhenAnotherRuleAlreadyAllowsTheUpdates()
+    {
+        var harness = new Harness(Active(Draft(AllowRule("allow-everything"))));
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Policy.SetAllowedAsync(true, CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        Assert.Equal(0, harness.Validation.CallCount);
+        Assert.Equal(0, harness.Write.CallCount);
+    }
+
+    [Fact]
+    public async Task AReadOnlyPolicyThatAlreadyAllowsTheUpdatesNeedsNoWrite()
+    {
+        PolicyManagementSnapshot readOnly = Active(ElevatedUpdatesRule.WithRule(Draft()));
+        readOnly.WriteCapability = PolicyWriteCapability.ReadOnly;
+        var harness = new Harness(readOnly);
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Policy.SetAllowedAsync(true, CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        Assert.Equal(0, harness.Validation.CallCount);
+    }
+
+    [Fact]
+    public async Task ChangingTheSettingTellsEveryViewToReadItAgain()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        int changes = 0;
+        EventHandler onChanged = (_, _) => changes++;
+        ElevatedUpdatesSetting.Changed += onChanged;
+        try
+        {
+            await harness.Setting.TurnOnAsync(CancellationToken.None);
+        }
+        finally
+        {
+            ElevatedUpdatesSetting.Changed -= onChanged;
+        }
+
+        Assert.True(changes >= 1);
+    }
+
     // ---- Helpers ---------------------------------------------------------------------------
 
     private static PolicyEditorDraftDocument Draft(params PolicyEditorDraftRule[] rules)

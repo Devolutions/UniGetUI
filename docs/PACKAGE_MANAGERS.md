@@ -124,7 +124,8 @@ WinGet comes first, and the Microsoft Store manager fills the gaps:
 - **Installed Packages:** an app WinGet lists is shown under **WinGet** only, which can uninstall
   it. The Microsoft Store manager shows the Store apps WinGet does not list.
 - **Software Updates:** a Store update is shown under **Microsoft Store** unless WinGet offers an
-  update for the same app, so Store apps WinGet cannot update still get theirs.
+  update for the same app, so Store apps WinGet cannot update still get theirs. The Store's update
+  is compared with WinGet's directly as well, so this holds when the Store's installed list failed.
 - WinGet never hides anything. When WinGet is disabled or not ready, or its list failed or has not
   been loaded, the Microsoft Store manager hides nothing either.
 

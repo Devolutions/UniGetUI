@@ -341,10 +341,16 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
         foreach (StoreUpdateItem item in items)
         {
             // An update WinGet already offers stays WinGet's; any other Store update is offered
-            // here, even for an app the Installed page shows under WinGet.
+            // here, even for an app the Installed page shows under WinGet. The update row is
+            // compared too, for when `store installed` failed or does not name the app the same.
             StoreInstalledApp? installed = snapshot.Find(item.UpdateId, item.Name);
-            if (installed is not null && IsListedByWinGet(installed, wingetUpdates))
+            if (
+                (installed is not null && IsListedByWinGet(installed, wingetUpdates))
+                || IsOfferedByWinGet(item, wingetUpdates)
+            )
+            {
                 continue;
+            }
 
             string packageId =
                 installed?.PackageId
@@ -384,8 +390,15 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
         lock (_snapshotLock)
         {
             DateTime now = UtcNow();
-            if (!refresh && _snapshot is { } cached && now - _snapshotTakenAt < InstalledSnapshotLifetime)
+            // A failed listing is not reused: the next caller tries `store installed` again.
+            if (
+                !refresh
+                && _snapshot is { Succeeded: true } cached
+                && now - _snapshotTakenAt < InstalledSnapshotLifetime
+            )
+            {
                 return cached;
+            }
 
             _snapshot = BuildInstalledSnapshot();
             _snapshotTakenAt = UtcNow();
@@ -510,6 +523,51 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
         }
 
         return false;
+    }
+
+    /// <summary>Whether WinGet offers this Store update, judged from the update row alone.</summary>
+    private static bool IsOfferedByWinGet(StoreUpdateItem item, IReadOnlyList<IPackage>? wingetUpdates)
+    {
+        if (wingetUpdates is null)
+            return false;
+
+        foreach (IPackage row in wingetUpdates)
+        {
+            if (IsSameUpdate(item, row))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a WinGet update row is this Store update: by package family name or Product ID when
+    /// both name one, else by display name and a version the two rows share.
+    /// </summary>
+    internal static bool IsSameUpdate(StoreUpdateItem item, IPackage wingetRow)
+    {
+        string id = wingetRow.Id.Trim();
+        string? target = item.UpdateId?.Trim();
+
+        if (MsixFamilyName(id) is { } familyName && MicrosoftStoreCatalog.IsPackageFamilyName(target))
+            return string.Equals(familyName, target, StringComparison.OrdinalIgnoreCase);
+
+        if (StoreProductIds.IsProductId(id) && StoreProductIds.IsProductId(target))
+            return string.Equals(id, target, StringComparison.OrdinalIgnoreCase);
+
+        bool sharesAVersion = ((string?[])[item.CurrentVersion, item.NewVersion]).Any(version =>
+            version?.Trim() is { Length: > 0 } v
+            && (
+                string.Equals(v, wingetRow.VersionString.Trim(), StringComparison.OrdinalIgnoreCase)
+                || string.Equals(v, wingetRow.NewVersionString.Trim(), StringComparison.OrdinalIgnoreCase)
+            )
+        );
+        if (!sharesAVersion)
+            return false;
+
+        string storeName = InstalledAppxIndex.NormalizeName(item.Name);
+        return (storeName.Length > 0 && storeName == InstalledAppxIndex.NormalizeName(wingetRow.Name))
+            || NamesMatch(item.Name, wingetRow.Name);
     }
 
     private static IReadOnlyList<IPackage>? PeerRows(Func<TimeSpan, IReadOnlyList<IPackage>?> rows)

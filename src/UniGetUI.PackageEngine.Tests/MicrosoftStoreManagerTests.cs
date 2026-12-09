@@ -854,6 +854,89 @@ public sealed class MicrosoftStoreManagerTests
     }
 
     [Fact]
+    public void AnUpdateWinGetOffersIsLeftOutEvenWhenTheInstalledListFailed()
+    {
+        RunWithIsolatedSettings(() =>
+        {
+            const string updatesOutput = """
+                Checking for updates…
+
+                ┌──────────────────────┬──────────────────────┬───────────────────┬────────────┐
+                │ Name                 │ Publisher            │ Version           │ Date       │
+                ├──────────────────────┼──────────────────────┼───────────────────┼────────────┤
+                │ Discord              │ Discord, Inc.        │ 1.0.9280          │ 2026-12-07 │
+                │ OBS Studio           │ OBS Project          │ 33.0.2            │ 2026-12-07 │
+                └──────────────────────┴──────────────────────┴───────────────────┴────────────┘
+                """;
+            int installedRuns = 0;
+            (List<string> Output, string Error, int ExitCode)? FailingInstalled()
+            {
+                installedRuns++;
+                return (["Loading installed applications…", "", "Error: The Store service is unavailable."], "", 0);
+            }
+
+            var store = CreateManager(
+                args =>
+                    args switch
+                    {
+                        ["installed"] => FailingInstalled(),
+                        ["updates"] => (Lines(updatesOutput), "", 0),
+                        _ => null,
+                    },
+                RealMsixPackages,
+                RealFamilyLookup
+            );
+            store.WinGetUpdateRows = _ =>
+            [
+                new PackageBuilder()
+                    .WithManager(store)
+                    .WithName("Discord")
+                    .WithId("XPDC2RH70K22MN")
+                    .WithVersion("1.0.9271")
+                    .WithNewVersion("1.0.9280")
+                    .Build(),
+            ];
+
+            // Nothing is known about the installed apps, but WinGet's Discord update has the same
+            // name and new version: only OBS Studio is offered here.
+            Assert.Equal(["OBS Studio"], store.GetAvailableUpdates().Select(p => p.Id));
+
+            // The failed listing is not reused by the next update check.
+            store.GetAvailableUpdates();
+            Assert.Equal(2, installedRuns);
+        });
+    }
+
+    [Fact]
+    public void AStoreUpdateRowIsMatchedToWinGetsByIdentityThenByNameAndVersion()
+    {
+        var store = new MicrosoftStore();
+        IPackage Row(string id, string name, string version, string newVersion) =>
+            new PackageBuilder().WithManager(store).WithId(id).WithName(name).WithVersion(version).WithNewVersion(newVersion).Build();
+        StoreUpdateItem Item(string name, string? updateId, string? current, string? next) =>
+            new(name, updateId, "", current, next, "");
+
+        // By package family name or Product ID, whatever the names and versions.
+        Assert.True(
+            MicrosoftStore.IsSameUpdate(
+                Item("Spotify", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0", null, null),
+                Row(@"MSIX\SpotifyAB.SpotifyMusic_1.312.2781.0_x64__zpdnekdrzrea0", "Spotify Music", "1.312.2781.0", "1.313.0.0")
+            )
+        );
+        Assert.False(
+            MicrosoftStore.IsSameUpdate(
+                Item("Discord", "XPDC2RH70K22MN", "1.0.9271", "1.0.9280"),
+                Row("XP8K0HKJFRXGCK", "Discord", "1.0.9271", "1.0.9280")
+            )
+        );
+
+        // Otherwise by name, and only with a version both rows report.
+        Assert.True(MicrosoftStore.IsSameUpdate(Item("CrystalDiskInfo", null, "9.9.5", null), Row("XP8BTFNM0T53BJ", "CrystalDiskInfo 9.9.5", "9.9.5", "9.9.6")));
+        Assert.False(MicrosoftStore.IsSameUpdate(Item("Discord", null, "1.0.9300", null), Row("XPDC2RH70K22MN", "Discord", "1.0.9271", "1.0.9280")));
+        Assert.False(MicrosoftStore.IsSameUpdate(Item("OBS Studio", null, "1.0.9280", null), Row("XPDC2RH70K22MN", "Discord", "1.0.9271", "1.0.9280")));
+    }
+
+    [Fact]
     public void IdentityMapKeepsTheMostRecentlyUsedEntriesAndRetriesAFailedSave()
     {
         string folder = Path.Combine(Path.GetTempPath(), nameof(MicrosoftStoreManagerTests), Guid.NewGuid().ToString("N"));

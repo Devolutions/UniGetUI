@@ -37,11 +37,11 @@ public sealed class ElevatedUpdatesTipTests
         // Without a valid policy the Agent refuses to evaluate anything: asking it would fail.
         bool asked = false;
 
-        bool offered = await ElevatedUpdatesTip.MayOfferAsync(
+        ElevatedUpdatesTip.TipOffer offered = await ElevatedUpdatesTip.MayOfferAsync(
             StatusWith(PolicyEditorTestFixtures.BuildMissingManagement()),
             () => { asked = true; throw new InvalidOperationException("The Agent has no policy."); });
 
-        Assert.True(offered);
+        Assert.Equal(ElevatedUpdatesTip.TipOffer.Offer, offered);
         Assert.False(asked);
     }
 
@@ -51,8 +51,24 @@ public sealed class ElevatedUpdatesTipTests
         var status = StatusWith(PolicyEditorTestFixtures.BuildActiveManagement());
         Assert.True(status.CanTurnOn);
 
-        Assert.False(await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(true)));
-        Assert.True(await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(false)));
+        Assert.Equal(ElevatedUpdatesTip.TipOffer.NotForThisPackage, await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(true)));
+        Assert.Equal(ElevatedUpdatesTip.TipOffer.Offer, await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(false)));
+    }
+
+    [Fact]
+    public async Task ASwitchThatCannotBeTurnedOnIsAskedAboutAgainLaterWithoutAskingThePolicy()
+    {
+        bool asked = false;
+        var status = new ElevatedUpdatesStatus(
+            new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.AgentUnavailable),
+            PolicyWriteElevationEligibility.Eligible,
+            ElevatedUpdatesRule.Inspect(null),
+            DelegationEnabled: false);
+        Assert.False(status.CanTurnOn);
+
+        Assert.Equal(ElevatedUpdatesTip.TipOffer.NotNow, await ElevatedUpdatesTip.MayOfferAsync(
+            status, () => { asked = true; return Task.FromResult(false); }));
+        Assert.False(asked);
     }
 
     [Fact]

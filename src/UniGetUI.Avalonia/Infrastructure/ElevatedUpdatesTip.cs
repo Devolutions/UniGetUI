@@ -12,6 +12,7 @@ using UniGetUI.PackageEngine.AgentBroker;
 using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Operations;
+using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageOperations;
 
 namespace UniGetUI.Avalonia.Infrastructure;
@@ -103,10 +104,22 @@ internal static class ElevatedUpdatesTip
         {
             var setting = new ElevatedUpdatesSetting();
             ElevatedUpdatesStatus status = await setting.ReadAsync(CancellationToken.None);
-            if (!await MayOfferAsync(status, () => PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
-                    operation.Package, operation.Options, CancellationToken.None)))
+            // The next update runs with the saved options, not with a one-off choice this one
+            // may have carried ("Update as administrator", "Retry as administrator").
+            TipOffer offer = await MayOfferAsync(status, async () =>
+            {
+                var saved = await InstallOptionsFactory.LoadApplicableAsync(operation.Package);
+                return await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(operation.Package, saved, CancellationToken.None);
+            });
+            if (offer is TipOffer.NotNow)
             {
                 LookAgainLater();
+                return;
+            }
+            if (offer is TipOffer.NotForThisPackage)
+            {
+                // Only this package is denied: another update may still get the tip, now.
+                Interlocked.Exchange(ref _checking, 0);
                 return;
             }
 
@@ -130,13 +143,29 @@ internal static class ElevatedUpdatesTip
 
     /// <summary>
     /// Whether the tip may be offered: the setting can be turned on, and no rule denies the update
-    /// that just ran, which would make its next one fail once the Agent runs them. A later update
-    /// of another package may still get it. Without an active policy there is no rule to deny it,
-    /// and the Agent evaluates nothing, so it is not asked.
+    /// that just ran, which would make its next one fail once the Agent runs them. A rule denying
+    /// that package concerns it alone: another update may still get the tip. Without an active
+    /// policy there is no rule to deny it, and the Agent evaluates nothing, so it is not asked.
     /// </summary>
-    internal static async Task<bool> MayOfferAsync(ElevatedUpdatesStatus status, Func<Task<bool>> policyDeniesThisUpdate) =>
-        status.CanTurnOn
-        && (status.Snapshot?.State != PolicyManagementState.Active || !await policyDeniesThisUpdate());
+    internal static async Task<TipOffer> MayOfferAsync(ElevatedUpdatesStatus status, Func<Task<bool>> policyDeniesThisUpdate)
+    {
+        if (!status.CanTurnOn)
+            return TipOffer.NotNow;
+        if (status.Snapshot?.State == PolicyManagementState.Active && await policyDeniesThisUpdate())
+            return TipOffer.NotForThisPackage;
+        return TipOffer.Offer;
+    }
+
+    internal enum TipOffer
+    {
+        Offer,
+
+        /// <summary>The setting cannot be turned on: asked again after a while.</summary>
+        NotNow,
+
+        /// <summary>The policy denies this package's updates: another package's update may get it.</summary>
+        NotForThisPackage,
+    }
 
     private static void LookAgainLater()
     {

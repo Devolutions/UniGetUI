@@ -2455,6 +2455,9 @@ namespace UniGetUI.PackageEngine.Operations
                 options,
                 OperationType.Update,
                 GetBrokerInstallLocation(package, options, OperationType.Update));
+            // A later update installs a later version: unknown, so a rule limited to some versions
+            // is asked about too, rather than judged by the version just installed.
+            request.Package.Version = null;
             // An update that starts unelevated (Chocolatey) is retried elevated: both are asked.
             bool startsElevated = await AgentUpdateStartsElevatedAsync(package, options);
             bool[] elevations = startsElevated ? [true] : [false, true];

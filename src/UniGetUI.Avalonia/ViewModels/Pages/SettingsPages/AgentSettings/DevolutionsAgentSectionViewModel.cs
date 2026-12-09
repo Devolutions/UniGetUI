@@ -229,9 +229,12 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
 
         return status.Management.Status switch
         {
-            BrokerPolicyManagementStatus.AgentUnavailable or BrokerPolicyManagementStatus.BrokerNotRunning => (
+            BrokerPolicyManagementStatus.AgentUnavailable => (
                 CoreTools.Translate("Devolutions Agent is not running"),
                 CoreTools.Translate("Install or start Devolutions Agent to update apps without administrator prompts.")),
+            // The Agent may be running with its package broker disabled, or be a version without one.
+            BrokerPolicyManagementStatus.BrokerNotRunning =>
+                ToTuple(BrokerFailureDescriber.DescribeBrokerNotRunning()),
             BrokerPolicyManagementStatus.ClientRejected =>
                 ToTuple(BrokerFailureDescriber.DescribeClientRejected()),
             BrokerPolicyManagementStatus.ClientNotAuthorized =>

@@ -124,6 +124,24 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal("deny-updates", inspection.CoveringRuleId);
     }
 
+    [Fact]
+    public void ADenyRuleForStandardUpdatesBlocksThemToo()
+    {
+        // Chocolatey's update starts unelevated: denied there, it never reaches its elevated retry.
+        PolicyEditorDraftRule denyStandard = DenyRule("deny-standard-updates");
+        denyStandard.Match = new PolicyEditorDraftMatch
+        {
+            Operations = [Operation.Update],
+            ExecutionElevation = [Elevation.Standard],
+        };
+
+        ElevatedUpdatesInspection inspection = ElevatedUpdatesRule.Inspect(
+            ElevatedUpdatesRule.WithRule(Draft(denyStandard)));
+
+        Assert.Equal(ElevatedUpdatesPolicyState.BlockedByRule, inspection.State);
+        Assert.Equal("deny-standard-updates", inspection.CoveringRuleId);
+    }
+
     [Theory]
     [InlineData("*")]
     [InlineData("**")]
@@ -663,6 +681,22 @@ public sealed class ElevatedUpdatesTests
         Assert.True(harness.Delegation);
         Assert.False(section.IsApplying);
         Assert.True(section.DelegationEnabled);
+    }
+
+    [Fact]
+    public void ABrokerThatIsNotRunningIsNotReportedAsAStoppedAgent()
+    {
+        // The Agent may be running with its package broker disabled.
+        var status = new ElevatedUpdatesStatus(
+            new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.BrokerNotRunning),
+            PolicyWriteElevationEligibility.Eligible,
+            ElevatedUpdatesRule.Inspect(null),
+            DelegationEnabled: false);
+
+        (string title, string detail) = DevolutionsAgentSectionViewModel.DescribeStatus(status);
+
+        Assert.Equal("The Devolutions Agent package broker is not running", title);
+        Assert.Contains("package broker is enabled", detail, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -162,6 +162,16 @@ internal sealed class MicrosoftStorePkgDetailsHelper : BasePkgDetailsHelper
         _store.Identities.Save();
     }
 
+    /// <summary>
+    /// The icon cache accepts no JPEG, and a game often has only JPEG box art (no PNG logo), so
+    /// a Store CDN image is asked for as a 192px PNG, which the CDN converts and scales itself.
+    /// </summary>
+    internal static Uri AsPngIcon(Uri uri) =>
+        uri.Host.Equals("store-images.s-microsoft.com", StringComparison.OrdinalIgnoreCase)
+        && uri.Query.Length == 0
+            ? new Uri(uri.AbsoluteUri + "?format=png&w=192&h=192")
+            : uri;
+
     private static Uri BuildStorePageUri(string productId) =>
         new($"https://apps.microsoft.com/detail/{Uri.EscapeDataString(productId)}");
 
@@ -221,7 +231,7 @@ internal sealed class MicrosoftStorePkgDetailsHelper : BasePkgDetailsHelper
     {
         bool hasProductId = _store.TryGetProductId(package, out string productId);
         if (hasProductId && _store.Catalog.Get(productId)?.IconUri is { } uri)
-            return new CacheableIcon(uri);
+            return new CacheableIcon(AsPngIcon(uri));
 
         // Without a Product ID, or with no catalog icon, an installed MSIX app's own logo is on
         // disk; find the package without running `store show` once per row.

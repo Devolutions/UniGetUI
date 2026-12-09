@@ -31,6 +31,12 @@ public sealed partial class MicrosoftStore : PackageManager
 
     private const string StoreExecutableName = "store.exe";
 
+    /// <summary>
+    /// Opt-in: <c>store.exe</c> ships with the Store app on almost every Windows 11 machine, and most
+    /// of what it lists WinGet lists too, so it must not turn itself on for existing users.
+    /// </summary>
+    protected override bool IsEnabledByDefault => false;
+
     /// <summary>How long a details, icon or screenshot lookup may run <c>store.exe</c>.</summary>
     internal static readonly TimeSpan InteractiveCommandTimeout = TimeSpan.FromSeconds(30);
 
@@ -222,7 +228,7 @@ public sealed partial class MicrosoftStore : PackageManager
                 new Package(
                     item.Name,
                     item.ProductId,
-                    unknownVersion,
+                    item.PaidLabel ?? PriceLabel(item.Price, unknownVersion),
                     Properties.DefaultSource!,
                     this
                 )
@@ -231,6 +237,11 @@ public sealed partial class MicrosoftStore : PackageManager
 
         return packages;
     }
+
+    private static string PriceLabel(string? price, string unknownVersion) =>
+        MicrosoftStoreOutput.IsPaidPrice(price) ? price!.Trim()
+        : MicrosoftStoreOutput.IsFreePrice(price) ? CoreTools.Translate("Free")
+        : unknownVersion;
 
     private Package? TryResolveExactProduct(string productId, string unknownVersion)
     {
@@ -256,7 +267,7 @@ public sealed partial class MicrosoftStore : PackageManager
                 RememberUpdateTarget(resolvedId, shown.Pfn!);
             }
 
-            return new Package(shown.Name, resolvedId, unknownVersion, Properties.DefaultSource!, this);
+            return new Package(shown.Name, resolvedId, PriceLabel(shown.Price, unknownVersion), Properties.DefaultSource!, this);
         }
 
         StoreCatalogRecord? catalogRecord = Catalog.Get(productId);

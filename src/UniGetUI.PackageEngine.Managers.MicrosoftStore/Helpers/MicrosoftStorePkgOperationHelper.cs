@@ -82,6 +82,38 @@ internal sealed class MicrosoftStorePkgOperationHelper : BasePkgOperationHelper,
             : OperationVeredict.Failure;
     }
 
+    public override string? GetFailureExplanation(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    )
+    {
+        if (operation is not OperationType.Install)
+            return null;
+
+        if (MicrosoftStoreOutput.MentionsPurchaseRequired(processOutput))
+        {
+            return CoreTools.Translate(
+                "{0} must be bought in the Microsoft Store app before it can be installed",
+                package.Name
+            );
+        }
+
+        // store.exe does not always say why a paid app failed to install, and it has no way to
+        // ask whether the user owns it, so a failed paid install names the likely cause.
+        if (_store.TryGetSearchMetadata(package, out StoreSearchItem? item) && item?.PaidLabel is not null)
+        {
+            return CoreTools.Translate(
+                "{0} is a paid app. If you have not bought it, buy it in the Microsoft Store app, then install it again",
+                package.Name
+            );
+        }
+
+        return null;
+    }
+
     public async Task<OperationVeredict?> TryPerformAsync(
         IPackage package,
         InstallOptions options,

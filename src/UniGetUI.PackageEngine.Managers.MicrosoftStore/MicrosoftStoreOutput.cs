@@ -9,8 +9,17 @@ internal sealed record StoreSearchItem(
     string ProductId,
     string Publisher,
     string Categories,
-    string Price
-);
+    string Price,
+    bool GamePass = false
+)
+{
+    /// <summary>
+    /// What a search row shows in its version column: the price of a paid app, with
+    /// " · Game Pass" added when the app is included in it, or null for a free app.
+    /// </summary>
+    public string? PaidLabel =>
+        MicrosoftStoreOutput.IsPaidPrice(Price) ? (GamePass ? $"{Price.Trim()} · Game Pass" : Price.Trim()) : null;
+}
 
 internal sealed record StoreInstalledItem(
     string Name,
@@ -98,6 +107,7 @@ internal static partial class MicrosoftStoreOutput
         int publisherIdx = FindColumn(table.Headers, "publisher", "developer");
         int categoriesIdx = FindColumn(table.Headers, "categories", "category");
         int priceIdx = FindColumn(table.Headers, "price");
+        int gamePassIdx = FindColumn(table.Headers, "gamepass", "game pass");
 
         if (nameIdx < 0 || idIdx < 0)
             return [];
@@ -121,13 +131,26 @@ internal static partial class MicrosoftStoreOutput
                     ProductId: productId,
                     Publisher: Cell(row, publisherIdx),
                     Categories: Cell(row, categoriesIdx),
-                    Price: Cell(row, priceIdx)
+                    Price: Cell(row, priceIdx),
+                    GamePass: Cell(row, gamePassIdx).Equals("Yes", StringComparison.OrdinalIgnoreCase)
                 )
             );
         }
 
         return results;
     }
+
+    /// <summary>
+    /// True for a price the Store asks money for. An empty price is unknown, and the Store shows a
+    /// free app as "Free" or "Free (with free trial)".
+    /// </summary>
+    internal static bool IsFreePrice(string? price) =>
+        price?.Trim().StartsWith("Free", StringComparison.OrdinalIgnoreCase) == true;
+
+    internal static bool IsPaidPrice(string? price) =>
+        price is { Length: > 0 }
+        && price.Trim() is { Length: > 0 } trimmed
+        && !trimmed.StartsWith("Free", StringComparison.OrdinalIgnoreCase);
 
     internal static IReadOnlyList<StoreInstalledItem> ParseInstalled(IEnumerable<string> lines)
     {
@@ -380,8 +403,7 @@ internal static partial class MicrosoftStoreOutput
                 || line.StartsWith("Failed to ", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("Access is denied", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("Access denied", StringComparison.OrdinalIgnoreCase)
-                || line.Contains("requires purchase", StringComparison.OrdinalIgnoreCase)
-                || line.Contains("purchase required", StringComparison.OrdinalIgnoreCase)
+                || IsPurchaseRequiredLine(line)
                 || line.Contains('\u274C') // ❌
             )
             {
@@ -391,6 +413,13 @@ internal static partial class MicrosoftStoreOutput
 
         return OperationVeredict.Success;
     }
+
+    internal static bool MentionsPurchaseRequired(IReadOnlyList<string> processOutput) =>
+        processOutput.Any(line => IsPurchaseRequiredLine(StripAnsi(line)));
+
+    private static bool IsPurchaseRequiredLine(string line) =>
+        line.Contains("requires purchase", StringComparison.OrdinalIgnoreCase)
+        || line.Contains("purchase required", StringComparison.OrdinalIgnoreCase);
 
     private static BoxTable? ParseBoxTable(
         IEnumerable<string> lines,

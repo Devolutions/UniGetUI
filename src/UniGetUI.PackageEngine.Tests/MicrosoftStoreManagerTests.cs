@@ -465,7 +465,7 @@ public sealed class MicrosoftStoreManagerTests
             var searchPackages = manager.FindPackages("Visual Studio Code");
             Assert.Equal(6, searchPackages.Count);
             Assert.Equal("XP9KHM4BK9FZ7Q", searchPackages[1].Id);
-            Assert.Equal(CoreTools.Translate("Unknown"), searchPackages[1].VersionString);
+            Assert.Equal(CoreTools.Translate("Free"), searchPackages[1].VersionString);
 
             // Updates load before the Installed page: the installed listing is loaded for them.
             var updates = manager.GetAvailableUpdates();
@@ -967,6 +967,8 @@ public sealed class MicrosoftStoreManagerTests
         SecureSettings.TEST_SecureSettingsRootOverride = Path.Combine(testRoot, "SecureSettings");
         Directory.CreateDirectory(CoreData.UniGetUIUserConfigurationDirectory);
         Settings.ResetSettings();
+        // The manager is opt-in; these tests exercise it as a user who turned it on.
+        Settings.SetDictionaryItem(Settings.K.DisabledManagers, "MicrosoftStore", false);
 
         try
         {
@@ -1058,7 +1060,7 @@ public sealed class MicrosoftStoreManagerTests
         // Games add a sixth "Gamepass" column.
         IReadOnlyList<StoreSearchItem> minecraft = MicrosoftStoreOutput.ParseSearch(StoreFixture("search-minecraft"));
         Assert.True(minecraft.Count > 5);
-        Assert.Equal(new StoreSearchItem("Minecraft Dungeons II", "9PM3J18QM4Q3", "Xbox Game Studios", "Action & adventure", "29,99 €"), minecraft[0]);
+        Assert.Equal(new StoreSearchItem("Minecraft Dungeons II", "9PM3J18QM4Q3", "Xbox Game Studios", "Action & adventure", "29,99 €", GamePass: true), minecraft[0]);
         Assert.Contains(minecraft, i => i is { Name: "Minecraft Launcher", ProductId: "9PGW18NPBZV5", Price: "Free" });
         Assert.All(minecraft, i => Assert.True(StoreProductIds.IsProductId(i.ProductId), i.ProductId));
 
@@ -1123,7 +1125,8 @@ public sealed class MicrosoftStoreManagerTests
                 "9N1F85V9T8BN",
                 "Mojang",
                 "Action & adventure",
-                "29,99 €"
+                "29,99 €",
+                GamePass: true
             ),
             items[1]
         );
@@ -1207,7 +1210,7 @@ public sealed class MicrosoftStoreManagerTests
             var whatsApp = Assert.Single(exactViaShow);
             Assert.Equal("WhatsApp", whatsApp.Name);
             Assert.Equal("9WZDNCRDFX7F", whatsApp.Id);
-            Assert.Equal(CoreTools.Translate("Unknown"), whatsApp.VersionString);
+            Assert.Equal(CoreTools.Translate("Free"), whatsApp.VersionString);
             Assert.Single(commands);
             Assert.Equal(["show", "9WZDNCRDFX7F"], commands[0]);
             Assert.Equal(0, catalogCalls);
@@ -1563,7 +1566,7 @@ public sealed class MicrosoftStoreManagerTests
                 .Build();
             CacheableIcon? vscodeIcon = manager.DetailsHelper.GetIcon(vscodePkg);
             Assert.NotNull(vscodeIcon);
-            Assert.Equal(new Uri("https://store-images.s-microsoft.com/vscode-icon.png"), vscodeIcon.Value.Url);
+            Assert.Equal(new Uri("https://store-images.s-microsoft.com/vscode-icon.png?format=png&w=192&h=192"), vscodeIcon.Value.Url);
 
             // 2. GetDetails populates InstallerSize (bytes), UpdateDate, ReleaseNotes, HomepageUrl fallback, and ManifestUrl.
             var vscodeDetails = new PackageDetails(vscodePkg);
@@ -1599,7 +1602,7 @@ public sealed class MicrosoftStoreManagerTests
             Assert.Equal(2, manager.DetailsHelper.GetScreenshots(installedSpotify).Count);
             CacheableIcon? spotifyIcon = manager.DetailsHelper.GetIcon(installedSpotify);
             Assert.NotNull(spotifyIcon);
-            Assert.Equal(new Uri("https://store-images.s-microsoft.com/spotify-icon.png"), spotifyIcon.Value.Url);
+            Assert.Equal(new Uri("https://store-images.s-microsoft.com/spotify-icon.png?format=png&w=192&h=192"), spotifyIcon.Value.Url);
             Assert.Equal(1, showSpotifyCalls);
 
             // 5. GetDetails when `store show` fails still enriches from Catalog and caches PFN when not already cached.
@@ -2155,7 +2158,7 @@ public sealed class MicrosoftStoreManagerTests
                 CacheableIcon? icon = manager.DetailsHelper.GetIcon(byProductId);
                 Assert.NotNull(icon);
                 Assert.False(icon.Value.IsLocalPath);
-                Assert.Equal(new Uri("https://store-images.s-microsoft.com/calc.png"), icon.Value.Url);
+                Assert.Equal(new Uri("https://store-images.s-microsoft.com/calc.png?format=png&w=192&h=192"), icon.Value.Url);
 
                 // With the catalog unreachable for another product, the local logo is the fallback.
                 catalogOnline = false;

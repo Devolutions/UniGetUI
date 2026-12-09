@@ -86,8 +86,17 @@ Preview tool (its banner reads `v22610.1401.18.0 - Preview`) that ships with rec
 **Microsoft Store** app. To get it or update it, update **Microsoft Store** from the Store app's
 Library page. It has been tested on Windows 11 only; whether it is available on Windows 10 is untested.
 
+**Off until you turn it on.** Most of what the Microsoft Store manager lists, WinGet lists too, so it
+is not enabled on its own when `store.exe` is found. Turn on **Enable Microsoft Store** on its
+Settings page.
+
 UniGetUI finds `store.exe` on `PATH`, and also checks `%LOCALAPPDATA%\Microsoft\WindowsApps\store.exe`.
 It is offered on Windows only.
+
+Store search reports no versions, so search results show the app's list price in the version column
+instead (`27,99 € · Game Pass` for a game included in Game Pass, **Free** for a free app). It is
+the list price whether or not you already own the app: the Store CLI cannot tell. Installing an app you have not bought fails with a message saying it must
+first be bought in the Microsoft Store app.
 
 The Store CLI supports searching the catalog, inspecting product details, listing installed Store apps,
 installing apps, and checking for and applying updates (`store update ... --apply`). It has no

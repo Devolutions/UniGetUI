@@ -3168,5 +3168,8 @@
   "Microsoft's official app store for Windows, managed through the native Microsoft Store CLI (store.exe).<br>Contains: <b>Microsoft Store apps and games</b>": "Microsoft's official app store for Windows, managed through the native Microsoft Store CLI (store.exe).<br>Contains: <b>Microsoft Store apps and games</b>",
   "Microsoft Store": "Microsoft Store",
   "{0} does not support uninstalling packages.": "{0} does not support uninstalling packages.",
-  "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages.": "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages."
+  "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages.": "{0} cannot be uninstalled from UniGetUI because its package manager does not support uninstalling packages.",
+  "Free": "Free",
+  "{0} must be bought in the Microsoft Store app before it can be installed": "{0} must be bought in the Microsoft Store app before it can be installed",
+  "{0} is a paid app. If you have not bought it, buy it in the Microsoft Store app, then install it again": "{0} is a paid app. If you have not bought it, buy it in the Microsoft Store app, then install it again"
 }

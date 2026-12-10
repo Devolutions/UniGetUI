@@ -4437,6 +4437,45 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ElevationLearnedWhileThePolicyIsAskedIsAskedAboutBeforeTheCommandRuns()
+    {
+        // Another operation on the package learns elevation while the policy is asked about the
+        // standard command: the elevated command prepared next is asked about too, and refused.
+        IPackage? seen = null;
+        int phase = 0;
+        bool elevationLearned = false;
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request =>
+            {
+                if (request.Client?.RequestedElevation is BrokerApiElevation.Elevated)
+                    return RuleDenial("no-elevated-contoso");
+                phase++;
+                // The check made as the attempt starts, once the route is local.
+                if (OperationRoute.ThroughAgent is false && seen is not null && !elevationLearned)
+                {
+                    seen.OverridenOptions.RunAsAdministrator = true;
+                    elevationLearned = true;
+                }
+                return DefaultDenial();
+            },
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            onParameters: package => seen = package,
+            // Each check differs from the last, so the attempt's own check asks the policy.
+            describe: _ => new LocalCommandShape { Version = $"1.0.{phase}" });
+
+        Assert.True(elevationLearned);
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests,
+            request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated);
+    }
+
+    [Fact]
     public async Task AnUnpinnedRunIsAskedAboutWithAnUnknownVersionBeforeItRunsHere()
     {
         // No rule covers the listed version, but one refuses a version it cannot check, such
@@ -6387,6 +6426,53 @@ public sealed class PackageOperationsTests
             Assert.NotNull(refusal);
             Assert.Contains("Contoso Console", refusal);
             Assert.Equal(refusal, operation.Metadata.FailureMessage);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+            LockingProcessFinder.FindOverride = null;
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ARetryClosingAProgramWithNoExecutableDoesNotRunHereWhileTheAgentIsAway()
+    {
+        // The Agent cannot close a program it cannot name, so the request is not one it can take:
+        // it runs here only once the policy is asked, which it cannot be while the Agent is away.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        string folder = Path.Join(Path.GetTempPath(), "UniGetUI-locking-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .ConfigureDetails(helper => helper.InstallLocationFactory = _ => folder)
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        LockingProcessFinder.FindOverride = _ =>
+        [
+            new LockingProcess(102, 0, "Contoso Console", "", LockingProcessKind.Console),
+        ];
+        PackageOperation.BrokerTransportFactory = () => new ScriptedBrokerTransport { Unreachable = true };
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingUpdatePackageOperation(package, new InstallOptions());
+            operation.GetProcessVeredictForTests(1, []);
+            operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseLockingApps);
+
+            string? refusal = await operation.InvokeRefusalBeforeStartForTests();
+
+            Assert.NotNull(refusal);
+            Assert.Contains("Contoso Console", refusal);
         }
         finally
         {

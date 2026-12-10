@@ -61,6 +61,23 @@ public sealed class LocalCommandShapeTests
             manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.PackageId);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData(PackageScope.Global)]
+    [InlineData(PackageScope.Local)]
+    public void NpmAndBunDescribeEveryVerbAtUserScope(string scope)
+    {
+        // With or without --global they install for the current user: a Deny rule on user scope
+        // is asked about, whatever is saved.
+        foreach (var manager in new UniGetUI.PackageEngine.ManagerClasses.Manager.PackageManager[] { new Npm(), new Bun() })
+        {
+            var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("").Build();
+            var options = new InstallOptions { InstallationScope = scope };
+            foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+                Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.Scope);
+        }
+    }
+
     [Fact]
     public void DotNetToolInstallsMayUseEveryConfiguredFeed()
     {
@@ -82,13 +99,14 @@ public sealed class LocalCommandShapeTests
     }
 
     [Theory]
-    [InlineData("", "", true, PackageScope.Machine)]
-    [InlineData(PackageScope.Local, "", false, PackageScope.User)]
-    [InlineData("", "C:\\tools", false, null)]
-    public void DotNetToolDescribesTheScopeItsCommandPassesForEveryVerb(string scope, string toolPath, bool global, string? described)
+    [InlineData("", "", true)]
+    [InlineData(PackageScope.Local, "", false)]
+    [InlineData("", "C:\\tools", false)]
+    public void DotNetToolDescribesTheScopeItsCommandPassesForEveryVerb(string scope, string toolPath, bool global)
     {
-        // With no saved scope every verb passes --global: the policy is asked about that scope,
-        // not left with none.
+        // --global installs into the user's profile, as a local tool or a tool path does: every
+        // verb is asked about at user scope, not left with none.
+        const string described = PackageScope.User;
         var manager = new DotNet();
         var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
         var options = new InstallOptions { InstallationScope = scope, CustomInstallLocation = toolPath };
@@ -237,7 +255,9 @@ public sealed class LocalCommandShapeTests
     [Theory]
     [InlineData("", OperationType.Install, true)]
     [InlineData("x64", OperationType.Install, false)]
-    [InlineData("", OperationType.Update, false)]
+    [InlineData("", OperationType.Update, true)]
+    [InlineData("x64", OperationType.Update, true)]
+    [InlineData("x64", OperationType.Uninstall, false)]
     public void ScoopLeavesTheArchitectureToScoopWhenItPassesNoArch(string architecture, OperationType operation, bool passesNone)
     {
         // Without --arch Scoop installs the build it picks for the machine, which an x64 Deny
@@ -263,6 +283,23 @@ public sealed class LocalCommandShapeTests
         var options = new InstallOptions { InstallationScope = scope };
 
         Assert.Equal(described, manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install)?.Scope);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AScoopUninstallRemovingDataAddsPurge(bool removeData)
+    {
+        // --purge is added by the helper, not carried by the options the Agent request has.
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+        var options = new InstallOptions { RemoveDataOnUninstall = removeData };
+
+        LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall);
+
+        Assert.Equal(removeData ? ["--purge"] : [], shape!.AddedArguments);
+        Assert.Equal(removeData, manager.OperationHelper.GetParameters(package, options, OperationType.Uninstall).Contains("--purge"));
+        Assert.Empty(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Update)!.AddedArguments);
     }
 
     [Theory]

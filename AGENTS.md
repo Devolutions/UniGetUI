@@ -389,14 +389,16 @@ helper says its command selects (`IPackageOperationHelper.DescribeLocalCommand`)
 local-identifier retry, which names the installed entry without scope or architecture, and the
 scope and architecture it leaves to WinGet when none is saved; PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
 for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
-`Uninstall-Module` names, and its `-AllowClobber` retry; Pip's `--break-system-packages` retry, and
+`Uninstall-Module` names (none when the uninstall's custom arguments select one), and its
+`-AllowClobber` retry; the scope .NET Tool's `--global` (machine, unless a local tool or a tool
+path is asked for) and Scoop's `--global` (else user) select; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
 asked about with no scope and at each scope the request can name (Pip's machine scope is sent as
 none); an install or update that passes no architecture is asked about with none and as each
 architecture the manager may pick (`LocalCommandShape.ArchitecturesItMayPick`: x86, x64 and arm64,
-plus neutral for WinGet, x86 and x64 for Chocolatey without `--forcex86`, and .NET Tool without
-`--arch`), and a saved architecture the command does not pass is dropped from the request.
+plus neutral for WinGet, x86 and x64 for Chocolatey without `--forcex86`, and .NET Tool and Scoop
+installs without `--arch`), and a saved architecture the command does not pass is dropped from the request.
 Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
@@ -408,8 +410,10 @@ anew for it, so a configuration file created since counts. A rule denying any of
 Agent's route; a list that cannot be read, takes too long, or names a Chocolatey source whose name
 cannot be told from its location (rather than nuget.org alone, or nothing) means the policy
 cannot be asked; a listing that takes too long is cancelled, which stops the process it runs.
-Programs a retry closes first are asked about as kill actions; one whose executable is unknown,
-which would be closed by its process id, cannot be asked about. The local request is built while what building the command changed (elevation, for one)
+Programs a retry closes first are asked about as kill actions, and the request the Agent would get
+is checked with them, so one it refuses (Cargo's) never runs here merely because the Agent is
+away; one whose executable is unknown, which would be closed by its process id, cannot be asked
+about. The local request is built while what building the command changed (elevation, for one)
 still holds, so a command the Agent could not check keeps the Agent's route instead of failing
 after its pre-operations; it is built while `OperationRoute.Probing` is set, so helpers keep no
 state for an attempt that never runs (WinGet's installer trust). A run held to the policy this

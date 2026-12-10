@@ -10,6 +10,7 @@ using UniGetUI.PackageEngine.Managers.PipManager;
 using UniGetUI.PackageEngine.Managers.ChocolateyManager;
 using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
+using UniGetUI.PackageEngine.Managers.ScoopManager;
 #endif
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Structs;
@@ -72,7 +73,34 @@ public sealed class LocalCommandShapeTests
         {
             Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf?.Invoke(CancellationToken.None));
             Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke(CancellationToken.None));
-            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.AnySourceOf);
+        }
+        finally
+        {
+            DotNetPkgOperationHelper.ListSources = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("", "", true, PackageScope.Machine)]
+    [InlineData(PackageScope.Local, "", false, PackageScope.User)]
+    [InlineData("", "C:\\tools", false, null)]
+    public void DotNetToolDescribesTheScopeItsCommandPassesForEveryVerb(string scope, string toolPath, bool global, string? described)
+    {
+        // With no saved scope every verb passes --global: the policy is asked about that scope,
+        // not left with none.
+        var manager = new DotNet();
+        var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
+        var options = new InstallOptions { InstallationScope = scope, CustomInstallLocation = toolPath };
+        var original = DotNetPkgOperationHelper.ListSources;
+        DotNetPkgOperationHelper.ListSources = (_, _) => [];
+        try
+        {
+            foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+            {
+                Assert.Equal(global, manager.OperationHelper.GetParameters(package, options, operation).Contains("--global"));
+                Assert.Equal(described, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.Scope);
+            }
         }
         finally
         {
@@ -204,6 +232,56 @@ public sealed class LocalCommandShapeTests
         // An uninstall passes no architecture whatever is saved: none applies to it.
         Assert.False(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall)?.PassesNoArchitecture ?? false);
     }
+
+#if WINDOWS
+    [Theory]
+    [InlineData("", OperationType.Install, true)]
+    [InlineData("x64", OperationType.Install, false)]
+    [InlineData("", OperationType.Update, false)]
+    public void ScoopLeavesTheArchitectureToScoopWhenItPassesNoArch(string architecture, OperationType operation, bool passesNone)
+    {
+        // Without --arch Scoop installs the build it picks for the machine, which an x64 Deny
+        // rule must be asked about; updates pass no architecture whatever is saved.
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+        var options = new InstallOptions { Architecture = architecture };
+
+        LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
+
+        Assert.Equal(passesNone, shape!.PassesNoArchitecture);
+        Assert.Equal(architecture.Length > 0 && operation is OperationType.Install,
+            manager.OperationHelper.GetParameters(package, options, operation).Contains("--arch"));
+    }
+
+    [Theory]
+    [InlineData("", PackageScope.User)]
+    [InlineData(PackageScope.Global, PackageScope.Machine)]
+    public void ScoopDescribesTheScopeItsCommandPasses(string scope, string described)
+    {
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+        var options = new InstallOptions { InstallationScope = scope };
+
+        Assert.Equal(described, manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install)?.Scope);
+    }
+
+    [Theory]
+    [InlineData("-AllVersions")]
+    [InlineData("-RequiredVersion:1.0.0")]
+    [InlineData("-requiredversion")]
+    public void PowerShellUninstallKeepsAVersionSelectorTheUserGave(string selector)
+    {
+        // Uninstall-Module refuses -RequiredVersion beside -AllVersions or a second one.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion("1.2.0").Build();
+        var options = new InstallOptions { CustomParameters_Uninstall = [selector] };
+
+        var parameters = manager.OperationHelper.GetParameters(package, options, OperationType.Uninstall).ToList();
+
+        Assert.DoesNotContain("1.2.0", parameters);
+        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall)?.Version);
+    }
+#endif
 
     [Fact]
     public void PowerShellUninstallNamesTheListedVersion()

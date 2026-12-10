@@ -2053,7 +2053,7 @@ namespace UniGetUI.PackageEngine.Operations
                 try
                 {
                     return new(
-                        BrokerRequestBuilder.Build(Package, Options, CommandRole, GetBrokerEffectiveInstallLocation()),
+                        BrokerRequestBuilder.Build(Package, WithPendingAgentKillActions(), CommandRole, GetBrokerEffectiveInstallLocation()),
                         null,
                         elevated);
                 }
@@ -3035,6 +3035,28 @@ namespace UniGetUI.PackageEngine.Operations
                 Options.KillBeforeOperation.Add(processName);
                 _brokerKillBeforeOperationAdded.Add(processName);
             }
+        }
+
+        /// <summary>
+        /// The options with the programs this retry closes through the Agent, which are added only
+        /// once the route is decided: the request is checked with them, so one the Agent refuses
+        /// (Cargo's kill actions) does not run here merely because the Agent is away.
+        /// </summary>
+        private InstallOptions WithPendingAgentKillActions()
+        {
+            string[] pending =
+            [
+                .. _lockingProcessesToClose
+                    .Select(process => process.ExecutableName)
+                    .Where(name => name.Length > 0
+                        && !Options.KillBeforeOperation.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase),
+            ];
+            if (pending.Length == 0)
+                return Options;
+            InstallOptions options = Options.Copy();
+            options.KillBeforeOperation = [.. options.KillBeforeOperation, .. pending];
+            return options;
         }
 
         /// <summary>

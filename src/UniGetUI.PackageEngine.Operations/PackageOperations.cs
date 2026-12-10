@@ -754,50 +754,10 @@ namespace UniGetUI.PackageEngine.Operations
                 return OperationVeredict.Failure;
             }
 
+            // Checked in the manager's turn, once the environment it runs with was refreshed: an
+            // operation before it may have changed what the command selects (CARGO_INSTALL_ROOT).
             if (!throughAgent)
-            {
-                // What an attempt needs is known only once it is prepared: an attempt retried
-                // after access was denied, for one, now asks for elevation.
-                // Steps that keep the local route (uninstall-previous) skip the Agent while it is
-                // enabled, so they are held to the same rule as a run the Agent would not take.
-                // The command run is prepared after the policy was asked about it, and another
-                // operation on the package may change its privileges meanwhile (an elevation a
-                // retry learned): asked again until what runs is what was asked about.
-                for (int check = 1; ; check++)
-                {
-                    if (await LocalAttemptRefusalAsync() is { } attemptRefusal)
-                        return FailWith(attemptRefusal);
-
-                    // The parameters were prepared before the route was known, and only to show
-                    // them. The command that runs is built once it is known to be the one checked,
-                    // under the same lock, so what it keeps is never a refused attempt's.
-                    bool asChecked = true;
-                    lock (OverridesLock)
-                    {
-                        if (_policyCheckedRequest is not null)
-                        {
-                            PrepareProcessStartInfo();
-                            asChecked = PreparedAsPolicyChecked();
-                        }
-                        if (asChecked)
-                        {
-                            _attemptCleared = true;
-                            PrepareProcessStartInfo();
-                        }
-                    }
-                    if (asChecked)
-                        break;
-                    if (check == MaxPolicyChecksPerAttempt)
-                    {
-                        Line("The privileges of this attempt kept changing while Devolutions Agent was asked about it.", LineType.Error);
-                        return FailWith(new BrokerFailureDescription(
-                            CoreTools.Translate("The policy could not be checked"),
-                            CoreTools.Translate(
-                                "UniGetUI did not run this attempt because its privileges kept changing while Devolutions Agent was asked whether its policy allows it.")));
-                    }
-                }
-                return await InManagerTurn(PerformLocalOperation, refreshEnvironment: true);
-            }
+                return await InManagerTurn(CheckThenPerformLocalAttemptAsync, refreshEnvironment: true);
 
             // An uninstall that an install running here runs first may itself go through the
             // Agent: a retry of it (Chocolatey's elevation) changes what that install inherits, so
@@ -808,6 +768,55 @@ namespace UniGetUI.PackageEngine.Operations
             // The Agent's request is built from the overrides, not from the local command, which
             // was only shown: helpers keep nothing for a command that does not run here.
             return await InManagerTurn(PerformBrokerOperation, refreshEnvironment: false);
+        }
+
+        /// <summary>
+        /// Checks an attempt that runs here and runs it, in the manager's turn: what the policy is
+        /// asked about is built from the environment the command runs with.
+        /// </summary>
+        private async Task<OperationVeredict> CheckThenPerformLocalAttemptAsync()
+        {
+            // What an attempt needs is known only once it is prepared: an attempt retried
+            // after access was denied, for one, now asks for elevation.
+            // Steps that keep the local route (uninstall-previous) skip the Agent while it is
+            // enabled, so they are held to the same rule as a run the Agent would not take.
+            // The command run is prepared after the policy was asked about it, and another
+            // operation on the package may change its privileges meanwhile (an elevation a
+            // retry learned): asked again until what runs is what was asked about.
+            for (int check = 1; ; check++)
+            {
+                if (await LocalAttemptRefusalAsync() is { } attemptRefusal)
+                    return FailWith(attemptRefusal);
+
+                // The parameters were prepared before the route was known, and only to show
+                // them. The command that runs is built once it is known to be the one checked,
+                // under the same lock, so what it keeps is never a refused attempt's.
+                bool asChecked = true;
+                lock (OverridesLock)
+                {
+                    if (_policyCheckedRequest is not null)
+                    {
+                        PrepareProcessStartInfo();
+                        asChecked = PreparedAsPolicyChecked();
+                    }
+                    if (asChecked)
+                    {
+                        _attemptCleared = true;
+                        PrepareProcessStartInfo();
+                    }
+                }
+                if (asChecked)
+                    break;
+                if (check == MaxPolicyChecksPerAttempt)
+                {
+                    Line("The privileges of this attempt kept changing while Devolutions Agent was asked about it.", LineType.Error);
+                    return FailWith(new BrokerFailureDescription(
+                        CoreTools.Translate("The policy could not be checked"),
+                        CoreTools.Translate(
+                            "UniGetUI did not run this attempt because its privileges kept changing while Devolutions Agent was asked whether its policy allows it.")));
+                }
+            }
+            return await PerformLocalOperation();
         }
 
         /// <summary>
@@ -1078,6 +1087,9 @@ namespace UniGetUI.PackageEngine.Operations
 
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> ManagerOperationGates =
             new();
+
+        internal static SemaphoreSlim ManagerGateForTests(string managerName) =>
+            ManagerOperationGates.GetOrAdd(managerName, _ => new SemaphoreSlim(1, 1));
 
         internal static bool ManagerIsBusyForTests(string managerName) =>
             ManagerOperationGates.TryGetValue(managerName, out var gate) && gate.CurrentCount == 0;

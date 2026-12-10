@@ -166,10 +166,12 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// no link from <paramref name="folder"/> down. Components that do not exist yet hold no link.
         /// A path with a parent-directory component is not known to be: normalizing it would drop
         /// the link before it (<c>profile/link/..</c>), which the program given the path follows.
+        /// Nor is a relative one: the package manager resolves it against its own working folder,
+        /// not this process's.
         /// </summary>
         public static bool IsInFolder(string path, string folder)
         {
-            if (folder.Length == 0 || path.Length == 0 || HasParentComponent(path))
+            if (folder.Length == 0 || path.Length == 0 || HasParentComponent(path) || !Path.IsPathFullyQualified(path))
                 return false;
             try
             {

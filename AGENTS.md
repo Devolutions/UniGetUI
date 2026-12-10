@@ -395,8 +395,10 @@ and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and
 for the current user with or without `--global`, except that one installing into a folder not known to be
 the user's (a tool path, .NET's global tools folder, Cargo root, or Bun's global package or executable folder, from its
 environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link,
-the profile's own included, named with a `..` component, or that cannot be read) is asked about at every scope, and so is
-npm's global prefix, whose location npm's configuration chooses, and a local npm project found in a parent of the profile; Chocolatey's
+the profile's own included, named with a `..` component, relative, or that cannot be read; a bunfig.toml holding a Unicode
+escape is not read) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
+chooses, a local npm project found in a parent of the profile (a local npm command passes `--no-global`, so that npm's
+own global setting cannot turn it global), and a local .NET tool manifest found there; Chocolatey's
 machine scope, for every verb; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
@@ -515,6 +517,9 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   disappears, between the decision and the request fails the operation, and a request whose
   connection drops after it was sent never runs here, since the broker may already be running it.
 - Managers that serialize their operations (`SerializesOperations`) take their turn on both routes.
+  An attempt that runs here is checked in its turn, once the environment it runs with was
+  refreshed (`CheckThenPerformLocalAttemptAsync`), since an operation before it may have changed
+  what its command selects (`CARGO_INSTALL_ROOT`).
   A request sent to the Agent counts as running until a terminal status, or a refusal that starts
   no work, says otherwise. One still unresolved when the attempt ends (tracking timed out, a status
   query failed, a cancellation unconfirmed, or the execute answer lost) keeps its manager busy

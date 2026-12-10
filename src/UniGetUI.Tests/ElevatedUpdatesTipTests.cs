@@ -5,6 +5,7 @@ using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
 using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation;
 using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Managers.NpmManager;
+using UniGetUI.PackageEngine.Managers.PipManager;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
@@ -19,6 +20,20 @@ public sealed class ElevatedUpdatesTipTests
         var manager = new Npm();
         return new Package("Example tool", "example.tool", "1.0", "2.0",
             new ManagerSource(manager, "npm", new Uri("https://example.test/feed")), manager);
+    }
+
+    private static Package DotNetUpdate()
+    {
+        var manager = new UniGetUI.PackageEngine.Managers.DotNetManager.DotNet();
+        return new Package("Example tool", "example-tool", "1.0", "2.0",
+            new ManagerSource(manager, "nuget.org", new Uri("https://api.nuget.org/v3/index.json")), manager);
+    }
+
+    private static Package PipUpdate()
+    {
+        var manager = new Pip();
+        return new Package("Example tool", "example-tool", "1.0", "2.0",
+            new ManagerSource(manager, "pip", new Uri("https://example.test/simple")), manager);
     }
 
     private static ElevatedUpdatesStatus StatusWith(PolicyManagementSnapshot snapshot)
@@ -129,4 +144,113 @@ public sealed class ElevatedUpdatesTipTests
 
         Assert.False(ElevatedUpdatesTip.IsPlainUpdate(operation));
     }
+
+    [Fact]
+    public async Task AnUpdateThatSucceedsWhileAnotherIsCheckedIsCheckedNext()
+    {
+        // The first package's check rejects only that package: the update that succeeded
+        // meanwhile is checked after it, not dropped.
+        var candidates = new TipCandidates<string>();
+        var firstStarted = new TaskCompletionSource();
+        var releaseFirst = new TaskCompletionSource();
+        List<string> checkedItems = [];
+
+        async Task<bool> Check(string item)
+        {
+            checkedItems.Add(item);
+            if (item == "first")
+            {
+                firstStarted.SetResult();
+                await releaseFirst.Task;
+            }
+            return true;
+        }
+
+        Task first = Task.Run(() => candidates.AddAsync("first", Check));
+        await firstStarted.Task;
+        Task second = candidates.AddAsync("second", Check);
+        releaseFirst.SetResult();
+        await Task.WhenAll(first, second);
+
+        Assert.Equal(["first", "second"], checkedItems);
+    }
+
+    [Fact]
+    public async Task ACheckThatEndsTheBatchDropsThePendingUpdates()
+    {
+        var candidates = new TipCandidates<string>();
+        var firstStarted = new TaskCompletionSource();
+        var releaseFirst = new TaskCompletionSource();
+        List<string> checkedItems = [];
+
+        async Task<bool> Check(string item)
+        {
+            checkedItems.Add(item);
+            if (item == "first")
+            {
+                firstStarted.SetResult();
+                await releaseFirst.Task;
+                return false;
+            }
+            return true;
+        }
+
+        Task first = Task.Run(() => candidates.AddAsync("first", Check));
+        await firstStarted.Task;
+        Task second = candidates.AddAsync("second", Check);
+        releaseFirst.SetResult();
+        await Task.WhenAll(first, second);
+
+        Assert.Equal(["first"], checkedItems);
+    }
+
+    [Fact]
+    public async Task AOneOffElevatedUpdateDoesNotPromiseTheNextOneItsElevation()
+    {
+        // "Update as administrator" made this one succeed; the next runs with the saved options,
+        // as a standard request the Agent would run without the privileges it needed.
+        using var operation = new UpdatePackageOperation(
+            DotNetUpdate(), new InstallOptions { RunAsAdministrator = true }, IgnoreParallelInstalls: true);
+
+        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions()));
+        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }));
+    }
+
+    [Fact]
+    public async Task AnElevatedUpdateTheAgentRefusesIsNotOne()
+    {
+        // The Agent runs Pip only without administrator rights: a protected environment that
+        // needed them cannot be updated through it.
+        using var operation = new UpdatePackageOperation(
+            PipUpdate(), new InstallOptions { RunAsAdministrator = true }, IgnoreParallelInstalls: true);
+
+        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }));
+    }
+
+    [Fact]
+    public async Task ElevationTheManagerLearnedIsLearnedAgainOnTheAgentsRoute()
+    {
+        Package package = DotNetUpdate();
+        package.OverridenOptions.RunAsAdministrator = true;
+        using var operation = new UpdatePackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions()));
+    }
+
+    [Theory]
+    [InlineData(false, true, 1)]
+    [InlineData(true, false, 1)]
+    [InlineData(true, true, 0)]
+    public void ChangingDelegationReloadsTheUpdates(bool current, bool requested, int reloads)
+    {
+        // WinGet lists updates it can only apply by reinstalling only while nothing is delegated.
+        bool stored = current;
+        int reloaded = 0;
+
+        AgentDelegation.Set(requested, () => stored, value => stored = value, () => reloaded++);
+
+        Assert.Equal(requested, stored);
+        Assert.Equal(reloads, reloaded);
+    }
 }
+

@@ -2778,7 +2778,7 @@ namespace UniGetUI.PackageEngine.Operations
         /// elevation a run here learned (Chocolatey's retry after access was denied). The package's
         /// overrides are as they were afterwards.
         /// </summary>
-        internal static Task<bool> AgentUpdateStartsElevatedAsync(IPackage package, InstallOptions options) =>
+        public static Task<bool> AgentUpdateStartsElevatedAsync(IPackage package, InstallOptions options) =>
             // In a flow of its own, so the Agent's route it sets reaches no caller.
             Task.Run(() =>
             {

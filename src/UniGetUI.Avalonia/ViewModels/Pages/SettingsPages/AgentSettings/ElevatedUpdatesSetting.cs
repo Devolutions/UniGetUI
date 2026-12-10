@@ -1,4 +1,5 @@
 using Devolutions.Now.Policy.Api;
+using UniGetUI.Avalonia.Infrastructure;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.PolicyEditor;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
@@ -88,7 +89,7 @@ public sealed class ElevatedUpdatesSetting
             new PackagedPolicyWriteElevationEligibility(),
             new ElevatedUpdatesPolicyService(),
             () => Settings.Get(Settings.K.UseAgentBroker),
-            value => Settings.Set(Settings.K.UseAgentBroker, value))
+            AgentDelegation.Set)
     {
     }
 

@@ -88,7 +88,7 @@ public sealed class ElevatedUpdatesPolicyService
             if (allowed && ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(inspection) is { } reason)
                 return Failed(reason);
             if (!allowed && inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
-                return Failed(ElevatedUpdatesSetting.DescribeWhyAnotherRuleKeepsThemOn());
+                return Failed(ElevatedUpdatesSetting.DescribeWhyThePolicyKeepsThemOn(inspection));
 
             // Turning on writes the managed rule only when nothing allows the updates yet. Turning
             // off removes it whenever it is there, even while a Deny rule hides it: removing that

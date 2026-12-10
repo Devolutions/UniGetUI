@@ -504,6 +504,7 @@ public sealed class ElevatedUpdatesTests
         Assert.True(status.IsOn);
         Assert.False(status.CanTurnOff);
         Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal("The policy rule allow-everything allows these updates. Change the policy to turn them off.", outcome.Message);
         Assert.Equal(0, harness.Write.CallCount);
     }
 
@@ -947,6 +948,8 @@ public sealed class ElevatedUpdatesTests
         ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOffAsync(CancellationToken.None);
 
         Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        // No rule is behind an Allow default.
+        Assert.Equal("The policy allows every operation that no rule denies. Change the policy to turn these updates off.", outcome.Message);
         Assert.Equal(1, harness.Write.CallCount);
         Assert.True(harness.Delegation);
     }

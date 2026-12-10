@@ -16,7 +16,19 @@ internal static class StartupBundleArguments
         IpcTransportOptions.CliNamedPipeArgument,
     ];
 
-    public static List<string> Resolve(IReadOnlyList<string> args, string workingDirectory)
+    public static string? TryGetCurrentDirectory()
+    {
+        try
+        {
+            return Environment.CurrentDirectory;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    public static List<string> Resolve(IReadOnlyList<string> args, string? workingDirectory)
     {
         List<string> bundles = [];
         foreach ((_, string path) in Enumerate(args, workingDirectory))
@@ -27,7 +39,7 @@ internal static class StartupBundleArguments
         return bundles;
     }
 
-    public static string[] Normalize(IReadOnlyList<string> args, string workingDirectory)
+    public static string[] Normalize(IReadOnlyList<string> args, string? workingDirectory)
     {
         string[] normalized = [.. args];
         foreach ((int index, string path) in Enumerate(args, workingDirectory))
@@ -40,7 +52,7 @@ internal static class StartupBundleArguments
 
     private static IEnumerable<(int Index, string Path)> Enumerate(
         IReadOnlyList<string> args,
-        string workingDirectory
+        string? workingDirectory
     )
     {
         for (int i = 0; i < args.Count; i++)
@@ -64,7 +76,7 @@ internal static class StartupBundleArguments
         }
     }
 
-    private static bool TryResolveBundleFile(string arg, string workingDirectory, out string fullPath)
+    private static bool TryResolveBundleFile(string arg, string? workingDirectory, out string fullPath)
     {
         fullPath = string.Empty;
 
@@ -80,7 +92,14 @@ internal static class StartupBundleArguments
                 return false;
             }
 
-            string candidate = Path.GetFullPath(arg, workingDirectory);
+            if (workingDirectory is null && !Path.IsPathFullyQualified(arg))
+            {
+                return false;
+            }
+
+            string candidate = workingDirectory is null
+                ? Path.GetFullPath(arg)
+                : Path.GetFullPath(arg, workingDirectory);
             if (!File.Exists(candidate))
             {
                 return false;

@@ -49,7 +49,7 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
-    public void ACargoRootOutsideTheUsersProfileHoldsUserScopeOnlyUnelevated()
+    public void ACargoRootOutsideTheUsersProfileIsAskedAboutAtEveryScope()
     {
         var manager = new Cargo();
         var package = new PackageBuilder().WithManager(manager).WithId("ripgrep")
@@ -59,21 +59,25 @@ public sealed class LocalCommandShapeTests
 
         foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
         {
-            Assert.True(manager.OperationHelper.DescribeLocalCommand(
-                package, new InstallOptions { CustomInstallLocation = shared }, operation)?.UserScopeOnlyUnelevated);
-            Assert.False(manager.OperationHelper.DescribeLocalCommand(
-                package, new InstallOptions { CustomInstallLocation = Path.Join(profile, "tools") }, operation)?.UserScopeOnlyUnelevated);
+            LocalCommandShape? outside = manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { CustomInstallLocation = shared }, operation);
+            Assert.True(outside?.PassesNoScope);
+            Assert.Null(outside?.Scope);
+            LocalCommandShape? inside = manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { CustomInstallLocation = Path.Join(profile, "tools") }, operation);
+            Assert.False(inside?.PassesNoScope);
+            Assert.Equal(PackageScope.User, inside?.Scope);
         }
     }
 
     [Theory]
-    [InlineData("", true)]
+    [InlineData("", false)]
     [InlineData(PackageScope.Global, true)]
     [InlineData(PackageScope.Local, false)]
     public void NpmHoldsUserScopeOnlyUnelevatedForItsGlobalPrefix(string scope, bool onlyUnelevated)
     {
-        // The global prefix comes from npm's configuration and may be every user's folder; a
-        // local package goes to the user's folder.
+        // The global prefix comes from npm's configuration and may be every user's folder; without
+        // --global (no scope saved, or a local one) a package goes to the user's folder.
         var manager = new Npm();
         var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("1.0.0").Build();
         var options = new InstallOptions { InstallationScope = scope };
@@ -90,8 +94,81 @@ public sealed class LocalCommandShapeTests
         var options = new InstallOptions { InstallationScope = PackageScope.Local };
 
         foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
-            Assert.False(manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.UserScopeOnlyUnelevated);
+        {
+            LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
+            Assert.Equal(PackageScope.User, shape?.Scope);
+            Assert.False(shape?.PassesNoScope);
+        }
     }
+
+    [Fact]
+    public void AFolderReachedThroughALinkIsNotKnownToBeInside()
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-link-test-" + Guid.NewGuid().ToString("N"));
+        string inside = Path.Join(root, "profile");
+        string shared = Path.Join(root, "shared");
+        string link = Path.Join(inside, "linked");
+        Directory.CreateDirectory(inside);
+        Directory.CreateDirectory(shared);
+        try
+        {
+            if (!TryCreateDirectoryLink(link, shared))
+                return;
+
+            Assert.True(LocalCommandShape.IsInFolder(Path.Join(inside, "tools", "bin"), inside));
+            Assert.False(LocalCommandShape.IsInFolder(link, inside));
+            Assert.False(LocalCommandShape.IsInFolder(Path.Join(link, "bin"), inside));
+        }
+        finally
+        {
+            if (Directory.Exists(link) || File.Exists(link))
+                Directory.Delete(link);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // A symbolic link needs a privilege on Windows that a junction does not.
+    private static bool TryCreateDirectoryLink(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!OperatingSystem.IsWindows())
+                return false;
+        }
+
+        var startInfo = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+        };
+        foreach (string argument in new[] { "/c", "mklink", "/J", link, target })
+            startInfo.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(startInfo)!;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0;
+    }
+
+#if WINDOWS
+    [Theory]
+    [InlineData(OperationType.Install)]
+    [InlineData(OperationType.Update)]
+    [InlineData(OperationType.Uninstall)]
+    public void ChocolateyIsAskedAboutAtMachineScopeForEveryVerb(OperationType operation)
+    {
+        // Saved options carry no scope, and choco installs for every user.
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).WithId("git").WithVersion("2.0.0").WithNewVersion("2.1.0").Build();
+
+        Assert.Equal(PackageScope.Machine, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation)?.Scope);
+    }
+#endif
 
     [Fact]
     public void OnlyAFolderInTheUsersProfileIsTheirs()
@@ -173,11 +250,11 @@ public sealed class LocalCommandShapeTests
     [InlineData("", "C:\\tools", false)]
     public void DotNetToolDescribesTheScopeItsCommandPassesForEveryVerb(string scope, string toolPath, bool global)
     {
-        // A tool path outside the user's profile may be every user's once the command runs elevated.
-        bool onlyUnelevated = toolPath.Length > 0 && !LocalCommandShape.IsInUserProfile(toolPath);
-        // --global installs into the user's profile, as a local tool or a tool path does: every
-        // verb is asked about at user scope, not left with none.
-        const string described = PackageScope.User;
+        // A tool path outside the user's profile may be every user's: it is asked about at every
+        // scope. --global installs into the user's profile, as a local tool does: every verb is
+        // asked about at user scope, not left with none.
+        bool shared = toolPath.Length > 0 && !LocalCommandShape.IsInUserProfile(toolPath);
+        string? described = shared ? null : PackageScope.User;
         var manager = new DotNet();
         var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
         var options = new InstallOptions { InstallationScope = scope, CustomInstallLocation = toolPath };
@@ -190,7 +267,7 @@ public sealed class LocalCommandShapeTests
                 Assert.Equal(global, manager.OperationHelper.GetParameters(package, options, operation).Contains("--global"));
                 LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
                 Assert.Equal(described, shape?.Scope);
-                Assert.Equal(onlyUnelevated, shape?.UserScopeOnlyUnelevated);
+                Assert.Equal(shared, shape?.PassesNoScope);
             }
         }
         finally
@@ -433,7 +510,8 @@ public sealed class LocalCommandShapeTests
         try
         {
             Assert.Equal(sources, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke(CancellationToken.None));
-            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall));
+            // choco uninstall takes nothing from a source.
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.AnySourceOf);
         }
         finally
         {

@@ -165,15 +165,15 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
 
         /// <summary>
         /// Whether <paramref name="path"/> is known to be in the current user's profile folder:
-        /// inside it, and reached through no link (symbolic link or junction) below it, since a
-        /// link can lead to a folder every user shares.
+        /// inside it, and reached through no link (symbolic link or junction), the profile folder
+        /// itself included, since a link can lead to a folder every user shares.
         /// </summary>
         public static bool IsInUserProfile(string path) =>
             IsInFolder(path, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
         /// <summary>
         /// Whether <paramref name="path"/> is inside <paramref name="folder"/> and reached through
-        /// no link below it. Components that do not exist yet hold no link.
+        /// no link from <paramref name="folder"/> down. Components that do not exist yet hold no link.
         /// </summary>
         public static bool IsInFolder(string path, string folder)
         {
@@ -192,7 +192,7 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
                     return false;
 
                 for (string? current = full;
-                     current is not null && current.Length > root.Length;
+                     current is not null && current.Length >= root.Length;
                      current = Path.GetDirectoryName(current))
                 {
                     if (IsLink(current))

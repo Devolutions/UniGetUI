@@ -55,6 +55,25 @@ public static class OperationRoute
         public void Dispose() => _probing.Value = before;
     }
 
+    /// <summary>
+    /// Makes the calling flow see <paramref name="throughAgent"/> as its route until the result is
+    /// disposed, then the route it had: for code that builds another operation's command, or this
+    /// one's as another route would, in the flow of the run it belongs to. Call it from a
+    /// synchronous method.
+    /// </summary>
+    public static RouteScope Use(bool? throughAgent)
+    {
+        StrongBox<bool?>? before = _current.Value;
+        _current.Value = new StrongBox<bool?>(throughAgent);
+        return new RouteScope(before);
+    }
+
+    /// <summary>Gives the calling flow back the route it had before <see cref="Use"/>.</summary>
+    public readonly struct RouteScope(StrongBox<bool?>? before) : IDisposable
+    {
+        public void Dispose() => _current.Value = before;
+    }
+
     /// <summary>Whether <paramref name="route"/> is the route of the calling flow.</summary>
     public static bool IsCurrent(StrongBox<bool?> route) => ReferenceEquals(_current.Value, route);
 

@@ -551,12 +551,21 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
 
         try
         {
+            // With delegation on, a run here instead of through the Agent needs elevation for the
+            // links whether or not this account can approve it: one that cannot then keeps the
+            // Agent's verdict, rather than running unelevated and losing the command aliases.
+            Func<bool> canElevate =
+                OperationRoute.ThroughAgent is false
+                && Settings.Get(Settings.K.UseAgentBroker)
+                && !package.Source.IsVirtualManager
+                    ? () => true
+                    : CanElevateAsCurrentAccount;
             if (
                 !PortableUpdateNeedsElevation(
                     portableEntry,
                     FindPortableLinksDirectory,
                     CanCreateSymlinksIn,
-                    CanElevateAsCurrentAccount
+                    canElevate
                 )
             )
                 return;

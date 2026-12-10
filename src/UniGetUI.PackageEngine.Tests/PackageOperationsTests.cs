@@ -4960,6 +4960,82 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Fact]
+    public async Task AnUninstallThroughTheAgentChecksItsReplacementAsTheLocalRouteBuildsIt()
+    {
+        // The install runs here; its uninstall prerequisite goes through the Agent and learns, on
+        // its retry, what makes the install need elevation on the local route only (as WinGet's
+        // portable links do). Checked from the uninstall's run, the install must still be built
+        // as the local route builds it: this account cannot approve that elevation.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Operation == BrokerApiOperation.Install ? DefaultDenial() : null,
+        };
+        transport.StatusScript.Enqueue(BrokerApiOperationStatus.Completed);
+        transport.StatusScript.Enqueue(BrokerApiOperationStatus.Completed);
+        ElevatesHereAfterRetryHelper? helper = null;
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                helper = new ElevatesHereAfterRetryHelper(m);
+                m.SetOperationHelper(helper);
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => false;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var uninstall = new UninstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+            using var install = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true, req: uninstall);
+
+            await install.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.True(helper!.Learned);
+            Assert.Equal(1, transport.RequestedPaths.Count(path => path == "/v1/package-operations/execute"));
+            Assert.NotEqual(OperationStatus.Succeeded, uninstall.Status);
+            Assert.Contains(uninstall.GetOutput(), line => line.Item1.Contains("installation that would replace", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    /// <summary>Asks for a retry once, after which its install command, built for the local route, needs elevation.</summary>
+    private sealed class ElevatesHereAfterRetryHelper(TestPackageManager manager) : BasePkgOperationHelper(manager)
+    {
+        private int _results;
+
+        public bool Learned { get; private set; }
+
+        protected override IReadOnlyList<string> _getOperationParameters(
+            IPackage package, InstallOptions options, OperationType operation)
+        {
+            if (Learned && operation is OperationType.Install && OperationRoute.ThroughAgent is false)
+                package.OverridenOptions.RunAsAdministrator = true;
+            return [];
+        }
+
+        protected override OperationVeredict _getOperationResult(
+            IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode)
+        {
+            if (++_results > 1)
+                return OperationVeredict.Success;
+            Learned = true;
+            return OperationVeredict.AutoRetry;
+        }
+    }
+
     /// <summary>Asks for a retry once, after which its install command adds an argument the Agent refuses.</summary>
     private sealed class LearnsOnRetryHelper(TestPackageManager manager) : BasePkgOperationHelper(manager)
     {

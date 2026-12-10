@@ -1782,16 +1782,12 @@ namespace UniGetUI.PackageEngine.Operations
                 if (RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself)
                     return true;
 
-                bool? route = _runRoute?.Value;
-                _runRoute?.Value = false;
-                try
+                // In the calling flow, which may be another run's: an uninstall checks the install
+                // replacing it from its own run, whose route the helpers would otherwise read.
+                using (OperationRoute.Use(false))
                 {
                     Package.Manager.OperationHelper.GetParameters(Package, Options, CommandRole);
                     NoteOwnOverrides();
-                }
-                finally
-                {
-                    _runRoute?.Value = route;
                 }
                 return RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
             }
@@ -1813,6 +1809,8 @@ namespace UniGetUI.PackageEngine.Operations
                 // Helpers keep what an attempt they build commands for needs afterwards (WinGet's
                 // installer trust); this command never runs, and another operation's might.
                 using var probing = OperationRoute.BeginProbe();
+                // The local route, whatever run the calling flow belongs to (see LocalAttemptNeedsElevation).
+                using var local = OperationRoute.Use(false);
                 try
                 {
                     bool needsElevation = LocalAttemptNeedsElevation();

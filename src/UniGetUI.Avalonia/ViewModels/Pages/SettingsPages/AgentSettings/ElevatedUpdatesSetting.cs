@@ -29,10 +29,11 @@ public sealed record ElevatedUpdatesStatus(
         Inspection.State is not (ElevatedUpdatesPolicyState.NotAllowed or ElevatedUpdatesPolicyState.BlockedByRule);
 
     /// <summary>
-    /// The policy allows these updates and is in force today: outside its validity dates the Agent
-    /// refuses everything, whatever its rules allow.
+    /// The Agent runs these updates today: the policy allows them, or is in audit mode, under
+    /// which the Agent also runs what its rules deny; and it is in force, since outside its
+    /// validity dates the Agent refuses everything.
     /// </summary>
-    public bool AllowedInEffect => AllowedByPolicy && !Inspection.OutsideValidityWindow;
+    public bool AllowedInEffect => (AllowedByPolicy || Inspection.AuditMode) && !Inspection.OutsideValidityWindow;
 
     /// <summary>
     /// Something in the policy outranks the setting: a Deny rule that denies these updates, audit
@@ -58,8 +59,12 @@ public sealed record ElevatedUpdatesStatus(
     /// </summary>
     public bool TurningOnStartsDelegation => CanTurnOn && !DelegationEnabled;
 
-    /// <summary>Only the rule UniGetUI manages can be removed here; another rule is the administrator's.</summary>
-    public bool CanTurnOff => IsOn && Inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI && CanWritePolicy;
+    /// <summary>
+    /// Only the rule UniGetUI manages can be removed here; another rule is the administrator's.
+    /// Under audit mode, removing it would not stop these updates.
+    /// </summary>
+    public bool CanTurnOff => IsOn && Inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI
+        && !Inspection.AuditMode && CanWritePolicy;
 }
 
 /// <summary>
@@ -208,7 +213,8 @@ public sealed class ElevatedUpdatesSetting
         if (status.Snapshot.State is not (PolicyManagementState.Active or PolicyManagementState.Missing))
             return new(ElevatedUpdatesChangeStatus.Failed, DescribeInvalidPolicy());
 
-        if (status.Inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
+        if (status.Inspection.AuditMode
+            || status.Inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
             return new(ElevatedUpdatesChangeStatus.Failed, DescribeWhyThePolicyKeepsThemOn(status.Inspection));
 
         // Also when nothing allows the updates any more (the managed rule was disabled or removed
@@ -226,17 +232,18 @@ public sealed class ElevatedUpdatesSetting
     /// <summary>Why the policy keeps the setting from being turned on, or null when it does not.</summary>
     internal static string? DescribeWhyThePolicyPreventsTurningOn(ElevatedUpdatesInspection inspection)
     {
+        // First: under audit mode a Deny rule does not stop anything.
+        if (inspection.AuditMode)
+        {
+            return CoreTools.Translate(
+                "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.");
+        }
+
         if (inspection.State == ElevatedUpdatesPolicyState.BlockedByRule)
         {
             return CoreTools.Translate(
                 "The policy rule {0} denies these updates. Change the policy to allow them.",
                 inspection.CoveringRuleId ?? "");
-        }
-
-        if (inspection.AuditMode)
-        {
-            return CoreTools.Translate(
-                "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.");
         }
 
         if (inspection.OutsideValidityWindow)
@@ -264,11 +271,13 @@ public sealed class ElevatedUpdatesSetting
         CoreTools.Translate("Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.");
 
     /// <summary>
-    /// Why turning the setting off would not stop these updates: the rule that allows them, or
-    /// the policy's Allow default, which no rule is behind.
+    /// Why turning the setting off would not stop these updates: audit mode, under which the
+    /// Agent runs what its rules deny, the rule that allows them, or the policy's Allow default,
+    /// which no rule is behind.
     /// </summary>
     internal static string DescribeWhyThePolicyKeepsThemOn(ElevatedUpdatesInspection inspection) => inspection switch
     {
+        { AuditMode: true } => CoreTools.Translate("The package policy is in audit mode, so Devolutions Agent runs these updates whatever its rules say. Turn audit mode off in the policy to turn them off."),
         { State: ElevatedUpdatesPolicyState.AllowedByDefault }
             => CoreTools.Translate("The policy allows every operation that no rule denies. Change the policy to turn these updates off."),
         { CoveringRuleId: { Length: > 0 } rule }

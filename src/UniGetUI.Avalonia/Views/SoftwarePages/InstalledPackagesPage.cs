@@ -429,7 +429,10 @@ public class InstalledPackagesPage : AbstractPackagesPage
         _ = op.MainThread();
     }
 
-    private static async Task LaunchReinstall(IPackage? package)
+    // Reinstalling is a plain install run on an already-installed package: managers force-install (winget
+    // --force, scoop/choco/cargo --force), so the same launcher serves the Discover, Updates, Bundles and
+    // catalog menus, which only offer it for packages that are already installed.
+    internal static async Task LaunchReinstall(IPackage? package)
     {
         if (package is null || package.Source.IsVirtualManager) return;
         var opts = await InstallOptionsFactory.LoadApplicableAsync(package);

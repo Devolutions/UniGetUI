@@ -111,6 +111,16 @@ public sealed class ElevatedUpdatesTipTests
         Assert.False(ElevatedUpdatesTip.IsPlainUpdate(operation));
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void TheSavedOptionsOfTheNextUpdateMustAskForAPlainOneToo(bool interactive, bool plain)
+    {
+        // The update that just ran may have been a plain one while the saved options, which the
+        // next one runs with, ask for an interactive update the managed rule leaves out.
+        Assert.Equal(plain, ElevatedUpdatesTip.IsPlainUpdate(Update(), new InstallOptions { InteractiveInstallation = interactive }));
+    }
+
     [Fact]
     public void AnUpdateToACustomLocationIsNotOne()
     {

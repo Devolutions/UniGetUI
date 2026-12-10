@@ -127,6 +127,15 @@ namespace UniGetUI.PackageEngine.Operations
         private bool _failedBecauseFileInUse;
         private IReadOnlyList<LockingProcess> _lockingProcessesToClose = [];
         public bool FailedBecauseUpdateNotSupported { get; private set; }
+
+        /// <summary>
+        /// Whether the last attempt closed programs first, as a "close the app and retry" chose:
+        /// held here rather than in <see cref="InstallOptions.KillBeforeOperation"/> when it ran here.
+        /// </summary>
+        public bool ClosedProgramsFirst =>
+            _closeRunningAppProcessNames.Count > 0
+            || _lockingProcessesToClose.Count > 0
+            || _brokerKillBeforeOperationAdded.Count > 0;
         protected bool FailureChangedPackage { get; private set; }
         internal bool FailedBecauseWindowsInstallerBusy { get; private set; }
         internal bool WaitsForWindowsInstallerBeforeNextAttempt { get; private set; }
@@ -2561,14 +2570,17 @@ namespace UniGetUI.PackageEngine.Operations
         {
             // Built as the next update would send it, not with what a retry of the last run left
             // in the overrides (WinGet's retry without scope and architecture omits the scope a
-            // rule may deny).
+            // rule may deny), and with what the manager changes in the options of every update
+            // (WinGet's architecture for a package named for one), on a copy.
             PackageOperationRequest request;
+            options = options.Copy();
             lock (OverridesLocks.GetValue(package, _ => new Lock()))
             {
                 OverridenInstallationOptions before = package.OverridenOptions;
                 try
                 {
                     package.OverridenOptions = WithoutRetryState(before);
+                    package.Manager.OperationHelper.ApplyOperationOverrides(package, options, OperationType.Update);
                     request = BrokerRequestBuilder.Build(
                         package,
                         options,

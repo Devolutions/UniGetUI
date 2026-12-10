@@ -312,8 +312,9 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
-    public async Task APolicyChangedMeanwhileIsReadAgain()
+    public async Task APolicyChangedMeanwhileIsReadAgainWithoutWritingItAgain()
     {
+        // Each write starts its own elevated helper: a second one would ask for approval again.
         var harness = new Harness(
             PolicyEditorTestFixtures.BuildMissingManagement("stale"),
             PolicyEditorTestFixtures.BuildActiveManagement(Enforced(PolicyEditorTestFixtures.BuildDocument()), "fresh"));
@@ -323,14 +324,29 @@ public sealed class ElevatedUpdatesTests
 
         ElevatedUpdatesChangeOutcome outcome = await harness.Policy.SetAllowedAsync(true, CancellationToken.None);
 
-        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
-        Assert.Equal(2, harness.Write.CallCount);
-        Assert.Equal("fresh", harness.Write.LastRequest!.ExpectedStoreToken);
-        Assert.Equal(PolicyReplacementOperation.Update, harness.Write.LastRequest.Operation);
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Contains("Try again", outcome.Message);
+        Assert.Equal(1, harness.Write.CallCount);
     }
 
     [Fact]
-    public async Task APolicyReplacedRightAfterItWasSavedIsReadAgain()
+    public async Task APolicyChangedMeanwhileThatAlreadyHasTheChangeIsApplied()
+    {
+        var harness = new Harness(
+            PolicyEditorTestFixtures.BuildMissingManagement("stale"),
+            Active(ElevatedUpdatesRule.WithRule(Draft())));
+        harness.Write.Outcomes.Enqueue(PolicyWriteOutcome.Failure(
+            PolicyWriteFailureKind.BrokerRejected,
+            new ErrorResponse { Code = ErrorCode.StalePolicyStoreToken }));
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Policy.SetAllowedAsync(true, CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        Assert.Equal(1, harness.Write.CallCount);
+    }
+
+    [Fact]
+    public async Task APolicyReplacedRightAfterItWasSavedIsReadAgainWithoutWritingItAgain()
     {
         var harness = new Harness(
             PolicyEditorTestFixtures.BuildMissingManagement("stale"),
@@ -341,9 +357,8 @@ public sealed class ElevatedUpdatesTests
 
         ElevatedUpdatesChangeOutcome outcome = await harness.Policy.SetAllowedAsync(true, CancellationToken.None);
 
-        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
-        Assert.Equal(2, harness.Write.CallCount);
-        Assert.Equal("fresh", harness.Write.LastRequest!.ExpectedStoreToken);
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(1, harness.Write.CallCount);
     }
 
     [Fact]

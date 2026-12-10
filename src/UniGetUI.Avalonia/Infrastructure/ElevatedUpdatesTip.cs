@@ -11,8 +11,10 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.AgentBroker;
 using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
+using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageOperations;
 
 namespace UniGetUI.Avalonia.Infrastructure;
@@ -60,7 +62,9 @@ internal static class ElevatedUpdatesTip
     /// </summary>
     internal static bool IsPlainUpdate(PackageOperation operation)
     {
-        if (operation.Options.UninstallBeforeUpdate || operation.Package.RequiresReinstallToUpdate)
+        // Programs a "close the app and retry" closed first are held by the operation, not in
+        // its options: the rule leaves out updates that close programs.
+        if (operation.ClosedProgramsFirst)
             return false;
 
         // WinGet's retries with the installed entry's identifier, or without architecture and
@@ -70,13 +74,22 @@ internal static class ElevatedUpdatesTip
             || operation.Package.OverridenOptions.WinGet_DropArchAndScope)
             return false;
 
+        return IsPlainUpdate(operation.Package, operation.Options);
+    }
+
+    /// <summary>Whether an update of <paramref name="package"/> with these options is one the managed rule allows.</summary>
+    internal static bool IsPlainUpdate(IPackage package, InstallOptions saved)
+    {
+        if (saved.UninstallBeforeUpdate || package.RequiresReinstallToUpdate)
+            return false;
+
         try
         {
             var options = BrokerRequestBuilder.Build(
-                operation.Package,
-                operation.Options,
+                package,
+                saved,
                 OperationType.Update,
-                PackageOperation.GetBrokerInstallLocation(operation.Package, operation.Options, OperationType.Update)).Options;
+                PackageOperation.GetBrokerInstallLocation(package, saved, OperationType.Update)).Options;
             return options.Interactive is not true
                 && options.SkipHashCheck is not true
                 && options.PreRelease is not true
@@ -104,15 +117,20 @@ internal static class ElevatedUpdatesTip
 
         try
         {
+            // The next update runs with the saved options, not with a one-off choice this one
+            // may have carried ("Update as administrator", "Retry as administrator"): they must
+            // ask for a plain update too, whether or not the Agent has a policy to ask.
+            InstallOptions saved = await InstallOptionsFactory.LoadApplicableAsync(operation.Package);
+            if (!IsPlainUpdate(operation.Package, saved))
+            {
+                Interlocked.Exchange(ref _checking, 0);
+                return;
+            }
+
             var setting = new ElevatedUpdatesSetting();
             ElevatedUpdatesStatus status = await setting.ReadAsync(CancellationToken.None);
-            // The next update runs with the saved options, not with a one-off choice this one
-            // may have carried ("Update as administrator", "Retry as administrator").
-            TipOffer offer = await MayOfferAsync(status, async () =>
-            {
-                var saved = await InstallOptionsFactory.LoadApplicableAsync(operation.Package);
-                return await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(operation.Package, saved, CancellationToken.None);
-            });
+            TipOffer offer = await MayOfferAsync(status, () =>
+                PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(operation.Package, saved, CancellationToken.None));
             if (offer is TipOffer.NotNow)
             {
                 LookAgainLater();
@@ -230,10 +248,10 @@ internal static class ElevatedUpdatesTip
         var result = new InfoBarViewModel
         {
             Title = outcome.Status == ElevatedUpdatesChangeStatus.Applied
-                ? CoreTools.Translate("Updates of installed apps no longer ask for administrator approval")
+                ? CoreTools.Translate("Most updates of installed apps no longer ask for administrator approval")
                 : CoreTools.Translate("Updates without administrator prompts could not be turned on"),
             Message = outcome.Status == ElevatedUpdatesChangeStatus.Applied
-                ? CoreTools.Translate("You can turn this off in Settings, under Administrator rights.")
+                ? CoreTools.Translate("Updates from installer feeds, or with options Devolutions Agent cannot run, such as custom arguments, still ask. You can turn this off in Settings, under Administrator rights.")
                 : outcome.Message ?? "",
             Severity = outcome.Status == ElevatedUpdatesChangeStatus.Applied
                 ? InfoBarSeverity.Success

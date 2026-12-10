@@ -110,6 +110,13 @@ public sealed class ElevatedUpdatesPolicyService
                 return Failed(CoreTools.Translate("Devolutions Agent does not allow changes to its package policy on this computer."));
             }
 
+            // Each write starts its own elevated helper, which asks for approval again: the policy
+            // read after a conflict is only checked for the change, never written a second time.
+            if (attempt >= 1)
+            {
+                return Failed(CoreTools.Translate("Someone else changed the package policy while UniGetUI was updating it. Try again."));
+            }
+
             PolicyEditorDraftDocument updated = allowed
                 ? ElevatedUpdatesRule.WithRule(current ?? ElevatedUpdatesRule.CreatePolicy())
                 : ElevatedUpdatesRule.WithoutRule(current!);
@@ -118,11 +125,6 @@ public sealed class ElevatedUpdatesPolicyService
                 .ConfigureAwait(false);
             if (outcome is not null)
                 return outcome;
-
-            if (attempt >= 1)
-            {
-                return Failed(CoreTools.Translate("The package policy kept changing while UniGetUI tried to update it. Try again."));
-            }
         }
     }
 

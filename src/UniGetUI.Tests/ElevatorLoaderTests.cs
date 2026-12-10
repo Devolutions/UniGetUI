@@ -40,7 +40,22 @@ public sealed class ElevatorLoaderTests : IDisposable
         string path = Path.Join([_root, .. parts]);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return path;
+    }
+
+    [UnixFact]
+    public void SkipsANonExecutableAskpassHelper()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string masked = CreateFile("first", "ksshaskpass");
+        File.SetUnixFileMode(masked, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        string expected = CreateFile("second", "ksshaskpass");
+        string path = string.Join(Path.PathSeparator, Path.Join(_root, "first"), Path.Join(_root, "second"));
+
+        Assert.Equal(expected, ElevatorLoader.FindLinuxAskpassHelper(["ksshaskpass"], path));
+        Assert.Null(ElevatorLoader.FindLinuxAskpassHelper([masked], null));
     }
 
     [Fact]

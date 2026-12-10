@@ -280,7 +280,7 @@ internal static class ElevatorLoader
         {
             if (Path.IsPathRooted(candidate))
             {
-                if (File.Exists(candidate))
+                if (IsExecutableFile(candidate))
                     return candidate;
                 continue;
             }
@@ -288,11 +288,22 @@ internal static class ElevatorLoader
             foreach (string directory in directories)
             {
                 string path = Path.Join(directory, candidate);
-                if (File.Exists(path))
+                if (IsExecutableFile(path))
                     return path;
             }
         }
 
         return null;
+    }
+
+    private static bool IsExecutableFile(string path)
+    {
+        if (!File.Exists(path))
+            return false;
+        if (OperatingSystem.IsWindows())
+            return true;
+
+        const UnixFileMode anyExecute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+        return (File.GetUnixFileMode(path) & anyExecute) != 0;
     }
 }

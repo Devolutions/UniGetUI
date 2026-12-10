@@ -6035,6 +6035,55 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ACargoRetryClosingProgramsDoesNotRunHereMerelyBecauseTheAgentIsAway()
+    {
+        // The Agent refuses Cargo requests with kill actions, which this retry adds once its route
+        // is decided: the request is checked with them, so it runs here only once the policy was
+        // asked, never while the Agent is away.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        string folder = Path.Join(Path.GetTempPath(), "UniGetUI-locking-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var manager = new PackageManagerBuilder()
+            .WithName("Cargo")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\cargo.exe")
+            .ConfigureDetails(helper => helper.InstallLocationFactory = _ => folder)
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("ripgrep")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        LockingProcessFinder.FindOverride = _ =>
+        [
+            new LockingProcess(101, 0, "Contoso", "Contoso.exe", LockingProcessKind.Window),
+        ];
+        PackageOperation.BrokerTransportFactory = () => new ScriptedBrokerTransport { Unreachable = true };
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingUpdatePackageOperation(package, new InstallOptions());
+            operation.GetProcessVeredictForTests(1, []);
+            Assert.NotEmpty(operation.LockingProcesses);
+            operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseLockingApps);
+
+            await operation.InvokeRefusalBeforeStartForTests();
+
+            // The Agent's route was kept: the programs are handed to it to close.
+            Assert.Contains("Contoso.exe", operation.Options.KillBeforeOperation);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+            LockingProcessFinder.FindOverride = null;
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task AProgramWhoseExecutableIsUnknownIsNotClosedOnThePolicysWord()
     {
         // A rule names a program by its executable: closing one by its process id instead cannot

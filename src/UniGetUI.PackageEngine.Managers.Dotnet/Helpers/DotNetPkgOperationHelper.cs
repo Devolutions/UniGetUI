@@ -15,17 +15,36 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
 
     // dotnet tool install and update read every enabled feed of the NuGet configuration: the
     // policy is asked about each configured source. Without --arch, dotnet picks the host's.
+    // Every verb passes --global, the machine scope here, unless a local tool or a tool path is
+    // asked for: the scope is the command's, not only the one saved.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
         OperationType operation) =>
         operation is OperationType.Uninstall
-            ? null
+            ? new LocalCommandShape { Scope = CommandScope(package, options) }
             : new LocalCommandShape
             {
                 AnySourceOf = token => ListSources(Manager, token),
                 PassesNoArchitecture = ArchArgument(options.Architecture) is null,
+                Scope = CommandScope(package, options),
             };
+
+    /// <summary>The scope the command passes: machine for --global, user for a local tool, none for a tool path.</summary>
+    private static string? CommandScope(IPackage package, InstallOptions options)
+    {
+        if (options.CustomInstallLocation != "")
+            return null;
+        return PassesGlobal(package, options) ? PackageScope.Machine : PackageScope.User;
+    }
+
+    private static bool PassesGlobal(IPackage package, InstallOptions options)
+    {
+        string? requestedScope =
+            package.OverridenOptions.Scope
+            ?? (options.InstallationScope.Length > 0 ? options.InstallationScope : null);
+        return options.CustomInstallLocation == "" && requestedScope != PackageScope.Local;
+    }
 
     private static string? ArchArgument(string? architecture) => architecture switch
     {
@@ -59,11 +78,7 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
         if (usesCustomToolPath)
             parameters.AddRange(["--tool-path", CoreTools.EscapeCommandLineArgument(options.CustomInstallLocation)]);
 
-        string? requestedScope =
-            package.OverridenOptions.Scope
-            ?? (options.InstallationScope.Length > 0 ? options.InstallationScope : null);
-
-        if (!usesCustomToolPath && requestedScope != PackageScope.Local)
+        if (PassesGlobal(package, options))
             parameters.Add("--global");
 
         if (operation is OperationType.Install or OperationType.Update)

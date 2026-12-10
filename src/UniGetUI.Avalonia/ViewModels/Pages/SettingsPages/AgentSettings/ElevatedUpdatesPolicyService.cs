@@ -63,6 +63,9 @@ public sealed class ElevatedUpdatesPolicyService
     public async Task<ElevatedUpdatesChangeOutcome> SetAllowedAsync(bool allowed, CancellationToken cancellationToken)
     {
         // A policy changed by someone else between the read and the write is read again once.
+        // A write saved and then superseded still committed: its rule, if the policy read again
+        // keeps it unchanged, is this change's own, and is reported as written.
+        bool committed = false;
         for (int attempt = 0; ; attempt++)
         {
             BrokerPolicyManagementResult management = await _management
@@ -107,7 +110,8 @@ public sealed class ElevatedUpdatesPolicyService
                 return new(
                     ElevatedUpdatesChangeStatus.Applied,
                     Management: snapshot,
-                    PolicyCanAllowRequests: current is not null && ElevatedUpdatesRule.CanAllowAnyRequest(current));
+                    PolicyCanAllowRequests: current is not null && ElevatedUpdatesRule.CanAllowAnyRequest(current),
+                    Wrote: allowed && committed && current is not null && ElevatedUpdatesRule.HasManagedRule(current));
             }
 
             // Asked only now: a policy that already says what was asked needs no write access.
@@ -127,15 +131,19 @@ public sealed class ElevatedUpdatesPolicyService
                 ? ElevatedUpdatesRule.WithRule(current ?? ElevatedUpdatesRule.CreatePolicy())
                 : ElevatedUpdatesRule.WithoutRule(current!);
 
-            ElevatedUpdatesChangeOutcome? outcome = await WriteAsync(updated, operation, snapshot.StoreToken, cancellationToken)
+            (ElevatedUpdatesChangeOutcome? outcome, bool saved) = await WriteAsync(updated, operation, snapshot.StoreToken, cancellationToken)
                 .ConfigureAwait(false);
+            committed |= saved;
             if (outcome is not null)
                 return outcome;
         }
     }
 
-    /// <summary>Validates and writes <paramref name="draft"/>. Returns null when the policy changed meanwhile.</summary>
-    private async Task<ElevatedUpdatesChangeOutcome?> WriteAsync(
+    /// <summary>
+    /// Validates and writes <paramref name="draft"/>. The outcome is null when the policy changed
+    /// meanwhile; Saved says whether the write committed even so (saved, then superseded).
+    /// </summary>
+    private async Task<(ElevatedUpdatesChangeOutcome? Outcome, bool Saved)> WriteAsync(
         PolicyEditorDraftDocument draft,
         PolicyReplacementOperation operation,
         string storeToken,
@@ -149,7 +157,7 @@ public sealed class ElevatedUpdatesPolicyService
         {
             string detail = DescribeRejectedDraft(validation);
             Logger.Warn($"[ElevatedUpdates] The Agent did not accept the policy draft: {detail}");
-            return Failed(CoreTools.Translate("Devolutions Agent did not accept the policy change: {0}", detail));
+            return (Failed(CoreTools.Translate("Devolutions Agent did not accept the policy change: {0}", detail)), false);
         }
 
         using JsonDocument canonicalDocument = JsonDocument.Parse(PolicySerializer.Serialize(canonical));
@@ -167,28 +175,28 @@ public sealed class ElevatedUpdatesPolicyService
         // Another writer replaced the policy right after this one was saved: what is in effect is
         // theirs, which may not have this change. Read it again like any other conflict.
         if (write.Response is not null && write.SavedThenSuperseded)
-            return null;
+            return (null, true);
 
         if (write.Response is { } response)
         {
             PolicyEditorDraftDocument? saved = response.Management.Policy is { } policy
                 ? PolicyEditorMapper.ToDraft(policy)
                 : null;
-            return new(
+            return (new(
                 ElevatedUpdatesChangeStatus.Applied,
                 Management: response.Management,
                 PolicyCanAllowRequests: saved is not null && ElevatedUpdatesRule.CanAllowAnyRequest(saved),
-                Wrote: true);
+                Wrote: true), true);
         }
 
         if (write.FailureKind == PolicyWriteFailureKind.UacCanceled)
-            return new(ElevatedUpdatesChangeStatus.Canceled);
+            return (new(ElevatedUpdatesChangeStatus.Canceled), false);
 
         if (write.Error?.Code == ErrorCode.StalePolicyStoreToken)
-            return null;
+            return (null, false);
 
         Logger.Warn($"[ElevatedUpdates] The policy write failed: {write.FailureKind}, {write.Error?.Code}, {write.DiagnosticCode}");
-        return Failed(PolicyEditorDialogViewModel.DescribeWriteFailure(write.FailureKind, write.Error?.Code, write.DiagnosticCode));
+        return (Failed(PolicyEditorDialogViewModel.DescribeWriteFailure(write.FailureKind, write.Error?.Code, write.DiagnosticCode)), false);
     }
 
     /// <summary>

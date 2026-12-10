@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using Devolutions.Now.Policy.Api;
 using UniGetUI.Avalonia.ViewModels;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSettings;
+using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.PolicyEditor;
 using UniGetUI.Avalonia.Views;
 using UniGetUI.Avalonia.Views.DialogPages;
 using UniGetUI.Core.Logging;
@@ -48,15 +49,21 @@ internal static class ElevatedUpdatesTip
         bool RetriedAsOnlyHereCan,
         InstallOptions Options)
     {
-        public static TipCandidate Capture(PackageOperation operation) => new(
-            operation,
-            operation.Package.OverridenOptions.RunAsAdministrator is true,
-            operation.RanThroughAgent,
-            operation.WillRunElevated,
-            operation.ClosedProgramsFirst,
-            operation.Package.OverridenOptions.WinGet_UseLocalIdentifier
-                || operation.Package.OverridenOptions.WinGet_DropArchAndScope,
-            operation.Options.Copy());
+        public static TipCandidate Capture(PackageOperation operation)
+        {
+            // Under the overrides lock: another operation's probe may clear them for a moment.
+            (bool learnedElevation, bool retriedAsOnlyHereCan) = operation.ReadOverrides(overrides => (
+                overrides.RunAsAdministrator is true,
+                overrides.WinGet_UseLocalIdentifier || overrides.WinGet_DropArchAndScope));
+            return new(
+                operation,
+                learnedElevation,
+                operation.RanThroughAgent,
+                operation.WillRunElevated,
+                operation.ClosedProgramsFirst,
+                retriedAsOnlyHereCan,
+                operation.Options.Copy());
+        }
     }
 
     /// <summary>
@@ -203,7 +210,12 @@ internal static class ElevatedUpdatesTip
             TipOffer offer = await MayOfferAsync(
                 status,
                 () => PackageOperation.AgentAdvertisesUpdateAsync(operation.Package, CancellationToken.None),
-                () => PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(operation.Package, saved, CancellationToken.None));
+                () => PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                    operation.Package,
+                    saved,
+                    CancellationToken.None,
+                    ElevatedUpdatesRule.VersionsDenyRulesName(
+                        status.Snapshot?.Policy is { } policy ? PolicyEditorMapper.ToDraft(policy) : null)));
             if (offer is TipOffer.NotNow)
             {
                 LookAgainLater();

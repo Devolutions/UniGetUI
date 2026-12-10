@@ -6247,6 +6247,57 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARuleLimitedToVersionsIsAskedAboutWithTheVersionsItNames(bool versionsGiven)
+    {
+        // A request without a version matches no rule limited to versions (3.x here).
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Version == "3.0.0" ? RuleDenial("no-3x") : null,
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.Equal(versionsGiven, await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package,
+                new InstallOptions { RunAsAdministrator = true },
+                CancellationToken.None,
+                versionsGiven ? ["3.0.0", "4.0.0"] : null));
+            Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version is null);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
+    public async Task OverridesAreReadUnderTheLockProbesHold()
+    {
+        // A probe clears the learned elevation for a moment, under the package's lock, and gives
+        // it back: a read in between must not see it cleared.
+        var package = new PackageBuilder().WithId("Contoso.Locked").Build();
+        package.OverridenOptions.RunAsAdministrator = true;
+        using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+        Lock overridesLock = PackageOperation.OverridesLockForTests(package);
+        Task<bool> reading;
+        lock (overridesLock)
+        {
+            package.OverridenOptions.RunAsAdministrator = false;
+            reading = Task.Run(() => operation.ReadOverrides(overrides => overrides.RunAsAdministrator is true));
+            Assert.False(reading.Wait(TimeSpan.FromMilliseconds(300)));
+            package.OverridenOptions.RunAsAdministrator = true;
+        }
+        Assert.True(await reading.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
     [Fact]
     public async Task TheNextUpdateIsAskedAboutWithoutWhatTheLastRunsRetryLeft()
     {

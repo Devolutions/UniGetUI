@@ -565,7 +565,8 @@ path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated
 prompt). When someone changed the policy meanwhile, including a write that another writer
 superseded right after it was saved, it reads the policy again once and reports the change as
 applied only if that policy already has it; it never writes a second time, since each write starts
-its own elevated helper and so its own prompt. Turning it off removes the managed rule only,
+its own elevated helper and so its own prompt. A write saved and then superseded still counts as
+written when the policy read again keeps its rule unchanged, so it is taken back like any other. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left, unless the policy's default
 decision is Allow, which still lets the Agent run other operations; a rule the administrator wrote
 is never touched. On a standard account, delegation also means that installs and uninstalls that
@@ -609,7 +610,9 @@ turning it on.
   Agent has a policy. No rule of the policy may deny that package's elevated update
   (`AgentPolicyDeniesElevatedUpdateAsync`), asked about as the next update would send it: without
   what a retry of the last run left in the overrides, and with what the manager changes in its
-  options (`ApplyOperationOverrides`, such as WinGet's architecture). The next update must also get
+  options (`ApplyOperationOverrides`, such as WinGet's architecture), with no version and with each
+  version a Deny rule limited to versions names (`ElevatedUpdatesRule.VersionsDenyRulesName`: its
+  exact versions, its range's bounds), since a request without a version matches no such rule. The next update must also get
   the elevation this one succeeded with through the Agent (`NextUpdateGetsElevationThroughAgentAsync`):
   its saved options or the manager ask for it, or the manager learned it during this run and learns
   it again there, not a one-off "Update as administrator"; and the Agent must accept that elevated

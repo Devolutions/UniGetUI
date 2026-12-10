@@ -79,14 +79,19 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
                 return false;
             }
 
+            // A Unicode escape can spell either key, or a parent folder in a value, where the
+            // patterns below do not see it: a file that holds one is not read.
+            if (HasUnicodeEscape(text))
+                return false;
+
             // Every mention of either key must be one read with its value: anything else (a
-            // quoted key with an escape, a multi-line string) leaves the folder unknown.
+            // multi-line string) leaves the folder unknown.
             var read = new HashSet<int>();
             foreach (Match setting in GlobalDirSetting().Matches(text))
             {
                 read.Add(setting.Groups["key"].Index);
                 string? value = setting.Groups["basic"].Success
-                    ? setting.Groups["basic"].Value.Replace("\\\\", "\\").Replace("\\\"", "\"")
+                    ? DecodeBasicString(setting.Groups["basic"].Value)
                     : setting.Groups["literal"].Success ? setting.Groups["literal"].Value : null;
                 if (value is { Length: > 1 } && value[0] == '~' && value[1] is '/' or '\\')
                     value = Path.Join(profile, value[2..]);
@@ -100,6 +105,97 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             }
         }
         return true;
+    }
+
+    /// <summary>
+    /// Whether a TOML document holds a Unicode escape (backslash, then u or U) in a basic string,
+    /// single-line or multi-line, quoted keys included. Literal strings and comments hold no
+    /// escapes. A string left open counts as one, since what follows it cannot be read.
+    /// </summary>
+    internal static bool HasUnicodeEscape(string text)
+    {
+        int i = 0;
+        while (i < text.Length)
+        {
+            char c = text[i];
+            if (c == '#')
+            {
+                int end = text.IndexOf('\n', i);
+                i = end < 0 ? text.Length : end + 1;
+            }
+            else if (c == '\'')
+            {
+                string delimiter = string.CompareOrdinal(text, i, "'''", 0, 3) == 0 ? "'''" : "'";
+                int end = text.IndexOf(delimiter, i + delimiter.Length, StringComparison.Ordinal);
+                if (end < 0)
+                    return true;
+                i = end + delimiter.Length;
+            }
+            else if (c == '"')
+            {
+                bool multiLine = string.CompareOrdinal(text, i, "\"\"\"", 0, 3) == 0;
+                i += multiLine ? 3 : 1;
+                while (true)
+                {
+                    if (i >= text.Length || (!multiLine && text[i] == '\n'))
+                        return true;
+                    if (text[i] == '\\')
+                    {
+                        if (i + 1 < text.Length && text[i + 1] is 'u' or 'U')
+                            return true;
+                        i += 2;
+                    }
+                    else if (multiLine ? string.CompareOrdinal(text, i, "\"\"\"", 0, 3) == 0 : text[i] == '"')
+                    {
+                        i += multiLine ? 3 : 1;
+                        break;
+                    }
+                    else
+                    {
+                        i++;
+                    }
+                }
+            }
+            else
+            {
+                i++;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The value of a single-line TOML basic string, its escapes decoded, or null for an escape
+    /// this does not read (Unicode escapes are refused before).
+    /// </summary>
+    internal static string? DecodeBasicString(string escaped)
+    {
+        var decoded = new System.Text.StringBuilder(escaped.Length);
+        for (int i = 0; i < escaped.Length; i++)
+        {
+            if (escaped[i] != '\\')
+            {
+                decoded.Append(escaped[i]);
+                continue;
+            }
+            if (++i >= escaped.Length)
+                return null;
+            char? unescaped = escaped[i] switch
+            {
+                '\\' => '\\',
+                '"' => '"',
+                'b' => '\b',
+                't' => '\t',
+                'n' => '\n',
+                'f' => '\f',
+                'r' => '\r',
+                _ => null,
+            };
+            if (unescaped is null)
+                return null;
+            decoded.Append(unescaped.Value);
+        }
+        return decoded.ToString();
     }
 
     // install.globalDir and install.globalBinDir, bare or quoted, as a key under [install], a

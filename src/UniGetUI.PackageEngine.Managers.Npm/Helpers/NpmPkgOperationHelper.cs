@@ -12,9 +12,10 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
     // An install pins the requested or listed version, an update the listed new one. npm runs
     // for the current user: user scope, the only one the Agent runs npm at, when the folder it
     // installs into is known to be the user's. Its global prefix (--global) comes from npm's
-    // configuration, which may name a folder every user shares, writable or not; without
-    // --global it uses the project around its working folder, the profile, which may be one in
-    // a parent folder. Either is then asked about at every scope.
+    // configuration, which may name a folder every user shares, writable or not; with
+    // --no-global, passed so that npm's own global setting cannot turn it on, it uses the
+    // project around its working folder, the profile, which may be one in a parent folder.
+    // Either is then asked about at every scope.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -100,8 +101,9 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             _ => throw new InvalidDataException("Invalid package operation"),
         };
 
-        if (IsGlobal(package, options) is true)
-            parameters.Add("--global");
+        // npm's configuration (npm_config_global, an npmrc) can turn global mode on: a local
+        // operation says so, so that it runs where it was checked.
+        parameters.Add(IsGlobal(package, options) is true ? "--global" : "--no-global");
 
         if (options.PreRelease)
             parameters.AddRange(["--include", "dev"]);

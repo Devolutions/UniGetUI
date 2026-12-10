@@ -4490,6 +4490,51 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task AnAttemptWaitingForItsManagerIsCheckedWithTheEnvironmentOfItsTurn()
+    {
+        // An operation before it changes what the command selects (a Cargo root moved to a
+        // shared folder through the environment its turn refreshes): the attempt is checked as
+        // it runs then, not as it would have run when it started waiting.
+        const string managerName = "Chocolatey";
+        int described = 0;
+        bool changed = false;
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Version == "2.0.0" ? RuleDenial("no-shared-root") : DefaultDenial(),
+        };
+        SemaphoreSlim gate = PackageOperation.ManagerGateForTests(managerName);
+        Assert.True(await gate.WaitAsync(TimeSpan.FromSeconds(10)));
+        bool released = false;
+        try
+        {
+            Task<LocalFallbackRunResult> running = RunBrokeredOperationAllowingLocalFallback(
+                transport,
+                userCanApproveElevation: true,
+                describe: _ =>
+                {
+                    Interlocked.Increment(ref described);
+                    return new LocalCommandShape { Version = Volatile.Read(ref changed) ? "2.0.0" : "1.0.0" };
+                },
+                capabilities: c => c with { SerializesOperations = true });
+            await WaitForConditionAsync(() => Volatile.Read(ref described) > 0);
+            await Task.Delay(500);
+            Volatile.Write(ref changed, true);
+            gate.Release();
+            released = true;
+            LocalFallbackRunResult result = await running;
+
+            Assert.Equal(OperationVeredict.Failure, result.Veredict);
+            Assert.False(result.RanLocally);
+            Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version == "2.0.0");
+        }
+        finally
+        {
+            if (!released)
+                gate.Release();
+        }
+    }
+
+    [Fact]
     public async Task OverridesChangedWhileThePolicyIsAskedAreAskedAboutBeforeTheCommandRuns()
     {
         // Another operation on the package makes it retry with the installed entry's identifier

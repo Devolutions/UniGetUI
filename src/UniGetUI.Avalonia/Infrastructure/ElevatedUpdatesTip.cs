@@ -34,10 +34,36 @@ internal static class ElevatedUpdatesTip
     private static readonly TipCandidates<TipCandidate> Candidates = new();
 
     /// <summary>
-    /// An update that succeeded, with whether its manager had learned elevation when it did: an
-    /// update built for the Agent that ran here gives that back once it ends, before its check.
+    /// An update that succeeded, with what its run left that a retry, or the run's end, changes
+    /// afterwards, read when it succeeded: whether its manager had learned elevation (an update
+    /// built for the Agent that ran here gives that back once it ends), which way it ran, whether
+    /// it closed programs first, WinGet's local retries, and the options it ran with.
     /// </summary>
-    internal readonly record struct TipCandidate(PackageOperation Operation, bool LearnedElevation);
+    internal sealed record TipCandidate(
+        PackageOperation Operation,
+        bool LearnedElevation,
+        bool RanThroughAgent,
+        bool RanElevated,
+        bool ClosedProgramsFirst,
+        bool RetriedAsOnlyHereCan,
+        InstallOptions Options)
+    {
+        public static TipCandidate Capture(PackageOperation operation) => new(
+            operation,
+            operation.Package.OverridenOptions.RunAsAdministrator is true,
+            operation.RanThroughAgent,
+            operation.WillRunElevated,
+            operation.ClosedProgramsFirst,
+            operation.Package.OverridenOptions.WinGet_UseLocalIdentifier
+                || operation.Package.OverridenOptions.WinGet_DropArchAndScope,
+            operation.Options.Copy());
+    }
+
+    /// <summary>
+    /// Runs a candidate's check; tests replace it. It runs off the thread that reported the
+    /// success, and nothing it throws reaches that operation.
+    /// </summary>
+    internal static Func<TipCandidate, Task> Consider { get; set; } = ConsiderAsync;
 
     // When the last check found the setting could not be turned on, or failed: the Agent may be
     // started or the policy fixed meanwhile, so a later update looks again after a while.
@@ -49,19 +75,51 @@ internal static class ElevatedUpdatesTip
         if (!OperatingSystem.IsWindows() || operation is not UpdatePackageOperation update)
             return;
 
-        update.OperationSucceeded += (_, _) =>
-            _ = ConsiderAsync(new TipCandidate(update, update.Package.OverridenOptions.RunAsAdministrator is true));
+        update.OperationSucceeded += (_, _) => OnSucceeded(update);
+    }
+
+    /// <summary>
+    /// Reads what the update's run left, then checks it in the background: the check is optional,
+    /// may read the registry (WinGet's portable folders) and ask the Agent, and must neither delay
+    /// the other success handlers nor make the update fail.
+    /// </summary>
+    internal static void OnSucceeded(PackageOperation update)
+    {
+        TipCandidate candidate;
+        try
+        {
+            candidate = TipCandidate.Capture(update);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("[ElevatedUpdates] Could not read the update to check whether to suggest updates without prompts");
+            Logger.Warn(ex);
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Consider(candidate);
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("[ElevatedUpdates] Could not check whether to suggest updates without prompts");
+                Logger.Warn(ex);
+            }
+        });
     }
 
     // Only an update the Agent could have run: its manager is one the broker supports, and its
     // source is not a virtual one (the Local PC source), which the broker never takes.
-    internal static bool IsWorthSuggestingAfter(PackageOperation operation) =>
+    internal static bool IsWorthSuggestingAfter(TipCandidate candidate) =>
         !Settings.Get(Settings.K.ElevatedUpdatesTipShown)
-        && !operation.RanThroughAgent
-        && operation.WillRunElevated
-        && BrokerRequestBuilder.SupportsManager(operation.Package.Manager.Name)
-        && !operation.Package.Source.IsVirtualManager
-        && IsPlainUpdate(operation)
+        && !candidate.RanThroughAgent
+        && candidate.RanElevated
+        && BrokerRequestBuilder.SupportsManager(candidate.Operation.Package.Manager.Name)
+        && !candidate.Operation.Package.Source.IsVirtualManager
+        && IsPlainUpdate(candidate)
         && !CoreTools.IsAdministrator();
 
     /// <summary>
@@ -72,21 +130,22 @@ internal static class ElevatedUpdatesTip
     /// would carry, such as a WinGet portable package's detected folder. Offering the tip after
     /// any other update would promise what turning it on does not do.
     /// </summary>
-    internal static bool IsPlainUpdate(PackageOperation operation)
+    internal static bool IsPlainUpdate(PackageOperation operation) => IsPlainUpdate(TipCandidate.Capture(operation));
+
+    internal static bool IsPlainUpdate(TipCandidate candidate)
     {
         // Programs a "close the app and retry" closed first are held by the operation, not in
         // its options: the rule leaves out updates that close programs.
-        if (operation.ClosedProgramsFirst)
+        if (candidate.ClosedProgramsFirst)
             return false;
 
         // WinGet's retries with the installed entry's identifier, or without architecture and
         // scope, exist only here: the Agent would select the catalog package, which is what
         // failed, and the policy would be asked about a request no fresh update sends.
-        if (operation.Package.OverridenOptions.WinGet_UseLocalIdentifier
-            || operation.Package.OverridenOptions.WinGet_DropArchAndScope)
+        if (candidate.RetriedAsOnlyHereCan)
             return false;
 
-        return IsPlainUpdate(operation.Package, operation.Options);
+        return IsPlainUpdate(candidate.Operation.Package, candidate.Options);
     }
 
     /// <summary>Whether an update of <paramref name="package"/> with these options is one the managed rule allows.</summary>
@@ -119,14 +178,14 @@ internal static class ElevatedUpdatesTip
     }
 
     private static Task ConsiderAsync(TipCandidate candidate) =>
-        IsWorthSuggestingAfter(candidate.Operation) ? Candidates.AddAsync(candidate, ConsiderOneAsync) : Task.CompletedTask;
+        IsWorthSuggestingAfter(candidate) ? Candidates.AddAsync(candidate, ConsiderOneAsync) : Task.CompletedTask;
 
     /// <summary>Checks one update; returns whether the updates still pending are worth checking.</summary>
     private static async Task<bool> ConsiderOneAsync(TipCandidate candidate)
     {
         PackageOperation operation = candidate.Operation;
         // Another update's check may have shown it, or found it could not be turned on.
-        if (!IsWorthSuggestingAfter(operation) || Environment.TickCount64 < Interlocked.Read(ref _retryAfter))
+        if (!IsWorthSuggestingAfter(candidate) || Environment.TickCount64 < Interlocked.Read(ref _retryAfter))
             return true;
 
         try

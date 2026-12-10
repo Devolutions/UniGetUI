@@ -572,8 +572,10 @@ turning it on.
   be asked about running them here.
 - The tip's toast stays short, since it is narrow and cut after a few lines: what turning it on
   changes besides updates (`ElevatedUpdatesTip.DescribeConsequences`) is read and confirmed in a
-  dialog when its button is pressed, since delegation may have changed while the toast stayed open. Whether the update's manager learned elevation is read when the update
-  succeeds, since a run built for the Agent that went local gives it back once it ends.
+  dialog when its button is pressed, since delegation may have changed while the toast stayed open. What the update's run left (whether its manager learned elevation, its route, programs it
+  closed, WinGet's local retries, its options) is read when it succeeds, since a retry or the run's end
+  changes it (a run built for the Agent that went local gives elevation back once it ends); the check
+  itself runs in the background, so it neither delays the other success handlers nor fails the update.
 - The **Delegate package operations** switch is disabled while the main switch or the tip applies
   a change (`ElevatedUpdatesSetting.IsChanging`, `ChangeStarted`; changes run one at a time), and
   the result of a change, or why it was undone, is announced to screen readers. An Agent error

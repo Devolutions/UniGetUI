@@ -207,8 +207,57 @@ namespace UniGetUI.PackageEngine.Operations
 
         private Lock OverridesLock => OverridesLocks.GetValue(Package, _ => new Lock());
 
-        // The package overrides as this run's last helper call left them, under OverridesLock.
-        private OverridenInstallationOptions? _ownOverrides;
+        // The package override fields this run's own helper calls changed, with what they left.
+        private OwnOverrides? _ownOverrides;
+
+        /// <summary>
+        /// The package override fields a run's own helper calls changed, each with the value the
+        /// last call that changed it left, noted under the package's overrides lock. A field the
+        /// run did not change is not in it, even when another operation changed it meanwhile, so
+        /// it is never given back as this run's.
+        /// </summary>
+        internal sealed class OwnOverrides
+        {
+            internal OverridenInstallationOptions Values;
+            private readonly HashSet<string> _fields = [];
+
+            /// <summary>Notes the fields one helper call changed, from <paramref name="before"/> it ran to <paramref name="after"/>.</summary>
+            internal void Note(OverridenInstallationOptions before, OverridenInstallationOptions after)
+            {
+                Track(nameof(OverridenInstallationOptions.Scope), before.Scope, after.Scope, ref Values.Scope);
+                Track(nameof(OverridenInstallationOptions.RunAsAdministrator), before.RunAsAdministrator, after.RunAsAdministrator, ref Values.RunAsAdministrator);
+                Track(nameof(OverridenInstallationOptions.PowerShell_DoNotSetScopeParameter), before.PowerShell_DoNotSetScopeParameter, after.PowerShell_DoNotSetScopeParameter, ref Values.PowerShell_DoNotSetScopeParameter);
+                Track(nameof(OverridenInstallationOptions.PowerShell_AllowClobber), before.PowerShell_AllowClobber, after.PowerShell_AllowClobber, ref Values.PowerShell_AllowClobber);
+                Track(nameof(OverridenInstallationOptions.PowerShell_UpdateThroughInstall), before.PowerShell_UpdateThroughInstall, after.PowerShell_UpdateThroughInstall, ref Values.PowerShell_UpdateThroughInstall);
+                Track(nameof(OverridenInstallationOptions.WinGet_SpecifyVersion), before.WinGet_SpecifyVersion, after.WinGet_SpecifyVersion, ref Values.WinGet_SpecifyVersion);
+                Track(nameof(OverridenInstallationOptions.Pip_BreakSystemPackages), before.Pip_BreakSystemPackages, after.Pip_BreakSystemPackages, ref Values.Pip_BreakSystemPackages);
+                Track(nameof(OverridenInstallationOptions.Uv_PythonRequest), before.Uv_PythonRequest, after.Uv_PythonRequest, ref Values.Uv_PythonRequest);
+                Track(nameof(OverridenInstallationOptions.Uv_ManagedPython), before.Uv_ManagedPython, after.Uv_ManagedPython, ref Values.Uv_ManagedPython);
+                Track(nameof(OverridenInstallationOptions.Uv_NoPythonDownloads), before.Uv_NoPythonDownloads, after.Uv_NoPythonDownloads, ref Values.Uv_NoPythonDownloads);
+                Track(nameof(OverridenInstallationOptions.WinGet_DropArchAndScope), before.WinGet_DropArchAndScope, after.WinGet_DropArchAndScope, ref Values.WinGet_DropArchAndScope);
+                Track(nameof(OverridenInstallationOptions.WinGet_UseLocalIdentifier), before.WinGet_UseLocalIdentifier, after.WinGet_UseLocalIdentifier, ref Values.WinGet_UseLocalIdentifier);
+                Track(nameof(OverridenInstallationOptions.PinUpdateToNewVersion), before.PinUpdateToNewVersion, after.PinUpdateToNewVersion, ref Values.PinUpdateToNewVersion);
+            }
+
+            private void Track<T>(string field, T before, T after, ref T value)
+            {
+                if (EqualityComparer<T>.Default.Equals(before, after))
+                    return;
+                value = after;
+                _fields.Add(field);
+            }
+
+            /// <summary>Whether this run changed <paramref name="field"/> and it still holds what this run left (<paramref name="left"/>).</summary>
+            internal bool StillHolds<T>(string field, T now, T left) =>
+                _fields.Contains(field) && EqualityComparer<T>.Default.Equals(now, left);
+
+            internal OwnOverrides Copy()
+            {
+                var copy = new OwnOverrides { Values = Values };
+                copy._fields.UnionWith(_fields);
+                return copy;
+            }
+        }
 
         // The overrides this install was checked with, before its uninstall prerequisite ran.
         private OverridenInstallationOptions? _overridesBeforePrerequisite;
@@ -216,7 +265,12 @@ namespace UniGetUI.PackageEngine.Operations
         // Whether this run runs here while delegation is on (OperationRoute.HeldToAgentPolicy).
         private StrongBox<bool>? _runHeldToPolicy;
 
-        private void NoteOwnOverrides() => _ownOverrides = Package.OverridenOptions;
+        /// <summary>
+        /// Notes what this run's helper calls since <paramref name="before"/>, read under the same
+        /// hold of OverridesLock, changed in the package overrides.
+        /// </summary>
+        private void NoteOwnOverrides(OverridenInstallationOptions before) =>
+            (_ownOverrides ??= new()).Note(before, Package.OverridenOptions);
 
         /// <summary>
         /// Test seam: substitutes whether this process runs elevated, for the privileges the
@@ -542,6 +596,7 @@ namespace UniGetUI.PackageEngine.Operations
             bool requiresAdminRights;
             lock (OverridesLock)
             {
+                var ownBefore = Package.OverridenOptions;
                 operationParameters = Package.Manager.OperationHelper.GetParameters(
                     Package,
                     Options,
@@ -550,7 +605,7 @@ namespace UniGetUI.PackageEngine.Operations
                 // Read with the parameters: another operation's probe may set elevation on the
                 // package for a moment once the lock is released.
                 requiresAdminRights = RequiresAdminRights();
-                NoteOwnOverrides();
+                NoteOwnOverrides(ownBefore);
             }
             var callVector = Package.Manager.Status.OperationCallArgs;
 
@@ -892,18 +947,18 @@ namespace UniGetUI.PackageEngine.Operations
                 using var _ = OverridesLock.EnterScope();
                 var overrides = Package.OverridenOptions;
                 if (overrides.RunAsAdministrator != atStart.RunAsAdministrator
-                    && overrides.RunAsAdministrator == own.RunAsAdministrator)
+                    && own.StillHolds(nameof(OverridenInstallationOptions.RunAsAdministrator), overrides.RunAsAdministrator, own.Values.RunAsAdministrator))
                     overrides.RunAsAdministrator = atStart.RunAsAdministrator;
                 if (overrides.PowerShell_AllowClobber != atStart.PowerShell_AllowClobber
-                    && overrides.PowerShell_AllowClobber == own.PowerShell_AllowClobber)
+                    && own.StillHolds(nameof(OverridenInstallationOptions.PowerShell_AllowClobber), overrides.PowerShell_AllowClobber, own.Values.PowerShell_AllowClobber))
                     overrides.PowerShell_AllowClobber = atStart.PowerShell_AllowClobber;
                 if (overrides.WinGet_UseLocalIdentifier != atStart.WinGet_UseLocalIdentifier
-                    && overrides.WinGet_UseLocalIdentifier == own.WinGet_UseLocalIdentifier)
+                    && own.StillHolds(nameof(OverridenInstallationOptions.WinGet_UseLocalIdentifier), overrides.WinGet_UseLocalIdentifier, own.Values.WinGet_UseLocalIdentifier))
                     overrides.WinGet_UseLocalIdentifier = atStart.WinGet_UseLocalIdentifier;
                 // Set by WinGet's not-applicable retry: an Agent request would omit the scope
                 // and architecture the user asked for.
                 if (overrides.WinGet_DropArchAndScope != atStart.WinGet_DropArchAndScope
-                    && overrides.WinGet_DropArchAndScope == own.WinGet_DropArchAndScope)
+                    && own.StillHolds(nameof(OverridenInstallationOptions.WinGet_DropArchAndScope), overrides.WinGet_DropArchAndScope, own.Values.WinGet_DropArchAndScope))
                     overrides.WinGet_DropArchAndScope = atStart.WinGet_DropArchAndScope;
                 Package.OverridenOptions = overrides;
             }
@@ -954,11 +1009,14 @@ namespace UniGetUI.PackageEngine.Operations
                     // The installer code says whether it started anything elevated (an MSI
                     // through runas), which the command line this operation built does not.
                     var elevated = ManagedRunElevation.Begin();
+                    OverridenInstallationOptions ownBefore;
+                    lock (OverridesLock)
+                        ownBefore = Package.OverridenOptions;
                     var result = await managed.TryPerformAsync(Package, Options, CommandRole,
                         message => Line(message, LineType.Information), ReportProgress, CancellationToken);
                     // What the installer code set in the overrides is this run's too.
                     lock (OverridesLock)
-                        NoteOwnOverrides();
+                        NoteOwnOverrides(ownBefore);
                     if (result is not null)
                     {
                         // Only a success is known to have run: a failure may be a refusal from
@@ -1055,9 +1113,10 @@ namespace UniGetUI.PackageEngine.Operations
 
             lock (OverridesLock)
             {
+                var ownBefore = Package.OverridenOptions;
                 Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
                 Package.Manager.OperationHelper.ApplyOperationOverrides(Package, Options, CommandRole);
-                NoteOwnOverrides();
+                NoteOwnOverrides(ownBefore);
             }
             // Asked of the command that would run here, which some managers make elevated only
             // while building it; the Agent is then asked with its own request, and the policy
@@ -1274,6 +1333,14 @@ namespace UniGetUI.PackageEngine.Operations
                 && mapped != request.Options.Scope)
             {
                 request.Options.Scope = mapped;
+                changed = true;
+            }
+
+            // A saved architecture the command does not pass (WinGet's neutral, Chocolatey's x64)
+            // selects nothing: the manager picks the installer, and is asked about as such.
+            if (shape.PassesNoArchitecture && request.Package.Architecture is not null)
+            {
+                request.Package.Architecture = null;
                 changed = true;
             }
 
@@ -1604,9 +1671,10 @@ namespace UniGetUI.PackageEngine.Operations
             bool requestElevated;
             lock (OverridesLock)
             {
+                var ownBefore = Package.OverridenOptions;
                 Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
                 Package.Manager.OperationHelper.ApplyOperationOverrides(Package, Options, CommandRole);
-                NoteOwnOverrides();
+                NoteOwnOverrides(ownBefore);
                 // Under the lock: a probe of another operation sets and gives back overrides under it.
                 requestElevated = RequiresAdminRights();
             }
@@ -1868,8 +1936,9 @@ namespace UniGetUI.PackageEngine.Operations
                 // replacing it from its own run, whose route the helpers would otherwise read.
                 using (OperationRoute.Use(false))
                 {
+                    var ownBefore = Package.OverridenOptions;
                     Package.Manager.OperationHelper.GetParameters(Package, Options, CommandRole);
-                    NoteOwnOverrides();
+                    NoteOwnOverrides(ownBefore);
                 }
                 return RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
             }
@@ -1888,6 +1957,8 @@ namespace UniGetUI.PackageEngine.Operations
             lock (OverridesLock)
             {
                 var before = Package.OverridenOptions;
+                // Everything the probe changes is given back: none of it is this run's.
+                var ownBefore = _ownOverrides?.Copy();
                 // Helpers keep what an attempt they build commands for needs afterwards (WinGet's
                 // installer trust); this command never runs, and another operation's might.
                 using var probing = OperationRoute.BeginProbe();
@@ -1903,7 +1974,7 @@ namespace UniGetUI.PackageEngine.Operations
                 {
                     // Also when building the command throws: no later attempt inherits the probe's state.
                     Package.OverridenOptions = GiveBackChangedOverrides(Package.OverridenOptions, before);
-                    NoteOwnOverrides();
+                    _ownOverrides = ownBefore;
                 }
             }
         }
@@ -2034,8 +2105,9 @@ namespace UniGetUI.PackageEngine.Operations
         /// <summary>
         /// The architectures the policy is also asked about when the local command of an install or
         /// update passes none: the package manager then picks the installer (WinGet, after its
-        /// retry without architecture and scope, or when none is saved), so a rule against any of
-        /// them must be asked. Null when it passes one.
+        /// retry without architecture and scope, or when none is saved), so a rule against any it
+        /// may pick must be asked (<see cref="LocalCommandShape.ArchitecturesItMayPick"/>: WinGet's
+        /// neutral installers, Chocolatey's x86 and x64). Null when it passes one.
         /// </summary>
         private static IReadOnlyList<BrokerArchitecture>? ArchitecturesLeftToTheManager(
             PackageOperationRequest request, LocalCommandShape? shape)
@@ -2044,7 +2116,11 @@ namespace UniGetUI.PackageEngine.Operations
                 || request.Operation is Devolutions.Now.Policy.Api.Operation.Uninstall
                 || request.Package.Architecture is not null)
                 return null;
-            return [BrokerArchitecture.X86, BrokerArchitecture.X64, BrokerArchitecture.Arm64];
+            if (shape.ArchitecturesItMayPick is not { } picks)
+                return [BrokerArchitecture.X86, BrokerArchitecture.X64, BrokerArchitecture.Arm64];
+            List<BrokerArchitecture> architectures =
+                [.. picks.Select(BrokerRequestBuilder.MapRequestArchitecture).OfType<BrokerArchitecture>().Distinct()];
+            return architectures.Count > 0 ? architectures : null;
         }
 
         /// <summary>
@@ -2112,54 +2188,55 @@ namespace UniGetUI.PackageEngine.Operations
         /// <summary><paramref name="current"/> with each field that differs from <paramref name="before"/> set back to it.</summary>
         private static OverridenInstallationOptions GiveBackChangedOverrides(
             OverridenInstallationOptions current,
-            OverridenInstallationOptions before) => GiveBack(current, before, current, tracksOwn: false);
+            OverridenInstallationOptions before) => GiveBack(current, before, null);
 
         /// <summary>
         /// <paramref name="current"/> with the fields an operation's run changed from
         /// <paramref name="before"/> set back to it: only those that still hold what the run last
         /// left in them (<paramref name="own"/>), since one another operation on the package changed
-        /// since is that one's. A run that left nothing gives nothing back.
+        /// since is that one's, as is one the run never changed. A run that left nothing gives
+        /// nothing back.
         /// </summary>
         internal static OverridenInstallationOptions GiveBackOwnChanges(
             OverridenInstallationOptions current,
             OverridenInstallationOptions before,
-            OverridenInstallationOptions? own) =>
-            own is { } mine ? GiveBack(current, before, mine, tracksOwn: true) : current;
+            OwnOverrides? own) =>
+            own is not null ? GiveBack(current, before, own) : current;
 
         private static OverridenInstallationOptions GiveBack(
             OverridenInstallationOptions current,
             OverridenInstallationOptions before,
-            OverridenInstallationOptions mine,
-            bool tracksOwn)
+            OwnOverrides? own)
         {
-            bool GivesBack<T>(T now, T was, T left) =>
+            bool GivesBack<T>(string field, T now, T was, T left) =>
                 !EqualityComparer<T>.Default.Equals(now, was)
-                && (!tracksOwn || EqualityComparer<T>.Default.Equals(now, left));
-            if (GivesBack(current.Scope, before.Scope, mine.Scope))
+                && (own is null || own.StillHolds(field, now, left));
+            OverridenInstallationOptions mine = own?.Values ?? current;
+            if (GivesBack(nameof(OverridenInstallationOptions.Scope), current.Scope, before.Scope, mine.Scope))
                 current.Scope = before.Scope;
-            if (GivesBack(current.RunAsAdministrator, before.RunAsAdministrator, mine.RunAsAdministrator))
+            if (GivesBack(nameof(OverridenInstallationOptions.RunAsAdministrator), current.RunAsAdministrator, before.RunAsAdministrator, mine.RunAsAdministrator))
                 current.RunAsAdministrator = before.RunAsAdministrator;
-            if (GivesBack(current.PowerShell_DoNotSetScopeParameter, before.PowerShell_DoNotSetScopeParameter, mine.PowerShell_DoNotSetScopeParameter))
+            if (GivesBack(nameof(OverridenInstallationOptions.PowerShell_DoNotSetScopeParameter), current.PowerShell_DoNotSetScopeParameter, before.PowerShell_DoNotSetScopeParameter, mine.PowerShell_DoNotSetScopeParameter))
                 current.PowerShell_DoNotSetScopeParameter = before.PowerShell_DoNotSetScopeParameter;
-            if (GivesBack(current.PowerShell_AllowClobber, before.PowerShell_AllowClobber, mine.PowerShell_AllowClobber))
+            if (GivesBack(nameof(OverridenInstallationOptions.PowerShell_AllowClobber), current.PowerShell_AllowClobber, before.PowerShell_AllowClobber, mine.PowerShell_AllowClobber))
                 current.PowerShell_AllowClobber = before.PowerShell_AllowClobber;
-            if (GivesBack(current.PowerShell_UpdateThroughInstall, before.PowerShell_UpdateThroughInstall, mine.PowerShell_UpdateThroughInstall))
+            if (GivesBack(nameof(OverridenInstallationOptions.PowerShell_UpdateThroughInstall), current.PowerShell_UpdateThroughInstall, before.PowerShell_UpdateThroughInstall, mine.PowerShell_UpdateThroughInstall))
                 current.PowerShell_UpdateThroughInstall = before.PowerShell_UpdateThroughInstall;
-            if (GivesBack(current.WinGet_SpecifyVersion, before.WinGet_SpecifyVersion, mine.WinGet_SpecifyVersion))
+            if (GivesBack(nameof(OverridenInstallationOptions.WinGet_SpecifyVersion), current.WinGet_SpecifyVersion, before.WinGet_SpecifyVersion, mine.WinGet_SpecifyVersion))
                 current.WinGet_SpecifyVersion = before.WinGet_SpecifyVersion;
-            if (GivesBack(current.Pip_BreakSystemPackages, before.Pip_BreakSystemPackages, mine.Pip_BreakSystemPackages))
+            if (GivesBack(nameof(OverridenInstallationOptions.Pip_BreakSystemPackages), current.Pip_BreakSystemPackages, before.Pip_BreakSystemPackages, mine.Pip_BreakSystemPackages))
                 current.Pip_BreakSystemPackages = before.Pip_BreakSystemPackages;
-            if (GivesBack(current.Uv_PythonRequest, before.Uv_PythonRequest, mine.Uv_PythonRequest))
+            if (GivesBack(nameof(OverridenInstallationOptions.Uv_PythonRequest), current.Uv_PythonRequest, before.Uv_PythonRequest, mine.Uv_PythonRequest))
                 current.Uv_PythonRequest = before.Uv_PythonRequest;
-            if (GivesBack(current.Uv_ManagedPython, before.Uv_ManagedPython, mine.Uv_ManagedPython))
+            if (GivesBack(nameof(OverridenInstallationOptions.Uv_ManagedPython), current.Uv_ManagedPython, before.Uv_ManagedPython, mine.Uv_ManagedPython))
                 current.Uv_ManagedPython = before.Uv_ManagedPython;
-            if (GivesBack(current.Uv_NoPythonDownloads, before.Uv_NoPythonDownloads, mine.Uv_NoPythonDownloads))
+            if (GivesBack(nameof(OverridenInstallationOptions.Uv_NoPythonDownloads), current.Uv_NoPythonDownloads, before.Uv_NoPythonDownloads, mine.Uv_NoPythonDownloads))
                 current.Uv_NoPythonDownloads = before.Uv_NoPythonDownloads;
-            if (GivesBack(current.WinGet_DropArchAndScope, before.WinGet_DropArchAndScope, mine.WinGet_DropArchAndScope))
+            if (GivesBack(nameof(OverridenInstallationOptions.WinGet_DropArchAndScope), current.WinGet_DropArchAndScope, before.WinGet_DropArchAndScope, mine.WinGet_DropArchAndScope))
                 current.WinGet_DropArchAndScope = before.WinGet_DropArchAndScope;
-            if (GivesBack(current.WinGet_UseLocalIdentifier, before.WinGet_UseLocalIdentifier, mine.WinGet_UseLocalIdentifier))
+            if (GivesBack(nameof(OverridenInstallationOptions.WinGet_UseLocalIdentifier), current.WinGet_UseLocalIdentifier, before.WinGet_UseLocalIdentifier, mine.WinGet_UseLocalIdentifier))
                 current.WinGet_UseLocalIdentifier = before.WinGet_UseLocalIdentifier;
-            if (GivesBack(current.PinUpdateToNewVersion, before.PinUpdateToNewVersion, mine.PinUpdateToNewVersion))
+            if (GivesBack(nameof(OverridenInstallationOptions.PinUpdateToNewVersion), current.PinUpdateToNewVersion, before.PinUpdateToNewVersion, mine.PinUpdateToNewVersion))
                 current.PinUpdateToNewVersion = before.PinUpdateToNewVersion;
             return current;
         }
@@ -2746,6 +2823,7 @@ namespace UniGetUI.PackageEngine.Operations
             OperationVeredict veredict;
             lock (OverridesLock)
             {
+                var ownBefore = Package.OverridenOptions;
                 bool? specifiedVersion = Package.OverridenOptions.WinGet_SpecifyVersion;
                 veredict = Package.Manager.OperationHelper.GetResult(
                     Package,
@@ -2768,7 +2846,7 @@ namespace UniGetUI.PackageEngine.Operations
                         LineType.Error);
                     veredict = OperationVeredict.Failure;
                 }
-                NoteOwnOverrides();
+                NoteOwnOverrides(ownBefore);
             }
 
             // The helper reads exit code 999 from the elevator as the prompt being dismissed.
@@ -3437,6 +3515,18 @@ namespace UniGetUI.PackageEngine.Operations
 
             // Before the pre-operations, which depend on it.
             await ResolveRouteAsync();
+
+            // The Agent closes programs by their executable: one chosen to close whose executable
+            // is unknown would stay open, keep its files locked and fail the retry the same way.
+            if (RoutesThroughAgent
+                && _lockingProcessesToClose.FirstOrDefault(process => process.ExecutableName.Length == 0) is { } unnamed)
+            {
+                Metadata.FailureTitle = CoreTools.Translate("Operation failed via broker");
+                Metadata.FailureMessage = CoreTools.Translate(
+                    "{0} keeps files of {1} open, and UniGetUI cannot tell its executable, which Devolutions Agent needs to close it. Close {0} yourself, then try again.",
+                    unnamed.DisplayName, Package.Name);
+                return Metadata.FailureMessage;
+            }
 
             // A step that keeps the local route runs its kill actions and pre-command before its
             // first attempt: a policy denial, or elevation this account cannot approve, stops it

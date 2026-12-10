@@ -60,8 +60,12 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
                 DropsArchitectureAndScope = drops,
                 PassesNoScope = noScope,
                 PassesNoArchitecture = noArchitecture,
+                // Without --architecture, WinGet may also pick a neutral installer.
+                ArchitecturesItMayPick = noArchitecture || drops ? WinGetPicks : null,
             };
     }
+
+    private static readonly string[] WinGetPicks = [Architecture.x86, Architecture.x64, Architecture.arm64, "neutral"];
 
     private static string? GetSelectedLocalIdentifier(IPackage package) =>
         package.OverridenOptions.WinGet_UseLocalIdentifier ? GetFallbackIdentifier(package) : null;

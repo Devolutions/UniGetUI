@@ -818,6 +818,30 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
         Assert.Equal(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
         Assert.False(harness.Delegation);
+        // The rule it wrote is taken back: the switch cannot turn it off while elevation is prohibited.
+        Assert.Equal(2, harness.Write.CallCount);
+        Assert.False((await harness.Setting.ReadAsync(CancellationToken.None)).AllowedByPolicy);
+    }
+
+    [Fact]
+    public async Task ARuleThatCannotBeTakenBackOnceElevationIsProhibitedIsReported()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        var gate = new TaskCompletionSource();
+        harness.Write.Gate = gate.Task;
+        harness.Write.OutcomeForCall = call => call == 2
+            ? PolicyWriteOutcome.Failure(PolicyWriteFailureKind.UacCanceled)
+            : null;
+
+        Task<ElevatedUpdatesChangeOutcome> turningOn = harness.Setting.TurnOnAsync(CancellationToken.None);
+        harness.ElevationProhibited = true;
+        gate.SetResult();
+        ElevatedUpdatesChangeOutcome outcome = await turningOn;
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Contains(ElevatedUpdatesRule.RuleId, outcome.Message, StringComparison.Ordinal);
+        Assert.NotEqual(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
+        Assert.False(harness.Delegation);
     }
 
     [Fact]
@@ -1370,12 +1394,17 @@ public sealed class ElevatedUpdatesTests
         /// <summary>When set, writes wait for it, as one waits for the administrator prompt.</summary>
         public Task? Gate { get; set; }
 
+        /// <summary>The outcome of the write with this number (from 1), when it returns one.</summary>
+        public Func<int, PolicyWriteOutcome?>? OutcomeForCall { get; set; }
+
         public async Task<PolicyWriteOutcome> WriteAsync(PolicyEditorWriteRequest request, CancellationToken cancellationToken)
         {
             CallCount++;
             LastRequest = request;
             if (Gate is { } gate)
                 await gate;
+            if (OutcomeForCall?.Invoke(CallCount) is { } forCall)
+                return forCall;
             if (Outcomes.TryDequeue(out PolicyWriteOutcome? queued))
                 return queued;
             if (NextOutcome is { } next)

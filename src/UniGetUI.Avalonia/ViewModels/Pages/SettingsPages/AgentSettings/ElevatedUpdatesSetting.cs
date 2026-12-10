@@ -1,6 +1,7 @@
 using Devolutions.Now.Policy.Api;
 using UniGetUI.Avalonia.Infrastructure;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.PolicyEditor;
+using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine;
@@ -189,20 +190,54 @@ public sealed class ElevatedUpdatesSetting
         if (DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason)
             return new(ElevatedUpdatesChangeStatus.Failed, reason);
 
+        bool wroteRule = false;
         if (!status.AllowedByPolicy)
         {
             ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(true, cancellationToken).ConfigureAwait(false);
             if (outcome.Status != ElevatedUpdatesChangeStatus.Applied)
                 return outcome;
+            wroteRule = true;
         }
 
         // Elevation may have been prohibited while the policy was read or written: delegating then
-        // would report it on while UniGetUI asks the Agent for no elevated update.
+        // would report it on while UniGetUI asks the Agent for no elevated update. A rule written
+        // for it is taken back, since the switch cannot be turned off while elevation is prohibited.
         if (_getElevationProhibited())
-            return new(ElevatedUpdatesChangeStatus.Failed, DescribeElevationProhibited());
+            return wroteRule
+                ? await TakeBackWrittenRuleAsync().ConfigureAwait(false)
+                : new(ElevatedUpdatesChangeStatus.Failed, DescribeElevationProhibited());
 
         _setDelegation(true);
         return new(ElevatedUpdatesChangeStatus.Applied);
+    }
+
+    /// <summary>
+    /// Removes the rule this change wrote, once elevation was prohibited meanwhile, and says so;
+    /// or, when it cannot be removed, that the policy keeps allowing the updates.
+    /// </summary>
+    private async Task<ElevatedUpdatesChangeOutcome> TakeBackWrittenRuleAsync()
+    {
+        string? why;
+        try
+        {
+            // Not cancelled with the change: the rule is not to stay behind.
+            ElevatedUpdatesChangeOutcome undo = await _policy.SetAllowedAsync(false, CancellationToken.None).ConfigureAwait(false);
+            if (undo.Status == ElevatedUpdatesChangeStatus.Applied)
+                return new(ElevatedUpdatesChangeStatus.Failed, DescribeElevationProhibited());
+            why = undo.Message;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("[ElevatedUpdates] Could not remove the rule written before elevation was prohibited");
+            Logger.Warn(ex);
+            why = ex.Message;
+        }
+
+        return new(ElevatedUpdatesChangeStatus.Failed,
+            CoreTools.Translate(
+                "UniGetUI is now set to prohibit any kind of elevation, so it did not turn this on, but the policy rule {0} it had already added could not be removed. Remove it in the policy: {1}",
+                ElevatedUpdatesRule.RuleId,
+                why ?? ""));
     }
 
     private async Task<ElevatedUpdatesChangeOutcome> TurnOffCoreAsync(CancellationToken cancellationToken)

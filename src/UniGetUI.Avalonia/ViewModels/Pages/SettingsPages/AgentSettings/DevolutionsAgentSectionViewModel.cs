@@ -21,6 +21,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
 {
     private readonly ElevatedUpdatesSetting _setting;
     private readonly Func<bool> _getDelegation;
+    private readonly Func<bool> _getElevationProhibited;
     private readonly Action<bool> _setDelegation;
     private readonly Action<string?, AutomationLiveSetting> _announce;
     private bool _applyingFromStatus;
@@ -58,10 +59,12 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         ElevatedUpdatesSetting setting,
         Func<bool> getDelegation,
         Action<bool> setDelegation,
-        Action<string?, AutomationLiveSetting>? announce = null)
+        Action<string?, AutomationLiveSetting>? announce = null,
+        Func<bool>? getElevationProhibited = null)
     {
         _setting = setting;
         _getDelegation = getDelegation;
+        _getElevationProhibited = getElevationProhibited ?? (() => Settings.Get(Settings.K.ProhibitElevation));
         _setDelegation = setDelegation;
         _announce = announce ?? ((_, _) => { });
         _applyingFromStatus = true;
@@ -106,8 +109,10 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                 _applyingFromStatus = true;
                 try
                 {
-                    ElevatedUpdatesEnabled = _confirmedElevatedUpdates;
-                    DelegationEnabled = _getDelegation();
+                    // What is stored here still turns it off: delegation off, or elevation prohibited.
+                    bool delegation = _getDelegation();
+                    ElevatedUpdatesEnabled = _confirmedElevatedUpdates && delegation && !_getElevationProhibited();
+                    DelegationEnabled = delegation;
                 }
                 finally
                 {
@@ -222,15 +227,16 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     {
         (StatusTitle, StatusDetail) = DescribeStatus(status);
 
-        // An Agent that does not answer says nothing about its policy: delegation and the rule
-        // are still there, and apply again once it is back, so the switch keeps what was last
-        // confirmed (the status title says the Agent is not running).
+        // An Agent that does not answer says nothing about its policy: the rule is still there,
+        // and applies again once it is back, so the switch keeps what was last confirmed (the
+        // status title says the Agent is not running), unless delegation was turned off or
+        // elevation prohibited here, which turn it off whatever the policy says.
         if (status.AgentAvailable)
             _confirmedElevatedUpdates = status.IsOn;
         _applyingFromStatus = true;
         try
         {
-            ElevatedUpdatesEnabled = _confirmedElevatedUpdates;
+            ElevatedUpdatesEnabled = _confirmedElevatedUpdates && status.DelegationEnabled && !status.ElevationProhibited;
             DelegationEnabled = status.DelegationEnabled;
         }
         finally

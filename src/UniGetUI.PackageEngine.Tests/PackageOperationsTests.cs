@@ -5792,6 +5792,49 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task VersionsTheRequestCannotCarryAreNotAskedAndTooManyCountAsDenied()
+    {
+        // Another manager's syntax (Pip's epoch) cannot be this package's next version, and a
+        // sample the Agent refuses to read was decided by no rule.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Version switch
+            {
+                "1!2.0" => RuleDenial("pip-epoch"),
+                "5.0.0" => new BrokerApiDecisionInfo { Decision = BrokerApiDecision.Deny, RuleId = "<validation-failure>" },
+                _ => null,
+            },
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            var options = new InstallOptions { RunAsAdministrator = true };
+            Assert.False(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, options, CancellationToken.None, ["1!2.0", "5.0.0"]));
+            Assert.DoesNotContain(transport.EvaluatedRequests, request => request.Package.Version == "1!2.0");
+            Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version == "5.0.0");
+
+            // Asking about only some of them could miss the rule that denies the update.
+            int asked = transport.EvaluatedRequests.Count;
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package,
+                options,
+                CancellationToken.None,
+                [.. Enumerable.Range(1, PackageOperation.MaxVersionsAskedAbout + 1).Select(major => $"{major}.0.0")]));
+            Assert.Equal(asked, transport.EvaluatedRequests.Count);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
     public async Task OverridesAreReadUnderTheLockProbesHold()
     {
         // A probe clears the learned elevation for a moment, under the package's lock, and gives

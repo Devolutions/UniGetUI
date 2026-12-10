@@ -2807,12 +2807,60 @@ namespace UniGetUI.PackageEngine.Operations
         /// Whether the Agent advertises updates for the package's manager. Asked of its
         /// capabilities, which it answers with or without a policy.
         /// </summary>
-        public static async Task<bool> AgentAdvertisesUpdateAsync(IPackage package, CancellationToken cancellationToken)
+        /// <summary>
+        /// Whether the Agent's capabilities cover this package's next update as it would send it
+        /// (<see cref="BrokerRequestBuilder.CapabilitiesAccept"/>): its scope and architecture
+        /// included, which the Agent checks before any policy. False when that request cannot be built.
+        /// </summary>
+        public static async Task<bool> AgentAcceptsNextUpdateAsync(
+            IPackage package, InstallOptions options, CancellationToken cancellationToken)
         {
+            PackageOperationRequest request;
+            try
+            {
+                (request, _) = BuildNextUpdateRequest(package, options);
+            }
+            catch (BrokerRequestValidationException)
+            {
+                return false;
+            }
             using var client = CreateBrokerClient(requestedElevation: false);
-            var capabilities = await client.GetCapabilities(cancellationToken);
-            return BrokerRequestBuilder.AdvertisesUpdate(capabilities, package.Manager.Name);
+            return BrokerRequestBuilder.CapabilitiesAccept(await client.GetCapabilities(cancellationToken), request);
         }
+
+        /// <summary>
+        /// The request this package's next update would send: built as that update would, not
+        /// with what a retry of the last run left in the overrides (WinGet's retry without scope
+        /// and architecture omits the scope a rule may deny), and with what the manager changes
+        /// in the options of every update (WinGet's architecture for a package named for one), on
+        /// a copy.
+        /// </summary>
+        private static (PackageOperationRequest Request, InstallOptions Options) BuildNextUpdateRequest(
+            IPackage package, InstallOptions options)
+        {
+            options = options.Copy();
+            lock (OverridesLocks.GetValue(package, _ => new Lock()))
+            {
+                OverridenInstallationOptions before = package.OverridenOptions;
+                try
+                {
+                    package.OverridenOptions = WithoutRetryState(before);
+                    package.Manager.OperationHelper.ApplyOperationOverrides(package, options, OperationType.Update);
+                    return (BrokerRequestBuilder.Build(
+                        package,
+                        options,
+                        OperationType.Update,
+                        GetBrokerInstallLocation(package, options, OperationType.Update)), options);
+                }
+                finally
+                {
+                    package.OverridenOptions = before;
+                }
+            }
+        }
+
+        /// <summary>The rule identifier the broker reports for a request it refused before evaluating any rule.</summary>
+        internal const string BrokerValidationFailureRuleId = "<validation-failure>";
 
         /// <summary>The most versions <see cref="AgentPolicyDeniesElevatedUpdateAsync"/> asks about besides none.</summary>
         internal const int MaxVersionsAskedAbout = 16;
@@ -2834,41 +2882,25 @@ namespace UniGetUI.PackageEngine.Operations
             CancellationToken cancellationToken,
             IReadOnlyCollection<string>? versionsToAskAbout = null)
         {
-            // Built as the next update would send it, not with what a retry of the last run left
-            // in the overrides (WinGet's retry without scope and architecture omits the scope a
-            // rule may deny), and with what the manager changes in the options of every update
-            // (WinGet's architecture for a package named for one), on a copy.
-            PackageOperationRequest request;
-            options = options.Copy();
-            lock (OverridesLocks.GetValue(package, _ => new Lock()))
-            {
-                OverridenInstallationOptions before = package.OverridenOptions;
-                try
-                {
-                    package.OverridenOptions = WithoutRetryState(before);
-                    package.Manager.OperationHelper.ApplyOperationOverrides(package, options, OperationType.Update);
-                    request = BrokerRequestBuilder.Build(
-                        package,
-                        options,
-                        OperationType.Update,
-                        GetBrokerInstallLocation(package, options, OperationType.Update));
-                }
-                finally
-                {
-                    package.OverridenOptions = before;
-                }
-            }
+            (PackageOperationRequest request, options) = BuildNextUpdateRequest(package, options);
             // A later update installs a later version, which is unknown: asked about with no
             // version, which a rule limited to versions never matches, and with each version such
-            // a rule names, so that one denying, say, every 3.x release counts.
-            string?[] versions =
+            // a rule names, so that one denying, say, every 3.x release counts. A version this
+            // package's request could not carry (another manager's syntax) cannot be its next one.
+            string[] named =
             [
-                null,
                 .. (versionsToAskAbout ?? [])
                     .Where(version => !string.IsNullOrWhiteSpace(version))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Take(MaxVersionsAskedAbout),
+                    .Where(version => BrokerRequestValidator.CanNameVersion(package, version)),
             ];
+            // Asking about only some of them could miss the one rule that denies the update.
+            if (named.Length > MaxVersionsAskedAbout)
+            {
+                Logger.Warn($"[ElevatedUpdates] Too many versions limit Deny rules that may apply to {package.Id} ({named.Length}): its update is taken as denied");
+                return true;
+            }
+            string?[] versions = [null, .. named];
             // An update that starts unelevated (Chocolatey) is retried elevated: both are asked.
             bool startsElevated = await AgentUpdateStartsElevatedAsync(package, options);
             bool[] elevations = startsElevated ? [true] : [false, true];
@@ -2880,6 +2912,10 @@ namespace UniGetUI.PackageEngine.Operations
                 {
                     request.Package.Version = version;
                     BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
+                    // A version the Agent refuses to read was only a sample: no rule decided it.
+                    if (version is not null
+                        && string.Equals(decision.RuleId, BrokerValidationFailureRuleId, StringComparison.Ordinal))
+                        continue;
                     if (decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision))
                         return true;
                 }

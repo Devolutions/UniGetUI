@@ -356,6 +356,23 @@ public static partial class BrokerRequestValidator
                 or ManagerName.Pip;
 
     /// <summary>Returns a localized explanation when the broker would reject the version.</summary>
+    /// <summary>
+    /// Whether a request for <paramref name="package"/> may name <paramref name="version"/>: the
+    /// command-line guards and the manager's own version rules, as for a saved version.
+    /// </summary>
+    public static bool CanNameVersion(IPackage package, string version)
+    {
+        if (!BrokerRequestBuilder.TryMapManagerName(package.Manager.Name, out ManagerName manager)
+            || string.IsNullOrWhiteSpace(version)
+            || !CoreTools.IsOptionSafeValue(version))
+            return false;
+        if (ManagerCommandLineIsShellInterpreted(manager)
+            && !ManagerHasKnownVersionRules(manager)
+            && !CoreTools.IsValidPackageVersion(version))
+            return false;
+        return CheckVersion(manager, package.Manager.DisplayName, version) is null;
+    }
+
     internal static string? CheckVersion(ManagerName manager, string managerName, string version)
     {
         if (!ManagerAcceptsVersion(manager))

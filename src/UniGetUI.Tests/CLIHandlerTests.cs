@@ -370,6 +370,7 @@ public sealed class CLIHandlerTests : IDisposable
                 SharedPreUiCommandDispatcher.RegisterAutostart(
                     Microsoft.Win32.Registry.CurrentUser,
                     runSubKey,
+                    $@"{testRoot}\State",
                     @"C:\Program Files\UniGetUI\UniGetUI.exe",
                     SharedPreUiCommandDispatcher.WindowsCliExitCodes
                 )
@@ -412,6 +413,7 @@ public sealed class CLIHandlerTests : IDisposable
             SharedPreUiCommandDispatcher.RegisterAutostart(
                 Microsoft.Win32.Registry.CurrentUser,
                 runSubKey,
+                $@"{testRoot}\State",
                 @"D:\Apps\UniGetUI\UniGetUI.exe",
                 SharedPreUiCommandDispatcher.WindowsCliExitCodes
             );
@@ -421,6 +423,55 @@ public sealed class CLIHandlerTests : IDisposable
                 "\"D:\\Apps\\UniGetUI\\UniGetUI.exe\" --daemon",
                 runKey?.GetValue(SharedPreUiCommandDispatcher.AutostartValueName)
             );
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(testRoot, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, true, "registered")]
+    [InlineData("failed", true, "registered")]
+    [InlineData("registered", false, "removed")]
+    [InlineData("removed", false, "removed")]
+    public void RegisterAutostart_KeepsAnEntryTheUserRemoved(
+        string? recordedState,
+        bool expectRegistered,
+        string expectedState
+    )
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string testRoot = $@"Software\UniGetUI.Tests\{Guid.NewGuid():N}";
+        string runSubKey = $@"{testRoot}\Run";
+        string stateSubKey = $@"{testRoot}\State";
+        try
+        {
+            if (recordedState is not null)
+            {
+                using Microsoft.Win32.RegistryKey state = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(stateSubKey);
+                state.SetValue(SharedPreUiCommandDispatcher.AutostartStateValueName, recordedState);
+            }
+
+            Assert.Equal(
+                SharedPreUiCommandDispatcher.WindowsCliExitCodes.Success,
+                SharedPreUiCommandDispatcher.RegisterAutostart(
+                    Microsoft.Win32.Registry.CurrentUser,
+                    runSubKey,
+                    stateSubKey,
+                    @"C:\Program Files\UniGetUI\UniGetUI.exe",
+                    SharedPreUiCommandDispatcher.WindowsCliExitCodes
+                )
+            );
+
+            using Microsoft.Win32.RegistryKey? runKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(runSubKey);
+            using Microsoft.Win32.RegistryKey? stateKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(stateSubKey);
+            Assert.Equal(expectRegistered, runKey?.GetValue(SharedPreUiCommandDispatcher.AutostartValueName) is not null);
+            Assert.Equal(expectedState, stateKey?.GetValue(SharedPreUiCommandDispatcher.AutostartStateValueName));
         }
         finally
         {

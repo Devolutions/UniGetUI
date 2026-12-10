@@ -11,6 +11,9 @@
 #define AutostartComponentKey "Software\Microsoft\Active Setup\Installed Components\Devolutions.UniGetUI.Autostart"
 #define AutostartRemovalKey "Software\Microsoft\Active Setup\Installed Components\Devolutions.UniGetUI.Autostart.Removal"
 #define UserRunKey "Software\Microsoft\Windows\CurrentVersion\Run"
+#define StartupApprovedRunKey "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+#define AutostartStateKey "Software\Devolutions\UniGetUI"
+#define AppUninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\{889610CC-4337-4BDB-AC3B-4F21806C0BDE}_is1"
 #ifndef InstallerCompression
 #define InstallerCompression "lzma"
 #endif
@@ -77,7 +80,7 @@ ChangesEnvironment=yes
 SetupLogging=yes
 RestartIfNeededByRun=no
 Uninstallable=WizardIsTaskSelected('regularinstall')
-AppModifyPath="{app}\UniGetUI.Installer.exe" /silent /NoDeployInstaller
+AppModifyPath="{app}\UniGetUI.Installer.exe" /silent /NoDeployInstaller /Repair
 
 
 ; Include installer's languages and messages
@@ -89,22 +92,55 @@ AppModifyPath="{app}\UniGetUI.Installer.exe" /silent /NoDeployInstaller
 #include "InstallerExtras\AddToPathTask.iss"
 
 var
-  PreserveAutostartDisabled: Boolean;
+  KeepAutostartRemoved: Boolean;
   AutostartComponentVersionValue: String;
   AutostartRegisteredExecutable: String;
   // Set once the marker is written (which happens only after {app} is initialized).
   MarkerWritten: Boolean;
 
-// StartupApproved stores the on/off state in the first byte's low bit (03 = off).
-function IsAutostartDisabledByUser: Boolean;
+function CmdLineParamExists(const Value: string): Boolean;
 var
-  Data: AnsiString;
+  I: Integer;
 begin
   Result := False;
-  if RegQueryBinaryValue(HKEY_CURRENT_USER,
-       'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run',
-       'WingetUI', Data) then
-    Result := (Length(Data) >= 1) and ((Ord(Data[1]) and 1) = 1);
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Value) = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function IsAutostartRemovedByUser: Boolean;
+var
+  State: String;
+begin
+  Result := False;
+  if RegValueExists(HKEY_CURRENT_USER, '{#UserRunKey}', 'WingetUI') then
+    Exit;
+  if RegQueryStringValue(HKEY_CURRENT_USER, '{#AutostartStateKey}', 'AutostartState', State) then
+    Result := (State = 'registered') or (State = 'removed')
+  else
+    Result := RegKeyExists(HKA, '{#AppUninstallKey}');
+end;
+
+function IsSilentUpdateWithoutAutostart: Boolean;
+begin
+  Result := WizardSilent and not CmdLineParamExists('/Repair') and IsAutostartRemovedByUser;
+end;
+
+procedure RecordAutostartState;
+var
+  State: String;
+begin
+  if RegValueExists(HKEY_CURRENT_USER, '{#UserRunKey}', 'WingetUI') then
+    State := 'registered'
+  else if KeepAutostartRemoved then
+    State := 'removed'
+  else
+    State := 'failed';
+  if not RegWriteStringValue(HKEY_CURRENT_USER, '{#AutostartStateKey}', 'AutostartState', State) then
+    Log('Could not record the autostart state ' + State);
 end;
 
 function NewActiveSetupVersion: String;
@@ -166,7 +202,8 @@ begin
   Find := '"' + ExpandConstant('{win}\System32\find.exe') + '"';
   Cmd := '"' + ExpandConstant('{win}\System32\cmd.exe') + '"';
   Command := Cmd + ' /d /c "' + Reg + ' query "HKCU\{#UserRunKey}" /v WingetUI | ' + Find + ' /i "'
-    + ExecutablePath + '" >nul && ' + Reg + ' delete "HKCU\{#UserRunKey}" /v WingetUI /f"';
+    + ExecutablePath + '" >nul && ' + Reg + ' delete "HKCU\{#UserRunKey}" /v WingetUI /f & ' + Reg
+    + ' delete "HKCU\{#AutostartStateKey}" /v AutostartState /f >nul 2>nul"';
   RegWriteStringValue(HKLM64, '{#AutostartRemovalKey}', '', '{#MyAppName}');
   RegWriteStringValue(HKLM64, '{#AutostartRemovalKey}', 'Version', NewActiveSetupVersion);
   RegWriteStringValue(HKLM64, '{#AutostartRemovalKey}', 'StubPath', Command);
@@ -262,7 +299,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
     // Capture before [Registry] rewrites the Run key, so updates keep the user's choice.
-    PreserveAutostartDisabled := IsAutostartDisabledByUser;
+    KeepAutostartRemoved := IsSilentUpdateWithoutAutostart;
     AutostartComponentVersionValue := ResolveAutostartComponentVersion;
     KillRunningApps;
     WriteUpdateMarker;
@@ -307,6 +344,8 @@ begin
         // when installing over a directory previously used by a regular install.
         if WizardIsTaskSelected('regularinstall') then
             UpdateUnigetPath(WizardIsTaskSelected('regularinstall\addtopath'));
+        if WizardIsTaskSelected('regularinstall') then
+            RecordAutostartState;
     end;
 end;
 
@@ -327,19 +366,6 @@ begin
     // Files can be installed successfully while this optional task fails.
     // Tell silent-install callers about that partial failure as well as logging it.
     if UnigetPathUpdateFailed then Result := 100 else Result := 0;
-end;
-
-function CmdLineParamExists(const Value: string): Boolean;
-var
-  I: Integer;  
-begin
-  Result := False;
-  for I := 1 to ParamCount do
-    if CompareText(ParamStr(I), Value) = 0 then
-    begin
-      Result := True;
-      Exit;
-    end;
 end;
 
 function IsMSStoreInstall: Boolean;
@@ -374,7 +400,12 @@ end;
 
 function ShouldSuppressRunOnStartup: Boolean;
 begin
-  Result := CmdLineParamExists('/NoRunOnStartup') or IsMSStoreInstall or PreserveAutostartDisabled;
+  Result := (CmdLineParamExists('/NoRunOnStartup') or IsMSStoreInstall) and not KeepAutostartRemoved;
+end;
+
+function ShouldWriteRunOnStartup: Boolean;
+begin
+  Result := not KeepAutostartRemoved;
 end;
 
 function ShouldRegisterAutostartForAllUsers: Boolean;
@@ -460,8 +491,10 @@ Name: "regularinstall\desktopicon"; Description: "{cm:RegDesktopIcon}"; GroupDes
 Name: "regularinstall\addtopath"; Description: "{cm:RegAddToPath}";
 
 [Registry]
-Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WingetUI"; ValueData: """{app}\UniGetUI.exe"" --daemon"; Flags: uninsdeletevalue noerror; Tasks: regularinstall;
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: binary; ValueName: "WingetUI"; ValueData: "03"; Flags: uninsdeletevalue; Tasks: regularinstall; Check: ShouldSuppressRunOnStartup;
+Root: HKCU; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WingetUI"; ValueData: """{app}\UniGetUI.exe"" --daemon"; Flags: uninsdeletevalue noerror; Tasks: regularinstall; Check: ShouldWriteRunOnStartup;
+Root: HKCU; Subkey: "{#StartupApprovedRunKey}"; ValueType: none; ValueName: "WingetUI"; Flags: uninsdeletevalue; Tasks: regularinstall;
+Root: HKCU; Subkey: "{#AutostartStateKey}"; ValueType: none; ValueName: "AutostartState"; Flags: uninsdeletevalue; Tasks: regularinstall;
+Root: HKCU; Subkey: "{#StartupApprovedRunKey}"; ValueType: binary; ValueName: "WingetUI"; ValueData: "03 00 00 00 00 00 00 00 00 00 00 00"; Flags: uninsdeletevalue; Tasks: regularinstall; Check: ShouldSuppressRunOnStartup;
 Root: HKLM64; Subkey: "{#AutostartComponentKey}"; ValueType: none; Flags: deletekey; Tasks: regularinstall; Check: ShouldUnregisterAutostartForAllUsers; BeforeInstall: UnregisterAutostartForAllUsers;
 Root: HKLM64; Subkey: "{#AutostartRemovalKey}"; ValueType: none; Flags: deletekey; Tasks: regularinstall; Check: ShouldRegisterAutostartForAllUsers;
 Root: HKLM64; Subkey: "{#AutostartComponentKey}"; ValueType: string; ValueData: "{#MyAppName}"; Flags: uninsdeletekey; Tasks: regularinstall; Check: ShouldRegisterAutostartForAllUsers;

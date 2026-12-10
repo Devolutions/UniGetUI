@@ -80,6 +80,38 @@ public sealed class LocalCommandShapeTests
         }
     }
 
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("x64", false)]
+    [InlineData("arm32", false)]
+    public void DotNetToolLeavesTheArchitectureToDotnetWhenItPassesNoArch(string architecture, bool passesNone)
+    {
+        var manager = new DotNet();
+        var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
+        var options = new InstallOptions { Architecture = architecture };
+
+        Assert.Equal(passesNone, manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Update)!.PassesNoArchitecture);
+        Assert.Equal(passesNone, !manager.OperationHelper.GetParameters(package, options, OperationType.Update).Contains("--arch"));
+    }
+
+#if WINDOWS
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("x64", true)]
+    [InlineData("x86", false)]
+    public void ChocolateyLeavesTheInstallerToChocoWithoutForceX86(string architecture, bool passesNone)
+    {
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).WithId("git").Build();
+        var options = new InstallOptions { Architecture = architecture };
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install)!;
+
+        Assert.Equal(passesNone, shape.PassesNoArchitecture);
+        Assert.Equal(["x86", "x64"], shape.ArchitecturesItMayPick!);
+    }
+#endif
+
     [Fact]
     public void DotNetFeedsThatCannotBeReadAreNotReplacedByNuGetOrg()
     {
@@ -167,6 +199,8 @@ public sealed class LocalCommandShapeTests
 
         Assert.Equal(noScope, shape?.PassesNoScope ?? false);
         Assert.Equal(noArchitecture, shape?.PassesNoArchitecture ?? false);
+        if (noArchitecture)
+            Assert.Contains("neutral", shape!.ArchitecturesItMayPick!);
         // An uninstall passes no architecture whatever is saved: none applies to it.
         Assert.False(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall)?.PassesNoArchitecture ?? false);
     }

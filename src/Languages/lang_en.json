@@ -2103,6 +2103,7 @@
   "Close policy editor": "Close policy editor",
   "Operation denied by policy": "Operation denied by policy",
   "Operation failed via broker": "Operation failed via broker",
+  "{0} keeps files of {1} open, and UniGetUI cannot tell its executable, which Devolutions Agent needs to close it. Close {0} yourself, then try again.": "{0} keeps files of {1} open, and UniGetUI cannot tell its executable, which Devolutions Agent needs to close it. Close {0} yourself, then try again.",
   "The broker accepted the request but did not report an operation to track.": "The broker accepted the request but did not report an operation to track.",
   "The operation did not finish within the allotted time. It may still be running on the agent.": "The operation did not finish within the allotted time. It may still be running on the agent.",
   "The Devolutions Agent broker is not available. The operation cannot be performed. Please ensure the Devolutions Agent is installed and running.": "The Devolutions Agent broker is not available. The operation cannot be performed. Please ensure the Devolutions Agent is installed and running.",

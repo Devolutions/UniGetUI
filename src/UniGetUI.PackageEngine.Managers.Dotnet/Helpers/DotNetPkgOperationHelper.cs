@@ -14,12 +14,24 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
         : base(manager) { }
 
     // dotnet tool install and update read every enabled feed of the NuGet configuration: the
-    // policy is asked about each configured source.
+    // policy is asked about each configured source. Without --arch, dotnet picks the host's.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
         OperationType operation) =>
-        operation is OperationType.Uninstall ? null : new LocalCommandShape { AnySourceOf = token => ListSources(Manager, token) };
+        operation is OperationType.Uninstall
+            ? null
+            : new LocalCommandShape
+            {
+                AnySourceOf = token => ListSources(Manager, token),
+                PassesNoArchitecture = ArchArgument(options.Architecture) is null,
+            };
+
+    private static string? ArchArgument(string? architecture) => architecture switch
+    {
+        Architecture.x86 or Architecture.x64 or Architecture.arm32 or Architecture.arm64 => architecture,
+        _ => null,
+    };
 
     /// <summary>Lists the enabled feeds of the NuGet configuration; tests replace it.</summary>
     internal static Func<IPackageManager, CancellationToken, IReadOnlyList<LocalCommandSource>> ListSources { get; set; } =
@@ -56,16 +68,8 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
 
         if (operation is OperationType.Install or OperationType.Update)
         {
-            parameters.AddRange(
-                options.Architecture switch
-                {
-                    Architecture.x86 => ["--arch", "x86"],
-                    Architecture.x64 => ["--arch", "x64"],
-                    Architecture.arm32 => ["--arch", "arm32"],
-                    Architecture.arm64 => ["--arch", "arm64"],
-                    _ => [],
-                }
-            );
+            if (ArchArgument(options.Architecture) is { } architecture)
+                parameters.AddRange(["--arch", architecture]);
         }
 
         if (operation is OperationType.Install or OperationType.Update)

@@ -1640,7 +1640,8 @@ public sealed class PackageOperationsTests
         // The uninstall changed the scope; an update of the same package set WinGet's local
         // identifier meanwhile, which is that update's to keep.
         var before = new OverridenInstallationOptions();
-        var own = new OverridenInstallationOptions(scope: PackageScope.User);
+        var own = new PackageOperation.OwnOverrides();
+        own.Note(before, new OverridenInstallationOptions(scope: PackageScope.User));
         var current = new OverridenInstallationOptions(scope: PackageScope.User) { WinGet_UseLocalIdentifier = true };
 
         var given = PackageOperation.GiveBackOwnChanges(current, before, own);
@@ -1649,6 +1650,23 @@ public sealed class PackageOperationsTests
         Assert.True(given.WinGet_UseLocalIdentifier);
         // A run that left nothing gives nothing back.
         Assert.Equal(PackageScope.User, PackageOperation.GiveBackOwnChanges(current, before, null).Scope);
+    }
+
+    [Fact]
+    public void AFieldAnotherOperationSetIsNotARunsOwnEvenWhenItsLaterCallsLeaveIt()
+    {
+        // Another operation asked for elevation between two helper calls of this run, and the
+        // second call left it as it was: giving it back would drop the other run's elevation.
+        var atStart = new OverridenInstallationOptions();
+        var own = new PackageOperation.OwnOverrides();
+        own.Note(atStart, atStart with { Scope = PackageScope.User });
+        var elevatedByAnother = atStart with { Scope = PackageScope.User, RunAsAdministrator = true };
+        own.Note(elevatedByAnother, elevatedByAnother);
+
+        var given = PackageOperation.GiveBackOwnChanges(elevatedByAnother, atStart, own);
+
+        Assert.True(given.RunAsAdministrator);
+        Assert.Null(given.Scope);
     }
 
     [Fact]
@@ -4903,6 +4921,34 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ASavedArchitectureTheCommandDoesNotPassIsAskedAboutAsTheManagersPick()
+    {
+        // Chocolatey passes nothing for a saved x64 and picks the x64 or x86 installer itself:
+        // a rule against x86 applies, and the saved value is not what runs. It has no arm64
+        // installer, so a rule against arm64 is not asked about.
+        static ScriptedBrokerTransport Denying(BrokerApiArchitecture denied) => new()
+        {
+            Decide = request => request.Package?.Architecture == denied ? RuleDenial("denied") : DefaultDenial(),
+        };
+        static LocalCommandShape Describe(IPackage _) => new()
+        {
+            PassesNoArchitecture = true,
+            ArchitecturesItMayPick = [Architecture.x86, Architecture.x64],
+        };
+        var x86 = Denying(BrokerApiArchitecture.X86);
+        var arm64 = Denying(BrokerApiArchitecture.Arm64);
+
+        var deniedX86 = await RunBrokeredOperationAllowingLocalFallback(
+            x86, userCanApproveElevation: true, options: new InstallOptions { Architecture = Architecture.x64 }, describe: Describe);
+        var deniedArm64 = await RunBrokeredOperationAllowingLocalFallback(
+            arm64, userCanApproveElevation: true, options: new InstallOptions { Architecture = Architecture.x64 }, describe: Describe);
+
+        Assert.False(deniedX86.RanLocally);
+        Assert.Contains(x86.EvaluatedRequests, request => request.Package?.Architecture is null);
+        Assert.True(deniedArm64.RanLocally);
+    }
+
+    [Fact]
     public async Task OnlyARunThePolicyWasAskedAboutIsHeldToIt()
     {
         // Held, PowerShell names the repository the policy was asked about; with the Agent away
@@ -6219,7 +6265,6 @@ public sealed class PackageOperationsTests
         LockingProcessFinder.FindOverride = _ =>
         [
             new LockingProcess(101, 0, "Contoso", "Contoso.exe", LockingProcessKind.Window),
-            new LockingProcess(102, 0, "Contoso Console", "", LockingProcessKind.Console),
         ];
         PackageOperation.BrokerTransportFactory = () => new ScriptedBrokerTransport();
         PackageOperation.LocalElevationAvailability = () => true;
@@ -6255,7 +6300,8 @@ public sealed class PackageOperationsTests
     public async Task AProgramWhoseExecutableIsUnknownIsNotClosedOnThePolicysWord()
     {
         // A rule names a program by its executable: closing one by its process id instead cannot
-        // be asked about, so the retry keeps the Agent's route, which closes only what it can name.
+        // be asked about, so the retry keeps the Agent's route. The Agent cannot close it either,
+        // so the retry is refused rather than run with the program still open.
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
         string folder = Path.Join(Path.GetTempPath(), "UniGetUI-locking-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -6285,11 +6331,13 @@ public sealed class PackageOperationsTests
             operation.GetProcessVeredictForTests(1, []);
             operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseLockingApps);
 
-            await operation.InvokeRefusalBeforeStartForTests();
+            string? refusal = await operation.InvokeRefusalBeforeStartForTests();
 
             Assert.DoesNotContain(transport.EvaluatedRequests, request =>
                 request.Options?.KillBeforeOperation?.Contains("Contoso Console") == true);
-            Assert.Contains("Contoso.exe", operation.Options.KillBeforeOperation);
+            Assert.NotNull(refusal);
+            Assert.Contains("Contoso Console", refusal);
+            Assert.Equal(refusal, operation.Metadata.FailureMessage);
         }
         finally
         {

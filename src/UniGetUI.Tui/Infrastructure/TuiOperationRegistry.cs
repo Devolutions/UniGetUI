@@ -82,14 +82,16 @@ internal static class TuiOperationRegistry
         _ops.Add(op);
         // A card removed before its run ended may still wait for the run to record it. Under the
         // lock a delayed cleanup of that removal, on a worker, takes: it then either detached the
-        // handlers already, or finds the removal gone and leaves the fresh ones.
+        // handlers already, or finds the removal gone and leaves them. A removal still pending
+        // means they were never detached: they stay as they are, since the run raises its events
+        // without the lock and would find no handler between a detach and a new attach.
         lock (_historyLock)
         {
-            _removedAwaitingHistory.Remove(op);
-            op.OperationFinished -= OnOpFinished;
-            op.RunEnded -= OnOpRunEnded;
-            op.OperationFinished += OnOpFinished;
-            op.RunEnded += OnOpRunEnded;
+            if (!_removedAwaitingHistory.Remove(op))
+            {
+                op.OperationFinished += OnOpFinished;
+                op.RunEnded += OnOpRunEnded;
+            }
         }
         op.StatusChanged += OnOpStatusChanged;
         op.OperationStarting += OnOpStarting;

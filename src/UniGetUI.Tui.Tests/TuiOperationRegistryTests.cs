@@ -210,6 +210,45 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task History_TrackingAgainBeforeTheRunEnds_RecordsItOnce()
+    {
+        // Cleared while its run is finishing, then tracked again before the run ends: the
+        // handlers that record it were never detached and are not attached twice.
+        var op = NewOperation("retracked-before-end", holdCompletion: true);
+        await Track(op);
+        int recorded = 0;
+        var first = Signal();
+        void Changed(object? sender, EventArgs args)
+        {
+            Interlocked.Increment(ref recorded);
+            first.TrySetResult();
+        }
+        OperationHistoryStore.Changed += Changed;
+        try
+        {
+            var run = Task.Run(op.MainThread);
+            _ownedTasks.Add(run);
+            var attempt = await op.NextRun();
+            attempt.Result.SetResult(OperationVeredict.Failure);
+            await attempt.CompletionEntered.Task;
+            await OnUi(TuiOperationRegistry.ClearFinished);
+            await OnUi(() => TuiOperationRegistry.Track(op));
+            await Fence();
+            NAssert.That(TuiOperationRegistry.AwaitsHistoryForTests(op), Is.False);
+
+            attempt.ReleaseCompletion.SetResult();
+            await run;
+            await first.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await Fence();
+
+            NAssert.That(Volatile.Read(ref recorded), Is.EqualTo(1));
+            NAssert.That(OperationHistoryStore.GetAll().Single().Status, Is.EqualTo("failed"));
+            NAssert.That(TuiOperationRegistry.Snapshot(), Does.Contain(op));
+        }
+        finally { OperationHistoryStore.Changed -= Changed; }
+    }
+
+    [Test]
     public async Task History_ClearingACardAsSoonAsItsStatusIsTerminal_StillRecordsIt()
     {
         var op = NewOperation("cleared-early-history");

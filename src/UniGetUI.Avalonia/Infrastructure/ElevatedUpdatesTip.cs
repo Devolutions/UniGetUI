@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
@@ -25,8 +26,10 @@ namespace UniGetUI.Avalonia.Infrastructure;
 /// </summary>
 internal static class ElevatedUpdatesTip
 {
-    // Set while a check runs, so that an update batch asks the Agent once, not once per package.
-    private static int _checking;
+    // Updates that succeeded while another one's check ran: one is checked at a time, so that an
+    // update batch asks the Agent once, and the next one is checked when a check rejects only
+    // the package it was about.
+    private static readonly TipCandidates<PackageOperation> Candidates = new();
 
     // When the last check found the setting could not be turned on, or failed: the Agent may be
     // started or the policy fixed meanwhile, so a later update looks again after a while.
@@ -106,14 +109,15 @@ internal static class ElevatedUpdatesTip
         }
     }
 
-    private static async Task ConsiderAsync(PackageOperation operation)
-    {
-        if (!IsWorthSuggestingAfter(operation))
-            return;
+    private static Task ConsiderAsync(PackageOperation operation) =>
+        IsWorthSuggestingAfter(operation) ? Candidates.AddAsync(operation, ConsiderOneAsync) : Task.CompletedTask;
 
-        if (Environment.TickCount64 < Interlocked.Read(ref _retryAfter)
-            || Interlocked.Exchange(ref _checking, 1) == 1)
-            return;
+    /// <summary>Checks one update; returns whether the updates still pending are worth checking.</summary>
+    private static async Task<bool> ConsiderOneAsync(PackageOperation operation)
+    {
+        // Another update's check may have shown it, or found it could not be turned on.
+        if (!IsWorthSuggestingAfter(operation) || Environment.TickCount64 < Interlocked.Read(ref _retryAfter))
+            return true;
 
         try
         {
@@ -121,11 +125,9 @@ internal static class ElevatedUpdatesTip
             // may have carried ("Update as administrator", "Retry as administrator"): they must
             // ask for a plain update too, whether or not the Agent has a policy to ask.
             InstallOptions saved = await InstallOptionsFactory.LoadApplicableAsync(operation.Package);
-            if (!IsPlainUpdate(operation.Package, saved))
-            {
-                Interlocked.Exchange(ref _checking, 0);
-                return;
-            }
+            if (!IsPlainUpdate(operation.Package, saved)
+                || !await NextUpdateGetsElevationThroughAgentAsync(operation, saved))
+                return true;
 
             var setting = new ElevatedUpdatesSetting();
             ElevatedUpdatesStatus status = await setting.ReadAsync(CancellationToken.None);
@@ -134,31 +136,51 @@ internal static class ElevatedUpdatesTip
             if (offer is TipOffer.NotNow)
             {
                 LookAgainLater();
-                return;
+                return false;
             }
+            // Only this package is denied: another update may still get the tip, now.
             if (offer is TipOffer.NotForThisPackage)
-            {
-                // Only this package is denied: another update may still get the tip, now.
-                Interlocked.Exchange(ref _checking, 0);
-                return;
-            }
+                return true;
 
             // Operations report success from their own thread.
-            Dispatcher.UIThread.Post(() =>
+            await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                // Another update's check may have shown it while this one read the Agent.
                 if (!Settings.Get(Settings.K.ElevatedUpdatesTipShown) && Show(setting, status.TurningOnStartsDelegation))
                     Settings.Set(Settings.K.ElevatedUpdatesTipShown, true);
-                // Hidden (automatic updates in the background): offer it after a later update.
-                Interlocked.Exchange(ref _checking, 0);
             });
+            // Shown, or hidden (automatic updates in the background), in which case a later
+            // update offers it: either way, the rest of this batch need not ask the Agent again.
+            return false;
         }
         catch (Exception ex)
         {
             Logger.Warn("[ElevatedUpdates] Could not check whether to suggest updates without prompts");
             Logger.Warn(ex);
             LookAgainLater();
+            return false;
         }
+    }
+
+    /// <summary>
+    /// Whether the next update gets, through the Agent, the elevation this one succeeded with: it
+    /// asks for it (saved options, or what the manager requires), or the manager learned it during
+    /// this run (a retry after access was denied), which it learns again on the Agent's route. A
+    /// one-off "Update as administrator" gives the next update none, and a standard request would
+    /// fail as this one would have. The Agent must also accept the update as it would then send it.
+    /// </summary>
+    internal static async Task<bool> NextUpdateGetsElevationThroughAgentAsync(PackageOperation operation, InstallOptions saved)
+    {
+        bool learnedByManager = operation.Package.OverridenOptions.RunAsAdministrator is true;
+        if (!learnedByManager && !await PackageOperation.AgentUpdateStartsElevatedAsync(operation.Package, saved))
+            return false;
+
+        InstallOptions elevated = saved.Copy();
+        elevated.RunAsAdministrator = true;
+        return BrokerRequestValidator.Validate(
+            operation.Package,
+            elevated,
+            OperationType.Update,
+            PackageOperation.GetBrokerInstallLocation(operation.Package, saved, OperationType.Update)).Count == 0;
     }
 
     /// <summary>
@@ -187,11 +209,8 @@ internal static class ElevatedUpdatesTip
         NotForThisPackage,
     }
 
-    private static void LookAgainLater()
-    {
+    private static void LookAgainLater() =>
         Interlocked.Exchange(ref _retryAfter, Environment.TickCount64 + (long)RetryDelay.TotalMilliseconds);
-        Interlocked.Exchange(ref _checking, 0);
-    }
 
     /// <summary>
     /// Whether this account can approve an elevation prompt itself: an operation Devolutions Agent
@@ -261,5 +280,38 @@ internal static class ElevatedUpdatesTip
         };
         result.OnClosed = () => main.DismissToast(result);
         main.ShowToast(result);
+    }
+}
+
+/// <summary>
+/// Items checked one at a time, in the order they came: one added while another is checked waits
+/// for its turn instead of being dropped.
+/// </summary>
+internal sealed class TipCandidates<T>
+{
+    private readonly ConcurrentQueue<T> _pending = new();
+    private int _checking;
+
+    /// <param name="check">Checks one item; returns whether the items still pending are worth checking.</param>
+    public async Task AddAsync(T item, Func<T, Task<bool>> check)
+    {
+        _pending.Enqueue(item);
+        // Whoever holds the turn checks what is pending; one added just as it lets go is picked
+        // up by the loop's next pass.
+        while (!_pending.IsEmpty && Interlocked.Exchange(ref _checking, 1) == 0)
+        {
+            try
+            {
+                while (_pending.TryDequeue(out T? next))
+                {
+                    if (!await check(next))
+                        _pending.Clear();
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _checking, 0);
+            }
+        }
     }
 }

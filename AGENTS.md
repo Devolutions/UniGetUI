@@ -544,6 +544,9 @@ none still run here), which the description and the tip say.
   unelevated updates too keeps the Agent's route for a manager that asks for elevation only after
   access is denied (Chocolatey). A policy rule must name at least one criterion, so "allow
   everything" is written as every operation.
+- Delegation is changed through `AgentDelegation.Set`, which reloads a loaded or loading updates
+  listing, since WinGet lists the updates it can only apply by reinstalling only while nothing is
+  delegated.
 - The **Delegate package operations** switch is disabled while the main switch or the tip applies
   a change (`ElevatedUpdatesSetting.IsChanging`, `ChangeStarted`; changes run one at a time), and
   the result of a change, or why it was undone, is announced to screen readers. An Agent error
@@ -559,7 +562,13 @@ none still run here), which the description and the tip say.
   Agent has a policy. No rule of the policy may deny that package's elevated update
   (`AgentPolicyDeniesElevatedUpdateAsync`), asked about as the next update would send it: without
   what a retry of the last run left in the overrides, and with what the manager changes in its
-  options (`ApplyOperationOverrides`, such as WinGet's architecture). The settings card and the
+  options (`ApplyOperationOverrides`, such as WinGet's architecture). The next update must also get
+  the elevation this one succeeded with through the Agent (`NextUpdateGetsElevationThroughAgentAsync`):
+  its saved options or the manager ask for it, or the manager learned it during this run and learns
+  it again there, not a one-off "Update as administrator"; and the Agent must accept that elevated
+  request (`BrokerRequestValidator`, which refuses elevation for Pip, npm and others). Updates that
+  succeed while one is checked wait their turn (`TipCandidates`) and are checked after a check that
+  rejects only its own package. The settings card and the
   toast after turning it on say that updates from installer feeds still ask for approval, and that
   options the Agent cannot run (`BrokerRequestValidator`: Chocolatey's custom arguments, pre/post
   commands on an elevated run) make an update fail until they are removed, since such a request

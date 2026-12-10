@@ -47,7 +47,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         : this(
             new ElevatedUpdatesSetting(),
             () => Settings.Get(Settings.K.UseAgentBroker),
-            value => Settings.Set(Settings.K.UseAgentBroker, value),
+            AgentDelegation.Set,
             AccessibilityAnnouncementService.Announce)
     {
     }

@@ -4840,6 +4840,46 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task OverridesChangedWhileThePolicyIsAskedAreAskedAboutBeforeTheCommandRuns()
+    {
+        // Another operation on the package makes it retry with the installed entry's identifier
+        // while the policy is asked about the catalog one: the command prepared next selects
+        // something else, so it is asked about too, and refused.
+        IPackage? seen = null;
+        int phase = 0;
+        bool changed = false;
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request =>
+            {
+                if (changed)
+                    return RuleDenial("no-local-identifier");
+                phase++;
+                if (OperationRoute.ThroughAgent is false && seen is not null)
+                {
+                    seen.OverridenOptions.WinGet_UseLocalIdentifier = true;
+                    changed = true;
+                }
+                return DefaultDenial();
+            },
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            onParameters: package => seen = package,
+            describe: package => new LocalCommandShape
+            {
+                Version = $"1.0.{phase}",
+                PackageId = package.OverridenOptions.WinGet_UseLocalIdentifier ? "Local.Contoso.Test" : null,
+            });
+
+        Assert.True(changed);
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+    }
+
+    [Fact]
     public async Task AnUnpinnedRunIsAskedAboutWithAnUnknownVersionBeforeItRunsHere()
     {
         // No rule covers the listed version, but one refuses a version it cannot check, such

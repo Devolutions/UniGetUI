@@ -27,6 +27,10 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
     public PowerShellPkgOperationHelper(PowerShell manager)
         : base(manager) { }
 
+    /// <summary>Lists the registered repositories, as Get-PSRepository reports them; tests replace it.</summary>
+    internal static Func<IPackageManager, CancellationToken, IReadOnlyList<LocalCommandSource>> ListSources { get; set; } =
+        (manager, token) => ((PowerShellSourceHelper)manager.SourcesHelper).ListConfiguredSources(token);
+
     protected override IReadOnlyList<string> _getOperationParameters(
         IPackage package,
         InstallOptions options,
@@ -43,11 +47,15 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
         bool usesInstallVerb = operation is OperationType.Install
             || (operation is OperationType.Update && options.SkipHashCheck);
         // Update-Module and Uninstall-Module take no -Scope; Uninstall-Module names the version.
+        // Update-Module takes no -Repository either: it updates each installed copy from the
+        // repository that copy came from, which may not be the one listed, so it is asked about
+        // with every registered repository.
         if (!usesInstallVerb)
             return new LocalCommandShape
             {
                 PassesNoScope = true,
                 Version = operation is OperationType.Uninstall ? UninstalledVersion(package, options) : null,
+                AnySourceOf = operation is OperationType.Update ? token => ListSources(Manager, token) : null,
             };
 
         string? scope = null;

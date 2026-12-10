@@ -37,6 +37,18 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
+    public void CargoDescribesEveryVerbAtUserScope()
+    {
+        // Default options carry no scope, but Cargo installs into the user's Cargo directory.
+        var manager = new Cargo();
+        var package = new PackageBuilder().WithManager(manager).WithId("ripgrep")
+            .WithVersion("14.0.0").WithNewVersion("14.1.0").Build();
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+            Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation)?.Scope);
+    }
+
+    [Fact]
     public void NpmAndBunPinTheListedVersions()
     {
         foreach (var manager in new UniGetUI.PackageEngine.ManagerClasses.Manager.PackageManager[] { new Npm(), new Bun() })
@@ -406,6 +418,28 @@ public sealed class LocalCommandShapeTests
 
         foreach (var operation in new[] { OperationType.Update, OperationType.Uninstall })
             Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation)?.PassesNoScope);
+    }
+
+    [Fact]
+    public void PowerShellUpdateModuleMayUseEveryRegisteredRepository()
+    {
+        // Update-Module updates each copy from the repository it came from, which may not be the
+        // one listed: every registered repository is asked about.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").Build();
+        LocalCommandSource[] repositories = [new("PSGallery", "https://www.powershellgallery.com/api/v2"), new("Internal", "\\\\server\\modules")];
+        var original = PowerShellPkgOperationHelper.ListSources;
+        PowerShellPkgOperationHelper.ListSources = (_, _) => repositories;
+        try
+        {
+            Assert.Equal(repositories, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke(CancellationToken.None));
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.AnySourceOf);
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf);
+        }
+        finally
+        {
+            PowerShellPkgOperationHelper.ListSources = original;
+        }
     }
 
     [Fact]

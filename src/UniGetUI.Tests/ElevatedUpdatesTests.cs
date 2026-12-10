@@ -824,6 +824,35 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task ARuleSomeoneElseAddedIsNotTakenBackOnceElevationIsProhibited()
+    {
+        // The policy is missing when the switch is read, and already holds the managed rule,
+        // written by someone else, when it is about to be written.
+        PolicyDocument theirs = PolicyEditorMapper.ToDocument(
+            ElevatedUpdatesRule.WithRule(ElevatedUpdatesRule.CreatePolicy()),
+            revision: 2,
+            publishedAt: DateTimeOffset.Parse("2026-08-02T00:00:00Z"));
+        var harness = new Harness(
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildActiveManagement(theirs));
+        int prohibitedReads = 0;
+        var setting = new ElevatedUpdatesSetting(
+            harness.Management,
+            new FixedEligibility(() => PolicyWriteElevationEligibility.Eligible),
+            harness.Policy,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            () => prohibitedReads++ > 0);
+
+        ElevatedUpdatesChangeOutcome outcome = await setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
+        Assert.Equal(0, harness.Write.CallCount);
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
     public async Task ARuleThatCannotBeTakenBackOnceElevationIsProhibitedIsReported()
     {
         var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());

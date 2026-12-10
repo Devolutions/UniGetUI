@@ -20,11 +20,16 @@ public enum ElevatedUpdatesChangeStatus
     Failed,
 }
 
+/// <param name="Wrote">
+/// Whether this change saved the policy itself: an applied change may find the policy already
+/// saying what was asked, someone else's write included, and then wrote nothing of its own.
+/// </param>
 public sealed record ElevatedUpdatesChangeOutcome(
     ElevatedUpdatesChangeStatus Status,
     string? Message = null,
     PolicyManagementSnapshot? Management = null,
-    bool PolicyCanAllowRequests = false);
+    bool PolicyCanAllowRequests = false,
+    bool Wrote = false);
 
 /// <summary>
 /// Adds or removes <see cref="ElevatedUpdatesRule"/> in the active package broker policy, through
@@ -172,7 +177,8 @@ public sealed class ElevatedUpdatesPolicyService
             return new(
                 ElevatedUpdatesChangeStatus.Applied,
                 Management: response.Management,
-                PolicyCanAllowRequests: saved is not null && ElevatedUpdatesRule.CanAllowAnyRequest(saved));
+                PolicyCanAllowRequests: saved is not null && ElevatedUpdatesRule.CanAllowAnyRequest(saved),
+                Wrote: true);
         }
 
         if (write.FailureKind == PolicyWriteFailureKind.UacCanceled)

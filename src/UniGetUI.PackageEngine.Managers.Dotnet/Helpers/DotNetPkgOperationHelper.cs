@@ -15,17 +15,21 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
 
     // dotnet tool install and update read every enabled feed of the NuGet configuration: the
     // policy is asked about each configured source. Without --arch, dotnet picks the host's.
-    // Every verb runs for the current user: --global installs into the user's profile
-    // (DotNet.GlobalToolLocation), and a local tool runs in the user's folder. A tool path outside
-    // the user's profile may be shared with every user once the command runs elevated. User scope
-    // is the only one the Agent runs .NET tools at, whatever is saved.
+    // Every verb runs for the current user: --global installs into the tools folder of the
+    // user's .NET home (DOTNET_CLI_HOME, else the profile), and a local tool runs in the user's
+    // folder. A tool path, or a global tools folder, not known to be the user's (outside the
+    // profile, or reached through a link) may be shared with every user, and is asked about at
+    // every scope. User scope is the only one the Agent runs .NET tools at, whatever is saved.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
         OperationType operation)
     {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         bool sharedToolPath = options.CustomInstallLocation.Length > 0
-            && !LocalCommandShape.IsInUserProfile(options.CustomInstallLocation);
+            ? !LocalCommandShape.IsInUserProfile(options.CustomInstallLocation)
+            : PassesGlobal(package, options)
+                && !LocalCommandShape.IsInFolder(GlobalToolsFolder(profile, GetEnvironmentVariable), profile);
         return operation is OperationType.Uninstall
             ? new LocalCommandShape { Scope = sharedToolPath ? null : PackageScope.User, PassesNoScope = sharedToolPath }
             : new LocalCommandShape
@@ -35,6 +39,16 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
                 Scope = sharedToolPath ? null : PackageScope.User,
                 PassesNoScope = sharedToolPath,
             };
+    }
+
+    /// <summary>Reads the environment; tests replace it.</summary>
+    internal static Func<string, string?> GetEnvironmentVariable { get; set; } = Environment.GetEnvironmentVariable;
+
+    /// <summary>The folder `dotnet tool install --global` installs into: .dotnet/tools under DOTNET_CLI_HOME, else the profile.</summary>
+    internal static string GlobalToolsFolder(string profile, Func<string, string?> getEnvironmentVariable)
+    {
+        string? home = getEnvironmentVariable("DOTNET_CLI_HOME");
+        return Path.Join(string.IsNullOrWhiteSpace(home) ? profile : home, ".dotnet", "tools");
     }
 
     private static bool PassesGlobal(IPackage package, InstallOptions options)

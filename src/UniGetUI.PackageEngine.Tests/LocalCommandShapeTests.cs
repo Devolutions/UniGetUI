@@ -71,27 +71,112 @@ public sealed class LocalCommandShapeTests
     }
 
     [Theory]
-    [InlineData("", false)]
-    [InlineData(PackageScope.Global, true)]
-    [InlineData(PackageScope.Local, false)]
-    public void NpmHoldsUserScopeOnlyUnelevatedForItsGlobalPrefix(string scope, bool onlyUnelevated)
+    [InlineData("")]
+    [InlineData(PackageScope.Global)]
+    [InlineData(PackageScope.Local)]
+    public void NpmsGlobalPrefixIsAskedAboutAtEveryScopeForEveryVerb(string scope)
     {
-        // The global prefix comes from npm's configuration and may be every user's folder; without
-        // --global (no scope saved, or a local one) a package goes to the user's folder.
+        // The global prefix comes from npm's configuration and may be every user's folder,
+        // elevated or not; without --global (no scope saved, or a local one) npm uses the project
+        // around the profile.
         var manager = new Npm();
         var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("1.0.0").Build();
         var options = new InstallOptions { InstallationScope = scope };
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        bool shared = scope == PackageScope.Global || !NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile);
 
         foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
-            Assert.Equal(onlyUnelevated, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.UserScopeOnlyUnelevated);
+        {
+            LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
+            Assert.Equal(shared, shape?.PassesNoScope);
+            Assert.Equal(shared ? null : PackageScope.User, shape?.Scope);
+        }
+    }
+
+    [Fact]
+    public void ALocalNpmProjectInAParentOfTheProfileIsNotTheUsers()
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-npm-project-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        Directory.CreateDirectory(profile);
+        try
+        {
+            File.WriteAllText(Path.Join(root, "package.json"), "{}");
+            Assert.False(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            // The nearest project wins: one in the profile itself is the user's.
+            Directory.CreateDirectory(Path.Join(profile, "node_modules"));
+            Assert.True(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ADotNetGlobalToolsFolderOutsideTheProfileIsAskedAboutAtEveryScope()
+    {
+        var manager = new DotNet();
+        var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").WithVersion("8.0.0").Build();
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string shared = Path.Join(Path.GetPathRoot(profile), "UniGetUI-shared-dotnet-home");
+        Func<string, string?> original = DotNetPkgOperationHelper.GetEnvironmentVariable;
+        try
+        {
+            foreach ((string? home, bool isShared) in new[] { ((string?)null, false), (shared, true), (Path.Join(profile, "dotnet-home"), false) })
+            {
+                DotNetPkgOperationHelper.GetEnvironmentVariable = name => name == "DOTNET_CLI_HOME" ? home : null;
+                LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install);
+                Assert.Equal(isShared, shape?.PassesNoScope);
+                Assert.Equal(isShared ? null : PackageScope.User, shape?.Scope);
+            }
+            // A local tool does not use the global tools folder.
+            DotNetPkgOperationHelper.GetEnvironmentVariable = name => name == "DOTNET_CLI_HOME" ? shared : null;
+            Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { InstallationScope = PackageScope.Local }, OperationType.Install)?.Scope);
+        }
+        finally
+        {
+            DotNetPkgOperationHelper.GetEnvironmentVariable = original;
+        }
+    }
+
+    [Fact]
+    public void APathWithAParentComponentIsNotKnownToBeInside()
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Assert.True(LocalCommandShape.IsInFolder(Path.Join(profile, "link", "tools"), profile));
+        Assert.False(LocalCommandShape.IsInFolder(Path.Join(profile, "link", "..", "tools"), profile));
+    }
+
+    [Fact]
+    public void BunsExecutableFolderAndActiveConfigFollowItsEnvironment()
+    {
+        string profile = Path.Join(Path.GetTempPath(), "home");
+        string xdg = Path.Join(Path.GetTempPath(), "xdg");
+        Assert.Equal(Path.Combine(profile, ".bun", "bin"), Bun.GetGlobalBinDirectory(profile, _ => null));
+        Assert.Equal(Path.Combine("bun-root", "bin"), Bun.GetGlobalBinDirectory(profile, name => name == "BUN_INSTALL" ? "bun-root" : null));
+        Assert.Equal("bin-dir", Bun.GetGlobalBinDirectory(profile, name => name is "BUN_INSTALL_BIN" ? "bin-dir" : name == "BUN_INSTALL" ? "bun-root" : null));
+
+        Assert.Equal(Path.Join(profile, ".bunfig.toml"), BunPkgOperationHelper.ActiveGlobalConfigFile(profile, _ => null));
+        Assert.Equal(Path.Join(xdg, ".bunfig.toml"), BunPkgOperationHelper.ActiveGlobalConfigFile(profile, name => name == "XDG_CONFIG_HOME" ? xdg : null));
+        // A global package or executable folder its environment moves out of the profile is not the user's.
+        string realProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string shared = Path.Join(Path.GetPathRoot(realProfile), "UniGetUI-shared-bun");
+        Assert.True(BunPkgOperationHelper.GlobalDirIsTheUsers(realProfile, [], _ => null));
+        Assert.False(BunPkgOperationHelper.GlobalDirIsTheUsers(realProfile, [], name => name == "BUN_INSTALL_BIN" ? shared : null));
+        Assert.False(BunPkgOperationHelper.GlobalDirIsTheUsers(realProfile, [], name => name == "BUN_INSTALL_GLOBAL_DIR" ? shared : null));
+        // A relative XDG_CONFIG_HOME is ignored.
+        Assert.Equal(Path.Join(profile, ".bunfig.toml"), BunPkgOperationHelper.ActiveGlobalConfigFile(profile, name => name == "XDG_CONFIG_HOME" ? "relative" : null));
     }
 
     [Fact]
     public void ABunGlobalDirSetInBunfigIsReadBeforeTakingItForTheUsers()
     {
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!LocalCommandShape.IsInUserProfile(Bun.GetGlobalPackagesDirectory(profile)))
-            return; // This machine's environment already moves it out of the profile.
+        if (!LocalCommandShape.IsInUserProfile(Bun.GetGlobalPackagesDirectory(profile))
+            || !LocalCommandShape.IsInUserProfile(Bun.GetGlobalBinDirectory(profile)))
+            return; // This machine's environment already moves them out of the profile.
 
         string folder = Path.Join(Path.GetTempPath(), "UniGetUI-bunfig-test-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -114,6 +199,12 @@ public sealed class LocalCommandShapeTests
             // A value that is not a full path, or not a string, is not known to be the user's.
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + "globalDir = \"bun-global\""));
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + "globalDir = 3"));
+            // A quoted key, and the executable folder, count too.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"globalDir\" = '{shared}'"));
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"'globalDir' = '{inProfile}'"));
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalBinDir = '{shared}'"));
+            // A mention this does not read leaves the folder unknown.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"global\\u0044ir\" = '{shared}' # globalDir"));
         }
         finally
         {
@@ -248,17 +339,19 @@ public sealed class LocalCommandShapeTests
     [InlineData("")]
     [InlineData(PackageScope.Global)]
     [InlineData(PackageScope.Local)]
-    public void NpmAndBunDescribeEveryVerbAtUserScope(string scope)
+    public void BunDescribesEveryVerbAtUserScope(string scope)
     {
-        // With or without --global they install for the current user: a Deny rule on user scope
-        // is asked about, whatever is saved.
-        foreach (var manager in new UniGetUI.PackageEngine.ManagerClasses.Manager.PackageManager[] { new Npm(), new Bun() })
-        {
-            var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("").Build();
-            var options = new InstallOptions { InstallationScope = scope };
-            foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
-                Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.Scope);
-        }
+        // With or without --global it installs for the current user: a Deny rule on user scope
+        // is asked about, whatever is saved. (npm's global prefix is asked about at every scope.)
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (scope == PackageScope.Global && !BunPkgOperationHelper.GlobalDirIsTheUsers(
+                profile, [BunPkgOperationHelper.ActiveGlobalConfigFile(profile, Environment.GetEnvironmentVariable)]))
+            return; // This machine's Bun configuration already moves its folders out of the profile.
+        var manager = new Bun();
+        var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("").Build();
+        var options = new InstallOptions { InstallationScope = scope };
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+            Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.Scope);
     }
 
     [Fact]

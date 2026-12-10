@@ -10,14 +10,21 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager;
 internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
 {
     // An install pins the requested or listed version, an update the listed new one. npm runs
-    // for the current user whether or not it passes --global: user scope, the only one the Agent
-    // runs npm at. Its global prefix comes from npm's configuration, which may name a folder
-    // shared with every user once the command runs elevated.
+    // for the current user: user scope, the only one the Agent runs npm at, when the folder it
+    // installs into is known to be the user's. Its global prefix (--global) comes from npm's
+    // configuration, which may name a folder every user shares, writable or not; without
+    // --global it uses the project around its working folder, the profile, which may be one in
+    // a parent folder. Either is then asked about at every scope.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
         OperationType operation)
     {
+        bool shared = IsGlobal(package, options) is true
+            || !LocalProjectIsTheUsers(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
         // An alias uninstall selects the alias's local name, not the aliased id.
         if (operation is OperationType.Uninstall)
         {
@@ -25,8 +32,8 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             return new LocalCommandShape
             {
                 PackageId = localName != package.Id ? localName : null,
-                Scope = PackageScope.User,
-                UserScopeOnlyUnelevated = IsGlobal(package, options) is true,
+                Scope = shared ? null : PackageScope.User,
+                PassesNoScope = shared,
             };
         }
 
@@ -39,11 +46,33 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
         return new LocalCommandShape
         {
             Version = version.Length > 0 ? version : null,
-            Scope = PackageScope.User,
-            // Only --global uses the global prefix; without it, a package goes to the working
-            // folder, the user's profile.
-            UserScopeOnlyUnelevated = IsGlobal(package, options) is true,
+            Scope = shared ? null : PackageScope.User,
+            PassesNoScope = shared,
         };
+    }
+
+    /// <summary>
+    /// Whether the project npm uses without --global, run from <paramref name="workingFolder"/>,
+    /// is known to be the user's: npm takes the nearest folder up from there that holds a
+    /// package.json or node_modules, else the working folder itself, and it must be inside
+    /// <paramref name="profile"/>, reached through no link.
+    /// </summary>
+    internal static bool LocalProjectIsTheUsers(string workingFolder, string profile)
+    {
+        try
+        {
+            for (string? folder = Path.GetFullPath(workingFolder); folder is not null; folder = Path.GetDirectoryName(folder))
+            {
+                if (File.Exists(Path.Join(folder, "package.json")) || Directory.Exists(Path.Join(folder, "node_modules")))
+                    return LocalCommandShape.IsInFolder(folder, profile);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+            or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        return LocalCommandShape.IsInFolder(workingFolder, profile);
     }
 
     public NpmPkgOperationHelper(Npm manager)

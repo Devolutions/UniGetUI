@@ -15,8 +15,11 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
         public PowerShellSourceHelper(PowerShell manager)
             : base(manager) { }
 
+        // Redirected output otherwise uses the OEM code page, which garbles non-ASCII repository
+        // names, and the policy would be asked about a name the repository does not have.
         internal const string SourceListingCommand =
-            "$null = Get-Command Get-PSRepository -ErrorAction Stop; $Error.Clear();"
+            "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {};"
+            + " $null = Get-Command Get-PSRepository -ErrorAction Stop; $Error.Clear();"
             + " Get-PSRepository | Format-Table -Property Name,@{N='SourceLocation';E={If ($_.Uri) {$_.Uri.AbsoluteUri} Else {$_.SourceLocation}}}"
             + ManagerTable.UntruncatedTableTail
             + "; if ($Error.Count -gt 0) { [Console]::Error.WriteLine(($Error | Out-String)); exit 1 }";

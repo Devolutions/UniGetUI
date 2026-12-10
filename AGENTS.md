@@ -500,7 +500,8 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 decided, before the pre-operations, the badges are raised again for either route, since asking the
 Agent applies the manager's elevation requirements: an operation the Agent runs raises them with
 `BadgeCollection.ThroughAgent`, so its card shows the Agent instead of the UAC shield, and the
-history keeps `OperationHistoryRecord.RanThroughAgent`, shown in the status tooltip. A queued
+history keeps `OperationHistoryRecord.RanThroughAgent`, shown beside the status as an icon and in its
+tooltip and screen-reader name. A queued
 card shows only the elevation the manager's helpers requested; one that runs here also shows what
 the route decision found building its command (Scoop's global scope) and this process's own. The
 history says an operation ran with administrator privileges only when it did run here: a process

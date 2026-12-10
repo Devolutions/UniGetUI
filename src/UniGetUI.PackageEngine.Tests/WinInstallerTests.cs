@@ -467,16 +467,26 @@ public sealed class WinInstallerTests : IDisposable
         var unelevated = new InstallerProcess("setup.exe", "/VERYSILENT", false);
 
         ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
-        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated));
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, []));
 
         ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: false)];
-        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, []));
+
+        // An older per-machine copy updated in place is this attempt's.
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated,
+            [Entry("Tool_is1", "Tool", "0.9", perMachine: true)]));
+
+        // A per-user install beside an older per-machine copy left that copy as it was.
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "0.9", perMachine: true), Entry("Tool_is1", "Tool", "1.0", perMachine: false)];
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated,
+            [Entry("Tool_is1", "Tool", "0.9", perMachine: true)]));
 
         // An NSIS installer does not elevate itself, and one started elevated is reported already.
         ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
         var nsis = Item("Tool", "Tool", "1.0", new InstallerDetails(InstallerKind.Nsis, UninstallKey: "Tool_is1"));
-        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(nsis, unelevated));
-        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated with { Elevated = true }));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(nsis, unelevated, []));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated with { Elevated = true }, []));
     }
 
     [Fact]

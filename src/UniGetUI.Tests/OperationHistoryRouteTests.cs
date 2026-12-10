@@ -17,6 +17,10 @@ public sealed class OperationHistoryRouteTests
 
         Assert.Equal("Run by Devolutions Agent, without an administrator prompt", row.RouteLabel);
         Assert.EndsWith("\nRun by Devolutions Agent, without an administrator prompt", row.StatusTooltip);
+        // Screen readers hear the route with the status, and sighted users see its icon.
+        Assert.Equal("Succeeded. Run by Devolutions Agent, without an administrator prompt", row.StatusAccessibleName);
+        Assert.True(row.HasRoute);
+        Assert.EndsWith("clipboard_list.svg", row.RouteIconPath);
     }
 
     [Fact]
@@ -58,6 +62,8 @@ public sealed class OperationHistoryRouteTests
 
         Assert.Null(row.RouteLabel);
         Assert.Equal(row.StatusLabel, row.StatusTooltip);
+        Assert.Equal(row.StatusLabel, row.StatusAccessibleName);
+        Assert.False(row.HasRoute);
     }
 
     [Fact]

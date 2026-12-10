@@ -650,6 +650,34 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ALastLineWithoutANewlineCountsTowardsTheElevatorCheck()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // Three lines, the last unterminated, then pkexec's exit code: the command ran.
+        var manager = new PackageManagerBuilder()
+            .WithName($"UnterminatedManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) =>
+                ["echo", "one&", "echo", "two&", "<nul", "set", "/p", "=three&", "exit", "127"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(3, operation.LastProcessOutput.Count);
+        Assert.Contains(operation.GetOutput(), line => line.Item1 == "three");
+        Assert.False(AbstractProcessOperation.IsElevatorRefusal("pkexec", 127, operation.LastProcessOutput, refusedBeforeStart: false));
+    }
+
+    [Fact]
     public async Task ALongRunKeepsOnlyWhatTheElevatorCheckReads()
     {
         if (!OperatingSystem.IsWindows())

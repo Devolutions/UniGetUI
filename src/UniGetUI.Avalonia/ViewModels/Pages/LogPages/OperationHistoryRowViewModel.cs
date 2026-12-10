@@ -96,6 +96,19 @@ public partial class OperationHistoryRowViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// What a screen reader announces for the status cell: the status and how the operation ran,
+    /// which sighted users see as an icon beside the badge and read in its tooltip.
+    /// </summary>
+    public string StatusAccessibleName => RouteLabel is { } route ? $"{StatusLabel}. {route}" : StatusLabel;
+
+    public bool HasRoute => RouteLabel is not null;
+
+    /// <summary>The icon the operation card showed for this route.</summary>
+    public string RouteIconPath => Record.RanThroughAgent is true
+        ? "avares://UniGetUI/Assets/Symbols/clipboard_list.svg"
+        : "avares://UniGetUI/Assets/Symbols/uac.svg";
+
+    /// <summary>
     /// How the operation ran, when it did and that matters: accepted by the Agent, or a process
     /// (or the manager's own installer code) that ran elevated here. <see cref="OperationHistoryRecord.RanElevated"/> alone is the
     /// elevation that was requested, which a request the Agent refused also has.

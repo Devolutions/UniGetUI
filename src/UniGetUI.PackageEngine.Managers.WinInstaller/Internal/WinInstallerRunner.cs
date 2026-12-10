@@ -46,12 +46,14 @@ internal static class WinInstallerRunner
             string logFile = Path.Combine(staging, "install.log");
             var process = InstallProcess(item, staged, logFile);
             log($"Installing {item.Name} {item.Version}: {Path.GetFileName(process.FileName)} {process.Arguments}");
+            var entriesBefore = SelfElevationMayApply(item, process) ? ArpEntries.Read() : null;
             if (await RunAsync(process, log) is not { } code)
                 return OperationVeredict.Canceled;
             var verdict = Verdict(code, log);
             if (verdict == OperationVeredict.Failure && File.Exists(logFile))
                 LogMsiErrors(logFile, log);
-            else if (verdict == OperationVeredict.Success && InstalledPerMachineBySelfElevation(item, process))
+            else if (verdict == OperationVeredict.Success && entriesBefore is not null
+                && InstalledPerMachineBySelfElevation(item, process, entriesBefore))
                 ManagedRunElevation.ReportElevated();
             return verdict;
         }
@@ -65,14 +67,27 @@ internal static class WinInstallerRunner
 
     /// <summary>
     /// Whether an installer started unelevated elevated itself, as Inno Setup and WiX Burn do when
-    /// they install for every user: it registered the package per-machine, which needs administrator
-    /// rights this process did not have.
+    /// they install for every user: the entry this attempt registered or changed is per-machine,
+    /// which needs administrator rights this process did not have. An entry left as it was, such
+    /// as an older per-machine copy beside a new per-user one, is not this attempt's evidence.
     /// </summary>
-    internal static bool InstalledPerMachineBySelfElevation(WinFeedItem item, InstallerProcess process) =>
+    internal static bool InstalledPerMachineBySelfElevation(WinFeedItem item, InstallerProcess process,
+        IReadOnlyList<ArpEntry> entriesBefore)
+    {
+        if (!SelfElevationMayApply(item, process))
+            return false;
+        var unchanged = entriesBefore.Select(Fingerprint).ToHashSet();
+        var changed = ArpEntries.Read().Where(e => !unchanged.Contains(Fingerprint(e))).ToArray();
+        return InstalledMatcher.Find(item, changed) is { PerMachine: true };
+    }
+
+    private static bool SelfElevationMayApply(WinFeedItem item, InstallerProcess process) =>
         !process.Elevated
         && item.Details.Kind is InstallerKind.Inno or InstallerKind.Burn
-        && !IsAdministrator()
-        && InstalledMatcher.Find(item, ArpEntries.Read()) is { PerMachine: true };
+        && !IsAdministrator();
+
+    private static (string Key, bool PerMachine, string? Version, string? Name) Fingerprint(ArpEntry entry) =>
+        (entry.Key.ToUpperInvariant(), entry.PerMachine, entry.DisplayVersion, entry.DisplayName);
 
     internal static string StagedName(WinFeedItem item)
     {

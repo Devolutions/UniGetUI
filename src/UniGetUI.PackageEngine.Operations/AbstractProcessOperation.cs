@@ -238,6 +238,15 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     currentLine.Append(c);
                 }
             }
+
+            // A last line without a newline is still a line the process printed: the elevator
+            // check counts them.
+            if (currentLine.Length > 0)
+            {
+                string line = currentLine.ToString();
+                RecordProcessLine(line);
+                Line(line, LineType.Information);
+            }
         }
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {

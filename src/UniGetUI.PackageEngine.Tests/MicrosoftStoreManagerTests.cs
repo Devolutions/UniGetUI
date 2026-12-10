@@ -2557,5 +2557,178 @@ public sealed class MicrosoftStoreManagerTests
             });
         });
     }
+
+    [Fact]
+    public void StoreSelfUpdateConfirmsSuccessWhenWindowsTerminatesStoreExeDuringRegistration()
+    {
+        RunWithIsolatedSettings(() =>
+        {
+            string registeredVersion = "22611.1401.4.0";
+            int polls = 0;
+            DateTime now = new(2026, 12, 10, 1, 13, 49, DateTimeKind.Utc);
+
+            var manager = CreateManager(
+                _ => null,
+                msix: []
+            );
+            manager.InstalledAppx.LoadPackages = () =>
+                [
+                    new(
+                        $"Microsoft.WindowsStore_{registeredVersion}_x64__8wekyb3d8bbwe",
+                        "Microsoft Store",
+                        @"C:\Apps\Store"
+                    ),
+                ];
+            manager.UtcNow = () => now;
+            manager.SelfUpdateRegistrationTimeout = TimeSpan.FromSeconds(5);
+            manager.SelfUpdatePollInterval = TimeSpan.FromMilliseconds(250);
+            manager.Sleep = delay =>
+            {
+                now += delay;
+                polls++;
+                if (polls == 2)
+                    registeredVersion = "22611.1401.6.0";
+            };
+
+            string[] verbatimOutput =
+            [
+                "Checking updates…",
+                "Checking updates for Microsoft Store…",
+                "Downloading: 5%",
+                "Downloading: 67%",
+                "Installing: 95%",
+            ];
+
+            IPackage storePkg = new PackageBuilder()
+                .WithManager(manager)
+                .WithId("9WZDNCRFJBMP")
+                .WithName("Microsoft Store")
+                .WithVersion("22611.1401.4.0")
+                .WithNewVersion(MicrosoftStore.UnknownNewVersion)
+                .Build();
+
+            Assert.Equal(
+                OperationVeredict.Success,
+                manager.OperationHelper.GetResult(
+                    storePkg,
+                    OperationType.Update,
+                    verbatimOutput,
+                    MicrosoftStore.StatusControlCExit
+                )
+            );
+            Assert.Equal(2, polls);
+
+            // Also recognized by its package family update target when the package id is a display name.
+            registeredVersion = "22611.1401.8.0";
+            manager.RememberUpdateTarget("Microsoft Store", MicrosoftStore.StorePackageFamilyName);
+            IPackage storeByName = new PackageBuilder()
+                .WithManager(manager)
+                .WithId("Microsoft Store")
+                .WithName("Microsoft Store")
+                .WithVersion("22611.1401.6.0")
+                .Build();
+            polls = 0;
+            Assert.Equal(
+                OperationVeredict.Success,
+                manager.OperationHelper.GetResult(
+                    storeByName,
+                    OperationType.Update,
+                    ["Installing: 95%"],
+                    MicrosoftStore.StatusControlCExit
+                )
+            );
+            Assert.Equal(0, polls);
+        });
+    }
+
+    [Fact]
+    public void StoreSelfUpdateTerminationStillFailsWhenVersionDoesNotAdvanceOrErrorsAppear()
+    {
+        RunWithIsolatedSettings(() =>
+        {
+            string registeredVersion = "22611.1401.4.0";
+            int polls = 0;
+            DateTime now = new(2026, 12, 10, 1, 13, 49, DateTimeKind.Utc);
+
+            var manager = CreateManager(_ => null, msix: []);
+            manager.InstalledAppx.LoadPackages = () =>
+                [
+                    new(
+                        $"Microsoft.WindowsStore_{registeredVersion}_x64__8wekyb3d8bbwe",
+                        "Microsoft Store",
+                        @"C:\Apps\Store"
+                    ),
+                ];
+            manager.UtcNow = () => now;
+            manager.SelfUpdateRegistrationTimeout = TimeSpan.FromSeconds(1);
+            manager.SelfUpdatePollInterval = TimeSpan.FromMilliseconds(250);
+            manager.Sleep = delay =>
+            {
+                now += delay;
+                polls++;
+            };
+
+            IPackage storePkg = new PackageBuilder()
+                .WithManager(manager)
+                .WithId("9WZDNCRFJBMP")
+                .WithName("Microsoft Store")
+                .WithVersion("22611.1401.4.0")
+                .Build();
+
+            // Registration never advanced the version: times out and fails.
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(
+                    storePkg,
+                    OperationType.Update,
+                    ["Downloading: 5%", "Installing: 95%"],
+                    MicrosoftStore.StatusControlCExit
+                )
+            );
+            Assert.Equal(4, polls);
+
+            // Explicit error output fails immediately without polling, even if a newer version exists.
+            registeredVersion = "22611.1401.6.0";
+            polls = 0;
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(
+                    storePkg,
+                    OperationType.Update,
+                    ["Error: Update failed."],
+                    MicrosoftStore.StatusControlCExit
+                )
+            );
+            Assert.Equal(0, polls);
+
+            // Non-update operations and other packages never trigger the self-update confirmation.
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(
+                    storePkg,
+                    OperationType.Install,
+                    ["Installing: 95%"],
+                    MicrosoftStore.StatusControlCExit
+                )
+            );
+
+            IPackage otherPkg = new PackageBuilder()
+                .WithManager(manager)
+                .WithId("9NCBCSZSJRSB")
+                .WithName("Spotify")
+                .WithVersion("1.312.2781.0")
+                .Build();
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(
+                    otherPkg,
+                    OperationType.Update,
+                    ["Installing: 95%"],
+                    MicrosoftStore.StatusControlCExit
+                )
+            );
+            Assert.Equal(0, polls);
+        });
+    }
 }
 #endif

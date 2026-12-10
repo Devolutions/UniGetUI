@@ -457,6 +457,17 @@ internal static partial class MicrosoftStoreOutput
     internal static bool MentionsPurchaseRequired(IReadOnlyList<string> processOutput) =>
         processOutput.Any(line => IsPurchaseRequiredLine(StripAnsi(line)));
 
+    /// <summary>
+    /// True when <c>store.exe</c> reported download or installation progress before exiting.
+    /// </summary>
+    internal static bool MentionsUpdateProgress(IReadOnlyList<string> processOutput) =>
+        processOutput.Any(rawLine =>
+        {
+            string line = StripAnsi(rawLine).Trim();
+            return line.StartsWith("Downloading:", StringComparison.OrdinalIgnoreCase)
+                || line.StartsWith("Installing:", StringComparison.OrdinalIgnoreCase);
+        });
+
     // store.exe prints "Error: You don't own this product. You can purchase it from the Microsoft
     // Store app." and exits with 0; the apostrophe may be typographic.
     private static bool IsPurchaseRequiredLine(string line) =>

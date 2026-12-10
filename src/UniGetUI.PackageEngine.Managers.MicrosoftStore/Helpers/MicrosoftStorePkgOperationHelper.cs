@@ -79,9 +79,18 @@ internal sealed class MicrosoftStorePkgOperationHelper : BasePkgOperationHelper,
         int returnCode
     )
     {
-        return new StoreCommandResult(processOutput, "", returnCode, TimedOut: false).Succeeded
-            ? MicrosoftStoreOutput.EvaluateOperationOutput(operation, processOutput, returnCode)
-            : OperationVeredict.Failure;
+        if (new StoreCommandResult(processOutput, "", returnCode, TimedOut: false).Succeeded)
+            return MicrosoftStoreOutput.EvaluateOperationOutput(operation, processOutput, returnCode);
+
+        if (
+            operation is OperationType.Update
+            && _store.ConfirmSelfUpdateAfterTermination(package, processOutput, returnCode)
+        )
+        {
+            return OperationVeredict.Success;
+        }
+
+        return OperationVeredict.Failure;
     }
 
     public override string? GetFailureExplanation(

@@ -118,7 +118,10 @@ namespace UniGetUI.PackageEngine.PackageClasses
             _iconSource = iconSource;
             AutomationName = data.Name;
             Manager = source.Manager;
-            Source = source;
+            // NullSource.Instance is a placeholder: show the source the entry was recorded with, if any.
+            Source = ReferenceEquals(source, NullSource.Instance) && !string.IsNullOrWhiteSpace(data.Source)
+                ? new NullSource(data.Source)
+                : source;
             Details = new PackageDetails(this);
 
             __hash = CoreTools.HashStringAsLong(identity ?? data.Name + data.Id);
@@ -299,7 +302,7 @@ namespace UniGetUI.PackageEngine.PackageClasses
         public static NullSource Instance = new(CoreTools.Translate("Unknown"));
         public IconType IconId { get; }
         public bool IsVirtualManager { get; }
-        public IPackageManager Manager { get; }
+        public IPackageManager Manager => NullPackageManager.Instance;
         public string Name { get; }
         public Uri Url { get; set; }
         public int? PackageCount { get; }
@@ -320,7 +323,6 @@ namespace UniGetUI.PackageEngine.PackageClasses
             Url = new Uri("about:blank");
             IsVirtualManager = true;
             IconId = IconType.Help;
-            Manager = (IPackageManager)NullPackageManager.Instance;
         }
 
         /// <summary>

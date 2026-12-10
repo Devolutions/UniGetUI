@@ -13,7 +13,7 @@ internal static class StartupArgumentProcessor
         if (args.Count == 0)
             return;
 
-        List<string> bundles = StartupBundleArguments.Resolve(args, Environment.CurrentDirectory);
+        List<string> bundles = StartupBundleArguments.Resolve(args, StartupBundleArguments.TryGetCurrentDirectory());
         foreach (string bundle in bundles)
         {
             Logger.Warn($"Ignoring the package bundle {bundle}: {reason}");
@@ -50,7 +50,7 @@ internal static class StartupArgumentProcessor
         // A protocol launch carries nothing but its link, so a link and a bundle never come together.
         PackageLink? link = FindPackageLink(args);
         List<string> bundles = link is null
-            ? StartupBundleArguments.Resolve(args, Environment.CurrentDirectory)
+            ? StartupBundleArguments.Resolve(args, StartupBundleArguments.TryGetCurrentDirectory())
             : [];
         if (link is null && bundles.Count == 0)
         {

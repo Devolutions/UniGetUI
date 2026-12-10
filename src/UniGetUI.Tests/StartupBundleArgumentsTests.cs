@@ -138,4 +138,47 @@ public sealed class StartupBundleArgumentsTests : IDisposable
     {
         Assert.Empty(StartupBundleArguments.Normalize([], _testRoot));
     }
+
+    [Fact]
+    public void WithoutAWorkingDirectory_AbsolutePathsResolveAndRelativeOnesAreSkipped()
+    {
+        string bundle = CreateFile("bundle.ubundle");
+
+        Assert.Equal([bundle], StartupBundleArguments.Resolve([bundle, "bundle.ubundle"], null));
+        Assert.Equal(
+            ["--daemon", bundle, "bundle.ubundle"],
+            StartupBundleArguments.Normalize(["--daemon", bundle, "bundle.ubundle"], null)
+        );
+    }
+
+    [Fact]
+    public void ADeletedCurrentDirectoryIsReportedAsMissingInsteadOfThrowing()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        string bundle = CreateFile("bundle.ubundle");
+        string deleted = Path.Combine(_testRoot, "deleted");
+        Directory.CreateDirectory(deleted);
+        string previous = Directory.GetCurrentDirectory();
+        Directory.SetCurrentDirectory(deleted);
+        try
+        {
+            Directory.Delete(deleted);
+
+            Assert.ThrowsAny<IOException>(() => Environment.CurrentDirectory);
+            string? workingDirectory = StartupBundleArguments.TryGetCurrentDirectory();
+            Assert.Null(workingDirectory);
+            Assert.Equal(
+                [bundle, "bundle.ubundle"],
+                StartupBundleArguments.Normalize([bundle, "bundle.ubundle"], workingDirectory)
+            );
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(previous);
+        }
+    }
 }

@@ -168,7 +168,10 @@ public static class AvaloniaAppHost
         // would otherwise bind it to the worker thread and make Win32Platform.Initialize throw.
         _ = Dispatcher.UIThread;
 
-        args = StartupBundleArguments.Normalize(args, Environment.CurrentDirectory);
+        string? workingDirectory = StartupBundleArguments.TryGetCurrentDirectory();
+        if (workingDirectory is null)
+            Logger.Warn("The current directory no longer exists; relative bundle paths in the arguments are ignored");
+        args = StartupBundleArguments.Normalize(args, workingDirectory);
 
         if (!TryRegisterSingleInstance(args))
         {

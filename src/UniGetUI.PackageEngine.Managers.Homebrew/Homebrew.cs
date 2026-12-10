@@ -447,7 +447,8 @@ public partial class Homebrew : PackageManager
     //   Formula: "name (old_version) < new_version"  (versions are comparable)
     //   Cask:    "name (old_version) != new_version" (versions are opaque strings)
     // Both operators must be accepted, otherwise cask updates are silently dropped.
-    [GeneratedRegex(@"^(\S+)\s+\(([^)]+)\)\s+(<|!=)\s+(.+)$")]
+    // A pinned package ends in " [pinned at version]"; brew upgrade refuses to update it.
+    [GeneratedRegex(@"^(\S+)\s+\(([^)]+)\)\s+(<|!=)\s+(.+?)(\s+\[pinned at [^\]]*\])?$")]
     private static partial Regex OutdatedLineRegex();
 
     protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()
@@ -483,6 +484,9 @@ public partial class Homebrew : PackageManager
         {
             var m = OutdatedLineRegex().Match(line);
             if (!m.Success) continue;
+
+            // Offering a pinned package would only fail with "Not upgrading 1 pinned package".
+            if (m.Groups[5].Success) continue;
 
             var id = m.Groups[1].Value.Trim();
             var oldVersion = m.Groups[2].Value.Trim();

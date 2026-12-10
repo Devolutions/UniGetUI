@@ -196,7 +196,8 @@ public sealed class ElevatedUpdatesSetting
             ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(true, cancellationToken).ConfigureAwait(false);
             if (outcome.Status != ElevatedUpdatesChangeStatus.Applied)
                 return outcome;
-            wroteRule = true;
+            // A rule someone else added meanwhile is theirs, and is never taken back.
+            wroteRule = outcome.Wrote;
         }
 
         // Elevation may have been prohibited while the policy was read or written: delegating then

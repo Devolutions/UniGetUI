@@ -137,6 +137,27 @@ public sealed class HomebrewManagerTests : IDisposable
     }
 
     [Fact]
+    public void ParseAvailableUpdatesSkipsPinnedFormulae()
+    {
+        var manager = new Homebrew();
+        IManagerSource formulaSource = manager.SourcesHelper.Factory.GetSourceOrDefault("Homebrew");
+        var installed = new List<IPackage>
+        {
+            new Package("Node", "node", "20.1.0", formulaSource, manager),
+            new Package("Fontconfig", "fontconfig", "2.17.1", formulaSource, manager),
+        };
+
+        // brew upgrade refuses a pinned formula, so offering it would only fail.
+        IReadOnlyList<Package> updates = manager.ParseAvailableUpdates(
+            ["node (20.1.0) < 21.0.0 [pinned at 20.1.0]", "fontconfig (2.17.1) < 2.18.2"],
+            installed
+        );
+
+        var update = Assert.Single(updates);
+        PackageAssert.Matches(update, "Fontconfig", "fontconfig", "2.17.1", "2.18.2");
+    }
+
+    [Fact]
     public void HeaderlessSearchResultsKeepTheirPackageType()
     {
         var manager = new ListingHomebrew(FakeTypedBrew());

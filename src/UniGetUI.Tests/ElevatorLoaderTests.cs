@@ -35,6 +35,71 @@ public sealed class ElevatorLoaderTests : IDisposable
         Assert.False(ElevatorLoader.KeepsUserAskpass(null, generated));
     }
 
+    private string CreateFile(params string[] parts)
+    {
+        string path = Path.Join([_root, .. parts]);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return path;
+    }
+
+    [UnixFact]
+    public void SkipsANonExecutableAskpassHelper()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        string masked = CreateFile("first", "ksshaskpass");
+        File.SetUnixFileMode(masked, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        string expected = CreateFile("second", "ksshaskpass");
+        string path = string.Join(Path.PathSeparator, Path.Join(_root, "first"), Path.Join(_root, "second"));
+
+        Assert.Equal(expected, ElevatorLoader.FindLinuxAskpassHelper(["ksshaskpass"], path));
+        Assert.Null(ElevatorLoader.FindLinuxAskpassHelper([masked], null));
+    }
+
+    [UnixFact]
+    public void SkipsAnAskpassHelperOnlyOthersCanExecute()
+    {
+        // root may execute a file whenever any execute bit is set.
+        if (Environment.UserName == "root") return;
+        string helper = CreateFile("libexec", "ksshaskpass");
+        File.SetUnixFileMode(helper, UnixFileMode.UserRead | UnixFileMode.UserWrite |
+            UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+
+        Assert.Null(ElevatorLoader.FindLinuxAskpassHelper([helper], null));
+    }
+
+    [Fact]
+    public void FindsAnAskpassHelperOnThePathInPreferenceOrder()
+    {
+        string first = Path.Join(_root, "first");
+        string second = Path.Join(_root, "second");
+        CreateFile("first", "ssh-askpass");
+        string expected = CreateFile("second", "ksshaskpass");
+        string path = string.Join(Path.PathSeparator, first, second);
+
+        Assert.Equal(expected, ElevatorLoader.FindLinuxAskpassHelper(["lxqt-openssh-askpass", "ksshaskpass", "ssh-askpass"], path));
+    }
+
+    [Fact]
+    public void FindsAnAskpassHelperAtAnAbsolutePath()
+    {
+        string expected = CreateFile("libexec", "gnome-ssh-askpass");
+
+        Assert.Equal(expected, ElevatorLoader.FindLinuxAskpassHelper(
+            ["ksshaskpass", Path.Join(_root, "missing", "gnome-ssh-askpass"), expected], Path.Join(_root, "empty")));
+    }
+
+    [Fact]
+    public void FindsNoAskpassHelperWhenNoneIsInstalled()
+    {
+        Directory.CreateDirectory(_root);
+
+        Assert.Null(ElevatorLoader.FindLinuxAskpassHelper(ElevatorLoader.LinuxAskpassHelpers.Where(c => !Path.IsPathRooted(c)), _root));
+        Assert.Null(ElevatorLoader.FindLinuxAskpassHelper(["ksshaskpass"], null));
+    }
+
     [Fact]
     public void PrefersTheElevatorNextToTheExecutable()
     {

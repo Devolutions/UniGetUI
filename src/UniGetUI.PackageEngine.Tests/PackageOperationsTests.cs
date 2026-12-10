@@ -523,7 +523,9 @@ public sealed class PackageOperationsTests
             })
             .ConfigureOperation(helper =>
             {
-                helper.ParametersFactory = (_, _, _) => ["echo", $"attempt-{++attempts}"];
+                // Numbered by the commands that run: one built only to show it (a probe) is not.
+                helper.ParametersFactory = (_, _, _) =>
+                    ["echo", $"attempt-{(OperationRoute.Probing ? attempts + 1 : ++attempts)}"];
                 helper.ResultFactory = (_, _, output, _) =>
                 {
                     outputsSeen.Add(output.ToList());
@@ -1602,7 +1604,8 @@ public sealed class PackageOperationsTests
             {
                 helper.ParametersFactory = (package, _, operation) =>
                 {
-                    if (operation is OperationType.Install)
+                    // The command that runs: one built only to show it (a probe) is not.
+                    if (operation is OperationType.Install && !OperationRoute.Probing)
                         installSawLocalIdentifier.Add(package.OverridenOptions.WinGet_UseLocalIdentifier);
                     return ["echo", operation.ToString()];
                 };
@@ -4461,12 +4464,23 @@ public sealed class PackageOperationsTests
             },
         };
 
-        var result = await RunBrokeredOperationAllowingLocalFallback(
-            transport,
-            userCanApproveElevation: true,
-            onParameters: package => seen = package,
-            // Each check differs from the last, so the attempt's own check asks the policy.
-            describe: _ => new LocalCommandShape { Version = $"1.0.{phase}" });
+        // A standard process: an elevated one runs every command elevated, so learning
+        // elevation changes nothing there (as on a CI runner).
+        PackageOperation.ProcessElevationForTests = () => false;
+        LocalFallbackRunResult result;
+        try
+        {
+            result = await RunBrokeredOperationAllowingLocalFallback(
+                transport,
+                userCanApproveElevation: true,
+                onParameters: package => seen = package,
+                // Each check differs from the last, so the attempt's own check asks the policy.
+                describe: _ => new LocalCommandShape { Version = $"1.0.{phase}" });
+        }
+        finally
+        {
+            PackageOperation.ProcessElevationForTests = null;
+        }
 
         Assert.True(elevationLearned);
         Assert.Equal(OperationVeredict.Failure, result.Veredict);
@@ -4484,6 +4498,7 @@ public sealed class PackageOperationsTests
         IPackage? seen = null;
         int phase = 0;
         bool changed = false;
+        int committedBuilds = 0;
         var transport = new ScriptedBrokerTransport
         {
             Decide = request =>
@@ -4503,7 +4518,12 @@ public sealed class PackageOperationsTests
         var result = await RunBrokeredOperationAllowingLocalFallback(
             transport,
             userCanApproveElevation: true,
-            onParameters: package => seen = package,
+            onParameters: package =>
+            {
+                seen = package;
+                if (!OperationRoute.Probing)
+                    committedBuilds++;
+            },
             describe: package => new LocalCommandShape
             {
                 Version = $"1.0.{phase}",
@@ -4513,6 +4533,8 @@ public sealed class PackageOperationsTests
         Assert.True(changed);
         Assert.Equal(OperationVeredict.Failure, result.Veredict);
         Assert.False(result.RanLocally);
+        // The command that differed from what was asked about was only compared, never kept.
+        Assert.Equal(0, committedBuilds);
     }
 
     [Fact]
@@ -5309,6 +5331,49 @@ public sealed class PackageOperationsTests
             Assert.Equal(OperationVeredict.Failure, result.Veredict);
             Assert.Equal(1, localAttempts);
             Assert.Equal(CoreTools.Translate("The policy could not be checked"), result.FailureTitle);
+        }
+        finally
+        {
+            PackageOperation.ProcessElevationForTests = null;
+        }
+    }
+
+    [Fact]
+    public async Task ARefusedAttemptKeepsNothingOfTheCommandItWouldHaveRun()
+    {
+        // Helpers keep what an attempt needs afterwards (WinGet's installer trust) only when they
+        // build a command outside a probe; another operation on the package may be waiting for it.
+        PackageOperation.ProcessElevationForTests = () => false;
+        try
+        {
+            var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+            int localAttempts = 0;
+            List<(int Attempt, bool Probing)> builds = [];
+
+            // The retry selects another version, which the policy is asked about while the Agent
+            // no longer answers: it is refused after its command was built to see what it runs.
+            var result = await RunBrokeredOperationAllowingLocalFallback(
+                transport,
+                userCanApproveElevation: true,
+                onParameters: _ => builds.Add((localAttempts, OperationRoute.Probing)),
+                localVeredict: _ =>
+                {
+                    localAttempts++;
+                    transport.EvaluateException = new BrokerClientException(
+                        BrokerClientErrorKind.Timeout,
+                        "Simulated broker timeout",
+                        "/v1/package-operations/evaluate");
+                    return OperationVeredict.AutoRetry;
+                },
+                attempts: 2,
+                describe: _ => new LocalCommandShape { Version = $"1.0.{localAttempts}" });
+
+            Assert.Equal(OperationVeredict.Failure, result.Veredict);
+            Assert.Equal(1, localAttempts);
+            // The attempt that ran built its command for real; the refused retry only probed.
+            Assert.Contains(builds, build => build.Attempt == 0 && !build.Probing);
+            Assert.Contains(builds, build => build.Attempt == 1);
+            Assert.All(builds.Where(build => build.Attempt == 1), build => Assert.True(build.Probing));
         }
         finally
         {
@@ -6425,6 +6490,85 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ARunningAppIsClosedWhereTheRetryRuns()
+    {
+        // The retry was chosen while delegation was off; it is turned on before the retry starts,
+        // so the Agent runs it: the app is closed by the Agent, never here first.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        PackageOperation.RunningCloseProcessNamesForTests = _ => ["UniGetUITestNoSuchApp"];
+        PackageOperation.BrokerTransportFactory = () => new ScriptedBrokerTransport { Unreachable = true };
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        try
+        {
+            using var operation = new BrokerProbingUpdatePackageOperation(package, new InstallOptions());
+            operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseRunningApp);
+            Settings.Set(Settings.K.UseAgentBroker, true);
+
+            await operation.InvokeRefusalBeforeStartForTests();
+
+            Assert.Contains("UniGetUITestNoSuchApp", operation.Options.KillBeforeOperation);
+            Assert.DoesNotContain(
+                operation.AttemptPreOperationsForTests(),
+                pre => pre.Operation is KillProcessOperation);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.RunningCloseProcessNamesForTests = null;
+        }
+    }
+
+    [Fact]
+    public async Task ARunningAppIsClosedHereForARetryThatRunsHere()
+    {
+        // The retry was chosen while delegation was on; it is turned off before the retry starts,
+        // so the retry runs here and closes the app itself.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        PackageOperation.RunningCloseProcessNamesForTests = _ => ["UniGetUITestNoSuchApp"];
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        try
+        {
+            using var operation = new BrokerProbingUpdatePackageOperation(package, new InstallOptions());
+            Settings.Set(Settings.K.UseAgentBroker, true);
+            operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseRunningApp);
+            Settings.Set(Settings.K.UseAgentBroker, false);
+
+            await operation.InvokeRefusalBeforeStartForTests();
+
+            Assert.DoesNotContain("UniGetUITestNoSuchApp", operation.Options.KillBeforeOperation);
+            Assert.Contains(
+                operation.AttemptPreOperationsForTests(),
+                pre => pre.Operation is KillProcessOperation);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.RunningCloseProcessNamesForTests = null;
+        }
+    }
+
+    [Fact]
     public async Task AProgramWhoseExecutableIsUnknownIsNotClosedOnThePolicysWord()
     {
         // A rule names a program by its executable: closing one by its process id instead cannot
@@ -7349,6 +7493,8 @@ public sealed class PackageOperationsTests
             RunsFixedPostOperation(postOperation);
 
         public void ApplyRetryActionForTests(string retryMode) => ApplyRetryAction(retryMode);
+
+        public IReadOnlyList<InnerOperation> AttemptPreOperationsForTests() => GetAttemptPreOperations();
 
         public OperationVeredict GetProcessVeredictForTests(int returnCode, List<string> output)
             => GetProcessVeredict(returnCode, output).GetAwaiter().GetResult();

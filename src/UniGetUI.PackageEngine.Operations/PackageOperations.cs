@@ -205,6 +205,14 @@ namespace UniGetUI.PackageEngine.Operations
         private string? _policyCheckedOverrides;
         private string? _preparedOverrides;
 
+        // Whether the command run, as last prepared, asks for elevation itself.
+        private bool _preparedRequestsElevation;
+
+        // Whether this attempt passed its checks, so that building its command may keep what the
+        // attempt needs afterwards (WinGet's installer trust). Until then a command is built only
+        // to show what it would run, and what building it changed is given back.
+        private bool _attemptCleared;
+
         // The policy's decision about the Agent's own request when the route was decided, or null
         // when it was not asked.
         private BrokerDecisionInfo? _agentDecision;
@@ -595,15 +603,34 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 var ownBefore = Package.OverridenOptions;
                 _preparedOverrides = PolicyRelevantOverrides(ownBefore);
-                operationParameters = Package.Manager.OperationHelper.GetParameters(
-                    Package,
-                    Options,
-                    CommandRole
-                );
-                // Read with the parameters: another operation's probe may set elevation on the
-                // package for a moment once the lock is released.
-                requiresAdminRights = RequiresAdminRights();
-                NoteOwnOverrides(ownBefore);
+                // An attempt that has not passed its checks yet may still be refused: helpers keep
+                // nothing for it, since another operation on the package may be waiting for what
+                // they keep, and what building it changed is given back.
+                bool committed = _attemptCleared;
+                var ownOverridesBefore = committed ? null : _ownOverrides?.Copy();
+                OperationRoute.ProbeScope? probing = committed ? null : OperationRoute.BeginProbe();
+                try
+                {
+                    operationParameters = Package.Manager.OperationHelper.GetParameters(
+                        Package,
+                        Options,
+                        CommandRole
+                    );
+                    // Read with the parameters: another operation's probe may set elevation on the
+                    // package for a moment once the lock is released.
+                    requiresAdminRights = RequiresAdminRights();
+                    _preparedRequestsElevation = requiresAdminRights;
+                    NoteOwnOverrides(ownBefore);
+                }
+                finally
+                {
+                    probing?.Dispose();
+                    if (!committed)
+                    {
+                        Package.OverridenOptions = GiveBackChangedOverrides(Package.OverridenOptions, ownBefore);
+                        _ownOverrides = ownOverridesBefore;
+                    }
+                }
             }
             var callVector = Package.Manager.Status.OperationCallArgs;
 
@@ -677,6 +704,19 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         protected override async Task<OperationVeredict> PerformOperation()
         {
+            try
+            {
+                return await PerformAttemptAsync();
+            }
+            finally
+            {
+                // The next attempt is checked again before its command keeps anything.
+                _attemptCleared = false;
+            }
+        }
+
+        private async Task<OperationVeredict> PerformAttemptAsync()
+        {
             // Observational stage marker only: structured progress starts as indeterminate
             // with the role's stage label (e.g. "Installing..."). Re-reported on every
             // attempt, so AutoRetry restarts also reset any previous speed. This changes
@@ -734,13 +774,27 @@ namespace UniGetUI.PackageEngine.Operations
                 // retry learned): asked again until what runs is what was asked about.
                 for (int check = 1; ; check++)
                 {
-                    if (await LocalAttemptRefusalAsync(beforePreOperations: false) is { } attemptRefusal)
+                    if (await LocalAttemptRefusalAsync() is { } attemptRefusal)
                         return FailWith(attemptRefusal);
 
-                    // The parameters were prepared before the route was known.
-                    if (_builtForAgent || check > 1)
-                        PrepareProcessStartInfo();
-                    if (PreparedAsPolicyChecked())
+                    // The parameters were prepared before the route was known, and only to show
+                    // them. The command that runs is built once it is known to be the one checked,
+                    // under the same lock, so what it keeps is never a refused attempt's.
+                    bool asChecked = true;
+                    lock (OverridesLock)
+                    {
+                        if (_policyCheckedRequest is not null)
+                        {
+                            PrepareProcessStartInfo();
+                            asChecked = PreparedAsPolicyChecked();
+                        }
+                        if (asChecked)
+                        {
+                            _attemptCleared = true;
+                            PrepareProcessStartInfo();
+                        }
+                    }
+                    if (asChecked)
                         break;
                     if (check == MaxPolicyChecksPerAttempt)
                     {
@@ -760,6 +814,8 @@ namespace UniGetUI.PackageEngine.Operations
             if (await ReplacementInstallRefusalAsync() is { } replacementRefusal)
                 return FailWith(replacementRefusal);
 
+            // The Agent's request is built from the overrides, not from the local command, which
+            // was only shown: helpers keep nothing for a command that does not run here.
             return await InManagerTurn(PerformBrokerOperation, refreshEnvironment: false);
         }
 
@@ -1006,10 +1062,14 @@ namespace UniGetUI.PackageEngine.Operations
                     if (result is not null)
                         return result.Value;
                     // Resolution may have pinned an initially unversioned request before fallback,
-                    // or added arguments (Cargo's preserved build settings): checked again.
+                    // or added arguments (Cargo's preserved build settings): checked again before
+                    // the command that runs keeps anything.
+                    _attemptCleared = false;
                     PrepareProcessStartInfo();
-                    if (await LocalAttemptRefusalAsync(beforePreOperations: false) is { } fallbackRefusal)
+                    if (await LocalAttemptRefusalAsync() is { } fallbackRefusal)
                         return FailWith(fallbackRefusal);
+                    _attemptCleared = true;
+                    PrepareProcessStartInfo();
                 }
                 catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
                 {
@@ -1345,7 +1405,8 @@ namespace UniGetUI.PackageEngine.Operations
         private bool PreparedAsPolicyChecked() =>
             _policyCheckedRequest is null
             || ((_policyCheckedElevated is not { } checkedElevated
-                    || (_ranElevated == 1 || ProcessIsElevated()) == checkedElevated)
+                    // As the check counts it: elevation the command asks for, or the process has.
+                    || (_preparedRequestsElevation || ProcessIsElevated()) == checkedElevated)
                 && (_policyCheckedOverrides is null || _policyCheckedOverrides == _preparedOverrides));
 
         /// <summary>
@@ -1371,21 +1432,19 @@ namespace UniGetUI.PackageEngine.Operations
         /// Why an attempt that runs here instead of through the Agent must not run, or null to let
         /// it: it needs elevation this account cannot approve, or the policy refuses it. Steps that
         /// keep the local route (uninstall-previous) skip the Agent while it is enabled, so they are
-        /// held to the same rule. Asked before the pre-operations, the local command is built only
-        /// to see whether it needs elevation, and what that changed is given back.
+        /// held to the same rule. The local command is built only to see whether it needs elevation
+        /// and what the policy is asked about, and what that changed is given back.
         /// </summary>
-        private async Task<BrokerFailureDescription?> LocalAttemptRefusalAsync(bool beforePreOperations)
+        private async Task<BrokerFailureDescription?> LocalAttemptRefusalAsync()
         {
             bool insteadOfAgent = _runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package));
             LocalPolicyRequest? probed = null;
             bool needsElevation = false;
-            if (insteadOfAgent && beforePreOperations)
+            if (insteadOfAgent)
             {
                 (needsElevation, LocalPolicyRequest request) = ProbeLocalAttempt();
                 probed = request;
             }
-            else if (insteadOfAgent)
-                needsElevation = LocalAttemptNeedsElevation();
             if (needsElevation && !CanRunLocallyInsteadOfBroker())
             {
                 Line(
@@ -1411,7 +1470,7 @@ namespace UniGetUI.PackageEngine.Operations
         private async Task<BrokerFailureDescription?> ReplacementInstallRefusalAsync()
         {
             if (_replacementInstall is not { _runsHereInsteadOfAgent: true } install
-                || await install.LocalAttemptRefusalAsync(beforePreOperations: true) is not { } refusal)
+                || await install.LocalAttemptRefusalAsync() is not { } refusal)
                 return null;
 
             Line($"The installation that would replace {Package.Id} cannot run here: {refusal.Message}", LineType.Error);
@@ -2964,8 +3023,13 @@ namespace UniGetUI.PackageEngine.Operations
             return names;
         }
 
+        /// <summary>Replaces the running-process lookup in tests, so none is closed.</summary>
+        internal static Func<IPackage, IReadOnlyList<string>>? RunningCloseProcessNamesForTests;
+
         internal static IReadOnlyList<string> GetRunningCloseProcessNames(IPackage package)
         {
+            if (RunningCloseProcessNamesForTests is { } forTests)
+                return forTests(package);
             var running = new List<string>();
             foreach (var name in GuessCloseProcessNames(package))
             {
@@ -3013,17 +3077,9 @@ namespace UniGetUI.PackageEngine.Operations
 
         private void QueueCloseRunningAppAttempt()
         {
-            var names = GetRunningCloseProcessNames(Package);
-            if (names.Count == 0)
-                return;
-
-            if (RoutesThroughAgent)
-            {
-                AddBrokerKillBeforeOperation(names);
-                return;
-            }
-
-            _closeRunningAppProcessNames = names;
+            // Where they are closed is known only once the retry's route is decided: by the Agent
+            // (CloseLockingProcessesThroughAgent), or here (GetAttemptPreOperations).
+            _closeRunningAppProcessNames = GetRunningCloseProcessNames(Package);
         }
 
         private void AddBrokerKillBeforeOperation(IReadOnlyList<string> names)
@@ -3053,6 +3109,7 @@ namespace UniGetUI.PackageEngine.Operations
             [
                 .. _lockingProcessesToClose
                     .Select(process => process.ExecutableName)
+                    .Concat(_closeRunningAppProcessNames)
                     .Where(name => name.Length > 0
                         && !Options.KillBeforeOperation.Contains(name, StringComparer.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase),
@@ -3065,11 +3122,14 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         /// <summary>
-        /// Programs found locking the package's files after a run here, which the user chose to
-        /// close, are closed by the Agent, by executable name, when the retry goes through it.
+        /// Programs the user chose to close for a retry (found locking the package's files after a
+        /// run here, or running the app) are closed by the Agent, by executable name, when the
+        /// retry goes through it.
         /// </summary>
         private void CloseLockingProcessesThroughAgent()
         {
+            AddBrokerKillBeforeOperation(_closeRunningAppProcessNames);
+            _closeRunningAppProcessNames = [];
             if (_lockingProcessesToClose.Count == 0)
                 return;
 
@@ -3572,7 +3632,7 @@ namespace UniGetUI.PackageEngine.Operations
             // first attempt: a policy denial, or elevation this account cannot approve, stops it
             // before them. Each attempt is checked again.
             if (KeepsLocalRoute && !RoutesThroughAgent && IsBrokerEligible(Package)
-                && await LocalAttemptRefusalAsync(beforePreOperations: true) is { } localRefusal)
+                && await LocalAttemptRefusalAsync() is { } localRefusal)
             {
                 Metadata.FailureTitle = localRefusal.Title;
                 Metadata.FailureMessage = localRefusal.Message;

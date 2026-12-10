@@ -95,6 +95,49 @@ public sealed class ElevatedUpdatesTipTests
     }
 
     [Fact]
+    public void WhatARetryChangesAfterTheUpdateSucceededDoesNotChangeItsCheck()
+    {
+        var package = Update();
+        using var operation = new UpdatePackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+        var candidate = ElevatedUpdatesTip.TipCandidate.Capture(operation);
+
+        package.OverridenOptions.WinGet_UseLocalIdentifier = true;
+        operation.Options.InteractiveInstallation = true;
+
+        Assert.True(ElevatedUpdatesTip.IsPlainUpdate(candidate));
+        Assert.False(ElevatedUpdatesTip.IsPlainUpdate(operation));
+    }
+
+    [Fact]
+    public async Task TheCheckRunsInTheBackgroundAndNothingItThrowsReachesTheUpdate()
+    {
+        using var operation = new UpdatePackageOperation(Update(), new InstallOptions(), IgnoreParallelInstalls: true);
+        using var gate = new ManualResetEventSlim();
+        var checkedCandidate = new TaskCompletionSource<ElevatedUpdatesTip.TipCandidate>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var original = ElevatedUpdatesTip.Consider;
+        ElevatedUpdatesTip.Consider = candidate =>
+        {
+            gate.Wait(TimeSpan.FromSeconds(10));
+            checkedCandidate.SetResult(candidate);
+            throw new InvalidOperationException("The check failed.");
+        };
+        try
+        {
+            // Returns while the check is still blocked, and without its exception.
+            ElevatedUpdatesTip.OnSucceeded(operation);
+            Assert.False(checkedCandidate.Task.IsCompleted);
+            gate.Set();
+
+            Assert.Same(operation, (await checkedCandidate.Task.WaitAsync(TimeSpan.FromSeconds(10))).Operation);
+        }
+        finally
+        {
+            gate.Set();
+            ElevatedUpdatesTip.Consider = original;
+        }
+    }
+
+    [Fact]
     public void AnUpdateThatNeededWinGetsLocalIdentifierIsNotOne()
     {
         // The Agent cannot retry with the installed entry's identifier.

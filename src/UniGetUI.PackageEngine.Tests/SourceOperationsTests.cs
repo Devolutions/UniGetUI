@@ -87,6 +87,14 @@ public sealed class SourceOperationsTests
         // The history shows a source operation that ran through the elevator, as it does a package's.
         Assert.True(operation.RanElevated);
         Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "succeeded").RanElevated);
+
+        // 999 from the elevator is the dismissed prompt: nothing ran elevated.
+        operation.VeredictForTests(999);
+        Assert.True(operation.ElevationPromptDismissed);
+        Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "canceled").ElevationPromptDismissed);
+        operation.VeredictForTests(0);
+        Assert.False(operation.ElevationPromptDismissed);
+        Assert.Null(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "succeeded").ElevationPromptDismissed);
     }
 
     private static IManagerSource CreateSource()
@@ -128,6 +136,8 @@ public sealed class SourceOperationsTests
     {
         public InspectableRemoveSourceOperation(IManagerSource source)
             : base(source) { }
+
+        public void VeredictForTests(int returnCode) => GetProcessVeredict(returnCode, ["done"]).GetAwaiter().GetResult();
 
         public ProcessStartInfo PrepareProcessStartInfoForTests()
         {

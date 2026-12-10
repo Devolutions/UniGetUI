@@ -67,7 +67,8 @@ namespace UniGetUI.PackageEngine.PackageClasses
         private OverridenInstallationOptions _overridenOptions;
         public ref OverridenInstallationOptions OverridenOptions
         {
-            get => ref _overridenOptions;
+            // A badge probe in the calling flow works on its own copy (IsolatedOverrides).
+            get => ref IsolatedOverrides.Resolve(this, ref _overridenOptions);
         }
         public string Name { get; }
         public string AutomationName { get; }

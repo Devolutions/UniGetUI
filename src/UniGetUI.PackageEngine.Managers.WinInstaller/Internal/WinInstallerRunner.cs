@@ -238,10 +238,14 @@ internal static class WinInstallerRunner
                 + "and elevation is prohibited in UniGetUI's settings.");
         try
         {
-            // An installer started through runas runs elevated whatever this process runs with.
+            // Reported once it ran: a dismissed prompt throws, and started nothing. An installer
+            // started through runas runs elevated whatever this process runs with, and is
+            // reported so even when it then fails.
+            int code = await RunProcess(process);
+            ManagedRunElevation.ReportStarted();
             if (process.Elevated)
                 ManagedRunElevation.ReportElevated();
-            return await RunProcess(process);
+            return code;
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorElevationRequired && !process.Elevated)
         {

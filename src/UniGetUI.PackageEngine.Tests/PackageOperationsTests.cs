@@ -881,8 +881,10 @@ public sealed class PackageOperationsTests
                 m.ExecutablePath = "C:\\test-tools\\choco.exe";
                 m.SetOperationHelper(new ControlledManagedOperationHelper(
                     m, (_, _) => Task.CompletedTask,
-                    onParametersWithOptions: (_, options) =>
+                    onParametersWithOptions: (probed, options) =>
                     {
+                        // What the probe sets stays its own while it waits.
+                        probed.OverridenOptions.RunAsAdministrator = true;
                         gate.Wait(TimeSpan.FromSeconds(20));
                         options.RunAsAdministrator = true;
                     }));
@@ -897,6 +899,11 @@ public sealed class PackageOperationsTests
 
             Assert.Null(await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10)));
             Assert.False(gate.IsSet);
+            // The stalled probe holds no lock other operations wait for, and changed nothing they see.
+            Lock overridesLock = PackageOperation.OverridesLockForTests(package);
+            Assert.True(overridesLock.TryEnter(TimeSpan.Zero));
+            overridesLock.Exit();
+            Assert.NotEqual(true, package.OverridenOptions.RunAsAdministrator);
         }
         finally
         {
@@ -931,6 +938,39 @@ public sealed class PackageOperationsTests
 
         Assert.NotNull(badges);
         Assert.Equal(startsElevated || CoreTools.IsAdministrator(), badges!.AsAdministrator);
+        // Preparing its placeholder command, which asks for no elevation, keeps the shield.
+        operation.PrepareProcessStartInfoForTests();
+        Assert.Equal(startsElevated || CoreTools.IsAdministrator(), badges!.AsAdministrator);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task AManagedInstallerThatStartedElevatedAndFailedKeepsItsElevation(bool started, bool recorded)
+    {
+        // An MSI started through runas that returned 1603 ran elevated; a failure from the checks
+        // made before anything is installed did not run at all.
+        if (CoreTools.IsAdministrator())
+            return;
+        var manager = new PackageManagerBuilder()
+            .ConfigureManager(m => m.SetOperationHelper(new ControlledManagedOperationHelper(m, (_, _) =>
+            {
+                if (started)
+                    ManagedRunElevation.ReportElevated();
+                return Task.CompletedTask;
+            }, veredict: _ => OperationVeredict.Failure)))
+            .Build();
+        using var operation = new BrokerProbingInstallPackageOperation(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Msi").Build(), new InstallOptions());
+
+        Assert.Equal(OperationVeredict.Failure, await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(recorded, operation.CompletedInProcess);
+        var record = UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(
+            operation, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusFailed);
+        Assert.Equal(recorded ? true : null, record.CompletedInProcess);
+        if (recorded)
+            Assert.True(record.RanElevated);
     }
 
     [Fact]
@@ -8104,6 +8144,8 @@ public sealed class PackageOperationsTests
         public Task<OperationVeredict> InvokePerformOperationForTests() => PerformOperation();
 
         public Task<string?> InvokeRefusalBeforeStartForTests() => RefusalBeforeStartAsync();
+
+        public void PrepareProcessStartInfoForTests() => PrepareProcessStartInfo();
 
         public IReadOnlyList<InnerOperation> AttemptPreOperationsForTests() => GetAttemptPreOperations();
 

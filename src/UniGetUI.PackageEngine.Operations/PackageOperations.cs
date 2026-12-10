@@ -525,8 +525,10 @@ namespace UniGetUI.PackageEngine.Operations
         public bool ElevationPromptDismissed { get; private set; }
 
         /// <summary>
-        /// Whether the last attempt was completed in this process by the manager's own installer
-        /// code (<see cref="IManagedPackageOperationHelper"/>), which reports no exit code.
+        /// Whether the last attempt was run in this process by the manager's own installer code
+        /// (<see cref="IManagedPackageOperationHelper"/>), which reports no exit code: it
+        /// succeeded, or it started its installer (<see cref="ManagedRunEvidence.Started"/>),
+        /// whatever that returned.
         /// </summary>
         public bool CompletedInProcess { get; private set; }
 
@@ -717,9 +719,13 @@ namespace UniGetUI.PackageEngine.Operations
 
             _ranElevated = IsAdmin ? 1 : 0;
 
-            // The Agent runs with the elevation requested, whatever this process runs with.
+            // The Agent runs with the elevation requested, whatever this process runs with. A
+            // managed installer's placeholder command asks for none: what its helper said it
+            // starts elevated (an MSI through runas) still shows.
             ApplyCapabilities(
-                _runRoutesThroughAgent is true ? requiresAdminRights : IsAdmin,
+                _runRoutesThroughAgent is true
+                    ? requiresAdminRights
+                    : IsAdmin || (_localCommandNeedsElevation && Package.Manager.OperationHelper is IManagedPackageOperationHelper),
                 Options.InteractiveInstallation,
                 (Options.SkipHashCheck && Role is not OperationType.Uninstall),
                 overriddenScope ?? Options.InstallationScope,
@@ -736,13 +742,13 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         private void ApplyRouteCapabilities()
         {
-            // Read under the lock: another operation's probe may set elevation or a scope on the
-            // package for a moment, which this run's badges must not show. A probe that stalls
-            // (a WinGet catalog that does not answer) keeps the lock: the badge then reads without
-            // it rather than holding the run back from its pre-command.
+            // Read under the lock when it is free: another operation's probe may set elevation or
+            // a scope on the package for a moment, which this run's badges must not show. This may
+            // run on the UI thread, and a command another operation builds under the lock can wait
+            // for a WinGet catalog: the badge then reads without it rather than waiting.
             bool requiresAdminRights;
             string? overriddenScope;
-            bool locked = OverridesLock.TryEnter(BadgeProbeTimeout);
+            bool locked = OverridesLock.TryEnter(TimeSpan.Zero);
             try
             {
                 requiresAdminRights = RequiresAdminRights();
@@ -1138,11 +1144,12 @@ namespace UniGetUI.PackageEngine.Operations
                         NoteOwnOverrides(ownBefore);
                     if (result is not null)
                     {
-                        // Only a success is known to have run: a failure may be a refusal from
-                        // the checks made before anything is installed.
-                        CompletedInProcess = result.Value is OperationVeredict.Success;
+                        // A success ran, and so did a failure whose installer started (an MSI
+                        // through runas returning 1603); another failure may be a refusal from the
+                        // checks made before anything is installed, or a dismissed prompt.
+                        CompletedInProcess = result.Value is OperationVeredict.Success || elevated.Started;
                         if (CompletedInProcess)
-                            _ranElevated = elevated.Value || CoreTools.IsAdministrator() ? 1 : 0;
+                            _ranElevated = elevated.Elevated || CoreTools.IsAdministrator() ? 1 : 0;
                         return result.Value;
                     }
                     // Resolution may have pinned an initially unversioned request before fallback,
@@ -1278,30 +1285,34 @@ namespace UniGetUI.PackageEngine.Operations
         /// the options, which some helpers change (Apt's elevation, WinGet's update architecture):
         /// a run that a pre-operation stops must not keep what only the badge asked about.
         /// </summary>
+        /// <summary>
+        /// Builds the local command only to see whether it needs elevation, for the badge, on a
+        /// copy of the package's overrides that only this flow sees (<see cref="IsolatedOverrides"/>):
+        /// it takes the overrides lock only to copy them, so a build that waits (a WinGet catalog)
+        /// holds back no one, and leaves nothing behind even when the badge stopped waiting for it.
+        /// </summary>
         private bool ProbeLocalElevation()
         {
+            OverridenInstallationOptions copy;
             lock (OverridesLock)
+                copy = Package.OverridenOptions;
+            using var isolated = IsolatedOverrides.Begin(Package, copy);
+            using var probing = OperationRoute.BeginProbe();
+            using var local = OperationRoute.Use(false);
+            try
             {
-                var before = Package.OverridenOptions;
-                var ownBefore = _ownOverrides?.Copy();
-                using var probing = OperationRoute.BeginProbe();
-                using var local = OperationRoute.Use(false);
-                try
-                {
-                    return LocalAttemptNeedsElevation(Options.Copy());
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    // Only the badge depends on it: the run builds its command again, and reports
-                    // what fails there.
-                    Logger.Warn($"Could not tell whether {Package.Id}'s command needs elevation: {ex.Message}");
-                    return false;
-                }
-                finally
-                {
-                    Package.OverridenOptions = GiveBackChangedOverrides(Package.OverridenOptions, before);
-                    _ownOverrides = ownBefore;
-                }
+                InstallOptions options = Options.Copy();
+                if (RequiresAdminRights(options) || Package.Manager.Capabilities.ElevatesItself)
+                    return true;
+                Package.Manager.OperationHelper.GetParameters(Package, options, CommandRole);
+                return RequiresAdminRights(options) || Package.Manager.Capabilities.ElevatesItself;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Only the badge depends on it: the run builds its command again, and reports
+                // what fails there.
+                Logger.Warn($"Could not tell whether {Package.Id}'s command needs elevation: {ex.Message}");
+                return false;
             }
         }
 

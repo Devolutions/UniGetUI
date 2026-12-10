@@ -51,8 +51,9 @@ public sealed class OperationHistoryRecord
     /// </summary>
     public bool? ElevationPromptDismissed { get; set; }
     /// <summary>
-    /// True when the manager's own installer code completed the operation in this process, which
-    /// reports no exit code. Null otherwise, including on older records.
+    /// True when the manager's own installer code ran the operation in this process, which reports
+    /// no exit code: it succeeded, or started its installer whatever that returned. Null otherwise,
+    /// including on older records.
     /// </summary>
     public bool? CompletedInProcess { get; set; }
     /// <summary>
@@ -148,6 +149,7 @@ public sealed class OperationHistoryRecord
                     record.ManagerName = sop.ManagerSource.Manager.Id;
                     record.SourceName = sop.ManagerSource.Name;
                     record.RanElevated = sop.RanElevated;
+                    record.ElevationPromptDismissed = sop.ElevationPromptDismissed ? true : null;
                     break;
             }
 

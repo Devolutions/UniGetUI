@@ -527,6 +527,29 @@ public sealed class WinInstallerTests : IDisposable
     }
 
     [Fact]
+    public async Task AnUninstallerReportsItsElevationOnlyOnceItRan()
+    {
+        // A per-machine uninstaller starts through runas: reported even when it fails, and not
+        // when the prompt was dismissed, which starts nothing.
+        string uninstaller = WriteFile("uninst-elevated.exe", [0]);
+        var entry = Entry("Tool", "Tool", "1.0", uninstall: $"\"{uninstaller}\"", quiet: $"\"{uninstaller}\" /quiet");
+        ArpEntries.Source = () => [entry];
+
+        WinInstallerRunner.RunProcess = _ => Task.FromResult(1603);
+        var failed = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+        await WinInstallerRunner.UninstallAsync("Tool", new InstallerDetails(InstallerKind.Exe), entry, _ => { }, _ => { });
+        Assert.True(failed.Started);
+        Assert.True(failed.Elevated);
+
+        WinInstallerRunner.RunProcess = _ => throw new System.ComponentModel.Win32Exception(1223);
+        var dismissed = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+        Assert.Equal(OperationVeredict.Canceled,
+            await WinInstallerRunner.UninstallAsync("Tool", new InstallerDetails(InstallerKind.Exe), entry, _ => { }, _ => { }));
+        Assert.False(dismissed.Started);
+        Assert.False(dismissed.Elevated);
+    }
+
+    [Fact]
     public async Task AnInstallRunsTheCheckedCopySilently()
     {
         string exe = Installer("feed/Tool Setup.exe");

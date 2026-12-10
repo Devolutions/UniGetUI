@@ -535,11 +535,15 @@ the route decision found building its command (Scoop's global scope) and this pr
 a manager the Agent supports, that command is built for the badge even when the Agent's route was
 not asked about it (delegation off). The
 history says an operation ran with administrator privileges only when it did run here: a process
-reported an exit code, or the manager's own installer code completed it (`CompletedInProcess`),
-reporting through `ManagedRunElevation` whether it started anything elevated (an MSI through
+reported an exit code, or the manager's own installer code ran it (`CompletedInProcess`: it
+succeeded, or started its installer, even one that then failed), reporting through
+`ManagedRunElevation` whether it started anything elevated (an MSI through
 `runas`, or an Inno or Burn installer whose per-machine entry it changed, wrote again or registered
 in the other registry view, which `ArpEntry.LastWritten` and the entry's hive and view tell). A canceled record with exit code 999 is a dismissed prompt, even one written before
-`ElevationPromptDismissed` existed. Both front-ends take the history record when the run ends
+`ElevationPromptDismissed` existed. Source operations record the same: whether they ran through the
+elevator, and whether its prompt was dismissed or refused. The badge's probe of the local command
+works on a copy of the package's overrides that only its flow sees (`IsolatedOverrides`), so a
+build that waits for a WinGet catalog holds no lock, and the badge never waits for that lock. Both front-ends take the history record when the run ends
 (`RunEnded`), before a retry can change the operation, and write it on a worker;
 `OperationHistoryStore.Add` keeps the records in timestamp order and drops the oldest, since a run
 may be saved after one taken later.

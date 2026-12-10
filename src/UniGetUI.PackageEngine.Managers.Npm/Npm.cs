@@ -150,16 +150,16 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                 logger.AddToStdErr(error);
                 p.WaitForExit();
                 logger.Close(p.ExitCode);
-                ThrowIfListingFailed(p.ExitCode, strContents, error);
+                ThrowIfListingFailed(p.ExitCode, strContents, error, options.Scope);
 
                 Packages.AddRange(ParseAvailableUpdatesOutput(strContents, DefaultSource, this, options));
             }
             return Packages;
         }
 
-        private void ThrowIfListingFailed(int exitCode, string output, string error)
+        private void ThrowIfListingFailed(int exitCode, string output, string error, string? scope)
         {
-            if (IsListingFailure(exitCode, output))
+            if (IsListingFailure(exitCode, output, scope))
             {
                 var failure = new InvalidOperationException(
                     $"{Name} exited with code {exitCode} while listing packages: {error.Trim()}"
@@ -170,9 +170,11 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
         }
 
         // `npm outdated` exits 1 when updates exist, and `npm list` exits 1 with an ELSPROBLEMS
-        // error (extraneous or invalid packages) while still printing the whole tree. Any other
-        // nonzero exit, or one without JSON output, is a failed listing.
-        internal static bool IsListingFailure(int exitCode, string output)
+        // error (extraneous or invalid packages) while still printing the whole tree. With
+        // --global, both exit 1 with an ENOENT error when the global prefix folder does not
+        // exist, which only means that nothing is installed globally. Any other nonzero exit,
+        // or one without JSON output, is a failed listing.
+        internal static bool IsListingFailure(int exitCode, string output, string? scope)
         {
             if (exitCode == 0)
                 return false;
@@ -196,7 +198,8 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                 && (errorObject["code"] is not null || errorObject["summary"] is not null)
                 && errorObject["current"] is null
                 && errorObject["latest"] is null
-                && errorObject["code"]?.ToString() != "ELSPROBLEMS";
+                && errorObject["code"]?.ToString() != "ELSPROBLEMS"
+                && !(scope == PackageScope.Global && errorObject["code"]?.ToString() == "ENOENT");
         }
 
         protected override IReadOnlyList<Package> GetInstalledPackages_UnSafe()
@@ -243,7 +246,7 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                 logger.AddToStdErr(error);
                 p.WaitForExit();
                 logger.Close(p.ExitCode);
-                ThrowIfListingFailed(p.ExitCode, strContents, error);
+                ThrowIfListingFailed(p.ExitCode, strContents, error, options.Scope);
 
                 Packages.AddRange(ParseInstalledPackagesOutput(strContents, DefaultSource, this, options));
             }

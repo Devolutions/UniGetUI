@@ -620,6 +620,26 @@ public sealed class NpmManagerTests
     [InlineData(1, "{\"error\":{\"code\":\"ENOENT\",\"summary\":\"no such file or directory\"}}", true)]
     public void OnlyNpmsOwnNonzeroResultsAreSuccessfulListings(int exitCode, string output, bool failed)
     {
-        Assert.Equal(failed, Npm.IsListingFailure(exitCode, output));
+        Assert.Equal(failed, Npm.IsListingFailure(exitCode, output, PackageScope.Local));
+    }
+
+    // What `npm list --json --global` and `npm outdated --json --global` print, exiting 1, when
+    // the global prefix folder (%APPDATA%\npm on Windows) does not exist.
+    [Theory]
+    [InlineData(PackageScope.Global, false)]
+    [InlineData(PackageScope.Local, true)]
+    public void MissingGlobalPrefixFolderIsAnEmptyGlobalListing(string scope, bool failed)
+    {
+        const string output = """
+            {
+              "error": {
+                "code": "ENOENT",
+                "summary": "ENOENT: no such file or directory, lstat 'C:\\Users\\user\\AppData\\Roaming\\npm'",
+                "detail": "This is related to npm not being able to find a file."
+              }
+            }
+            """;
+
+        Assert.Equal(failed, Npm.IsListingFailure(1, output, scope));
     }
 }

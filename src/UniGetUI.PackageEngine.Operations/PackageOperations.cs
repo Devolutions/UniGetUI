@@ -2506,11 +2506,27 @@ namespace UniGetUI.PackageEngine.Operations
             InstallOptions options,
             CancellationToken cancellationToken)
         {
-            PackageOperationRequest request = BrokerRequestBuilder.Build(
-                package,
-                options,
-                OperationType.Update,
-                GetBrokerInstallLocation(package, options, OperationType.Update));
+            // Built as the next update would send it, not with what a retry of the last run left
+            // in the overrides (WinGet's retry without scope and architecture omits the scope a
+            // rule may deny).
+            PackageOperationRequest request;
+            lock (OverridesLocks.GetValue(package, _ => new Lock()))
+            {
+                OverridenInstallationOptions before = package.OverridenOptions;
+                try
+                {
+                    package.OverridenOptions = WithoutRetryState(before);
+                    request = BrokerRequestBuilder.Build(
+                        package,
+                        options,
+                        OperationType.Update,
+                        GetBrokerInstallLocation(package, options, OperationType.Update));
+                }
+                finally
+                {
+                    package.OverridenOptions = before;
+                }
+            }
             // A later update installs a later version: unknown, so a rule limited to some versions
             // is asked about too, rather than judged by the version just installed.
             request.Package.Version = null;
@@ -2543,7 +2559,7 @@ namespace UniGetUI.PackageEngine.Operations
                     OverridenInstallationOptions before = package.OverridenOptions;
                     try
                     {
-                        package.OverridenOptions.RunAsAdministrator = null;
+                        package.OverridenOptions = WithoutRetryState(before);
                         OperationRoute.Begin().Value = true;
                         package.Manager.OperationHelper.ApplyElevationRequirements(package, options, OperationType.Update);
                         return BrokerRequestValidator.RequestsElevation(package, options);
@@ -2554,6 +2570,20 @@ namespace UniGetUI.PackageEngine.Operations
                     }
                 }
             });
+
+        /// <summary>
+        /// The overrides a fresh update sent to the Agent starts from: without what a retry of a run
+        /// here learned (elevation, -AllowClobber, WinGet's local identifier and its retry without
+        /// scope and architecture), as a run built for the Agent gives them back when it ends.
+        /// </summary>
+        private static OverridenInstallationOptions WithoutRetryState(OverridenInstallationOptions overrides)
+        {
+            overrides.RunAsAdministrator = null;
+            overrides.PowerShell_AllowClobber = false;
+            overrides.WinGet_UseLocalIdentifier = false;
+            overrides.WinGet_DropArchAndScope = false;
+            return overrides;
+        }
 
         private static BrokerClient CreateBrokerClient(bool requestedElevation) =>
             BrokerClientFactory.Create(

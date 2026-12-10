@@ -144,7 +144,7 @@ internal static class OperationHistoryActionService
                         return;
 
                     Launch(new UninstallPackageOperation(
-                        new Package(name, record.PackageId, InstalledVersionNow(record, manager), source, manager, RecordedScope(record)),
+                        new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
                         LoadOptions(record)));
                     break;
                 }
@@ -169,13 +169,14 @@ internal static class OperationHistoryActionService
                         return;
 
                     var uninstallOp = new UninstallPackageOperation(
-                        new Package(name, record.PackageId, InstalledVersionNow(record, manager), source, manager, RecordedScope(record)),
+                        new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
                         LoadOptions(record));
 
                     var installOptions = LoadOptions(record);
                     if (record.VersionBefore.Length > 0) installOptions.Version = record.VersionBefore;
+                    // At the scope the uninstall removed it from, which the saved options may not name.
                     var installOp = new InstallPackageOperation(
-                        new Package(name, record.PackageId, record.VersionBefore, source, manager),
+                        new Package(name, record.PackageId, record.VersionBefore, source, manager, RecordedScope(record)),
                         installOptions, req: uninstallOp);
 
                     AvaloniaOperationRegistry.Add(uninstallOp);
@@ -250,65 +251,16 @@ internal static class OperationHistoryActionService
         => string.IsNullOrEmpty(record.PackageName) ? record.PackageId : record.PackageName;
 
     /// <summary>
-    /// The version a revert uninstalls, read from what is installed now: an install or update
-    /// that pinned no version may have installed a newer release than the one recorded, and a
-    /// manager that names the version it removes (PowerShell) would otherwise miss it.
+    /// The scope the recorded copy was installed at, so that a revert removes that copy and a
+    /// downgrade reinstalls it there.
     /// </summary>
-    private static string InstalledVersionNow(OperationHistoryRecord record, IPackageManager manager)
-    {
-        string recorded = InstalledVersion(record);
-        if (InstalledPackagesLoader.Instance is not { IsLoaded: true } loader
-            || !MayLookForTheInstalledVersion(record, LoadOptions(record), OperationHistoryStore.GetAll()))
-            return recorded;
-        return ResolveInstalledVersion(recorded, InstalledVersionsOfRecordedCopy(record, manager, loader.Packages));
-    }
-
-    /// <summary>
-    /// Whether the version installed now may stand in for the recorded one: only for an
-    /// operation that pinned no version, which may have installed a newer release than the one
-    /// recorded, and only while no later operation on that package is recorded, which may have
-    /// installed the copy there now.
-    /// </summary>
-    internal static bool MayLookForTheInstalledVersion(
-        OperationHistoryRecord record, InstallOptions options, IReadOnlyList<OperationHistoryRecord> history) =>
-        options.Version.Length == 0
-        && !history.Any(other => other.Id != record.Id
-            && other.ManagerName.Equals(record.ManagerName, StringComparison.OrdinalIgnoreCase)
-            && other.PackageId.Equals(record.PackageId, StringComparison.OrdinalIgnoreCase)
-            && string.CompareOrdinal(other.TimestampUtc, record.TimestampUtc) > 0);
-
-    /// <summary>
-    /// The versions installed now of the copy the record is about: from its manager, source and
-    /// scope only, so that a copy from another source or for another scope is never taken for it.
-    /// </summary>
-    internal static IReadOnlyList<string> InstalledVersionsOfRecordedCopy(
-        OperationHistoryRecord record, IPackageManager manager, IEnumerable<IPackage> installed) =>
-        [
-            .. installed
-                .Where(package => package.Manager == manager
-                    && package.Id.Equals(record.PackageId, StringComparison.OrdinalIgnoreCase)
-                    && (record.SourceName.Length == 0
-                        || package.Source.Name.Equals(record.SourceName, StringComparison.OrdinalIgnoreCase))
-                    && (string.IsNullOrEmpty(record.PackageScope)
-                        || string.Equals(package.OverridenOptions.Scope, record.PackageScope, StringComparison.OrdinalIgnoreCase)))
-                .Select(package => package.VersionString),
-        ];
-
-    /// <summary>The scope the recorded copy was installed at, so that a revert removes that copy.</summary>
-    private static OverridenInstallationOptions? RecordedScope(OperationHistoryRecord record) =>
+    internal static OverridenInstallationOptions? RecordedScope(OperationHistoryRecord record) =>
         string.IsNullOrEmpty(record.PackageScope) ? null : new(record.PackageScope);
 
-    /// <summary>
-    /// The recorded version while it is installed, else the only copy installed, else the
-    /// recorded one: with several copies and none of them recorded, the uninstall fails to
-    /// match rather than removing a copy that is not known to be the one installed.
-    /// </summary>
-    internal static string ResolveInstalledVersion(string recorded, IReadOnlyList<string> installed) =>
-        installed.Contains(recorded, StringComparer.OrdinalIgnoreCase) || installed.Count != 1
-            ? recorded
-            : installed[0];
-
-    // The version currently installed at record time (install/uninstall store it in VersionAfter/Before).
+    // The version a revert removes is the recorded one, never another copy found installed now: a
+    // copy is not known to be the one the operation installed (an update made outside UniGetUI
+    // records nothing), so a revert that does not find the recorded version fails to match
+    // rather than removing it. (Install/uninstall store it in VersionAfter/Before.)
     private static string InstalledVersion(OperationHistoryRecord record)
         => record.VersionAfter.Length > 0 ? record.VersionAfter : record.VersionBefore;
 }

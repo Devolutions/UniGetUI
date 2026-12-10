@@ -255,6 +255,25 @@ public sealed class ElevatedUpdatesTipTests
             consequences.Contains(ElevatedUpdatesSetting.DescribeScoopGlobalUpdatesFail()));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void TheConsequencesAreReadAsDelegationStandsWhenTheButtonIsPressed(bool delegated, bool warnsAboutWinGet)
+    {
+        // The toast stays open: delegation turned off since it was shown is turned on again by
+        // pressing it, so its warnings are confirmed.
+        var original = ElevatedUpdatesTip.DelegationIsOn;
+        ElevatedUpdatesTip.DelegationIsOn = () => delegated;
+        try
+        {
+            Assert.Equal(warnsAboutWinGet, ElevatedUpdatesTip.ConsequencesNow().Any(consequence => consequence.Contains("WinGet")));
+        }
+        finally
+        {
+            ElevatedUpdatesTip.DelegationIsOn = original;
+        }
+    }
+
     [Fact]
     public async Task ChangingDelegationReloadsTheListingOnlyOnceTheCurrentScanEnds()
     {

@@ -679,6 +679,29 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task AFailedChangeWhoseStatusCannotBeReadShowsWhatWasLastConfirmed()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        var announced = new TaskCompletionSource<(string? Message, AutomationLiveSetting Live)>();
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (message, live) => announced.TrySetResult((message, live)));
+        await viewModel.RefreshAsync();
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+        harness.Management.Failure = new InvalidOperationException("Agent went away");
+
+        viewModel.ElevatedUpdatesEnabled = true;
+        await announced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+        Assert.False(viewModel.DelegationEnabled);
+        Assert.False(viewModel.HasElevatedUpdatesNote);
+        Assert.Equal("", viewModel.ElevatedUpdatesNote);
+    }
+
+    [Fact]
     public async Task ChangingTheSwitchAnnouncesWhereItEndedUp()
     {
         var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
@@ -1260,8 +1283,12 @@ public sealed class ElevatedUpdatesTests
 
         public BrokerPolicyManagementResult? Override { get; set; }
 
+        public Exception? Failure { get; set; }
+
         public Task<BrokerPolicyManagementResult> GetManagementAsync(CancellationToken cancellationToken)
         {
+            if (Failure is { } failure)
+                return Task.FromException<BrokerPolicyManagementResult>(failure);
             if (Override is { } overridden)
                 return Task.FromResult(overridden);
 

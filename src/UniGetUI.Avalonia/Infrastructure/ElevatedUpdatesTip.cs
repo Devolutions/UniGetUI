@@ -155,7 +155,7 @@ internal static class ElevatedUpdatesTip
             // Operations report success from their own thread.
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (!Settings.Get(Settings.K.ElevatedUpdatesTipShown) && Show(setting, status.TurningOnStartsDelegation))
+                if (!Settings.Get(Settings.K.ElevatedUpdatesTipShown) && Show(setting))
                     Settings.Set(Settings.K.ElevatedUpdatesTipShown, true);
             });
             // Shown, or hidden (automatic updates in the background), in which case a later
@@ -231,14 +231,13 @@ internal static class ElevatedUpdatesTip
         CoreTools.IsAdministrator() || TokenElevation.CanElevateAsCurrentAccount();
 
     /// <summary>Shows the tip, unless the window is hidden or minimized. Returns whether it did.</summary>
-    private static bool Show(ElevatedUpdatesSetting setting, bool startsDelegation)
+    private static bool Show(ElevatedUpdatesSetting setting)
     {
         if (MainWindow.Instance is not { IsVisible: true, WindowState: not WindowState.Minimized, DataContext: MainWindowViewModel main })
             return false;
 
         // The toast is narrow and cut after a few lines: what turning it on changes besides
         // updates is confirmed in a dialog before it is turned on, never left where it may be cut.
-        IReadOnlyList<string> consequences = DescribeConsequences(startsDelegation, CanApproveElevationHere(), ElevatedUpdatesSetting.ScoopIsInUse());
         var toast = new InfoBarViewModel
         {
             Title = CoreTools.Translate("Skip administrator prompts for updates?"),
@@ -251,6 +250,9 @@ internal static class ElevatedUpdatesTip
         toast.ActionButtonCommand = new AsyncRelayCommand(async () =>
         {
             toast.IsOpen = false;
+            // Read when it is pressed: the toast stays open, and delegation may have been turned
+            // off in Settings since it was shown, which turning this on turns on again.
+            IReadOnlyList<string> consequences = ConsequencesNow();
             if (consequences.Count > 0 && !await ConfirmConsequencesAsync(consequences))
                 return;
             await TurnOnAsync(setting, main);
@@ -277,6 +279,13 @@ internal static class ElevatedUpdatesTip
             consequences.Add(ElevatedUpdatesSetting.DescribeScoopGlobalUpdatesFail());
         return consequences;
     }
+
+    /// <summary>Whether operations are delegated now; tests replace it.</summary>
+    internal static Func<bool> DelegationIsOn { get; set; } = () => Settings.Get(Settings.K.UseAgentBroker);
+
+    /// <summary>What turning the setting on would change besides updates, as things stand now.</summary>
+    internal static IReadOnlyList<string> ConsequencesNow() =>
+        DescribeConsequences(!DelegationIsOn(), CanApproveElevationHere(), ElevatedUpdatesSetting.ScoopIsInUse());
 
     private static async Task<bool> ConfirmConsequencesAsync(IReadOnlyList<string> consequences)
     {

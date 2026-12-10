@@ -265,6 +265,25 @@ namespace UniGetUI.PackageEngine.Managers.BunManager
             return Path.Combine(userProfile, ".bun", "install", "global");
         }
 
+        internal static string GetGlobalBinDirectory(string userProfile)
+            => GetGlobalBinDirectory(userProfile, Environment.GetEnvironmentVariable);
+
+        // Where Bun links global executables: BUN_INSTALL_BIN, then $BUN_INSTALL/bin, then ~/.bun/bin.
+        internal static string GetGlobalBinDirectory(
+            string userProfile,
+            Func<string, string?> getEnvironmentVariable)
+        {
+            string? binDir = getEnvironmentVariable("BUN_INSTALL_BIN");
+            if (!string.IsNullOrEmpty(binDir))
+                return binDir;
+
+            string? bunInstall = getEnvironmentVariable("BUN_INSTALL");
+            if (!string.IsNullOrEmpty(bunInstall))
+                return Path.Combine(bunInstall, "bin");
+
+            return Path.Combine(userProfile, ".bun", "bin");
+        }
+
         internal static bool HasGlobalPackageManifest(string globalDir)
             => Directory.Exists(globalDir) && File.Exists(Path.Combine(globalDir, "package.json"));
 

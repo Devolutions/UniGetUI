@@ -1292,11 +1292,6 @@ namespace UniGetUI.PackageEngine.Operations
         private bool UseLocalCommand(PackageOperationRequest request, out LocalCommandShape? shape)
         {
             shape = Package.Manager.OperationHelper.DescribeLocalCommand(Package, Options, CommandRole);
-            // A folder not known to be the user's own may be every user's once the command runs
-            // elevated: the scope it installs at is then unknown, so every scope is asked about.
-            if (shape is { UserScopeOnlyUnelevated: true }
-                && (RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself || ProcessIsElevated()))
-                shape = shape with { Scope = null, PassesNoScope = true };
             bool changed = false;
 
             // A request that names no version leaves it unknown already.

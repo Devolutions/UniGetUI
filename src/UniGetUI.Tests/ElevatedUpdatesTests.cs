@@ -877,6 +877,25 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task ThePolicyUniGetUICreatesIsDescribedWithOneRule()
+    {
+        // Turning the switch on with no policy creates one holding the managed rule alone.
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, (await harness.Setting.TurnOnAsync(CancellationToken.None)).Status);
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(
+            $"Package policy: {ElevatedUpdatesRule.NewPolicyId}, with 1 rule",
+            DevolutionsAgentSectionViewModel.DescribeStatus(status).Detail);
+
+        PolicyManagementSnapshot snapshot = status.Snapshot!;
+        snapshot.Policy!.Rules.Add(snapshot.Policy.Rules[0]);
+        Assert.Equal(
+            $"Package policy: {ElevatedUpdatesRule.NewPolicyId}, with 2 rules",
+            DevolutionsAgentSectionViewModel.DescribeStatus(status).Detail);
+    }
+
+    [Fact]
     public void AnAgentRefusalShowsTheTranslatedReasonRatherThanTheAgentsText()
     {
         var status = new ElevatedUpdatesStatus(

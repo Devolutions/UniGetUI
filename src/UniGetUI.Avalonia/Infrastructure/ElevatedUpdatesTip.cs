@@ -231,7 +231,8 @@ internal static class ElevatedUpdatesTip
             Message = (CanApproveElevationHere()
                 ? CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. Turning this on asks for approval once.")
                 : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, other operations that need administrator rights, such as installs, uninstalls, and interactive or pre-release updates, will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."))
-                + (startsDelegation ? " " + CoreTools.Translate("WinGet updates that can only be applied by reinstalling the app are then no longer listed.") : ""),
+                + (startsDelegation ? " " + CoreTools.Translate("WinGet updates that can only be applied by reinstalling the app are then no longer listed.") : "")
+                + (startsDelegation && ElevatedUpdatesSetting.ScoopIsInUse() ? " " + ElevatedUpdatesSetting.DescribeScoopGlobalUpdatesFail() : ""),
             Severity = InfoBarSeverity.Informational,
             IsClosable = true,
             IsOpen = true,

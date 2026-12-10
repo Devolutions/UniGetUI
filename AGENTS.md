@@ -546,7 +546,9 @@ none still run here), which the description and the tip say.
   everything" is written as every operation.
 - Delegation is changed through `AgentDelegation.Set`, which reloads a loaded or loading updates
   listing, since WinGet lists the updates it can only apply by reinstalling only while nothing is
-  delegated.
+  delegated. While Scoop is in use, the settings card and the tip also say that delegation makes
+  updates of Scoop apps installed for all users fail: they run elevated, which the Agent refuses
+  before evaluating any rule, so the policy cannot be asked about running them here.
 - The **Delegate package operations** switch is disabled while the main switch or the tip applies
   a change (`ElevatedUpdatesSetting.IsChanging`, `ChangeStarted`; changes run one at a time), and
   the result of a change, or why it was undone, is announced to screen readers. An Agent error

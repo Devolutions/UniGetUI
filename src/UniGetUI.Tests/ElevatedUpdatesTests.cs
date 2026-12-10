@@ -581,6 +581,31 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TurningOnWarnsThatGlobalScoopUpdatesFailWhileScoopIsInUse(bool scoopInUse)
+    {
+        // The Agent refuses an elevated Scoop update before evaluating any rule, so the policy
+        // cannot be asked about running it here: once delegated, it fails.
+        Func<bool> original = ElevatedUpdatesSetting.ScoopIsInUse;
+        ElevatedUpdatesSetting.ScoopIsInUse = () => scoopInUse;
+        try
+        {
+            var harness = new Harness(Active(Draft()));
+
+            ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+            Assert.True(status.TurningOnStartsDelegation);
+            Assert.Equal(scoopInUse, DevolutionsAgentSectionViewModel.DescribeNote(status)
+                .Contains(ElevatedUpdatesSetting.DescribeScoopGlobalUpdatesFail()));
+        }
+        finally
+        {
+            ElevatedUpdatesSetting.ScoopIsInUse = original;
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ANoteNamingWhatAllowsThemAlsoWarnsAboutWinGetWhenDelegationStarts(bool allowByDefault)
@@ -593,11 +618,11 @@ public sealed class ElevatedUpdatesTests
         ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
 
         Assert.True(status.TurningOnStartsDelegation);
-        Assert.EndsWith(ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden(), DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.EndsWith(ElevatedUpdatesSetting.DescribeWhatDelegationChanges(), DevolutionsAgentSectionViewModel.DescribeNote(status));
 
         harness.Delegation = true;
         status = await harness.Setting.ReadAsync(CancellationToken.None);
-        Assert.DoesNotContain(ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden(), DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.DoesNotContain(ElevatedUpdatesSetting.DescribeWhatDelegationChanges(), DevolutionsAgentSectionViewModel.DescribeNote(status));
     }
 
     [Fact]
@@ -629,7 +654,7 @@ public sealed class ElevatedUpdatesTests
         ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
 
         Assert.True(status.CanTurnOn);
-        Assert.Equal(ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden(), DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.Equal(ElevatedUpdatesSetting.DescribeWhatDelegationChanges(), DevolutionsAgentSectionViewModel.DescribeNote(status));
     }
 
     [Fact]
@@ -849,7 +874,7 @@ public sealed class ElevatedUpdatesTests
         ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
 
         Assert.True(status.TurningOnStartsDelegation);
-        Assert.Equal(ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden(), DevolutionsAgentSectionViewModel.DescribeNote(status));
+        Assert.Equal(ElevatedUpdatesSetting.DescribeWhatDelegationChanges(), DevolutionsAgentSectionViewModel.DescribeNote(status));
 
         // Already delegating: turning it on changes nothing else.
         harness.Delegation = true;

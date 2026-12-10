@@ -5464,6 +5464,56 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Fact]
+    public async Task TheNextUpdateIsAskedAboutWithWhatTheManagerChangesInItsOptions()
+    {
+        // WinGet updates a package named for 32-bit as x86 whatever the saved architecture: a
+        // rule denying x86 applies to its next update.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package?.Architecture == BrokerApiArchitecture.X86
+                ? RuleDenial("no-x86")
+                : null,
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new UpdatesAsX86Helper(m));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        var saved = new InstallOptions { RunAsAdministrator = true, Architecture = "x64" };
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(package, saved, CancellationToken.None));
+            // The saved options are left as they were.
+            Assert.Equal("x64", saved.Architecture);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    private sealed class UpdatesAsX86Helper(TestPackageManager manager) : BasePkgOperationHelper(manager)
+    {
+        public override void ApplyOperationOverrides(IPackage package, InstallOptions options, OperationType operation)
+        {
+            if (operation is OperationType.Update)
+                options.Architecture = "x86";
+        }
+
+        protected override IReadOnlyList<string> _getOperationParameters(
+            IPackage package, InstallOptions options, OperationType operation) => [];
+
+        protected override OperationVeredict _getOperationResult(
+            IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode) =>
+            OperationVeredict.Success;
+    }
+
     private sealed class ElevatesForTheAgentHelper(TestPackageManager manager) : BasePkgOperationHelper(manager)
     {
         public override void ApplyElevationRequirements(IPackage package, InstallOptions options, OperationType operation)

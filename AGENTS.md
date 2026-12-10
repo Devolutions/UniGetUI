@@ -507,8 +507,10 @@ updates, which every read checks again, the one after a conflict included. Turni
 managed rule when nothing allows such updates yet, creating a deny-by-default policy when the
 Agent has none, then turns on `UseAgentBroker`. The write goes through the policy editor's own
 path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC
-prompt) and reads the policy again once if someone changed it meanwhile, including a write that
-another writer superseded right after it was saved. Turning it off removes the managed rule only,
+prompt). When someone changed the policy meanwhile, including a write that another writer
+superseded right after it was saved, it reads the policy again once and reports the change as
+applied only if that policy already has it; it never writes a second time, since each write starts
+its own elevated helper and so its own prompt. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the administrator wrote
 is never touched. On a standard account, delegation also means that installs and uninstalls that
 need administrator rights and that no rule allows are refused instead of prompting (those that need
@@ -531,9 +533,15 @@ none still run here), which the description and the tip say.
 - After an update succeeds that UniGetUI ran elevated itself, `ElevatedUpdatesTip` offers once
   (`ElevatedUpdatesTipShown`) to turn the switch on, only when the Agent answers and the switch can
   be turned on from here. The update must be one the managed rule allows, judged on the request it
-  would send (the location included, such as a WinGet portable package's detected folder), and
-  must not uninstall first; and no rule of the policy may deny that package's elevated update
-  (`AgentPolicyDeniesElevatedUpdateAsync`). It counts as shown only once the window was visible to
+  would send (the location included, such as a WinGet portable package's detected folder), must
+  not uninstall first or have closed programs first (`ClosedProgramsFirst`), and the package's saved
+  options, which its next update runs with, must ask for such an update too, whether or not the
+  Agent has a policy. No rule of the policy may deny that package's elevated update
+  (`AgentPolicyDeniesElevatedUpdateAsync`), asked about as the next update would send it: without
+  what a retry of the last run left in the overrides, and with what the manager changes in its
+  options (`ApplyOperationOverrides`, such as WinGet's architecture). The settings card and the
+  toast after turning it on say that updates from installer feeds, or with options the Agent cannot
+  run, still ask for approval. It counts as shown only once the window was visible to
   show it, so automatic updates in the background do not use it up.
 
 ## Third-party notices

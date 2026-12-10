@@ -245,6 +245,23 @@ public sealed class LockingProcessesTests : IDisposable
     }
 
     [Fact]
+    public void AnAttemptThatClosesProgramsFirstSaysSo()
+    {
+        // The elevated-updates tip leaves out such updates: the programs are not in its options.
+        UseLockingProcesses(Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window));
+        using var operation = new InspectableUpdateOperation(CreatePackage(), new InstallOptions());
+        operation.GetProcessVeredictForTests(1, []);
+        Assert.False(operation.ClosedProgramsFirst);
+
+        operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseLockingApps);
+        Assert.True(operation.ClosedProgramsFirst);
+        Assert.Empty(operation.Options.KillBeforeOperation);
+
+        operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry);
+        Assert.False(operation.ClosedProgramsFirst);
+    }
+
+    [Fact]
     public void APlainRetryDoesNotCloseAnything()
     {
         UseLockingProcesses(Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window));

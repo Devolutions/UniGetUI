@@ -393,8 +393,8 @@ for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the versi
 `-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
 and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
 for the current user with or without `--global`, except that one installing into a folder not known to be
-the user's (a tool path, Cargo root or Bun global directory outside the profile, reached through a link, or
-that cannot be read) is asked about at every scope, and so is an elevated one using npm's global prefix,
+the user's (a tool path, Cargo root or Bun global directory, from its environment or a bunfig.toml
+`globalDir`, outside the profile, reached through a link, the profile's own included, or that cannot be read) is asked about at every scope, and so is an elevated one using npm's global prefix,
 whose location npm's configuration chooses (`LocalCommandShape.UserScopeOnlyUnelevated`); Chocolatey's
 machine scope, for every verb; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm

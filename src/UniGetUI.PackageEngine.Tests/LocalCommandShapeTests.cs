@@ -87,6 +87,41 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
+    public void ABunGlobalDirSetInBunfigIsReadBeforeTakingItForTheUsers()
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!LocalCommandShape.IsInUserProfile(Bun.GetGlobalPackagesDirectory(profile)))
+            return; // This machine's environment already moves it out of the profile.
+
+        string folder = Path.Join(Path.GetTempPath(), "UniGetUI-bunfig-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string config = Path.Join(folder, ".bunfig.toml");
+        string inProfile = Path.Join(profile, "bun-global").Replace(Path.DirectorySeparatorChar, '/');
+        string shared = Path.Join(Path.GetPathRoot(profile), "shared", "bun").Replace(Path.DirectorySeparatorChar, '/');
+        try
+        {
+            bool IsTheUsers(string content)
+            {
+                File.WriteAllText(config, content);
+                return BunPkgOperationHelper.GlobalDirIsTheUsers(profile, [Path.Join(folder, "missing.toml"), config]);
+            }
+
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + "cache = true"));
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile}\""));
+            Assert.True(IsTheUsers("install.globalDir = '~/bun-global'"));
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{shared}\""));
+            Assert.False(IsTheUsers($"install = {{ globalDir = '{shared}' }}"));
+            // A value that is not a full path, or not a string, is not known to be the user's.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + "globalDir = \"bun-global\""));
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + "globalDir = 3"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void ALocalBunPackageIsTheUsers()
     {
         var manager = new Bun();
@@ -118,6 +153,8 @@ public sealed class LocalCommandShapeTests
             Assert.True(LocalCommandShape.IsInFolder(Path.Join(inside, "tools", "bin"), inside));
             Assert.False(LocalCommandShape.IsInFolder(link, inside));
             Assert.False(LocalCommandShape.IsInFolder(Path.Join(link, "bin"), inside));
+            // The folder itself may be the link.
+            Assert.False(LocalCommandShape.IsInFolder(Path.Join(link, "bin"), link));
         }
         finally
         {

@@ -12,9 +12,9 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
 {
     // An install pins the requested or listed version, an update the listed new one. Bun runs
     // for the current user whether or not it passes --global: user scope, the only one the Agent
-    // runs Bun at. A global directory outside the user's profile (BUN_INSTALL_GLOBAL_DIR or
-    // BUN_INSTALL), or reached through a link, may be shared with every user: it is asked about at
-    // every scope.
+    // runs Bun at. A global directory outside the user's profile (BUN_INSTALL_GLOBAL_DIR, BUN_INSTALL
+    // or bunfig.toml's globalDir), reached through a link, or named in a bunfig.toml that cannot be
+    // read, may be shared with every user: it is asked about at every scope.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -27,8 +27,8 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             _ => "",
         };
         bool global = (package.OverridenOptions.Scope ?? options.InstallationScope) is not PackageScope.Local;
-        bool shared = global && !LocalCommandShape.IsInUserProfile(
-            Bun.GetGlobalPackagesDirectory(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        bool shared = global && !GlobalDirIsTheUsers(profile, ConfigFiles(profile));
         return new LocalCommandShape
         {
             Version = version.Length > 0 ? version : null,
@@ -36,6 +36,61 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             PassesNoScope = shared,
         };
     }
+
+    /// <summary>
+    /// The bunfig.toml files Bun reads: its global ones, and the one in the folder it runs in,
+    /// which is UniGetUI's own.
+    /// </summary>
+    internal static IEnumerable<string> ConfigFiles(string profile)
+    {
+        if (Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg)
+            yield return Path.Join(xdg, ".bunfig.toml");
+        yield return Path.Join(profile, ".bunfig.toml");
+        yield return Path.Join(Environment.CurrentDirectory, "bunfig.toml");
+    }
+
+    /// <summary>
+    /// Whether every global directory Bun may use is known to be the user's: the one its
+    /// environment names, and each globalDir its configuration files set. A globalDir whose
+    /// value cannot be read, which is not a full path, or a file that cannot be read, is not.
+    /// </summary>
+    internal static bool GlobalDirIsTheUsers(string profile, IEnumerable<string> configFiles)
+    {
+        if (!LocalCommandShape.IsInUserProfile(Bun.GetGlobalPackagesDirectory(profile)))
+            return false;
+
+        foreach (string file in configFiles)
+        {
+            string text;
+            try
+            {
+                if (!File.Exists(file))
+                    continue;
+                text = File.ReadAllText(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+
+            foreach (Match setting in GlobalDirSetting().Matches(text))
+            {
+                string? value = setting.Groups["basic"].Success
+                    ? setting.Groups["basic"].Value.Replace("\\\\", "\\").Replace("\\\"", "\"")
+                    : setting.Groups["literal"].Success ? setting.Groups["literal"].Value : null;
+                if (value is { Length: > 1 } && value[0] == '~' && value[1] is '/' or '\\')
+                    value = Path.Join(profile, value[2..]);
+                if (value is null || !Path.IsPathFullyQualified(value) || !LocalCommandShape.IsInUserProfile(value))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    // install.globalDir, as a key under [install], a dotted key or an inline table. A value that is
+    // not a quoted string leaves both groups empty.
+    [GeneratedRegex("""globalDir\s*=\s*(?:"(?<basic>(?:[^"\\]|\\.)*)"|'(?<literal>[^']*)')?""")]
+    private static partial Regex GlobalDirSetting();
 
     public BunPkgOperationHelper(Bun manager) : base(manager) { }
 

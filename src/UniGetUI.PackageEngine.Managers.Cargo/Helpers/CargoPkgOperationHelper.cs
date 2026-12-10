@@ -17,15 +17,19 @@ internal sealed class CargoPkgOperationHelper(Cargo cargo)
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
-        OperationType operation) =>
-        new()
+        OperationType operation)
+    {
+        // Read once: the configuration may change between two reads.
+        bool usersRoot = RootIsTheUsers(options);
+        return new()
         {
             Version = operation is not OperationType.Uninstall && RequestedVersion(package, options, operation) is { Length: > 0 } version
                 ? version
                 : null,
-            Scope = RootIsTheUsers(options) ? PackageScope.User : null,
-            PassesNoScope = !RootIsTheUsers(options),
+            Scope = usersRoot ? PackageScope.User : null,
+            PassesNoScope = !usersRoot,
         };
+    }
 
     private static bool RootIsTheUsers(InstallOptions options)
     {

@@ -228,6 +228,10 @@ internal static class ElevatorLoader
                     UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                     UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             }
+            else
+            {
+                askpass = FindLinuxAskpassHelper(LinuxAskpassHelpers, Environment.GetEnvironmentVariable("PATH"));
+            }
 
             if (askpass != null)
             {
@@ -256,5 +260,39 @@ internal static class ElevatorLoader
         }
 
         Logger.Warn("No elevation tool found (pkexec/sudo). Admin operations will fail.");
+    }
+
+    internal static readonly string[] LinuxAskpassHelpers =
+    [
+        "lxqt-openssh-askpass",
+        "ksshaskpass",
+        "/usr/lib/openssh/gnome-ssh-askpass",
+        "/usr/libexec/openssh/gnome-ssh-askpass",
+        "ssh-askpass",
+        "/usr/libexec/openssh/ssh-askpass",
+        "/usr/lib/ssh/ssh-askpass",
+    ];
+
+    internal static string? FindLinuxAskpassHelper(IEnumerable<string> candidates, string? pathVariable)
+    {
+        string[] directories = (pathVariable ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+        foreach (string candidate in candidates)
+        {
+            if (Path.IsPathRooted(candidate))
+            {
+                if (File.Exists(candidate))
+                    return candidate;
+                continue;
+            }
+
+            foreach (string directory in directories)
+            {
+                string path = Path.Join(directory, candidate);
+                if (File.Exists(path))
+                    return path;
+            }
+        }
+
+        return null;
     }
 }

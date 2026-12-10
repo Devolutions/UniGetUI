@@ -35,6 +35,44 @@ public sealed class ElevatorLoaderTests : IDisposable
         Assert.False(ElevatorLoader.KeepsUserAskpass(null, generated));
     }
 
+    private string CreateFile(params string[] parts)
+    {
+        string path = Path.Join([_root, .. parts]);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "");
+        return path;
+    }
+
+    [Fact]
+    public void FindsAnAskpassHelperOnThePathInPreferenceOrder()
+    {
+        string first = Path.Join(_root, "first");
+        string second = Path.Join(_root, "second");
+        CreateFile("first", "ssh-askpass");
+        string expected = CreateFile("second", "ksshaskpass");
+        string path = string.Join(Path.PathSeparator, first, second);
+
+        Assert.Equal(expected, ElevatorLoader.FindLinuxAskpassHelper(["lxqt-openssh-askpass", "ksshaskpass", "ssh-askpass"], path));
+    }
+
+    [Fact]
+    public void FindsAnAskpassHelperAtAnAbsolutePath()
+    {
+        string expected = CreateFile("libexec", "gnome-ssh-askpass");
+
+        Assert.Equal(expected, ElevatorLoader.FindLinuxAskpassHelper(
+            ["ksshaskpass", Path.Join(_root, "missing", "gnome-ssh-askpass"), expected], Path.Join(_root, "empty")));
+    }
+
+    [Fact]
+    public void FindsNoAskpassHelperWhenNoneIsInstalled()
+    {
+        Directory.CreateDirectory(_root);
+
+        Assert.Null(ElevatorLoader.FindLinuxAskpassHelper(ElevatorLoader.LinuxAskpassHelpers.Where(c => !Path.IsPathRooted(c)), _root));
+        Assert.Null(ElevatorLoader.FindLinuxAskpassHelper(["ksshaskpass"], null));
+    }
+
     [Fact]
     public void PrefersTheElevatorNextToTheExecutable()
     {

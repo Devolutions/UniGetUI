@@ -10,14 +10,20 @@ namespace UniGetUI.PackageEngine.Managers.CargoManager;
 internal sealed class CargoPkgOperationHelper(Cargo cargo)
     : BasePkgOperationHelper(cargo), IManagedPackageOperationHelper
 {
-    // Cargo pins the listed version when the options choose none.
+    // Cargo pins the listed version when the options choose none. Every verb runs for the current
+    // user (the user's Cargo directory, or a root of theirs): user scope, the only one the Agent
+    // runs Cargo at.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
         OperationType operation) =>
-        operation is not OperationType.Uninstall && RequestedVersion(package, options, operation) is { Length: > 0 } version
-            ? new LocalCommandShape { Version = version }
-            : null;
+        new()
+        {
+            Version = operation is not OperationType.Uninstall && RequestedVersion(package, options, operation) is { Length: > 0 } version
+                ? version
+                : null,
+            Scope = PackageScope.User,
+        };
 
     internal static string RequestedVersion(IPackage package, InstallOptions options, OperationType operation) =>
         options.Version.Length > 0 ? options.Version

@@ -391,7 +391,7 @@ scope and architecture it leaves to WinGet when none is saved; PowerShell's scop
 for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
 `Uninstall-Module` names (none when the uninstall's custom arguments select one), and its
 `-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
-and `--purge` (removing data) it adds; the user scope of .NET Tool, npm and Bun, whose commands run
+and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
 for the current user with or without `--global`; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
@@ -403,7 +403,8 @@ installs without `--arch`, and every Scoop update), and a saved architecture the
 Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
-updates) is asked about with each source its configuration lists, under its configured name and
+updates, and Windows PowerShell's `Update-Module`, which updates each copy from the repository it
+came from) is asked about with each source its configuration lists, under its configured name and
 the name UniGetUI shows, read again before every attempt so that a source added since is asked
 about too. The list runs the package manager, so it is read only when the policy is asked, off
 the calling thread and within `SourceListingTimeout`; .NET Tool reads its NuGet configuration
@@ -428,8 +429,10 @@ differently, such as a retry that changes the privileges (Chocolatey), the scope
 arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
 refusal, or when the Agent cannot check it or does not answer, each with its own message. The
 command is prepared after the policy answered, and another operation on the package may have
-changed its privileges meanwhile: an attempt whose prepared command does not have the privileges
-asked about is asked about again (`PreparedAsPolicyChecked`), at most three times. Only a
+changed its privileges or the overrides that select what it does (WinGet's local identifier, a
+scope) meanwhile: an attempt whose prepared command does not have the privileges asked about, or
+was built from other overrides (`PolicyRelevantOverrides`), is asked about again
+(`PreparedAsPolicyChecked`), at most three times. Only a
 step not checked before runs when the Agent is away; one that differs from what the policy
 allowed does not. Only an answer of the policy is remembered: an attempt run while the Agent was
 away, refused this copy or had no policy allowed nothing, so a retry after it is not taken for a

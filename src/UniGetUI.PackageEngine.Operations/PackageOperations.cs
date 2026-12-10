@@ -200,6 +200,11 @@ namespace UniGetUI.PackageEngine.Operations
         // The privileges the policy was last asked about for this run, with _policyCheckedRequest.
         private bool? _policyCheckedElevated;
 
+        // The package overrides that shape the command (PolicyRelevantOverrides) when the policy
+        // was last asked about it, and when the command run was last prepared.
+        private string? _policyCheckedOverrides;
+        private string? _preparedOverrides;
+
         // The policy's decision about the Agent's own request when the route was decided, or null
         // when it was not asked.
         private BrokerDecisionInfo? _agentDecision;
@@ -589,6 +594,7 @@ namespace UniGetUI.PackageEngine.Operations
             lock (OverridesLock)
             {
                 var ownBefore = Package.OverridenOptions;
+                _preparedOverrides = PolicyRelevantOverrides(ownBefore);
                 operationParameters = Package.Manager.OperationHelper.GetParameters(
                     Package,
                     Options,
@@ -947,6 +953,8 @@ namespace UniGetUI.PackageEngine.Operations
             _ownOverrides = null;
             _runsHereInsteadOfAgent = false;
             _policyCheckedRequest = null;
+            _policyCheckedElevated = null;
+            _policyCheckedOverrides = null;
             _agentDecision = null;
 
             // The next run, retried or requested by the user, looks at the Agent again.
@@ -1329,13 +1337,35 @@ namespace UniGetUI.PackageEngine.Operations
         private const int MaxPolicyChecksPerAttempt = 3;
 
         /// <summary>
-        /// Whether the prepared command runs with the privileges the policy was last asked about,
-        /// when this run is held to it: another operation may have changed them while it was asked.
+        /// Whether the prepared command is the one the policy was last asked about, when this run
+        /// is held to it: it runs with the privileges asked about, and was built from the same
+        /// overrides (identifier, scope, architecture, arguments a retry adds). Another operation
+        /// on the package may change either while the policy is asked.
         /// </summary>
         private bool PreparedAsPolicyChecked() =>
             _policyCheckedRequest is null
-            || _policyCheckedElevated is not { } checkedElevated
-            || (_ranElevated == 1 || ProcessIsElevated()) == checkedElevated;
+            || ((_policyCheckedElevated is not { } checkedElevated
+                    || (_ranElevated == 1 || ProcessIsElevated()) == checkedElevated)
+                && (_policyCheckedOverrides is null || _policyCheckedOverrides == _preparedOverrides));
+
+        /// <summary>
+        /// The package overrides that select what a command does, as text to compare. Elevation is
+        /// compared on its own, from the prepared command, and PowerShell_UpdateThroughInstall is
+        /// written by building the command from the options, so neither is part of it.
+        /// </summary>
+        internal static string PolicyRelevantOverrides(OverridenInstallationOptions overrides) =>
+            string.Join('|',
+                overrides.Scope ?? "",
+                overrides.PowerShell_DoNotSetScopeParameter,
+                overrides.PowerShell_AllowClobber,
+                overrides.WinGet_SpecifyVersion?.ToString() ?? "",
+                overrides.Pip_BreakSystemPackages,
+                overrides.Uv_PythonRequest ?? "",
+                overrides.Uv_ManagedPython?.ToString() ?? "",
+                overrides.Uv_NoPythonDownloads,
+                overrides.WinGet_DropArchAndScope,
+                overrides.WinGet_UseLocalIdentifier,
+                overrides.PinUpdateToNewVersion);
 
         /// <summary>
         /// Why an attempt that runs here instead of through the Agent must not run, or null to let
@@ -1471,9 +1501,13 @@ namespace UniGetUI.PackageEngine.Operations
 
             bool elevatedHere = needsElevation || ProcessIsElevated();
             LocalPolicyRequest local;
+            string overridesAsked;
             // Under the lock: a probe of another operation sets and gives back overrides under it.
             lock (OverridesLock)
+            {
+                overridesAsked = PolicyRelevantOverrides(Package.OverridenOptions);
                 local = prebuilt ?? BuildLocalPolicyRequest();
+            }
             local = await WithSourcesAsync(local);
             if (local.Request is not { })
             {
@@ -1493,6 +1527,7 @@ namespace UniGetUI.PackageEngine.Operations
             if (key == _policyCheckedRequest)
             {
                 _policyCheckedElevated = elevatedHere;
+                _policyCheckedOverrides = overridesAsked;
                 return null;
             }
 
@@ -1550,6 +1585,7 @@ namespace UniGetUI.PackageEngine.Operations
 
             _policyCheckedRequest = key;
             _policyCheckedElevated = elevatedHere;
+            _policyCheckedOverrides = overridesAsked;
             return null;
         }
 

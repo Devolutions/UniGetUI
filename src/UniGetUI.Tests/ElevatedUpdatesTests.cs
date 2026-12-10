@@ -764,6 +764,29 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task TheSectionStopsApplyingOnceTheTipsChangeEndsEvenWhenItsStatusCannotBeRead()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement()) { Delegation = true };
+        var section = new DevolutionsAgentSectionViewModel(
+            harness.Setting, () => harness.Delegation, value => harness.Delegation = value);
+        var gate = new TaskCompletionSource();
+        harness.Write.Gate = gate.Task;
+
+        Task<ElevatedUpdatesChangeOutcome> turningOn = harness.Setting.TurnOnAsync(CancellationToken.None);
+        section.OnChangeStarted();
+        Assert.True(section.IsApplying);
+
+        gate.SetResult();
+        await turningOn;
+        // The Agent goes away before the section reads the result.
+        harness.Management.Failure = new InvalidOperationException("Agent went away");
+        await section.RefreshAsync();
+
+        Assert.False(section.IsApplying);
+        Assert.False(section.IsLoading);
+    }
+
+    [Fact]
     public async Task APolicyOutsideItsValidityDatesDoesNotCountAsOn()
     {
         PolicyEditorDraftDocument policy = ElevatedUpdatesRule.WithRule(Draft());

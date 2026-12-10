@@ -62,6 +62,32 @@ public sealed class OperationHistoryTests : IDisposable
     }
 
     [Fact]
+    public void AStoreSavedOutOfOrderIsSortedWhenLoaded()
+    {
+        // Older versions prepended records as workers saved them, so a run that ended earlier
+        // could be stored before one that ended later.
+        DateTime start = DateTime.UtcNow;
+        var oldest = Record("oldest");
+        oldest.TimestampUtc = start.AddMinutes(-10).ToString("O");
+        var middle = Record("middle");
+        middle.TimestampUtc = start.AddMinutes(-5).ToString("O");
+        var newest = Record("newest");
+        newest.TimestampUtc = start.ToString("O");
+        File.WriteAllText(_tempFile, System.Text.Json.JsonSerializer.Serialize(
+            new List<OperationHistoryRecord> { middle, newest, oldest },
+            OperationHistoryJsonContext.Default.ListOperationHistoryRecord));
+        OperationHistoryStore.InvalidateCache();
+
+        var added = Record("added");
+        added.TimestampUtc = start.AddMinutes(-7).ToString("O");
+        OperationHistoryStore.Add(added);
+
+        Assert.Equal(
+            ["newest", "middle", "added", "oldest"],
+            OperationHistoryStore.GetAll().Select(record => record.Id));
+    }
+
+    [Fact]
     public void Add_DropsTheOldestRecordWhenFull()
     {
         DateTime start = DateTime.UtcNow;

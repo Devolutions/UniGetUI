@@ -488,8 +488,10 @@ namespace UniGetUI.PackageEngine.Operations
             return true;
         }
 
-        private bool RequiresAdminRights() =>
-            BrokerRequestValidator.RequestsElevation(Package, Options);
+        private bool RequiresAdminRights() => RequiresAdminRights(Options);
+
+        private bool RequiresAdminRights(InstallOptions options) =>
+            BrokerRequestValidator.RequestsElevation(Package, options);
 
         private volatile int _ranElevated = -1;
 
@@ -1198,8 +1200,10 @@ namespace UniGetUI.PackageEngine.Operations
             // elevated only while building it (Scoop's global scope), after the pre-operations.
             // Only the managers the Agent supports, whose helpers its route already probes: no
             // other helper has its command built an extra time.
+            // Off the calling thread, which may be the UI's: building a WinGet command can wait for
+            // its catalog.
             if (!throughAgent && !_runsHereInsteadOfAgent && BrokerRequestBuilder.SupportsManager(Package.Manager.Name))
-                _localCommandNeedsElevation = ProbeLocalElevation();
+                _localCommandNeedsElevation = await Task.Run(ProbeLocalElevation, CancellationToken);
             // Asking the Agent applies the manager's elevation requirements, which may differ from
             // what the badges showed when the operation was queued, whichever route it takes.
             ApplyRouteCapabilities();
@@ -1207,7 +1211,9 @@ namespace UniGetUI.PackageEngine.Operations
 
         /// <summary>
         /// Whether the local command needs elevation, found by building it as the probe of the
-        /// Agent's route does, and giving back what building it changed.
+        /// Agent's route does, and giving back what building it changed. It is built from a copy of
+        /// the options, which some helpers change (Apt's elevation, WinGet's update architecture):
+        /// a run that a pre-operation stops must not keep what only the badge asked about.
         /// </summary>
         private bool ProbeLocalElevation()
         {
@@ -1219,7 +1225,7 @@ namespace UniGetUI.PackageEngine.Operations
                 using var local = OperationRoute.Use(false);
                 try
                 {
-                    return LocalAttemptNeedsElevation();
+                    return LocalAttemptNeedsElevation(Options.Copy());
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -2102,13 +2108,15 @@ namespace UniGetUI.PackageEngine.Operations
         /// the local route sees it, since some managers only then add what needs elevation
         /// (Scoop's global scope, WinGet's portable links).
         /// </summary>
-        private bool LocalAttemptNeedsElevation()
+        private bool LocalAttemptNeedsElevation() => LocalAttemptNeedsElevation(Options);
+
+        private bool LocalAttemptNeedsElevation(InstallOptions options)
         {
             // Under the lock throughout: a probe of another operation sets and gives back
             // overrides under it.
             lock (OverridesLock)
             {
-                if (RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself)
+                if (RequiresAdminRights(options) || Package.Manager.Capabilities.ElevatesItself)
                     return true;
 
                 // In the calling flow, which may be another run's: an uninstall checks the install
@@ -2116,10 +2124,10 @@ namespace UniGetUI.PackageEngine.Operations
                 using (OperationRoute.Use(false))
                 {
                     var ownBefore = Package.OverridenOptions;
-                    Package.Manager.OperationHelper.GetParameters(Package, Options, CommandRole);
+                    Package.Manager.OperationHelper.GetParameters(Package, options, CommandRole);
                     NoteOwnOverrides(ownBefore);
                 }
-                return RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
+                return RequiresAdminRights(options) || Package.Manager.Capabilities.ElevatesItself;
             }
         }
 

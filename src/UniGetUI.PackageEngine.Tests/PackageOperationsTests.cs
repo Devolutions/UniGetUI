@@ -819,6 +819,54 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task TheBadgeProbeChangesNoOptionAndDoesNotBlockTheCallingThread()
+    {
+        // Some helpers change the options while building the command (Apt's elevation): the badge
+        // probe must not keep that for a run a pre-operation may stop. Building a command can wait
+        // for a catalog (WinGet), so the probe runs off the calling thread, which may be the UI's.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool? probedOnPoolThread = null;
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask,
+                    onParametersWithOptions: (_, options) =>
+                    {
+                        probedOnPoolThread ??= Thread.CurrentThread.IsThreadPoolThread;
+                        options.RunAsAdministrator = true;
+                    }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            AbstractOperation.BadgeCollection? badges = null;
+            operation.BadgesChanged += (_, updated) => badges = updated;
+
+            // Started from a thread that is not the pool's, as from the UI thread.
+            Task<string?>? refusal = null;
+            var caller = new Thread(() => refusal = operation.InvokeRefusalBeforeStartForTests());
+            caller.Start();
+            caller.Join();
+            Assert.Null(await refusal!.WaitAsync(TimeSpan.FromSeconds(10)));
+
+            Assert.True(probedOnPoolThread);
+            Assert.False(operation.Options.RunAsAdministrator);
+            Assert.NotNull(badges);
+            Assert.True(badges!.AsAdministrator);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+        }
+    }
+
+    [Fact]
     public async Task ARunEndsBeforeAnythingAwaitingItResumes()
     {
         if (!OperatingSystem.IsWindows())
@@ -2979,7 +3027,8 @@ public sealed class PackageOperationsTests
         Action<IPackage>? onParameters = null,
         Func<IPackage, OperationVeredict>? veredict = null,
         Func<IPackage, LocalCommandShape?>? describe = null,
-        Func<IPackage, OperationType, LocalCommandShape?>? describeFor = null
+        Func<IPackage, OperationType, LocalCommandShape?>? describeFor = null,
+        Action<IPackage, InstallOptions>? onParametersWithOptions = null
     ) : BasePkgOperationHelper(manager), IManagedPackageOperationHelper
     {
         public override LocalCommandShape? DescribeLocalCommand(
@@ -3007,6 +3056,7 @@ public sealed class PackageOperationsTests
         )
         {
             onParameters?.Invoke(package);
+            onParametersWithOptions?.Invoke(package, options);
             return [];
         }
 

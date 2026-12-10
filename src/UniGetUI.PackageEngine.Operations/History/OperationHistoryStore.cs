@@ -34,6 +34,7 @@ public static class OperationHistoryStore
                 using (var stream = File.OpenRead(FilePath))
                     _cache = JsonSerializer.Deserialize(stream, typeInfo) ?? [];
                 ClampLoadedRecordsUnlocked(_cache);
+                SortNewestFirstUnlocked(_cache);
             }
             else
             {
@@ -50,6 +51,22 @@ public static class OperationHistoryStore
             _cache = [];
         }
         return _cache;
+    }
+
+    /// <summary>
+    /// Puts loaded records in the order <see cref="Add"/> keeps (newest first, ties in stored
+    /// order). Older versions prepended records as workers saved them, so a store written by one
+    /// may be out of order, and trimming would then drop a newer record before an older one.
+    /// </summary>
+    private static void SortNewestFirstUnlocked(List<OperationHistoryRecord> records)
+    {
+        // A record that cannot be read (null) sorts as the oldest, like one with no time.
+        OperationHistoryRecord[] sorted =
+        [
+            .. records.OrderByDescending(record => record is null ? DateTime.MinValue : TimeOf(record)),
+        ];
+        records.Clear();
+        records.AddRange(sorted);
     }
 
     private static void ClampLoadedRecordsUnlocked(List<OperationHistoryRecord> records)

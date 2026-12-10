@@ -114,7 +114,7 @@ jobs:
       working-directory: src
       run: >-
         dotnet test UniGetUI.Tests/UniGetUI.Tests.csproj --verbosity q --nologo
-        --filter "FullyQualifiedName~LinuxDesktopEntryTests|FullyQualifiedName~StartupBundleArgumentsTests"
+        --filter "FullyQualifiedName~LinuxDesktopEntryTests|FullyQualifiedName~StartupBundleArgumentsTests|(FullyQualifiedName~ElevatorLoaderTests&FullyQualifiedName~AskpassHelper)"
 
   publish-nativeaot:
     runs-on: windows-latest

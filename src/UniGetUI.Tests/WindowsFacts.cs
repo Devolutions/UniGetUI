@@ -18,6 +18,15 @@ public sealed class WindowsTheoryAttribute : TheoryAttribute
     }
 }
 
+public sealed class UnixFactAttribute : FactAttribute
+{
+    public UnixFactAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+            Skip = "Runs on Linux and macOS only";
+    }
+}
+
 public sealed class MacOSFactAttribute : FactAttribute
 {
     public MacOSFactAttribute()

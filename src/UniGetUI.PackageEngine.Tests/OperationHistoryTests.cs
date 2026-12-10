@@ -88,6 +88,20 @@ public sealed class OperationHistoryTests : IDisposable
     }
 
     [Fact]
+    public void ANullEntryInTheStoredFileIsDroppedWhenLoaded()
+    {
+        var stored = Record("stored");
+        stored.TimestampUtc = DateTime.UtcNow.AddMinutes(-5).ToString("O");
+        File.WriteAllText(_tempFile, "[null, " + System.Text.Json.JsonSerializer.Serialize(
+            stored, OperationHistoryJsonContext.Default.OperationHistoryRecord) + "]");
+        OperationHistoryStore.InvalidateCache();
+
+        OperationHistoryStore.Add(Record("added"));
+
+        Assert.Equal(["added", "stored"], OperationHistoryStore.GetAll().Select(record => record.Id));
+    }
+
+    [Fact]
     public void Add_DropsTheOldestRecordWhenFull()
     {
         DateTime start = DateTime.UtcNow;

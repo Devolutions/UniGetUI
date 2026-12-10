@@ -33,6 +33,9 @@ public static class OperationHistoryStore
                 var typeInfo = OperationHistoryJsonContext.Default.ListOperationHistoryRecord;
                 using (var stream = File.OpenRead(FilePath))
                     _cache = JsonSerializer.Deserialize(stream, typeInfo) ?? [];
+                // A null entry in the file describes no operation; kept, it would reach every
+                // reader and the ordering of every record added after it.
+                _cache.RemoveAll(record => record is null);
                 ClampLoadedRecordsUnlocked(_cache);
                 SortNewestFirstUnlocked(_cache);
             }
@@ -63,7 +66,7 @@ public static class OperationHistoryStore
         // A record that cannot be read (null) sorts as the oldest, like one with no time.
         OperationHistoryRecord[] sorted =
         [
-            .. records.OrderByDescending(record => record is null ? DateTime.MinValue : TimeOf(record)),
+            .. records.OrderByDescending(TimeOf),
         ];
         records.Clear();
         records.AddRange(sorted);
@@ -141,8 +144,8 @@ public static class OperationHistoryStore
     }
 
     // A record whose time cannot be read sorts as the oldest.
-    private static DateTime TimeOf(OperationHistoryRecord record) =>
-        DateTime.TryParse(record.TimestampUtc, System.Globalization.CultureInfo.InvariantCulture,
+    private static DateTime TimeOf(OperationHistoryRecord? record) =>
+        record is not null && DateTime.TryParse(record.TimestampUtc, System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.RoundtripKind, out DateTime time)
             ? time.ToUniversalTime()
             : DateTime.MinValue;

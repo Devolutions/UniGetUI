@@ -181,16 +181,29 @@ public static class ElevatedUpdatesRule
     /// no version matches none of these rules, so a future update, whose version is unknown, is
     /// asked about with each of them.
     /// </summary>
-    public static IReadOnlyList<string> VersionsDenyRulesName(PolicyEditorDraftDocument? policy)
+    /// <param name="managerName">The package's manager: a rule naming other managers only is left out.</param>
+    /// <param name="packageId">The package's identifier: a rule naming other exact identifiers only is left out.</param>
+    public static IReadOnlyList<string> VersionsDenyRulesName(
+        PolicyEditorDraftDocument? policy, string? managerName = null, string? packageId = null)
     {
         if (policy is null)
             return [];
 
+        // The draft's managers are the policy model's, the broker's the API's: they share their names.
+        string? manager = UniGetUI.PackageEngine.AgentBroker.BrokerRequestBuilder.TryMapManagerName(managerName ?? "", out Devolutions.Now.Policy.Api.ManagerName mapped)
+            ? mapped.ToString()
+            : null;
         var versions = new List<string>();
         foreach (PolicyEditorDraftRule rule in policy.Rules)
         {
             if (!rule.Enabled || rule.Decision != Decision.Deny
                 || (rule.Match.Operations.Count > 0 && !rule.Match.Operations.Contains(Operation.Update)))
+                continue;
+            if (managerName is not null && rule.Match.Managers.Count > 0
+                && !rule.Match.Managers.Any(named => string.Equals(named.ToString(), manager, StringComparison.Ordinal)))
+                continue;
+            if (packageId is not null && rule.Match.PackageIdentifierMode == PackageIdentifierMode.Exact
+                && !rule.Match.ExactPackageIdentifiers.Contains(packageId, StringComparer.OrdinalIgnoreCase))
                 continue;
 
             switch (rule.Match.VersionMode)
@@ -200,12 +213,23 @@ public static class ElevatedUpdatesRule
                     break;
                 case PackageVersionMode.Range when rule.Match.VersionRange is { } range:
                     versions.Add(string.IsNullOrWhiteSpace(range.MinVersion) ? "0.0.0" : range.MinVersion);
+                    // A range that excludes pre-releases does not match its pre-release lower
+                    // bound, but does match that bound's release (2.0.0 for 2.0.0-beta).
+                    if (!range.IncludePrerelease && ReleaseOf(range.MinVersion) is { } release)
+                        versions.Add(release);
                     if (!string.IsNullOrWhiteSpace(range.MaxVersion))
                         versions.Add(range.MaxVersion);
                     break;
             }
         }
         return [.. versions.Where(version => !string.IsNullOrWhiteSpace(version)).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private static string? ReleaseOf(string? version)
+    {
+        int dash = version?.IndexOf('-') ?? -1;
+        int build = version?.IndexOf('+') ?? -1;
+        return dash > 0 && (build < 0 || dash < build) ? version![..dash] : null;
     }
 
     /// <summary>

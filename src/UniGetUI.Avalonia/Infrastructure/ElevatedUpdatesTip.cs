@@ -209,13 +209,15 @@ internal static class ElevatedUpdatesTip
             ElevatedUpdatesStatus status = await setting.ReadAsync(CancellationToken.None);
             TipOffer offer = await MayOfferAsync(
                 status,
-                () => PackageOperation.AgentAdvertisesUpdateAsync(operation.Package, CancellationToken.None),
+                () => PackageOperation.AgentAcceptsNextUpdateAsync(operation.Package, saved, CancellationToken.None),
                 () => PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
                     operation.Package,
                     saved,
                     CancellationToken.None,
                     ElevatedUpdatesRule.VersionsDenyRulesName(
-                        status.Snapshot?.Policy is { } policy ? PolicyEditorMapper.ToDraft(policy) : null)));
+                        status.Snapshot?.Policy is { } policy ? PolicyEditorMapper.ToDraft(policy) : null,
+                        operation.Package.Manager.Name,
+                        operation.Package.Id)));
             if (offer is TipOffer.NotNow)
             {
                 LookAgainLater();
@@ -272,8 +274,9 @@ internal static class ElevatedUpdatesTip
     /// that just ran, which would make its next one fail once the Agent runs them. A rule denying
     /// that package concerns it alone: another update may still get the tip. Without an active
     /// policy there is no rule to deny it, and the Agent evaluates nothing, so it is not asked.
-    /// Whatever the policy, the Agent must advertise updates for the package's manager, since it
-    /// refuses any other before a policy is consulted; another manager's update may get the tip.
+    /// Whatever the policy, the Agent's capabilities must cover the next update as it would send
+    /// it (its manager, scope and architecture), since it refuses any other before a policy is
+    /// consulted; another package's update may get the tip.
     /// </summary>
     internal static async Task<TipOffer> MayOfferAsync(
         ElevatedUpdatesStatus status,

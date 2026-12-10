@@ -719,6 +719,43 @@ public sealed class ElevatedUpdatesTests
         Assert.True(viewModel.ElevatedUpdatesEnabled);
         Assert.False(viewModel.CanChangeElevatedUpdates);
         Assert.True(harness.Delegation);
+
+        // What is stored here turns it off whatever the policy says.
+        harness.Delegation = false;
+        await viewModel.RefreshAsync();
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+        harness.Delegation = true;
+        harness.ElevationProhibited = true;
+        await viewModel.RefreshAsync();
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+        harness.ElevationProhibited = false;
+        await viewModel.RefreshAsync();
+        Assert.True(viewModel.ElevatedUpdatesEnabled);
+    }
+
+    [Fact]
+    public async Task AStatusThatCannotBeReadStillFollowsWhatIsStoredHere()
+    {
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft()))) { Delegation = true };
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            getElevationProhibited: () => harness.ElevationProhibited);
+        await viewModel.RefreshAsync();
+        Assert.True(viewModel.ElevatedUpdatesEnabled);
+
+        harness.Management.Failure = new InvalidOperationException("broken");
+        harness.ElevationProhibited = true;
+        await viewModel.RefreshAsync();
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+        harness.ElevationProhibited = false;
+        harness.Delegation = false;
+        await viewModel.RefreshAsync();
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+        harness.Delegation = true;
+        await viewModel.RefreshAsync();
+        Assert.True(viewModel.ElevatedUpdatesEnabled);
     }
 
     [Fact]
@@ -744,6 +781,32 @@ public sealed class ElevatedUpdatesTests
 
         Assert.Equal(["1.2.3", "3.0.0", "4.0.0", "0.0.0", "2.0.0"], ElevatedUpdatesRule.VersionsDenyRulesName(policy));
         Assert.Empty(ElevatedUpdatesRule.VersionsDenyRulesName(null));
+
+        // A range excluding pre-releases denies its lower bound's release, not the bound itself.
+        policy.Rules.Add(Rule("beta", Decision.Deny, m => { m.VersionMode = PackageVersionMode.Range; m.VersionRange = new() { MinVersion = "5.0.0-beta" }; }));
+        policy.Rules.Add(Rule("beta-included", Decision.Deny, m => { m.VersionMode = PackageVersionMode.Range; m.VersionRange = new() { MinVersion = "6.0.0-rc", IncludePrerelease = true }; }));
+        // Rules for other managers or other packages cannot deny this one.
+        policy.Rules.Add(Rule("pip", Decision.Deny, m => { m.Managers = [ManagerName.Pip]; m.VersionMode = PackageVersionMode.Exact; m.ExactVersions = ["1!2.0"]; }));
+        policy.Rules.Add(Rule("chocolatey", Decision.Deny, m => { m.Managers = [ManagerName.Chocolatey]; m.VersionMode = PackageVersionMode.Exact; m.ExactVersions = ["10.0.0"]; }));
+        policy.Rules.Add(Rule("other-package", Decision.Deny, m =>
+        {
+            m.PackageIdentifierMode = PackageIdentifierMode.Exact;
+            m.ExactPackageIdentifiers = ["Other.App"];
+            m.VersionMode = PackageVersionMode.Exact;
+            m.ExactVersions = ["11.0.0"];
+        }));
+        policy.Rules.Add(Rule("this-package", Decision.Deny, m =>
+        {
+            m.PackageIdentifierMode = PackageIdentifierMode.Exact;
+            m.ExactPackageIdentifiers = ["contoso.app"];
+            m.VersionMode = PackageVersionMode.Exact;
+            m.ExactVersions = ["12.0.0"];
+        }));
+
+        Assert.Equal(
+            ["1.2.3", "3.0.0", "4.0.0", "0.0.0", "2.0.0", "5.0.0-beta", "5.0.0", "6.0.0-rc", "10.0.0", "12.0.0"],
+            ElevatedUpdatesRule.VersionsDenyRulesName(policy, "Chocolatey", "Contoso.App"));
+        Assert.Contains("1!2.0", ElevatedUpdatesRule.VersionsDenyRulesName(policy));
     }
 
     [Fact]
@@ -926,6 +989,58 @@ public sealed class ElevatedUpdatesTests
         Assert.False(harness.Delegation);
         Assert.Equal(2, harness.Write.CallCount);
         Assert.False((await harness.Setting.ReadAsync(CancellationToken.None)).AllowedByPolicy);
+    }
+
+    [Fact]
+    public async Task ACommittedWriteWhoseRefreshFailedIsTakenBackOnceElevationIsProhibited()
+    {
+        // The Agent committed the rule, but the refresh after it timed out: the policy is read
+        // again, without writing again, and the rule, being this change's own, is taken back.
+        PolicyDocument written = PolicyEditorMapper.ToDocument(
+            ElevatedUpdatesRule.WithRule(ElevatedUpdatesRule.CreatePolicy()),
+            revision: 2,
+            publishedAt: DateTimeOffset.Parse("2026-08-02T00:00:00Z"));
+        var harness = new Harness(
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildActiveManagement(written));
+        var gate = new TaskCompletionSource();
+        harness.Write.Gate = gate.Task;
+        harness.Write.OutcomeForCall = call => call == 1
+            ? PolicyWriteOutcome.Failure(
+                PolicyWriteFailureKind.WriteResultUnknown,
+                diagnosticCode: PolicyWriteDiagnosticCodes.PostCommitRefreshTimeout)
+            : null;
+
+        Task<ElevatedUpdatesChangeOutcome> turningOn = harness.Setting.TurnOnAsync(CancellationToken.None);
+        harness.ElevationProhibited = true;
+        gate.SetResult();
+        ElevatedUpdatesChangeOutcome outcome = await turningOn;
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
+        Assert.Equal(2, harness.Write.CallCount);
+        Assert.False((await harness.Setting.ReadAsync(CancellationToken.None)).AllowedByPolicy);
+    }
+
+    [Fact]
+    public async Task AWriteWhoseResultIsUnknownIsReadAgainWithoutWritingAgain()
+    {
+        PolicyDocument written = PolicyEditorMapper.ToDocument(
+            ElevatedUpdatesRule.WithRule(ElevatedUpdatesRule.CreatePolicy()),
+            revision: 2,
+            publishedAt: DateTimeOffset.Parse("2026-08-02T00:00:00Z"));
+        var harness = new Harness(
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildActiveManagement(written));
+        harness.Write.NextOutcome = PolicyWriteOutcome.Failure(PolicyWriteFailureKind.WriteResultUnknown);
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        Assert.True(harness.Delegation);
+        Assert.Equal(1, harness.Write.CallCount);
     }
 
     [Fact]

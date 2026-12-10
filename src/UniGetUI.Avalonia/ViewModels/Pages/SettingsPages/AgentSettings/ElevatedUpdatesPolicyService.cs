@@ -121,7 +121,8 @@ public sealed class ElevatedUpdatesPolicyService
             }
 
             // Each write starts its own elevated helper, which asks for approval again: the policy
-            // read after a conflict is only checked for the change, never written a second time.
+            // read after a conflict, or after a write whose result is unknown, is only checked for
+            // the change, never written a second time.
             if (attempt >= 1)
             {
                 return Failed(CoreTools.Translate("Someone else changed the package policy while UniGetUI was updating it. Try again."));
@@ -194,6 +195,16 @@ public sealed class ElevatedUpdatesPolicyService
 
         if (write.Error?.Code == ErrorCode.StalePolicyStoreToken)
             return (null, false);
+
+        // The result is unknown, or the Agent committed the policy and only the refresh after it
+        // failed: read it once more, without writing again, so the caller sees what is in effect
+        // (and can take its rule back). Only the refresh diagnostics are known to have committed.
+        if (write.FailureKind == PolicyWriteFailureKind.WriteResultUnknown)
+        {
+            Logger.Warn($"[ElevatedUpdates] The policy write's result is unknown ({write.DiagnosticCode}): reading the policy again");
+            return (null, write.DiagnosticCode is PolicyWriteDiagnosticCodes.PostCommitRefreshTimeout
+                or PolicyWriteDiagnosticCodes.PostCommitRefreshUnavailable);
+        }
 
         Logger.Warn($"[ElevatedUpdates] The policy write failed: {write.FailureKind}, {write.Error?.Code}, {write.DiagnosticCode}");
         return (Failed(PolicyEditorDialogViewModel.DescribeWriteFailure(write.FailureKind, write.Error?.Code, write.DiagnosticCode)), false);

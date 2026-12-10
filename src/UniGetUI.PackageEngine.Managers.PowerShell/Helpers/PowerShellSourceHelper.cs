@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using UniGetUI.Core.Logging;
 using UniGetUI.PackageEngine.Classes.Manager;
@@ -101,9 +102,10 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 {
                     p.Kill(entireProcessTree: true);
                 }
-                catch (InvalidOperationException)
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or AggregateException)
                 {
-                    // It already exited.
+                    // It already exited, or cannot be stopped: the listing still fails as cancelled.
+                    Logger.Debug($"Could not stop the repository listing of {Manager.DisplayName}: {ex.Message}");
                 }
             });
             Task<string> stderr = p.StandardError.ReadToEndAsync();

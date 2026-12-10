@@ -419,7 +419,11 @@ about, and makes the request one the Agent cannot take, so it does not run here 
 away either. The local request is built while what building the command changed (elevation, for one)
 still holds, so a command the Agent could not check keeps the Agent's route instead of failing
 after its pre-operations; it is built while `OperationRoute.Probing` is set, so helpers keep no
-state for an attempt that never runs (WinGet's installer trust). A run held to the policy this
+state for an attempt that never runs (WinGet's installer trust). Every other build of an attempt's
+command is such a probe too, and what it changes is given back, until the attempt has passed its
+checks: only then is the command that runs built, under the overrides lock, so a refused attempt
+keeps nothing either. The Agent route builds its request from the overrides and never keeps a
+local command. A run held to the policy this
 way, and only one the policy was asked about, is marked
 (`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
 from the repository the policy was asked about, and so does Windows PowerShell's `Install-Module`. A managed installer that falls back to its process
@@ -492,7 +496,8 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 - Programs locking the package's files are offered to be closed only after a run here. A retry
   that runs here closes them itself; one that goes through the Agent sends their executable names
   as kill actions, and is refused, before its pre-operations, when one of them has no executable
-  the Agent could name.
+  the Agent could name. The same holds for the running app a "close the app" retry closes: where
+  it is closed is decided with the retry's route, not when the retry is chosen.
 - Manager helper calls that read or write a package's overrides take a per-package lock, so the
   route decision's probe, which gives back what building the local command changed, cannot
   interleave with another operation's synchronous helper calls on that package. A managed

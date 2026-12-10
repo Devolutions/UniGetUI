@@ -820,6 +820,8 @@
   "Click on Install to begin the installation process. If you skip the installation, UniGetUI may not work as expected.": "Click on Install to begin the installation process. If you skip the installation, UniGetUI may not work as expected.",
   "Alternatively, you can also install {0} by running the following command in a Windows PowerShell prompt:": "Alternatively, you can also install {0} by running the following command in a Windows PowerShell prompt:",
   "Alternatively, you can also install {0} by running the following command in a terminal:": "Alternatively, you can also install {0} by running the following command in a terminal:",
+  "Alternatively, you can install {0} manually:": "Alternatively, you can install {0} manually:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:",
   "No supported package manager was found. Please install {0} manually and restart UniGetUI.": "No supported package manager was found. Please install {0} manually and restart UniGetUI.",
   "Install {0}": "Install {0}",
   "Do not show this dialog again for {0}": "Do not show this dialog again for {0}",

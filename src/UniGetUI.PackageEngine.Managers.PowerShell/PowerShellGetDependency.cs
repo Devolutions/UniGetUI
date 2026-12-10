@@ -1,5 +1,7 @@
+using System.Collections;
 using System.Diagnostics;
 using UniGetUI.Core.Data;
+using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.Classes;
 
 namespace UniGetUI.PackageEngine.Managers.PowerShellManager
@@ -48,6 +50,9 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
         internal const string IsInstalledCommand =
             "if (Get-Command Get-InstalledModule -ErrorAction SilentlyContinue) { exit 0 }; exit 1";
 
+        internal const string ManualDownloadUrl =
+            "https://learn.microsoft.com/powershell/gallery/how-to/working-with-packages/manual-download";
+
         public static ManagerDependency Create(PowerShell manager)
         {
             string script = BuildInstallScript(Packages, UserModulesExpression);
@@ -57,9 +62,20 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 BuildInstallArguments(script),
                 script,
                 () => IsInstalledAsync(manager.Status.ExecutablePath, manager.PrepareProcessEnvironment),
-                () => (manager.Status.ExecutablePath, BuildInstallArguments(script))
+                () => (manager.Status.ExecutablePath, BuildInstallArguments(script)),
+                BuildManualInstallHint()
             );
         }
+
+        internal static string BuildManualInstallHint() =>
+            CoreTools.Translate(
+                "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:",
+                Packages[0].Version,
+                Packages[1].Version,
+                @"Documents\WindowsPowerShell\Modules"
+            )
+            + Environment.NewLine
+            + ManualDownloadUrl;
 
         internal static string BuildInstallArguments(string script) =>
             $"-NoProfile -NonInteractive -Command \"{script}\"";
@@ -116,6 +132,23 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             Action<IDictionary<string, string?>> prepareEnvironment
         )
         {
+            // Nearly every machine has both modules on disk, so look for their manifests in the
+            // module path the manager prepares, and start Windows PowerShell only when one is
+            // missing. On an affected build the PowerShellGet\1.0.0.1 folder is empty, so this
+            // misses and the check below gives the real answer.
+            Dictionary<string, string?> environment = new(StringComparer.OrdinalIgnoreCase);
+            foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
+                environment[(string)variable.Key] = (string?)variable.Value;
+            prepareEnvironment(environment);
+            if (
+                environment.TryGetValue(WindowsPowerShellModulePath.VariableName, out string? modulePath)
+                && modulePath is not null
+                && RequiredModules.All(module => HasModuleManifest(modulePath, module))
+            )
+            {
+                return true;
+            }
+
             using Process process = new()
             {
                 StartInfo = new ProcessStartInfo
@@ -140,6 +173,48 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             );
             await process.WaitForExitAsync();
             return process.ExitCode == 0;
+        }
+
+        // PowerShellGet loads PackageManagement, so a usable PowerShellGet needs both.
+        private static readonly string[] RequiredModules = ["PackageManagement", "PowerShellGet"];
+
+        /// <summary>
+        /// Whether a folder of <paramref name="modulePath"/> holds <paramref name="module"/>'s
+        /// manifest, directly or in a version folder, where Windows PowerShell looks for it.
+        /// </summary>
+        internal static bool HasModuleManifest(string modulePath, string module)
+        {
+            string manifest = module + ".psd1";
+            foreach (
+                string entry in modulePath.Split(
+                    Path.PathSeparator,
+                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries
+                )
+            )
+            {
+                string folder = Path.Join(Environment.ExpandEnvironmentVariables(entry), module);
+                try
+                {
+                    if (
+                        File.Exists(Path.Join(folder, manifest))
+                        || (
+                            Directory.Exists(folder)
+                            && Directory
+                                .EnumerateDirectories(folder)
+                                .Any(version => File.Exists(Path.Join(version, manifest)))
+                        )
+                    )
+                    {
+                        return true;
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // An unreadable folder only means the PowerShell check runs instead.
+                }
+            }
+
+            return false;
         }
 
         private static string Quote(string value) => "'" + value.Replace("'", "''") + "'";

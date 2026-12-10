@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
+using UniGetUI.PackageEngine.Classes.Manager.Classes;
 using UniGetUI.PackageEngine.Managers.PowerShellManager;
 
 namespace UniGetUI.PackageEngine.Tests;
@@ -112,6 +113,58 @@ public sealed class PowerShellGetDependencyTests : IDisposable
         );
 
         Assert.Equal(withPowerShellGet, installed);
+    }
+
+    [Fact]
+    public async Task IsInstalledDoesNotStartPowerShellWhenBothManifestsAreOnTheModulePath()
+    {
+        string modules = Path.Join(_root.FullName, "Modules");
+        WriteManifest(Path.Join(modules, "PackageManagement", "1.0.0.1"), "PackageManagement");
+        // A module can also sit directly in its folder, without a version folder.
+        WriteManifest(Path.Join(modules, "PowerShellGet"), "PowerShellGet");
+        string elsewhere = Directory.CreateDirectory(Path.Join(_root.FullName, "Elsewhere")).FullName;
+
+        // Starting this path would throw, so a true result means no process was started.
+        bool installed = await PowerShellGetDependency.IsInstalledAsync(
+            Path.Join(_root.FullName, "missing-powershell.exe"),
+            environment => environment["PSModulePath"] = elsewhere + Path.PathSeparator + modules
+        );
+
+        Assert.True(installed);
+    }
+
+    [Fact]
+    public async Task IsInstalledAsksPowerShellWhenThePowerShellGetFolderIsEmpty()
+    {
+        // The affected Windows builds: an empty PowerShellGet\1.0.0.1 folder.
+        string modules = Path.Join(_root.FullName, "Modules");
+        WriteManifest(Path.Join(modules, "PackageManagement", "1.0.0.1"), "PackageManagement");
+        Directory.CreateDirectory(Path.Join(modules, "PowerShellGet", "1.0.0.1"));
+
+        Assert.False(PowerShellGetDependency.HasModuleManifest(modules, "PowerShellGet"));
+        await Assert.ThrowsAnyAsync<System.ComponentModel.Win32Exception>(() =>
+            PowerShellGetDependency.IsInstalledAsync(
+                Path.Join(_root.FullName, "missing-powershell.exe"),
+                environment => environment["PSModulePath"] = modules
+            )
+        );
+    }
+
+    [Fact]
+    public void TheDialogShowsAShortHintWithTheManualDownloadPage()
+    {
+        ManagerDependency dependency = Assert.Single(new PowerShell().Dependencies);
+
+        string hint = Assert.IsType<string>(dependency.ManualInstallHint);
+        Assert.EndsWith(PowerShellGetDependency.ManualDownloadUrl, hint);
+        Assert.True(hint.Length < 300, hint);
+        Assert.True(dependency.FancyInstallCommand.Length > hint.Length);
+    }
+
+    private static void WriteManifest(string folder, string module)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Join(folder, $"{module}.psd1"), "@{ ModuleVersion = '1.0.0.1' }");
     }
 
     private static string WindowsPowerShell =>

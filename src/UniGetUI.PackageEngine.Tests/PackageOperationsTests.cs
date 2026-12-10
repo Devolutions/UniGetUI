@@ -4804,6 +4804,26 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ACommandThatPassesNoArchitectureIsAskedAboutEveryArchitecture()
+    {
+        // WinGet picks the installer when no architecture is passed: a rule against x64 applies.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package?.Architecture == BrokerApiArchitecture.X64
+                ? RuleDenial("no-x64")
+                : DefaultDenial(),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            describe: _ => new LocalCommandShape { PassesNoArchitecture = true });
+
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests, request => request.Package?.Architecture == BrokerApiArchitecture.X86);
+    }
+
+    [Fact]
     public async Task OnlyARunThePolicyWasAskedAboutIsHeldToIt()
     {
         // Held, PowerShell names the repository the policy was asked about; with the Agent away

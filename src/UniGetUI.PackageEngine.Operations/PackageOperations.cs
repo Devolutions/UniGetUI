@@ -20,6 +20,7 @@ using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Structs;
 using UniGetUI.PackageOperations;
+using BrokerArchitecture = Devolutions.Now.Policy.Api.Architecture;
 using BrokerClient = Devolutions.Now.Policy.Client.BrokerClient;
 using BrokerClientErrorKind = Devolutions.Now.Policy.Client.BrokerClientErrorKind;
 using BrokerClientException = Devolutions.Now.Policy.Client.BrokerClientException;
@@ -1047,7 +1048,7 @@ namespace UniGetUI.PackageEngine.Operations
                 if (local.Request is not { } localRequest)
                     return null;
                 string localKey = LocalKey(local, elevatedHere);
-                if ((local.Sources is not null || local.OtherScopes is not null
+                if ((local.Sources is not null || local.OtherScopes is not null || local.OtherArchitectures is not null
                         || PolicyRequestKey(localRequest, elevatedHere) != PolicyRequestKey(request, agent.Elevated))
                     && !LetsItRunHere(await EvaluateLocalAsync(local, elevatedHere)))
                     return null;
@@ -1833,7 +1834,8 @@ namespace UniGetUI.PackageEngine.Operations
             Exception? Error,
             IReadOnlyList<LocalCommandSource>? Sources = null,
             Func<CancellationToken, IReadOnlyList<LocalCommandSource>>? ListSources = null,
-            IReadOnlyList<BrokerScope>? OtherScopes = null);
+            IReadOnlyList<BrokerScope>? OtherScopes = null,
+            IReadOnlyList<BrokerArchitecture>? OtherArchitectures = null);
 
         /// <summary>
         /// Lists the sources a local request's command may use, which runs the package manager:
@@ -1907,7 +1909,8 @@ namespace UniGetUI.PackageEngine.Operations
             + (local.Sources is { } sources
                 ? "\u001d" + string.Join('\u001e', sources.Select(source => source.Name + "\u001c" + source.Url))
                 : "")
-            + (local.OtherScopes is { } scopes ? "\u001b" + string.Join('\u001e', scopes) : "");
+            + (local.OtherScopes is { } scopes ? "\u001b" + string.Join('\u001e', scopes) : "")
+            + (local.OtherArchitectures is { } architectures ? "\u001a" + string.Join('\u001e', architectures) : "");
 
         private LocalPolicyRequest BuildLocalPolicyRequest()
         {
@@ -1916,7 +1919,11 @@ namespace UniGetUI.PackageEngine.Operations
                 PackageOperationRequest request = BuildPolicyRequest();
                 UseLocalCommand(request, out LocalCommandShape? shape);
                 return new LocalPolicyRequest(
-                    request, null, ListSources: shape?.AnySourceOf, OtherScopes: ScopesLeftToTheManager(request, shape));
+                    request,
+                    null,
+                    ListSources: shape?.AnySourceOf,
+                    OtherScopes: ScopesLeftToTheManager(request, shape),
+                    OtherArchitectures: ArchitecturesLeftToTheManager(request, shape));
             }
             catch (Exception ex) when (ex is BrokerRequestValidationException or InvalidOperationException)
             {
@@ -1945,16 +1952,33 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         /// <summary>
+        /// The architectures the policy is also asked about when the local command of an install or
+        /// update passes none: the package manager then picks the installer (WinGet, after its
+        /// retry without architecture and scope, or when none is saved), so a rule against any of
+        /// them must be asked. Null when it passes one.
+        /// </summary>
+        private static IReadOnlyList<BrokerArchitecture>? ArchitecturesLeftToTheManager(
+            PackageOperationRequest request, LocalCommandShape? shape)
+        {
+            if (shape is not { PassesNoArchitecture: true } and not { DropsArchitectureAndScope: true }
+                || request.Operation is Devolutions.Now.Policy.Api.Operation.Uninstall
+                || request.Package.Architecture is not null)
+                return null;
+            return [BrokerArchitecture.X86, BrokerArchitecture.X64, BrokerArchitecture.Arm64];
+        }
+
+        /// <summary>
         /// Asks the policy about a local request: as built, and, when its command may take the
-        /// package from any configured source or leaves the scope to the package manager, as if
-        /// from each of those sources at each of those scopes. Returns the first decision that
-        /// does not let it run here, else the last one.
+        /// package from any configured source or leaves the scope or the architecture to the
+        /// package manager, as if from each of those sources at each of those scopes and
+        /// architectures. Returns the first decision that does not let it run here, else the last one.
         /// </summary>
         private async Task<BrokerDecisionInfo> EvaluateLocalAsync(BrokerClient client, LocalPolicyRequest local)
         {
             PackageOperationRequest request = local.Request!;
             BrokerDecisionInfo decision = (await client.Evaluate(request, CancellationToken)).Decision;
-            if ((local.Sources is null && local.OtherScopes is null) || !LetsItRunHere(decision))
+            if ((local.Sources is null && local.OtherScopes is null && local.OtherArchitectures is null)
+                || !LetsItRunHere(decision))
                 return decision;
 
             (string? Name, string? Url) named = (request.Source.Name, request.Source.Url);
@@ -1963,21 +1987,29 @@ namespace UniGetUI.PackageEngine.Operations
             List<(string? Name, string? Url)> sources =
                 [named, .. (local.Sources ?? []).Select(source => ((string?)source.Name, sendsUrl ? source.Url : null))];
             List<BrokerScope?> scopes = [passed, .. (local.OtherScopes ?? []).Select(scope => (BrokerScope?)scope)];
+            BrokerArchitecture? passedArchitecture = request.Package.Architecture;
+            List<BrokerArchitecture?> architectures =
+                [passedArchitecture, .. (local.OtherArchitectures ?? []).Select(architecture => (BrokerArchitecture?)architecture)];
             try
             {
-                foreach (BrokerScope? scope in scopes)
+                foreach (BrokerArchitecture? architecture in architectures)
                 {
-                    foreach ((string? name, string? url) in sources)
+                    foreach (BrokerScope? scope in scopes)
                     {
-                        // Asked above.
-                        if (scope == passed && name == named.Name && url == named.Url)
-                            continue;
-                        request.Options.Scope = scope;
-                        request.Source.Name = name;
-                        request.Source.Url = url;
-                        decision = (await client.Evaluate(request, CancellationToken)).Decision;
-                        if (!LetsItRunHere(decision))
-                            return decision;
+                        foreach ((string? name, string? url) in sources)
+                        {
+                            // Asked above.
+                            if (architecture == passedArchitecture && scope == passed
+                                && name == named.Name && url == named.Url)
+                                continue;
+                            request.Package.Architecture = architecture;
+                            request.Options.Scope = scope;
+                            request.Source.Name = name;
+                            request.Source.Url = url;
+                            decision = (await client.Evaluate(request, CancellationToken)).Decision;
+                            if (!LetsItRunHere(decision))
+                                return decision;
+                        }
                     }
                 }
             }
@@ -1985,6 +2017,7 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 (request.Source.Name, request.Source.Url) = named;
                 request.Options.Scope = passed;
+                request.Package.Architecture = passedArchitecture;
             }
             return decision;
         }

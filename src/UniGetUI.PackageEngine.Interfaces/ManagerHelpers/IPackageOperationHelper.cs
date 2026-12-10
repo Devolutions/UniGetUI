@@ -130,6 +130,9 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// <summary>Whether the command passes no scope, leaving the package manager to choose one.</summary>
         public bool PassesNoScope { get; init; }
 
+        /// <summary>Whether the command passes no architecture, leaving the package manager to choose one.</summary>
+        public bool PassesNoArchitecture { get; init; }
+
         /// <summary>
         /// The sources the command may take the package from, when it may take it from any
         /// configured one rather than the one the package names: the policy is then asked about

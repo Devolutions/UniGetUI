@@ -110,12 +110,28 @@ public sealed class LocalCommandShapeTests
     {
         var manager = new Pip();
         var package = new PackageBuilder().WithManager(manager).WithId("black").Build();
-        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install));
+        var user = new InstallOptions { InstallationScope = PackageScope.User };
+        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, user, OperationType.Install));
 
         package.OverridenOptions.Pip_BreakSystemPackages = true;
 
         Assert.Contains("--break-system-packages",
-            manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)!.AddedArguments);
+            manager.OperationHelper.DescribeLocalCommand(package, user, OperationType.Install)!.AddedArguments);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(PackageScope.Machine, true)]
+    [InlineData(PackageScope.User, false)]
+    public void PipInstallsWithoutUserLeaveTheScopeToPip(string scope, bool passesNoScope)
+    {
+        // Without --user, pip falls back to the user site when the system one is not writable.
+        var manager = new Pip();
+        var package = new PackageBuilder().WithManager(manager).WithId("black").Build();
+        var options = new InstallOptions { InstallationScope = scope };
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update })
+            Assert.Equal(passesNoScope, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.PassesNoScope ?? false);
     }
 
     [Fact]
@@ -136,6 +152,25 @@ public sealed class LocalCommandShapeTests
     }
 
 #if WINDOWS
+    [Theory]
+    [InlineData("", "", true, true)]
+    [InlineData(PackageScope.Machine, "", false, true)]
+    [InlineData("", "x64", true, false)]
+    [InlineData(PackageScope.User, "arm64", false, false)]
+    public void WinGetLeavesWhatItIsNotGivenToTheInstallerItPicks(string scope, string architecture, bool noScope, bool noArchitecture)
+    {
+        var manager = new UniGetUI.PackageEngine.Managers.WingetManager.WinGet();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.App").Build();
+        var options = new InstallOptions { InstallationScope = scope, Architecture = architecture };
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install);
+
+        Assert.Equal(noScope, shape?.PassesNoScope ?? false);
+        Assert.Equal(noArchitecture, shape?.PassesNoArchitecture ?? false);
+        // An uninstall passes no architecture whatever is saved: none applies to it.
+        Assert.False(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall)?.PassesNoArchitecture ?? false);
+    }
+
     [Fact]
     public void PowerShellUninstallNamesTheListedVersion()
     {

@@ -39,6 +39,8 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
     }
 
     // The local identifier retry selects the installed entry, without scope or architecture.
+    // Without --scope or --architecture, WinGet picks the installer itself, at either scope and
+    // for any architecture the machine runs.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -46,9 +48,19 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
     {
         string? localIdentifier = operation is not OperationType.Install ? GetSelectedLocalIdentifier(package) : null;
         bool drops = DropsArchAndScope(package, operation);
-        return localIdentifier is null && !drops
+        bool noScope = GetEffectiveScope(package, options, operation) is null;
+        // Only installs and updates pass an architecture.
+        bool noArchitecture = operation is not OperationType.Uninstall
+            && GetEffectiveArchitecture(package, options, operation: operation) is null;
+        return localIdentifier is null && !drops && !noScope && !noArchitecture
             ? null
-            : new LocalCommandShape { PackageId = localIdentifier, DropsArchitectureAndScope = drops };
+            : new LocalCommandShape
+            {
+                PackageId = localIdentifier,
+                DropsArchitectureAndScope = drops,
+                PassesNoScope = noScope,
+                PassesNoArchitecture = noArchitecture,
+            };
     }
 
     private static string? GetSelectedLocalIdentifier(IPackage package) =>

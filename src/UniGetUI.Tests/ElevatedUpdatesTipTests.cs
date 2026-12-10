@@ -212,8 +212,8 @@ public sealed class ElevatedUpdatesTipTests
         using var operation = new UpdatePackageOperation(
             DotNetUpdate(), new InstallOptions { RunAsAdministrator = true }, IgnoreParallelInstalls: true);
 
-        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions()));
-        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }));
+        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions(), learnedByManager: false));
+        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }, learnedByManager: false));
     }
 
     [Fact]
@@ -224,17 +224,50 @@ public sealed class ElevatedUpdatesTipTests
         using var operation = new UpdatePackageOperation(
             PipUpdate(), new InstallOptions { RunAsAdministrator = true }, IgnoreParallelInstalls: true);
 
-        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }));
+        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }, learnedByManager: false));
     }
 
     [Fact]
     public async Task ElevationTheManagerLearnedIsLearnedAgainOnTheAgentsRoute()
     {
+        // Read when the update succeeded: a run built for the Agent that went local gives the
+        // learned elevation back once it ends, before the check.
         Package package = DotNetUpdate();
-        package.OverridenOptions.RunAsAdministrator = true;
         using var operation = new UpdatePackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
 
-        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions()));
+        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions(), learnedByManager: true));
+        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions(), learnedByManager: false));
+    }
+
+    [Theory]
+    [InlineData(false, true, false, 0)]
+    [InlineData(false, true, true, 0)]
+    [InlineData(false, false, false, 1)]
+    [InlineData(true, true, false, 1)]
+    [InlineData(true, true, true, 2)]
+    [InlineData(true, false, true, 3)]
+    public void WhatTurningItOnChangesBesidesUpdatesIsConfirmedInFull(bool startsDelegation, bool canApprove, bool scoopInUse, int count)
+    {
+        IReadOnlyList<string> consequences = ElevatedUpdatesTip.DescribeConsequences(startsDelegation, canApprove, scoopInUse);
+
+        Assert.Equal(count, consequences.Count);
+        Assert.Equal(startsDelegation && scoopInUse,
+            consequences.Contains(ElevatedUpdatesSetting.DescribeScoopGlobalUpdatesFail()));
+    }
+
+    [Fact]
+    public async Task ChangingDelegationReloadsTheListingOnlyOnceTheCurrentScanEnds()
+    {
+        var scan = new TaskCompletionSource();
+        List<string> calls = [];
+        Task reload = AgentDelegation.ReloadListingAfterCurrentScanAsync(
+            async () => { calls.Add("wait"); await scan.Task; },
+            () => { calls.Add("reload"); return Task.CompletedTask; });
+
+        Assert.Equal(["wait"], calls);
+        scan.SetResult();
+        await reload;
+        Assert.Equal(["wait", "reload"], calls);
     }
 
     [Theory]

@@ -539,7 +539,8 @@ its own elevated helper and so its own prompt. Turning it off removes the manage
 and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the administrator wrote
 is never touched. On a standard account, delegation also means that installs and uninstalls that
 need administrator rights and that no rule allows are refused instead of prompting (those that need
-none still run here), which the description and the tip say.
+none still run here), which the description says, and the tip confirms in a dialog before
+turning it on.
 
 - The managed rule goes last, so every rule an administrator wrote is evaluated before it. It
   matches plain updates only, elevated or not: its match excludes custom arguments, commands,
@@ -551,9 +552,15 @@ none still run here), which the description and the tip say.
   everything" is written as every operation.
 - Delegation is changed through `AgentDelegation.Set`, which reloads a loaded or loading updates
   listing, since WinGet lists the updates it can only apply by reinstalling only while nothing is
-  delegated. While Scoop is in use, the settings card and the tip also say that delegation makes
-  updates of Scoop apps installed for all users fail: they run elevated, which the Agent refuses
-  before evaluating any rule, so the policy cannot be asked about running them here.
+  delegated. It waits for the scan in progress, since a reload asked for during one is dropped, and
+  reloads the listing only, so it starts no automatic updates. While Scoop is in use, the settings
+  card and the tip also say that delegation makes updates of Scoop apps installed for all users
+  fail: they run elevated, which the Agent refuses before evaluating any rule, so the policy cannot
+  be asked about running them here.
+- The tip's toast stays short, since it is narrow and cut after a few lines: what turning it on
+  changes besides updates (`ElevatedUpdatesTip.DescribeConsequences`) is confirmed in a dialog when
+  its button is pressed. Whether the update's manager learned elevation is read when the update
+  succeeds, since a run built for the Agent that went local gives it back once it ends.
 - The **Delegate package operations** switch is disabled while the main switch or the tip applies
   a change (`ElevatedUpdatesSetting.IsChanging`, `ChangeStarted`; changes run one at a time), and
   the result of a change, or why it was undone, is announced to screen readers. An Agent error

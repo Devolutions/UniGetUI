@@ -155,33 +155,73 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
 
         /// <summary>
         /// Whether <see cref="Scope"/> holds only for a command that runs unelevated: it installs
-        /// into a folder not known to be the user's own (a tool path, a configured root or global
-        /// prefix), which an elevated command may share with every user. An elevated command is
-        /// then asked about as passing no scope, at each scope the request can name.
+        /// into a folder whose location UniGetUI does not know (npm's global prefix, which npm's
+        /// configuration chooses and which defaults to the user's own folder), and which an
+        /// elevated command may share with every user. An elevated command is then asked about as
+        /// passing no scope, at each scope the request can name. A folder known not to be the
+        /// user's is described that way whatever the elevation (<see cref="PassesNoScope"/>).
         /// </summary>
         public bool UserScopeOnlyUnelevated { get; init; }
 
-        /// <summary>Whether <paramref name="path"/> is in the current user's profile folder.</summary>
-        public static bool IsInUserProfile(string path)
+        /// <summary>
+        /// Whether <paramref name="path"/> is known to be in the current user's profile folder:
+        /// inside it, and reached through no link (symbolic link or junction) below it, since a
+        /// link can lead to a folder every user shares.
+        /// </summary>
+        public static bool IsInUserProfile(string path) =>
+            IsInFolder(path, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+        /// <summary>
+        /// Whether <paramref name="path"/> is inside <paramref name="folder"/> and reached through
+        /// no link below it. Components that do not exist yet hold no link.
+        /// </summary>
+        public static bool IsInFolder(string path, string folder)
         {
-            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (profile.Length == 0 || path.Length == 0)
+            if (folder.Length == 0 || path.Length == 0)
                 return false;
             try
             {
-                string full = Path.GetFullPath(path);
-                string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile));
+                string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
                 StringComparison comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
                     ? StringComparison.OrdinalIgnoreCase
                     : StringComparison.Ordinal;
-                return full.Equals(root, comparison)
-                    || full.StartsWith(root + Path.DirectorySeparatorChar, comparison)
-                    || full.StartsWith(root + Path.AltDirectorySeparatorChar, comparison);
+                if (!full.Equals(root, comparison)
+                    && !full.StartsWith(root + Path.DirectorySeparatorChar, comparison)
+                    && !full.StartsWith(root + Path.AltDirectorySeparatorChar, comparison))
+                    return false;
+
+                for (string? current = full;
+                     current is not null && current.Length > root.Length;
+                     current = Path.GetDirectoryName(current))
+                {
+                    if (IsLink(current))
+                        return false;
+                }
+                return true;
             }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException
+                or PathTooLongException or IOException or UnauthorizedAccessException)
+            {
+                // A path that cannot be read is not known to be the user's.
+                return false;
+            }
+        }
+
+        private static bool IsLink(string path)
+        {
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 return false;
             }
+            // Cloud placeholders (OneDrive) are reparse points too, but no link.
+            return (attributes & FileAttributes.ReparsePoint) != 0
+                && new DirectoryInfo(path).LinkTarget is not null;
         }
     }
 

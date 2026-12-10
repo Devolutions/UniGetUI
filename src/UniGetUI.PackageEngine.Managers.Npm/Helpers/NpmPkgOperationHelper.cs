@@ -26,7 +26,7 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             {
                 PackageId = localName != package.Id ? localName : null,
                 Scope = PackageScope.User,
-                UserScopeOnlyUnelevated = UsesGlobalPrefix(package, options),
+                UserScopeOnlyUnelevated = IsGlobal(package, options) is true,
             };
         }
 
@@ -40,13 +40,11 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
         {
             Version = version.Length > 0 ? version : null,
             Scope = PackageScope.User,
-            UserScopeOnlyUnelevated = UsesGlobalPrefix(package, options),
+            // Only --global uses the global prefix; without it, a package goes to the working
+            // folder, the user's profile.
+            UserScopeOnlyUnelevated = IsGlobal(package, options) is true,
         };
     }
-
-    // A local package goes to the working folder, the user's profile.
-    private static bool UsesGlobalPrefix(IPackage package, InstallOptions options) =>
-        (package.OverridenOptions.Scope ?? options.InstallationScope) is not PackageScope.Local;
 
     public NpmPkgOperationHelper(Npm manager)
         : base(manager) { }

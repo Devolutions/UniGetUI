@@ -12,8 +12,8 @@ internal sealed class CargoPkgOperationHelper(Cargo cargo)
 {
     // Cargo pins the listed version when the options choose none. Every verb runs for the current
     // user: user scope, the only one the Agent runs Cargo at. A root outside the user's profile
-    // (chosen, or configured through CARGO_INSTALL_ROOT or install.root) may be shared with every
-    // user once the command runs elevated.
+    // (chosen, or configured through CARGO_INSTALL_ROOT or install.root), reached through a link,
+    // or that cannot be read, may be shared with every user: it is asked about at every scope.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -23,8 +23,8 @@ internal sealed class CargoPkgOperationHelper(Cargo cargo)
             Version = operation is not OperationType.Uninstall && RequestedVersion(package, options, operation) is { Length: > 0 } version
                 ? version
                 : null,
-            Scope = PackageScope.User,
-            UserScopeOnlyUnelevated = !RootIsTheUsers(options),
+            Scope = RootIsTheUsers(options) ? PackageScope.User : null,
+            PassesNoScope = !RootIsTheUsers(options),
         };
 
     private static bool RootIsTheUsers(InstallOptions options)

@@ -11,8 +11,9 @@ namespace UniGetUI.PackageEngine.Managers.BunManager;
 internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
 {
     // An install pins the requested or listed version, an update the listed new one. Bun runs
-    // for the current user whether or not it passes --global (the user's Bun directory, or the
-    // working folder): user scope, the only one the Agent runs Bun at.
+    // for the current user whether or not it passes --global: user scope, the only one the Agent
+    // runs Bun at. A global directory outside the user's profile (BUN_INSTALL_GLOBAL_DIR or
+    // BUN_INSTALL) may be shared with every user once the command runs elevated.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -24,7 +25,14 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             OperationType.Update => package.NewVersionString,
             _ => "",
         };
-        return new LocalCommandShape { Version = version.Length > 0 ? version : null, Scope = PackageScope.User };
+        bool global = (package.OverridenOptions.Scope ?? options.InstallationScope) is not PackageScope.Local;
+        return new LocalCommandShape
+        {
+            Version = version.Length > 0 ? version : null,
+            Scope = PackageScope.User,
+            UserScopeOnlyUnelevated = global && !LocalCommandShape.IsInUserProfile(
+                Bun.GetGlobalPackagesDirectory(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))),
+        };
     }
 
     public BunPkgOperationHelper(Bun manager) : base(manager) { }

@@ -123,14 +123,14 @@ public abstract class AbstractProcessOperation : AbstractOperation
             throw new InvalidOperationException("StartInfo.Arguments has not been set");
 
         PrepareProcessEnvironment();
-        bool ranPiped = ElevatorTokenSwitchFallback.ApplyPipedMode(process.StartInfo);
+        PipedElevation? piped = ElevatorTokenSwitchFallback.ApplyPipedMode(process.StartInfo);
 
         Line("Executing process with StartInfo:", LineType.VerboseDetails);
         Line($" - FileName: \"{process.StartInfo.FileName.Trim()}\"", LineType.VerboseDetails);
         Line(
             process.StartInfo.ArgumentList.Count > 0
-                ? $" - Arguments: {string.Join(" ", ElevatorTokenSwitchFallback.DescribeArguments(process.StartInfo.ArgumentList).Select(argument => $"[{argument}]"))}"
-                : $" - Arguments: \"{ElevatorTokenSwitchFallback.DescribeArguments(process.StartInfo.Arguments.Trim())}\"",
+                ? $" - Arguments: {string.Join(" ", process.StartInfo.ArgumentList.Select(argument => $"[{argument}]"))}"
+                : $" - Arguments: \"{process.StartInfo.Arguments.Trim()}\"",
             LineType.VerboseDetails
         );
         Line($"Start Time: \"{DateTime.Now}\"", LineType.VerboseDetails);
@@ -168,6 +168,9 @@ public abstract class AbstractProcessOperation : AbstractOperation
             await WaitForProcessExitAsync().ConfigureAwait(false);
             return OperationVeredict.Canceled;
         }
+
+        if (piped is not null)
+            await piped.WriteHeaderAsync(process.StandardInput);
 
         if (!Settings.Get(Settings.K.DisableNewProcessLineHandler))
         {
@@ -258,7 +261,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         }
 
         if (
-            !ranPiped
+            piped is null
             && ElevatorTokenSwitchFallback.RunsWindowsElevator(process.StartInfo)
             && ElevatorTokenSwitchFallback.IsDenial(process.ExitCode, output)
         )

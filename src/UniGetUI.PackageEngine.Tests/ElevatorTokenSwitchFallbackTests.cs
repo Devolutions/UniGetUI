@@ -71,52 +71,38 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
     }
 
     [Fact]
-    public void TheEnvironmentDeltaRoundTrips()
+    public void TheEnvironmentRoundTrips()
     {
-        Dictionary<string, string?> desired = new(StringComparer.OrdinalIgnoreCase)
+        Dictionary<string, string?> environment = new(StringComparer.OrdinalIgnoreCase)
         {
             ["TEMP"] = @"C:\Users\me\AppData\Local\Temp\UniGetUI\ElevatedWinGetTemp",
-            ["PATH"] = @"C:\Windows;C:\Tools",
             ["HTTPS_PROXY"] = "http://user:p%40ss^&\"word@proxy:8080",
             ["UNICODE"] = "caf\u00e9 \u65e5\u672c",
-            ["REMOVED_HERE"] = null,
-        };
-        Dictionary<string, string> baseline = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["PATH"] = @"C:\Windows;C:\Tools",
-            ["TEMP"] = @"C:\Users\me\AppData\Local\Temp",
-            ["REMOVED_HERE"] = "x",
-            ["ONLY_IN_BASELINE"] = "y",
+            ["EMPTY"] = "",
+            ["REMOVED"] = null,
         };
 
-        var delta = ElevatorTokenSwitchFallback.ComputeDelta(desired, baseline);
-        var decoded = ElevatorTokenSwitchFallback.DecodeDelta(ElevatorTokenSwitchFallback.EncodeDelta(delta));
+        var decoded = ElevatorTokenSwitchFallback.DecodeEnvironment(ElevatorTokenSwitchFallback.EncodeEnvironment(environment));
 
-        Assert.Equal(delta.OrderBy(entry => entry.Name), decoded.OrderBy(entry => entry.Name));
-        Assert.DoesNotContain(decoded, entry => entry.Name == "PATH");
-        Assert.Contains(decoded, entry => entry.Name == "HTTPS_PROXY" && entry.Value == desired["HTTPS_PROXY"]);
-        Assert.Contains(decoded, entry => entry.Name == "REMOVED_HERE" && entry.Value is null);
-        Assert.Contains(decoded, entry => entry.Name == "ONLY_IN_BASELINE" && entry.Value is null);
-        Assert.Empty(ElevatorTokenSwitchFallback.DecodeDelta(ElevatorTokenSwitchFallback.EncodeDelta([])));
+        Assert.Equal(
+            environment.Where(entry => entry.Value is not null).OrderBy(entry => entry.Key),
+            decoded.Select(entry => new KeyValuePair<string, string?>(entry.Key, entry.Value)).OrderBy(entry => entry.Key)
+        );
+        Assert.Empty(ElevatorTokenSwitchFallback.DecodeEnvironment(ElevatorTokenSwitchFallback.EncodeEnvironment([])));
     }
 
     [Fact]
-    public void LoggedArgumentsHideTheEnvironment()
+    public void TheHeaderIsReadWithoutConsumingTheRestOfTheInput()
     {
-        string encoded = ElevatorTokenSwitchFallback.EncodeDelta([("HTTPS_PROXY", "http://user:secret@proxy")]);
+        using MemoryStream input = new(System.Text.Encoding.ASCII.GetBytes("header\r\nrest of input"));
 
-        Assert.Equal(
-            ["--piped", "launcher.exe", ElevatorTokenSwitchFallback.LauncherCommand, ElevatorTokenSwitchFallback.RedactedEnvironment, "winget.exe"],
-            ElevatorTokenSwitchFallback.DescribeArguments(["--piped", "launcher.exe", ElevatorTokenSwitchFallback.LauncherCommand, encoded, "winget.exe"])
-        );
-        Assert.Equal(
-            $"--piped \"launcher.exe\" {ElevatorTokenSwitchFallback.LauncherCommand} {ElevatorTokenSwitchFallback.RedactedEnvironment} winget.exe",
-            ElevatorTokenSwitchFallback.DescribeArguments($"--piped \"launcher.exe\" {ElevatorTokenSwitchFallback.LauncherCommand} {encoded} winget.exe")
-        );
+        Assert.Equal("header", ElevatorTokenSwitchFallback.ReadEnvironmentHeader(input));
+        Assert.Equal("rest of input", new StreamReader(input).ReadToEnd());
+        Assert.Null(ElevatorTokenSwitchFallback.ReadEnvironmentHeader(new MemoryStream("no newline"u8.ToArray())));
     }
 
     [WindowsFact]
-    public void PipedModeRunsThroughTheEnvironmentLauncher()
+    public void PipedModeKeepsTheEnvironmentOffTheCommandLine()
     {
         Directory.CreateDirectory(_testRoot);
         string launcher = Path.Combine(_testRoot, "UniGetUI.exe");
@@ -130,16 +116,19 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
         foreach (string argument in new[] { "--integrity", "High", "winget.exe", "upgrade" })
             startInfo.ArgumentList.Add(argument);
         startInfo.Environment.Clear();
-        startInfo.Environment["UNIGETUI_FALLBACK_TEST"] = "a b&c";
+        startInfo.Environment["UNIGETUI_FALLBACK_TEST"] = "secret";
 
-        Assert.True(ElevatorTokenSwitchFallback.ApplyPipedMode(startInfo));
+        PipedElevation? piped = ElevatorTokenSwitchFallback.ApplyPipedMode(startInfo);
 
-        string[] arguments = [.. startInfo.ArgumentList];
-        Assert.Equal(["--piped", "--wait", "--integrity", "High", launcher, ElevatorTokenSwitchFallback.LauncherCommand], arguments[..6]);
-        Assert.Equal(["winget.exe", "upgrade"], arguments[7..]);
-        var environment = ElevatorTokenSwitchFallback.DecodeDelta(arguments[6], out bool replace);
-        Assert.True(replace);
-        Assert.Equal([("UNIGETUI_FALLBACK_TEST", (string?)"a b&c")], environment);
+        Assert.NotNull(piped);
+        Assert.Equal(
+            ["--piped", "--wait", "--integrity", "High", launcher, ElevatorTokenSwitchFallback.LauncherCommand, "winget.exe", "upgrade"],
+            startInfo.ArgumentList
+        );
+        Assert.Equal(
+            new Dictionary<string, string> { ["UNIGETUI_FALLBACK_TEST"] = "secret" },
+            ElevatorTokenSwitchFallback.DecodeEnvironment(piped.StandardInputHeader!)
+        );
     }
 
     [WindowsFact]
@@ -149,15 +138,15 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
         Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_LEAK", "1");
         try
         {
-            string encoded = ElevatorTokenSwitchFallback.EncodeDelta(
-                [
-                    ("SystemRoot", Environment.GetEnvironmentVariable("SystemRoot")),
-                    ("UNIGETUI_LAUNCHER_TEST", "a b&c\"%x%^"),
-                ],
-                replace: true
+            string header = ElevatorTokenSwitchFallback.EncodeEnvironment(
+                new Dictionary<string, string?>
+                {
+                    ["SystemRoot"] = Environment.GetEnvironmentVariable("SystemRoot"),
+                    ["UNIGETUI_LAUNCHER_TEST"] = "a b&c\"%x%^",
+                }
             );
 
-            int exitCode = RunLauncher(encoded, "hello-from-stdin");
+            int exitCode = RunLauncher(header + "\r\nhello-from-stdin\r\n");
 
             Assert.Equal(7, exitCode);
             Assert.Equal(
@@ -172,40 +161,61 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
     }
 
     [WindowsFact]
-    public void TheLauncherAppliesADeltaOnTopOfItsOwnEnvironment()
+    public void TheLauncherRefusesToRunWithoutAnEnvironment()
     {
         string output = WriteLauncherChild();
-        Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_LEAK", "1");
-        Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_KEPT", "kept");
-        try
-        {
-            string encoded = ElevatorTokenSwitchFallback.EncodeDelta(
-                [("UNIGETUI_LAUNCHER_LEAK", null), ("UNIGETUI_LAUNCHER_TEST", "value")]
-            );
 
-            Assert.Equal(7, RunLauncher(encoded, "x"));
-            Assert.Equal(
-                ["UNIGETUI_LAUNCHER_KEPT=kept", "UNIGETUI_LAUNCHER_TEST=value", "STDIN=x"],
-                File.ReadAllLines(output)
-            );
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_LEAK", null);
-            Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_KEPT", null);
-        }
+        Assert.Equal(1, RunLauncher("not base64!\r\n"));
+        Assert.Equal(1, RunLauncher(""));
+        Assert.False(File.Exists(output));
     }
 
     [WindowsFact]
     public void TheLauncherReportsAProgramThatCannotStart()
     {
         int exitCode = ElevatorTokenSwitchFallback.RunEnvironmentLauncher(
-            [ElevatorTokenSwitchFallback.EncodeDelta([]), Path.Combine(_testRoot, "missing.exe")],
-            () => new MemoryStream(),
+            [Path.Combine(_testRoot, "missing.exe")],
+            new MemoryStream(System.Text.Encoding.ASCII.GetBytes(ElevatorTokenSwitchFallback.EncodeEnvironment([]) + "\r\n")),
             killOnClose: false
         );
 
         Assert.Equal(2, exitCode);
+    }
+
+    [WindowsFact]
+    public async Task APipedOperationSendsItsEnvironmentOnStandardInput()
+    {
+        ElevatorTokenSwitchFallback.RecordDenial();
+        Directory.CreateDirectory(_testRoot);
+        string launcher = Path.Combine(_testRoot, "UniGetUI.exe");
+        File.WriteAllText(launcher, "");
+        ElevatorTokenSwitchFallback.LauncherPath = launcher;
+        string arguments = Path.Combine(_testRoot, "arguments");
+        string header = Path.Combine(_testRoot, "header");
+        string path = Path.Combine(_testRoot, "elevator.cmd");
+        File.WriteAllLines(path,
+        [
+            "@echo off",
+            $"echo %*>\"{arguments}\"",
+            "set /p HEADER=",
+            $"echo %HEADER%>\"{header}\"",
+            "exit /b 0",
+        ]);
+        CoreData.ElevatorPath = path;
+        CoreData.ElevatorArgs = "";
+
+        using var operation = new ElevatedOperation(minimalEnvironment: true);
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Succeeded, operation.Status);
+        Assert.Equal(
+            $"--piped --wait {launcher} {ElevatorTokenSwitchFallback.LauncherCommand} tool update",
+            File.ReadAllText(arguments).Trim()
+        );
+        Assert.Equal(
+            ElevatedOperation.EnvironmentValue,
+            ElevatorTokenSwitchFallback.DecodeEnvironment(File.ReadAllText(header).Trim())[ElevatedOperation.EnvironmentName]
+        );
     }
 
     private string WriteLauncherChild()
@@ -222,10 +232,10 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
         return Path.Combine(_testRoot, "output.txt");
     }
 
-    private int RunLauncher(string encoded, string input) =>
+    private int RunLauncher(string input) =>
         ElevatorTokenSwitchFallback.RunEnvironmentLauncher(
-            [encoded, Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d", "/c", Path.Combine(_testRoot, "child.cmd")],
-            () => new MemoryStream(System.Text.Encoding.ASCII.GetBytes(input + "\r\n")),
+            [Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d", "/c", Path.Combine(_testRoot, "child.cmd")],
+            new MemoryStream(System.Text.Encoding.UTF8.GetBytes(input)),
             killOnClose: false
         );
 
@@ -303,9 +313,12 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
 
     private sealed class ElevatedOperation : AbstractProcessOperation
     {
-        public ElevatedOperation()
+        private readonly bool _minimalEnvironment;
+
+        public ElevatedOperation(bool minimalEnvironment = false)
             : base(queue_enabled: false)
         {
+            _minimalEnvironment = minimalEnvironment;
             Metadata.Title = "Elevated operation";
             Metadata.Status = "Running";
             Metadata.OperationInformation = "Elevated operation";
@@ -319,8 +332,18 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
 
         public override Task<Uri> GetOperationIcon() => Task.FromResult(new Uri("about:blank"));
 
+        public const string EnvironmentName = "UNIGETUI_OPERATION_TEST";
+        public const string EnvironmentValue = "user:secret@proxy";
+
         protected override void PrepareProcessStartInfo()
         {
+            if (_minimalEnvironment)
+            {
+                string? systemRoot = process.StartInfo.Environment["SystemRoot"];
+                process.StartInfo.Environment.Clear();
+                process.StartInfo.Environment["SystemRoot"] = systemRoot;
+            }
+            process.StartInfo.Environment[EnvironmentName] = EnvironmentValue;
             process.StartInfo.FileName = CoreData.ElevatorPath;
             SetArgumentVector(["tool", "update"]);
         }

@@ -223,8 +223,13 @@ public partial class DriversViewModel : ViewModelBase
         CoreData.ElevatorPath,
         CoreData.ElevatorArgumentVector,
         CoreTools.PrepareForegroundForElevation,
-        ElevatorTokenSwitchFallback.ApplyPipedMode,
+        ApplyPipedMode,
         TokenSwitchDenied);
+
+    private static (bool Piped, string? InputHeader) ApplyPipedMode(System.Diagnostics.ProcessStartInfo startInfo) =>
+        ElevatorTokenSwitchFallback.ApplyPipedMode(startInfo) is { } piped
+            ? (true, piped.StandardInputHeader)
+            : (false, null);
 
     private static bool TokenSwitchDenied(int exitCode, string output)
     {

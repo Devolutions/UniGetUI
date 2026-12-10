@@ -12,7 +12,7 @@ public sealed record DriversElevation(
     string ElevatorPath,
     IReadOnlyList<string> ElevatorArguments,
     Action? BeforePrompt = null,
-    Func<ProcessStartInfo, bool>? ApplyPipedMode = null,
+    Func<ProcessStartInfo, (bool Piped, string? InputHeader)>? ApplyPipedMode = null,
     Func<int, string, bool>? TokenSwitchDenied = null);
 
 public interface IDriverScriptRunner
@@ -45,7 +45,9 @@ public sealed class PowerShellDriverScriptRunner(Func<DriversElevation> elevatio
     private static async Task<(ScriptOutput Output, bool TokenSwitchDenied)> RunOnceAsync(string script, DriversElevation? context, bool throughElevator, CancellationToken cancellationToken)
     {
         ProcessStartInfo startInfo = BuildStartInfo(throughElevator ? context : null);
-        bool piped = throughElevator && context!.ApplyPipedMode?.Invoke(startInfo) is true;
+        (bool piped, string? inputHeader) = throughElevator && context!.ApplyPipedMode is { } applyPipedMode
+            ? applyPipedMode(startInfo)
+            : (false, null);
 
         if (throughElevator) context!.BeforePrompt?.Invoke();
 
@@ -65,6 +67,8 @@ public sealed class PowerShellDriverScriptRunner(Func<DriversElevation> elevatio
             Task<string> stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
             try
             {
+                if (inputHeader is not null)
+                    await process.StandardInput.WriteLineAsync(inputHeader);
                 await process.StandardInput.WriteAsync(script);
                 process.StandardInput.Close();
             }

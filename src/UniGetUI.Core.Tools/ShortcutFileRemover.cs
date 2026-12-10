@@ -279,7 +279,7 @@ public static class ShortcutFileRemover
             foreach (string target in targets)
                 process.StartInfo.ArgumentList.Add(target);
 
-            bool piped = ElevatorTokenSwitchFallback.ApplyPipedMode(process.StartInfo);
+            PipedElevation? piped = ElevatorTokenSwitchFallback.ApplyPipedMode(process.StartInfo);
 
             List<string> output = [];
             void Collect(object _, DataReceivedEventArgs line)
@@ -299,6 +299,11 @@ public static class ShortcutFileRemover
 
             CoreTools.PrepareForegroundForElevation();
             process.Start();
+            if (piped is not null)
+            {
+                piped.WriteHeader(process.StandardInput);
+                process.StandardInput.Close();
+            }
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             process.WaitForExit();
@@ -314,7 +319,7 @@ public static class ShortcutFileRemover
                 cancelledByUser = output.Any(line =>
                     line.Contains(ElevatorCancelledByUser, StringComparison.OrdinalIgnoreCase)
                 );
-                if (!piped && ElevatorTokenSwitchFallback.IsDenial(process.ExitCode, output))
+                if (piped is null && ElevatorTokenSwitchFallback.IsDenial(process.ExitCode, output))
                 {
                     ElevatorTokenSwitchFallback.RecordDenial();
                     return ElevationResult.TokenSwitchDenied;

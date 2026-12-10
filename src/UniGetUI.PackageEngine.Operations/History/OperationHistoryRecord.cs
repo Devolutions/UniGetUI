@@ -147,6 +147,7 @@ public sealed class OperationHistoryRecord
                     record.PackageName = sop.ManagerSource.Name;
                     record.ManagerName = sop.ManagerSource.Manager.Id;
                     record.SourceName = sop.ManagerSource.Name;
+                    record.RanElevated = sop.RanElevated;
                     break;
             }
 

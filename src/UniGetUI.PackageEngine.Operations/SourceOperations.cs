@@ -17,6 +17,9 @@ namespace UniGetUI.PackageEngine.Operations
         public IManagerSource ManagerSource => Source;
         public bool ForceAsAdministrator { get; private set; }
 
+        /// <summary>Whether the last attempt's command ran elevated: through the elevator, or from an elevated UniGetUI.</summary>
+        public bool RanElevated { get; private set; }
+
         public SourceOperation(IManagerSource source, IReadOnlyList<InnerOperation>? preOps)
             : base(false, preOps)
         {
@@ -162,6 +165,7 @@ namespace UniGetUI.PackageEngine.Operations
                 }
             }
 
+            RanElevated = admin || CoreTools.IsAdministrator();
             ApplyCapabilities(admin, false, false, null);
         }
 

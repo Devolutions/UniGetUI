@@ -724,13 +724,21 @@ namespace UniGetUI.PackageEngine.Operations
         private void ApplyRouteCapabilities()
         {
             // Read under the lock: another operation's probe may set elevation or a scope on the
-            // package for a moment, which this run's badges must not show.
+            // package for a moment, which this run's badges must not show. A probe that stalls
+            // (a WinGet catalog that does not answer) keeps the lock: the badge then reads without
+            // it rather than holding the run back from its pre-command.
             bool requiresAdminRights;
             string? overriddenScope;
-            lock (OverridesLock)
+            bool locked = OverridesLock.TryEnter(BadgeProbeTimeout);
+            try
             {
                 requiresAdminRights = RequiresAdminRights();
                 overriddenScope = Package.OverridenOptions.Scope;
+            }
+            finally
+            {
+                if (locked)
+                    OverridesLock.Exit();
             }
             ApplyCapabilities(
                 _runRoutesThroughAgent is false
@@ -1200,13 +1208,55 @@ namespace UniGetUI.PackageEngine.Operations
             // elevated only while building it (Scoop's global scope), after the pre-operations.
             // Only the managers the Agent supports, whose helpers its route already probes: no
             // other helper has its command built an extra time.
-            // Off the calling thread, which may be the UI's: building a WinGet command can wait for
-            // its catalog.
-            if (!throughAgent && !_runsHereInsteadOfAgent && BrokerRequestBuilder.SupportsManager(Package.Manager.Name))
-                _localCommandNeedsElevation = await Task.Run(ProbeLocalElevation, CancellationToken);
+            // A managed installer (installer feeds) says itself whether it launches one elevated.
+            // Off the calling thread, which may be the UI's, and for a bounded time: building a
+            // WinGet command can wait for its catalog, which the pre-command may be what restores.
+            if (!throughAgent && !_runsHereInsteadOfAgent)
+            {
+                if (BrokerRequestBuilder.SupportsManager(Package.Manager.Name))
+                    _localCommandNeedsElevation = await BoundedBadgeProbeAsync(ProbeLocalElevation);
+                else if (Package.Manager.OperationHelper is IManagedPackageOperationHelper managed)
+                    _localCommandNeedsElevation = await BoundedBadgeProbeAsync(() => ManagedStartsElevated(managed));
+            }
             // Asking the Agent applies the manager's elevation requirements, which may differ from
             // what the badges showed when the operation was queued, whichever route it takes.
             ApplyRouteCapabilities();
+        }
+
+        /// <summary>How long the badge waits for a probe before showing what it already knows.</summary>
+        internal static TimeSpan BadgeProbeTimeout = TimeSpan.FromSeconds(10);
+
+        /// <summary>
+        /// Runs a probe that only the badge depends on, off the calling thread, for at most
+        /// <see cref="BadgeProbeTimeout"/>: one that has not answered by then is left to finish
+        /// on its own, and counts as no elevation.
+        /// </summary>
+        private async Task<bool> BoundedBadgeProbeAsync(Func<bool> probe)
+        {
+            Task<bool> probing = Task.Run(probe);
+            try
+            {
+                return await probing.WaitAsync(BadgeProbeTimeout, CancellationToken);
+            }
+            catch (TimeoutException)
+            {
+                Logger.Warn($"Telling whether {Package.Id}'s command needs elevation took too long: its badge shows what is already known");
+                _ = probing.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                return false;
+            }
+        }
+
+        private bool ManagedStartsElevated(IManagedPackageOperationHelper managed)
+        {
+            try
+            {
+                return managed.StartsElevated(Package, Options.Copy(), Role) is true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not tell whether {Package.Id}'s installer starts elevated: {ex.Message}");
+                return false;
+            }
         }
 
         /// <summary>

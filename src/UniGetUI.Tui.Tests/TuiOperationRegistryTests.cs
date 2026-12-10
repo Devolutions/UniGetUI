@@ -178,6 +178,32 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task History_ACancellationAfterTheRunSucceeded_DoesNotRecordItAsCanceled()
+    {
+        // Cancel() that saw the run still running sets Canceled after the run set Succeeded, and
+        // before the finished handlers read the status.
+        var op = NewOperation("late-cancel-history", holdCompletion: true);
+        await Track(op);
+        var recorded = Signal();
+        op.OperationSucceeded += (_, _) => op.Status = OperationStatus.Canceled;
+        void Changed(object? sender, EventArgs args) => recorded.TrySetResult();
+        OperationHistoryStore.Changed += Changed;
+        try
+        {
+            var run = Task.Run(op.MainThread);
+            _ownedTasks.Add(run);
+            var attempt = await op.NextRun();
+            attempt.Result.SetResult(OperationVeredict.Success);
+            await attempt.CompletionEntered.Task;
+            attempt.ReleaseCompletion.SetResult();
+            await run;
+            await recorded.Task;
+            NAssert.That(OperationHistoryStore.GetAll().Single().Status, Is.EqualTo("succeeded"));
+        }
+        finally { OperationHistoryStore.Changed -= Changed; }
+    }
+
+    [Test]
     public async Task History_ClearingAFinishedCardBeforeItsRunEnds_StillRecordsIt()
     {
         var op = NewOperation("cleared-history", holdCompletion: true);

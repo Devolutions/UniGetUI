@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.SettingsEngine;
+using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
@@ -48,6 +49,7 @@ public sealed class SourceOperationsTests
         Assert.Equal("--cli source add community", startInfo.Arguments.Trim());
         Assert.NotNull(badges);
         Assert.False(badges!.AsAdministrator);
+        Assert.Equal(CoreTools.IsAdministrator(), operation.RanElevated);
     }
 
     [Fact]
@@ -82,6 +84,9 @@ public sealed class SourceOperationsTests
         Assert.Equal("\"C:\\tools\\sources.exe\" --cli source remove community", startInfo.Arguments);
         Assert.NotNull(badges);
         Assert.True(badges!.AsAdministrator);
+        // The history shows a source operation that ran through the elevator, as it does a package's.
+        Assert.True(operation.RanElevated);
+        Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "succeeded").RanElevated);
     }
 
     private static IManagerSource CreateSource()

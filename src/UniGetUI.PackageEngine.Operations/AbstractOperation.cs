@@ -115,6 +115,19 @@ public abstract partial class AbstractOperation : IDisposable
 
     public bool SystemRestartRequired { get; private set; }
 
+    /// <summary>
+    /// The terminal status the current run published, or null before it published one. Unlike
+    /// <see cref="Status"/>, a cancellation that comes in after the run finished (Cancel() saw it
+    /// running) does not change it: read it, not <see cref="Status"/>, to record the run.
+    /// </summary>
+    public OperationStatus? RunOutcome { get; private set; }
+
+    private void PublishOutcome(OperationStatus outcome)
+    {
+        RunOutcome = outcome;
+        Status = outcome;
+    }
+
     public void ApplyCapabilities(
         bool admin,
         bool interactive,
@@ -372,6 +385,7 @@ public abstract partial class AbstractOperation : IDisposable
     {
         try
         {
+            RunOutcome = null;
             OnRunStarting();
             await MainThreadCore(cancellationSource).ConfigureAwait(false);
         }
@@ -523,7 +537,7 @@ public abstract partial class AbstractOperation : IDisposable
 
             if (result is OperationVeredict.Success or OperationVeredict.RestartRequired)
             {
-                Status = OperationStatus.Succeeded;
+                PublishOutcome(OperationStatus.Succeeded);
                 OperationSucceeded?.Invoke(this, EventArgs.Empty);
                 OperationFinished?.Invoke(this, EventArgs.Empty);
                 Line(Metadata.SuccessMessage, LineType.Information);
@@ -537,7 +551,7 @@ public abstract partial class AbstractOperation : IDisposable
             }
             else if (result == OperationVeredict.Failure)
             {
-                Status = OperationStatus.Failed;
+                PublishOutcome(OperationStatus.Failed);
                 OperationFailed?.Invoke(this, EventArgs.Empty);
                 OperationFinished?.Invoke(this, EventArgs.Empty);
                 Line(Metadata.FailureMessage, LineType.Error);
@@ -550,7 +564,7 @@ public abstract partial class AbstractOperation : IDisposable
             }
             else if (result == OperationVeredict.Canceled)
             {
-                Status = OperationStatus.Canceled;
+                PublishOutcome(OperationStatus.Canceled);
                 OperationFinished?.Invoke(this, EventArgs.Empty);
                 Line(CoreTools.Translate("Operation canceled by user"), LineType.Error);
             }
@@ -577,7 +591,7 @@ public abstract partial class AbstractOperation : IDisposable
             RemoveFromQueue(this);
 
             MarkRunAsStarted(runCancellation);
-            Status = OperationStatus.Failed;
+            PublishOutcome(OperationStatus.Failed);
             try
             {
                 OperationFinished?.Invoke(this, EventArgs.Empty);
@@ -620,7 +634,7 @@ public abstract partial class AbstractOperation : IDisposable
 
     private void CompleteCanceledRun()
     {
-        Status = OperationStatus.Canceled;
+        PublishOutcome(OperationStatus.Canceled);
         OperationFinished?.Invoke(this, EventArgs.Empty);
         Line(CoreTools.Translate("Operation canceled by user"), LineType.Error);
     }

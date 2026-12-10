@@ -867,6 +867,73 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task AStalledBadgeProbeDoesNotHoldTheRouteDecision()
+    {
+        // Building a WinGet command can wait for its catalog indefinitely; the pre-command, which
+        // comes after the route decision, may be what restores it.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        TimeSpan originalTimeout = PackageOperation.BadgeProbeTimeout;
+        using var gate = new ManualResetEventSlim();
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask,
+                    onParametersWithOptions: (_, options) =>
+                    {
+                        gate.Wait(TimeSpan.FromSeconds(20));
+                        options.RunAsAdministrator = true;
+                    }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Stalled").Build();
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        PackageOperation.BadgeProbeTimeout = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+
+            Assert.Null(await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.False(gate.IsSet);
+        }
+        finally
+        {
+            gate.Set();
+            PackageOperation.BadgeProbeTimeout = originalTimeout;
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AManagedInstallerThatStartsElevatedShowsTheShield(bool startsElevated)
+    {
+        // Installer feeds launch a per-machine installer through runas: their placeholder command
+        // asks for no elevation, so the helper says so itself.
+        var manager = new PackageManagerBuilder()
+            .WithName($"FeedManager{Guid.NewGuid():N}")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\feed.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask, startsElevated: _ => startsElevated));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Feed").Build();
+        using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+        AbstractOperation.BadgeCollection? badges = null;
+        operation.BadgesChanged += (_, updated) => badges = updated;
+
+        Assert.Null(await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.NotNull(badges);
+        Assert.Equal(startsElevated || CoreTools.IsAdministrator(), badges!.AsAdministrator);
+    }
+
+    [Fact]
     public async Task ARunEndsBeforeAnythingAwaitingItResumes()
     {
         if (!OperatingSystem.IsWindows())
@@ -3028,9 +3095,13 @@ public sealed class PackageOperationsTests
         Func<IPackage, OperationVeredict>? veredict = null,
         Func<IPackage, LocalCommandShape?>? describe = null,
         Func<IPackage, OperationType, LocalCommandShape?>? describeFor = null,
-        Action<IPackage, InstallOptions>? onParametersWithOptions = null
+        Action<IPackage, InstallOptions>? onParametersWithOptions = null,
+        Func<IPackage, bool?>? startsElevated = null
     ) : BasePkgOperationHelper(manager), IManagedPackageOperationHelper
     {
+        public bool? StartsElevated(IPackage package, InstallOptions options, OperationType operation) =>
+            startsElevated?.Invoke(package);
+
         public override LocalCommandShape? DescribeLocalCommand(
             IPackage package,
             InstallOptions options,

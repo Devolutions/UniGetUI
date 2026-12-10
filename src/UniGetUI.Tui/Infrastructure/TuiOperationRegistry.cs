@@ -250,7 +250,8 @@ internal static class TuiOperationRegistry
 
         // The terminal line is appended after the finished events fire: the record is taken when
         // the run ends, which comes after it and before a retry can reset what describes the run.
-        _historyPending[op] = op.Status;
+        // The outcome the run published: a cancellation that saw it running may set Status since.
+        _historyPending[op] = op.RunOutcome ?? op.Status;
         RaiseChanged();
     }
 

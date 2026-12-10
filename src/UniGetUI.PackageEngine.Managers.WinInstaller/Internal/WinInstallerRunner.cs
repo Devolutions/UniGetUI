@@ -130,9 +130,16 @@ internal static class WinInstallerRunner
                 + "Publish an installer with a valid Authenticode signature, or set allowUnsignedPackages on its catalog.");
     }
 
+    /// <summary>Whether installing <paramref name="item"/> starts its installer elevated: a per-machine one, from a standard process.</summary>
+    internal static bool InstallStartsElevated(WinFeedItem item) =>
+        !IsAdministrator() && (item.Details.Kind == InstallerKind.Msi ? !item.Details.PerUser : item.Details.PerMachine);
+
+    /// <summary>Whether uninstalling <paramref name="entry"/> starts its uninstaller elevated.</summary>
+    internal static bool UninstallStartsElevated(ArpEntry entry) => entry.PerMachine && !IsAdministrator();
+
     internal static InstallerProcess InstallProcess(WinFeedItem item, string staged, string logFile)
     {
-        bool elevated = !IsAdministrator() && (item.Details.Kind == InstallerKind.Msi ? !item.Details.PerUser : item.Details.PerMachine);
+        bool elevated = InstallStartsElevated(item);
         string arguments = item.Details.InstallArguments ?? InstallerKinds.InstallArguments(item.Details.Kind)
             ?? throw new InvalidDataException($"No silent switches are known for {item.Name}.");
         return item.Details.Kind == InstallerKind.Msi
@@ -172,7 +179,7 @@ internal static class WinInstallerRunner
 
     internal static InstallerProcess? UninstallProcess(InstallerDetails? details, ArpEntry entry)
     {
-        bool elevated = entry.PerMachine && !IsAdministrator();
+        bool elevated = UninstallStartsElevated(entry);
         string? extra = details?.UninstallArguments;
         if (entry.WindowsInstaller && InstallerDetails.Guid(entry.Key) is { } productCode)
             return new InstallerProcess(MsiExecPath, $"/x {productCode} {extra ?? "/qn /norestart"}", elevated);

@@ -110,15 +110,15 @@ public static class AvaloniaOperationRegistry
         // would persist truncated output and a wrong failure summary (and read the log concurrently
         // with the writer). RunEnded comes after that line and before anything awaiting the run
         // resumes, so a retry cannot reset what describes the run (its route, its exit code) first.
-        // The outcome is the status the run finished with: a cancellation that comes in after the
-        // run finished (Cancel() saw it running) publishes Canceled before RunEnded.
+        // The outcome is the one the run published (RunOutcome): a cancellation that comes in after
+        // the run finished (Cancel() saw it running) can set Status to Canceled before this reads it.
         var historyLock = new object();
         OperationStatus? finishedStatus = null;
         op.OperationFinished += (_, _) =>
         {
             _ = RunElevationCleanupAsync();
             lock (historyLock)
-                finishedStatus = op.Status;
+                finishedStatus = op.RunOutcome ?? op.Status;
         };
         // RunEnded may run on the UI thread (a run refused before it starts): the record is taken
         // there, before a retry can change the operation, and written on a worker.

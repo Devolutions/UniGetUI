@@ -635,9 +635,9 @@ namespace UniGetUI.PackageEngine.Operations
 
             // Check broker availability. Brokered operations must not fall back to local
             // execution: policy evaluation and kill/pre/post actions are owned by the broker.
-            if (!await client.IsAvailable(CancellationToken))
+            if (await ProbeBrokerHealth(client) is { } healthFailure)
             {
-                return await HandleBrokerUnavailable();
+                return healthFailure;
             }
 
             // Fetch the capabilities up front: the broker requires an authenticated client for
@@ -683,6 +683,7 @@ namespace UniGetUI.PackageEngine.Operations
             Line($"  User: {GetEffectiveUser()}", LineType.VerboseDetails);
             Line($"  Elevation: {(requestElevated ? "Elevated" : "Standard")}", LineType.VerboseDetails);
 
+            string? acceptedOperationId = null;
             try
             {
                 // Submit the operation explicitly (instead of ExecuteAndWait) so the
@@ -707,6 +708,7 @@ namespace UniGetUI.PackageEngine.Operations
                 }
 
                 string operationId = execution.Operation.OperationId;
+                acceptedOperationId = operationId;
                 Line($"Broker accepted operation: {operationId}", LineType.VerboseDetails);
 
                 // Bound the whole tracking phase (streaming or polling) so a broker that
@@ -756,18 +758,75 @@ namespace UniGetUI.PackageEngine.Operations
                 Line("Broker operation was canceled.", LineType.Information);
                 return OperationVeredict.Canceled;
             }
-            catch (BrokerClientException ex) when (ex.Kind is BrokerClientErrorKind.BrokerUnavailable)
+            catch (BrokerClientException ex) when (acceptedOperationId is not null)
             {
-                // The broker can stop between the availability probe and the request itself;
-                // route this through the same unavailable handling as a failed probe.
+                // The Agent already accepted the operation, so it may still run whatever went
+                // wrong while following it (even a busy reply or a server that failed verification).
+                Line($"Lost track of broker operation {acceptedOperationId}: {ex.Message}", LineType.Error);
+                Logger.Error($"[AgentBroker] Lost track of operation {acceptedOperationId} after the broker accepted it: {ex}");
+                return FailWith(BrokerFailureDescriber.DescribeTrackingLost());
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsServerNotVerified(ex))
+            {
+                // Verified before any request byte is written, so the operation was not sent.
+                Logger.Error($"[AgentBroker] The broker pipe server could not be verified during the operation: {ex}");
+                return HandleBrokerNotVerified();
+            }
+            catch (BrokerClientException ex) when (
+                ex.Kind is BrokerClientErrorKind.BrokerUnavailable
+                && ex.InnerException is UnauthorizedAccessException)
+            {
+                // The pipe could not be opened, so the operation was not sent.
                 Logger.Error($"[AgentBroker] Broker became unavailable during the operation: {ex}");
                 return await HandleBrokerUnavailable();
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsSubmissionOutcomeUnknown(ex))
+            {
+                // The request may have reached the broker, which may have started the operation
+                // before its answer was lost.
+                Line($"Lost contact with the broker while submitting the operation: {ex.Message}", LineType.Error);
+                Logger.Error($"[AgentBroker] The outcome of submitting the operation is unknown: {ex}");
+                return FailWith(BrokerFailureDescriber.DescribeSubmissionOutcomeUnknown());
             }
             catch (BrokerClientException ex)
             {
                 Line($"Broker operation failed: {ex.Message}", LineType.Error);
                 Logger.Error($"[AgentBroker] Broker operation failed: {ex}");
                 return FailWith(BrokerFailureDescriber.Describe(ex));
+            }
+        }
+
+        /// <summary>
+        /// Checks that the broker answers before anything is sent. A busy broker or a pipe server
+        /// that failed verification is reported as such, not as an unavailable broker.
+        /// </summary>
+        private async Task<OperationVeredict?> ProbeBrokerHealth(BrokerClient client)
+        {
+            try
+            {
+                await client.GetHealth(CancellationToken);
+                return null;
+            }
+            catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
+            {
+                Line("Broker operation was canceled.", LineType.Information);
+                return OperationVeredict.Canceled;
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsBusy(ex))
+            {
+                Line("The agent broker is busy. The operation was not sent.", LineType.Error);
+                Logger.Warn($"[AgentBroker] Broker is busy: {ex.Message}");
+                return FailWith(BrokerFailureDescriber.DescribeBusy());
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsServerNotVerified(ex))
+            {
+                Logger.Error($"[AgentBroker] The broker pipe server could not be verified: {ex}");
+                return HandleBrokerNotVerified();
+            }
+            catch (BrokerClientException ex)
+            {
+                Logger.Error($"[AgentBroker] Broker health check failed: {ex}");
+                return await HandleBrokerUnavailable();
             }
         }
 
@@ -797,6 +856,11 @@ namespace UniGetUI.PackageEngine.Operations
                 FailWith(accessFailure);
                 BrokerUnavailable?.Invoke(this, accessFailure);
                 return OperationVeredict.Failure;
+            }
+            catch (BrokerClientException ex) when (BrokerFailureDescriber.IsServerNotVerified(ex))
+            {
+                Logger.Error($"[AgentBroker] The broker pipe server could not be verified while reading its capabilities: {ex}");
+                return HandleBrokerNotVerified();
             }
             catch (BrokerClientException ex) when (ex.Kind is BrokerClientErrorKind.BrokerUnavailable)
             {
@@ -1146,6 +1210,19 @@ namespace UniGetUI.PackageEngine.Operations
         /// actions are owned by the broker. Sets the failure metadata and raises
         /// <see cref="BrokerUnavailable"/> so the UI can notify the user.
         /// </summary>
+        /// <summary>
+        /// UniGetUI refused the pipe server before sending anything: like an unavailable broker,
+        /// the operation does not run, but the reason is that the server is not the Agent service.
+        /// </summary>
+        private OperationVeredict HandleBrokerNotVerified()
+        {
+            Line("The agent broker could not be verified. The operation cannot continue.", LineType.Error);
+            BrokerFailureDescription failure = BrokerFailureDescriber.DescribeServerNotVerified();
+            FailWith(failure);
+            BrokerUnavailable?.Invoke(this, failure);
+            return OperationVeredict.Failure;
+        }
+
         private async Task<OperationVeredict> HandleBrokerUnavailable()
         {
             Line("Agent broker is not available. The operation cannot continue.", LineType.Error);

@@ -37,10 +37,16 @@ public sealed partial class BrokerPolicyManagementService : IBrokerPolicyManagem
     {
     }
 
+    // The SDK transport opens the pipe with read and write-data access only, not GENERIC_WRITE,
+    // which the Agent's pipe ACL denies to standard users, and verifies that the server is the
+    // Agent service.
+    internal static NamedPipeBrokerTransportOptions TransportOptions { get; } = new()
+    {
+        MaxResponseBodyBytes = BrokerPolicyManagementLimits.MaxResponseBodyBytes,
+    };
+
     private static BrokerClient CreateStandardClient() =>
-        BrokerClientFactory.Create(
-            ApiElevation.Standard,
-            new BoundedNamedPipeBrokerTransport(BrokerPolicyManagementLimits.MaxResponseBodyBytes));
+        BrokerClientFactory.Create(ApiElevation.Standard, namedPipeTransport: TransportOptions);
 
     public BrokerPolicyManagementService(
         Func<BrokerClient> clientFactory,
@@ -206,6 +212,16 @@ public sealed partial class BrokerPolicyManagementService : IBrokerPolicyManagem
                 return BrokerPolicyManagementStatus.UnsupportedPolicyFilesystem;
         }
 
+        if (BrokerPolicyFailure.IsBusy(ex))
+        {
+            return BrokerPolicyManagementStatus.Busy;
+        }
+
+        if (BrokerFailureDescriber.IsServerNotVerified(ex))
+        {
+            return BrokerPolicyManagementStatus.ServerNotVerified;
+        }
+
         return ex.Kind switch
         {
             _ when BrokerPolicyFailure.IsTransportUnavailable(ex) => MapUnreachable(ex),
@@ -249,6 +265,16 @@ public sealed partial class BrokerPolicyManagementService : IBrokerPolicyManagem
         if (ex.BrokerError?.Code == ErrorCode.MalformedDraft)
         {
             return BrokerPolicyValidationStatus.MalformedDraft;
+        }
+
+        if (BrokerPolicyFailure.IsBusy(ex))
+        {
+            return BrokerPolicyValidationStatus.Busy;
+        }
+
+        if (BrokerFailureDescriber.IsServerNotVerified(ex))
+        {
+            return BrokerPolicyValidationStatus.ServerNotVerified;
         }
 
         return ex.Kind switch

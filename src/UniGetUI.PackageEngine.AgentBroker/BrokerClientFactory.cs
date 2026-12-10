@@ -9,12 +9,14 @@ public static class BrokerClientFactory
 {
     public static BrokerClient Create(
         Elevation requestedElevation,
-        IBrokerTransport? transport = null)
+        IBrokerTransport? transport = null,
+        NamedPipeBrokerTransportOptions? namedPipeTransport = null)
     {
         return new BrokerClient(
             new BrokerClientOptions
             {
                 Transport = transport,
+                NamedPipeTransport = namedPipeTransport,
                 RequestedElevation = requestedElevation,
                 EffectiveUser = GetEffectiveUser(),
                 ClientExecutablePath = Environment.ProcessPath,

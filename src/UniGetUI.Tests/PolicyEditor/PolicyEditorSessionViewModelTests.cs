@@ -104,6 +104,22 @@ public class PolicyEditorSessionViewModelTests
     }
 
     [Fact]
+    public async Task SwitchToStructured_ClearsAValidationFailureThatOnlyCarriedADiagnostic()
+    {
+        (PolicyEditorSessionViewModel vm, FakeValidationClient validation, _, _) = CreateForCreateSession();
+        vm.SwitchToRawCommand.Execute(null);
+        validation.NextOutcome = new PolicyEditorValidationOutcome(null, DiagnosticCode: "ServerVerificationFailed");
+
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal("ServerVerificationFailed", vm.LastWriteDiagnosticCode);
+
+        await vm.SwitchToStructuredCommand.ExecuteAsync(null);
+
+        Assert.Null(vm.LastErrorCode);
+        Assert.Null(vm.LastWriteDiagnosticCode);
+    }
+
+    [Fact]
     public async Task SaveCommand_InvalidOutcome_RecordsFindingsButNoCurrentValidation()
     {
         (PolicyEditorSessionViewModel vm, FakeValidationClient validation, _, _) = CreateForCreateSession();
@@ -1265,6 +1281,32 @@ public class PolicyEditorSessionViewModelTests
         Assert.NotNull(vm.Session.Conflict);
         Assert.Equal("remote-token-2", vm.Session.Conflict!.RetryDecision.Token);
         Assert.True(vm.HasConflict);
+    }
+
+    [Fact]
+    public async Task ConfirmOverwriteCommand_BusyBroker_ExplainsTheBusyReplyAndKeepsTheConflict()
+    {
+        (PolicyEditorSessionViewModel vm, FakeValidationClient validation, _, FakeWriteClient writer) =
+            CreateForUpdateSession("id-1");
+        using var dialog = new PolicyEditorDialogViewModel(vm);
+        validation.NextOutcome = new PolicyEditorValidationOutcome(ValidResultFor(vm));
+        PolicyManagementSnapshot remote = PolicyEditorTestFixtures.BuildActiveManagement(
+            PolicyEditorTestFixtures.BuildDocument(id: "id-1"), "remote-token-2");
+        writer.NextOutcome = PolicyWriteOutcome.Failure(
+            PolicyWriteFailureKind.BrokerRejected,
+            new ErrorResponse { Code = ErrorCode.StalePolicyStoreToken, Management = remote, Message = "stale" });
+        await vm.SaveCommand.ExecuteAsync(null);
+        Assert.Equal("The policy changed since you started editing", dialog.Status.Title);
+
+        writer.NextOutcome = PolicyWriteOutcome.Failure(
+            PolicyWriteFailureKind.BrokerRejected,
+            new ErrorResponse { Code = ErrorCode.BrokerBusy },
+            diagnosticCode: nameof(ErrorCode.BrokerBusy));
+        await vm.ConfirmOverwriteCommand.ExecuteAsync(null);
+
+        Assert.NotNull(vm.Session.Conflict);
+        Assert.Equal("The policy could not be saved", dialog.Status.Title);
+        Assert.Contains("too many requests", dialog.Status.Message);
     }
 
     [Fact]

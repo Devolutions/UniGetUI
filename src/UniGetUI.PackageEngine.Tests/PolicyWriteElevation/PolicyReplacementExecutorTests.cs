@@ -9,32 +9,21 @@ namespace UniGetUI.PackageEngine.Tests.PolicyWriteElevation;
 public class PolicyReplacementExecutorTests
 {
     [Fact]
-    public void ElevatedBrokerTransportLimitsImpersonationAndAuthenticatesBeforeWriting()
+    public void ReplacementVerifiesTheAgentExecutableBeforeOpeningThePipe()
     {
-        string root = FindRepositoryRoot();
-        string source = File.ReadAllText(Path.Combine(
-            root,
-            "src",
-            "UniGetUI.AgentPolicy.ElevatedHelper",
-            "AuthenticatedBrokerTransport.cs"));
+        string helper = Path.Combine(FindRepositoryRoot(), "src", "UniGetUI.AgentPolicy.ElevatedHelper");
+        string executor = File.ReadAllText(Path.Combine(helper, "PolicyReplacementExecutor.cs"));
+        string transport = File.ReadAllText(Path.Combine(helper, "ElevatedBrokerTransport.cs"));
 
-        Assert.Contains("TokenImpersonationLevel.Identification", source);
-        int authenticate = source.IndexOf(
-            "AuthenticatedBrokerServer.Authenticate",
+        // Authenticode can go online for revocation, longer than the broker waits for a request.
+        int verify = executor.IndexOf("await VerifyBrokerExecutableAsync(", StringComparison.Ordinal);
+        int connect = executor.IndexOf(
+            "new NamedPipeBrokerTransport(ElevatedBrokerTransport.For(",
             StringComparison.Ordinal);
-        int write = source.IndexOf("WriteRequestAsync", StringComparison.Ordinal);
-        Assert.True(authenticate >= 0 && write > authenticate);
-        Assert.Contains("GetNamedPipeServerProcessId", source);
-        Assert.Contains("VerifyExecutable(imagePath)", source);
-        Assert.DoesNotContain("PolicyElevationSignerBinding.Bind", source);
-    }
-
-    [Fact]
-    public void ElevatedBrokerTransportBudgetsTheCompleteReplacementResponse()
-    {
-        Assert.True(
-            AuthenticatedBrokerTransport.MaxPolicyManagementResponseBytes
-            > BrokerApi.MaxPolicyManagementBodyBytes * 3);
+        Assert.True(verify >= 0 && connect > verify);
+        Assert.Contains("VerifyExecutable(imagePath)", transport);
+        Assert.Contains("WindowsAuthenticodeTrustVerifier", transport);
+        Assert.DoesNotContain("PolicyElevationSignerBinding.Bind", transport);
     }
 
     [Fact]
@@ -86,6 +75,62 @@ public class PolicyReplacementExecutorTests
         Assert.Contains("RequireSignerBinding = false", host);
     }
 
+    [Theory]
+    [InlineData(BrokerClientErrorKind.Timeout, true, PolicyElevationDisposition.Unknown)]
+    [InlineData(BrokerClientErrorKind.Timeout, false, PolicyElevationDisposition.Rejected)]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable, true, PolicyElevationDisposition.Unknown)]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable, false, PolicyElevationDisposition.Rejected)]
+    public void FailureBeforeTheServerWasAuthenticated_IsRejectedBecauseNothingWasSent(
+        BrokerClientErrorKind kind,
+        bool authenticated,
+        PolicyElevationDisposition expected)
+    {
+        var exception = new BrokerClientException(kind, "failure", "/v1/policy");
+
+        Assert.Equal(expected, PolicyReplacementExecutor.GetFailureDisposition(exception, authenticated));
+    }
+
+    [Theory]
+    [InlineData(BrokerClientErrorKind.Timeout, false, "BrokerNotReached")]
+    [InlineData(BrokerClientErrorKind.BrokerUnavailable, false, "BrokerNotReached")]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed, false, "ServerVerificationFailed")]
+    [InlineData(BrokerClientErrorKind.Timeout, true, "Timeout")]
+    public void FailureCode_TellsANotReachedBrokerFromItsOwnCodes(
+        BrokerClientErrorKind kind,
+        bool authenticated,
+        string expected)
+    {
+        var exception = new BrokerClientException(kind, "failure", "/v1/policy");
+
+        Assert.Equal(expected, PolicyReplacementExecutor.GetFailureCode(exception, authenticated));
+    }
+
+    [Fact]
+    public void BrokerTimeoutRejection_KeepsTheBrokersCode()
+    {
+        var exception = new BrokerClientException(
+            BrokerClientErrorKind.BrokerError,
+            "timed out",
+            "/v1/policy",
+            statusCode: 504,
+            brokerError: new ErrorResponse { Code = ErrorCode.Timeout, Message = "timed out" });
+
+        Assert.Equal(nameof(ErrorCode.Timeout), PolicyReplacementExecutor.GetFailureCode(exception, true));
+    }
+
+    [Theory]
+    [InlineData(BrokerClientErrorKind.ServerVerificationFailed)]
+    [InlineData(BrokerClientErrorKind.ServerAuthenticationFailed)]
+    public void UnverifiedBroker_IsRejectedBecauseNothingWasSent(BrokerClientErrorKind kind)
+    {
+        var exception = new BrokerClientException(kind, "not the Agent", "/v1/policy");
+
+        Assert.Equal(
+            PolicyElevationDisposition.Rejected,
+            PolicyReplacementExecutor.GetFailureDisposition(exception));
+        Assert.Equal(kind.ToString(), PolicyReplacementExecutor.GetBrokerErrorCode(exception));
+    }
+
     [Fact]
     public void UnreadableBrokerError_IsUnknownBecausePersistenceCannotBeRuledOut()
     {
@@ -117,6 +162,41 @@ public class PolicyReplacementExecutorTests
             PolicyReplacementExecutor.GetFailureDisposition(exception);
 
         Assert.Equal(PolicyElevationDisposition.Rejected, disposition);
+    }
+
+    [Theory]
+    [InlineData("BrokerBusy", "too many connections", "BrokerBusy")]
+    [InlineData("BrokerPaused", "package broker is busy; retry later", "BrokerBusy")]
+    [InlineData("BrokerPaused", "active policy is unavailable", "BrokerPaused")]
+    public async Task BusyOrPausedBrokerReply_IsRejectedAndForwardsTheBusyCode(
+        string code,
+        string message,
+        string expectedCode)
+    {
+        var transport = new ServiceUnavailableTransport(
+            $$"""{"ResponseKind":"ErrorResponse","ResponseVersion":"1.0","Server":{"ServerVersion":"1","Transport":"HttpNamedPipe"},"Code":"{{code}}","Message":"{{message}}"}""");
+        using var client = new BrokerClient(
+            PolicyReplacementExecutor.CreateClientOptions(@"CONTOSO\tester", transport));
+
+        BrokerClientException exception = await Assert.ThrowsAsync<BrokerClientException>(
+            () => client.GetPolicy(CancellationToken.None));
+
+        Assert.Equal(PolicyElevationDisposition.Rejected, PolicyReplacementExecutor.GetFailureDisposition(exception));
+        Assert.Equal(expectedCode, PolicyReplacementExecutor.GetBrokerErrorCode(exception));
+    }
+
+    private sealed class ServiceUnavailableTransport(string body) : IBrokerTransport
+    {
+        public Transport Kind => Transport.HttpNamedPipe;
+
+        public Task<BrokerTransportResponse> Send(
+            BrokerTransportRequest request,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new BrokerTransportResponse { StatusCode = 503, Body = body });
+
+        public void Dispose()
+        {
+        }
     }
 
     private static string FindRepositoryRoot()

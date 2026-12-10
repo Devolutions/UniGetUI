@@ -1257,6 +1257,70 @@ public class PolicyEditorStructuredInputGuardTests
         Assert.Contains("Refresh policy management state", message);
     }
 
+    [Theory]
+    [InlineData(PolicyWriteFailureKind.BrokerRejected)]
+    [InlineData(PolicyWriteFailureKind.None)]
+    public void BusyRejection_SaysNothingWasSavedAndToRetry(PolicyWriteFailureKind kind)
+    {
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(kind, ErrorCode.BrokerBusy);
+
+        Assert.Contains("too many requests", message);
+        Assert.Contains("No changes were saved", message);
+    }
+
+    [Fact]
+    public void BusyRejection_KeepsItsGuidanceWhenOnlyTheDiagnosticRemains()
+    {
+        // Switching editor modes clears the error code but keeps a write's diagnostic.
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
+            PolicyWriteFailureKind.BrokerRejected,
+            null,
+            nameof(ErrorCode.BrokerBusy));
+
+        Assert.Contains("too many requests", message);
+    }
+
+    [Fact]
+    public void UnsentBrokerRejection_SaysNothingWasSavedRatherThanUnknown()
+    {
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
+            PolicyWriteFailureKind.BrokerRejected,
+            null,
+            "BrokerNotReached");
+
+        Assert.Contains("not sent", message);
+        Assert.Contains("No changes were saved", message);
+        Assert.DoesNotContain("unknown", message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void BrokerTimeoutRejection_DoesNotClaimThePolicyWasNotSent()
+    {
+        // The broker's own Timeout rejection: the request reached it.
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(
+            PolicyWriteFailureKind.BrokerRejected,
+            ErrorCode.Timeout,
+            nameof(ErrorCode.Timeout));
+
+        Assert.DoesNotContain("not sent", message);
+        Assert.Contains("rejected", message);
+    }
+
+    [Theory]
+    [InlineData(PolicyWriteFailureKind.BrokerRejected, "ServerVerificationFailed")]
+    [InlineData(PolicyWriteFailureKind.BrokerRejected, "ServerAuthenticationFailed")]
+    [InlineData(PolicyWriteFailureKind.None, "ServerVerificationFailed")]
+    public void UnverifiedBrokerRejection_SaysNothingWasSentRatherThanUnknown(
+        PolicyWriteFailureKind kind,
+        string diagnosticCode)
+    {
+        string message = PolicyEditorDialogViewModel.DescribeWriteFailure(kind, null, diagnosticCode);
+
+        Assert.Contains("could not verify", message);
+        Assert.Contains("No changes were saved", message);
+        Assert.DoesNotContain("unknown", message, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task CompletedSaveSuccess_IsAnnouncedPolitely()
     {

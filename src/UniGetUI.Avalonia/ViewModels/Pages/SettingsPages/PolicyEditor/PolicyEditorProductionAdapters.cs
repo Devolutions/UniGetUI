@@ -43,6 +43,12 @@ public sealed class BrokerPolicyEditorValidationClient : IPolicyValidationClient
                 new PolicyEditorValidationOutcome(null, ErrorCode.Forbidden),
             BrokerPolicyValidationStatus.Unsupported =>
                 new PolicyEditorValidationOutcome(null, ErrorCode.UnsupportedEndpoint),
+            BrokerPolicyValidationStatus.Busy =>
+                new PolicyEditorValidationOutcome(null, ErrorCode.BrokerBusy),
+            BrokerPolicyValidationStatus.ServerNotVerified =>
+                new PolicyEditorValidationOutcome(
+                    null,
+                    DiagnosticCode: nameof(Devolutions.Now.Policy.Client.BrokerClientErrorKind.ServerVerificationFailed)),
             _ => new PolicyEditorValidationOutcome(null, ErrorCode.InternalError),
         };
     }

@@ -229,6 +229,7 @@ public class RemoteGrantRequestBuilderTests
 
     [Theory]
     [InlineData(403, """{"ResponseKind":"ErrorResponse","ResponseVersion":"1.0","Server":{"ServerVersion":"1","Transport":"HttpNamedPipe"},"Code":"Forbidden","Message":"no"}""")]
+    [InlineData(503, """{"ResponseKind":"ErrorResponse","ResponseVersion":"1.0","Server":{"ServerVersion":"1","Transport":"HttpNamedPipe"},"Code":"BrokerBusy","Message":"busy"}""")]
     [InlineData(500, "")]
     [InlineData(404, "")]
     public async Task RejectedOrFailedGrantResponsesAreNotRetriedAndStayUnknown(int status, string body)

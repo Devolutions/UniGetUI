@@ -93,11 +93,59 @@ public static class BrokerFailureDescriber
             CoreTools.Translate(
                 "The package broker is running, but it closed the connection without answering. This usually means that it does not trust this copy of UniGetUI: the Devolutions Agent only accepts UniGetUI installed for all users in a folder that only administrators can modify, such as Program Files. If you are running a development or self-built version, install an official release of UniGetUI and try again."));
 
+    public static BrokerFailureDescription DescribeBusy() =>
+        new(
+            CoreTools.Translate("The Devolutions Agent is busy"),
+            CoreTools.Translate(
+                "The Devolutions Agent is handling too many requests right now. Wait a moment, then try again."));
+
+    /// <summary>True when the broker refused the request as busy, a rejection that started no work.</summary>
+    public static bool IsBusy(BrokerClientException exception) => BrokerPolicyFailure.IsBusy(exception);
+
+    /// <summary>
+    /// True when UniGetUI refused the pipe server before sending anything, because it could not
+    /// confirm that the server is the Devolutions Agent service.
+    /// </summary>
+    public static bool IsServerNotVerified(BrokerClientException exception) =>
+        exception.Kind is BrokerClientErrorKind.ServerVerificationFailed
+            or BrokerClientErrorKind.ServerAuthenticationFailed;
+
+    public static BrokerFailureDescription DescribeServerNotVerified() =>
+        new(
+            CoreTools.Translate("UniGetUI could not verify the Devolutions Agent"),
+            CoreTools.Translate(
+                "The package broker is not served by the Devolutions Agent service, or UniGetUI could not confirm that it is, so nothing was sent to it. Make sure that Devolutions Agent is installed and running as a service, then try again. If the problem persists, contact your administrator."));
+
+    /// <summary>Explains a broker failure after the Agent accepted the operation, which may still run.</summary>
+    public static BrokerFailureDescription DescribeTrackingLost() =>
+        new(
+            CoreTools.Translate("Lost track of the operation"),
+            CoreTools.Translate(
+                "The Devolutions Agent accepted the operation, but UniGetUI could not follow it to the end. It may still be running on the agent. Reload the installed packages before trying again."));
+
+    /// <summary>
+    /// True when submitting an operation failed in a way that does not prove it was not started:
+    /// the request may have reached the broker before the connection or its answer was lost.
+    /// </summary>
+    public static bool IsSubmissionOutcomeUnknown(BrokerClientException exception) =>
+        exception.Kind is BrokerClientErrorKind.BrokerUnavailable
+            or BrokerClientErrorKind.Timeout
+            or BrokerClientErrorKind.EmptyResponse
+            or BrokerClientErrorKind.InvalidResponse
+        || (exception.Kind is BrokerClientErrorKind.BrokerError && exception.BrokerError is null);
+
+    public static BrokerFailureDescription DescribeSubmissionOutcomeUnknown() =>
+        new(
+            CoreTools.Translate("The outcome of the operation is unknown"),
+            CoreTools.Translate(
+                "UniGetUI lost contact with the Devolutions Agent while sending the operation, so it may have started. Reload the installed packages before trying again."));
+
     public static BrokerFailureDescription? DescribeUnreachable(BrokerUnreachableCause cause) =>
         cause switch
         {
             BrokerUnreachableCause.NotListening => DescribeBrokerNotRunning(),
             BrokerUnreachableCause.ConnectionClosed => DescribeClientRejected(),
+            BrokerUnreachableCause.ServerNotVerified => DescribeServerNotVerified(),
             _ => null,
         };
 
@@ -107,21 +155,20 @@ public static class BrokerFailureDescriber
         if (DescribeAccessFailure(exception) is { } accessFailure)
             return accessFailure;
 
+        if (IsServerNotVerified(exception))
+            return DescribeServerNotVerified();
+
         ErrorResponse? error = exception.BrokerError;
         string? brokerMessage = string.IsNullOrWhiteSpace(error?.Message) ? null : error.Message.Trim();
 
-        // The broker answers both "busy" (connection limit, retried by the client) and "no valid
-        // policy" with BrokerPaused over HTTP 503; only the busy reply says so in its message.
+        // An unstructured 503 is treated as busy too: a broker newer than this client may answer
+        // busy with a code the client cannot parse.
         bool busy = error is null
             ? exception.StatusCode is 503
-            : error.Code is ErrorCode.BrokerPaused
-                && brokerMessage?.Contains("busy", StringComparison.OrdinalIgnoreCase) is true;
+            : BrokerPolicyFailure.IsBusy(exception);
         if (busy)
         {
-            return new(
-                CoreTools.Translate("The Devolutions Agent is busy"),
-                CoreTools.Translate(
-                    "The Devolutions Agent is handling too many requests right now. Wait a moment, then try again."));
+            return DescribeBusy();
         }
 
         switch (error?.Code)

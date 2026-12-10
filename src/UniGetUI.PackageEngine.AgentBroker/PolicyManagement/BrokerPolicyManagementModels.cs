@@ -26,6 +26,10 @@ public enum BrokerPolicyManagementStatus
     /// <summary>The Agent reported the filesystem hosting the policy path as unsupported. Distinct from UnsafePolicyPath/UnsupportedPolicyFormat.</summary>
     UnsupportedPolicyFilesystem,
     PolicyUnavailable,
+    /// <summary>The broker was over its connection limit and started nothing; retrying later may succeed.</summary>
+    Busy,
+    /// <summary>The pipe server could not be confirmed to be the Devolutions Agent service; nothing was sent.</summary>
+    ServerNotVerified,
 }
 
 /// <summary>
@@ -46,6 +50,10 @@ public enum BrokerPolicyValidationStatus
     InvalidResponse,
     UnsupportedPlatform,
     ValidationUnavailable,
+    /// <summary>The broker was over its connection limit and started nothing; retrying later may succeed.</summary>
+    Busy,
+    /// <summary>The pipe server could not be confirmed to be the Devolutions Agent service; nothing was sent.</summary>
+    ServerNotVerified,
 }
 
 /// <summary>
@@ -68,7 +76,7 @@ public static class BrokerPolicyManagementLimits
     /// snapshot), plus a fourth full contract budget for the response envelope, findings, and metadata.
     /// </summary>
     public const int MaxResponseBodyBytes =
-        BoundedNamedPipeBrokerTransport.MaxPolicyManagementResponseBodyBytes;
+        Devolutions.Now.Policy.Client.NamedPipeBrokerTransportOptions.DefaultMaxResponseBodyBytes;
 
     /// <summary>Maximum length (in Unicode scalar values) kept for the sanitized configured-path diagnostic field.</summary>
     public const int MaxSanitizedPathLength = 4096;

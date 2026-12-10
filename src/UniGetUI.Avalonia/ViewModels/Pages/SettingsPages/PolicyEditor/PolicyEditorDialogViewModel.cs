@@ -87,7 +87,8 @@ public sealed class PolicyEditorDialogViewModel : ObservableObject, IDisposable
     };
 
     public bool HasWriteFailure => Session.LastWriteFailureKind != PolicyWriteFailureKind.None
-        || Session.LastErrorCode is not null;
+        || Session.LastErrorCode is not null
+        || Session.LastWriteDiagnosticCode is not null;
 
     public string WriteFailureMessage => DescribeWriteFailure(
         Session.LastWriteFailureKind,
@@ -337,7 +338,10 @@ public sealed class PolicyEditorDialogViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (Session.HasConflict)
+        // The conflict prompt stays up only while the conflict is the latest failure: a later
+        // failure (busy, unverified broker, not sent) leaves it pending but explains itself.
+        if (Session.HasConflict
+            && (!HasWriteFailure || Session.LastErrorCode == ErrorCode.StalePolicyStoreToken))
         {
             SetStatus(
                 CoreTools.Translate("The policy changed since you started editing"),
@@ -464,6 +468,17 @@ public sealed class PolicyEditorDialogViewModel : ObservableObject, IDisposable
                 CoreTools.Translate("Communication with the elevated helper failed."),
             PolicyWriteFailureKind.HelperFailed =>
                 CoreTools.Translate("The elevated helper stopped unexpectedly."),
+            PolicyWriteFailureKind.BrokerRejected or PolicyWriteFailureKind.None
+                when diagnosticCode is nameof(Devolutions.Now.Policy.Client.BrokerClientErrorKind.ServerVerificationFailed)
+                    or nameof(Devolutions.Now.Policy.Client.BrokerClientErrorKind.ServerAuthenticationFailed) =>
+                CoreTools.Translate("UniGetUI could not verify that the package broker is the Devolutions Agent service, so the policy was not sent. No changes were saved."),
+            PolicyWriteFailureKind.BrokerRejected
+                when diagnosticCode == UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation.PolicyElevationProtocol.BrokerNotReachedErrorCode =>
+                CoreTools.Translate("UniGetUI could not connect to the Devolutions Agent package broker in time, so the policy was not sent. No changes were saved. Try again in a moment."),
+            PolicyWriteFailureKind.BrokerRejected or PolicyWriteFailureKind.None
+                when errorCode == ErrorCode.BrokerBusy
+                    || diagnosticCode == nameof(ErrorCode.BrokerBusy) =>
+                CoreTools.Translate("Devolutions Agent is handling too many requests right now. No changes were saved. Wait a moment, then try again."),
             PolicyWriteFailureKind.BrokerRejected
                 when errorCode == ErrorCode.MalformedDraft =>
                 CoreTools.Translate("Devolutions Agent rejected the policy draft as malformed. Refresh policy management state, then review the policy before retrying."),

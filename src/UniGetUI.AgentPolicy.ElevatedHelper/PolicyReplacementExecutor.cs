@@ -22,9 +22,15 @@ internal static class PolicyReplacementExecutor
             RequestId = request.RequestId,
         };
 
+        // The request is written only once the server is authenticated; before that, nothing was sent.
+        int authenticated = 0;
         try
         {
-            using var transport = new AuthenticatedBrokerTransport();
+            using VerifiedBrokerExecutable? verified = await VerifyBrokerExecutableAsync(cancellationToken)
+                .ConfigureAwait(false);
+            using var transport = new NamedPipeBrokerTransport(ElevatedBrokerTransport.For(
+                verified,
+                () => Volatile.Write(ref authenticated, 1)));
             BrokerClientOptions options = CreateClientOptions(effectiveUser, transport);
             using var client = new BrokerClient(options);
 
@@ -41,10 +47,10 @@ internal static class PolicyReplacementExecutor
         }
         catch (BrokerClientException ex)
         {
-            response.Disposition = GetFailureDisposition(ex);
+            response.Disposition = GetFailureDisposition(ex, Volatile.Read(ref authenticated) == 1);
             response.BrokerStatusCode = ex.StatusCode;
             response.BrokerErrorCode = Truncate(
-                ex.BrokerError?.Code.ToString() ?? ex.Kind.ToString(),
+                GetFailureCode(ex, Volatile.Read(ref authenticated) == 1),
                 PolicyElevationProtocol.MaxBrokerErrorCodeCharacters);
             if (response.Disposition == PolicyElevationDisposition.Rejected
                 && ex.BrokerError is
@@ -67,8 +73,13 @@ internal static class PolicyReplacementExecutor
         }
         catch (OperationCanceledException)
         {
-            response.Disposition = PolicyElevationDisposition.Unknown;
-            response.BrokerErrorCode = BrokerClientErrorKind.Timeout.ToString();
+            bool mayHaveBeenSent = Volatile.Read(ref authenticated) == 1;
+            response.Disposition = mayHaveBeenSent
+                ? PolicyElevationDisposition.Unknown
+                : PolicyElevationDisposition.Rejected;
+            response.BrokerErrorCode = mayHaveBeenSent
+                ? BrokerClientErrorKind.Timeout.ToString()
+                : PolicyElevationProtocol.BrokerNotReachedErrorCode;
             return response;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException)
@@ -79,9 +90,63 @@ internal static class PolicyReplacementExecutor
         }
     }
 
-    internal static PolicyElevationDisposition GetFailureDisposition(BrokerClientException exception)
+    /// <summary>
+    /// Verifies the executable serving the broker pipe before the request connection is opened,
+    /// within the exchange budget rather than the few seconds the broker waits for a request.
+    /// </summary>
+    private static async Task<VerifiedBrokerExecutable?> VerifyBrokerExecutableAsync(
+        CancellationToken cancellationToken)
+    {
+        const string path = "/v1/policy";
+        PolicyElevationHelperSynchronousStageResult<VerifiedBrokerExecutable?> verification =
+            await PolicyElevationHelperSynchronousStageRunner.RunAsync(
+                // WinVerifyTrust cannot be cancelled, so it runs where it can be abandoned.
+                () => VerifiedBrokerExecutable.CreateAsync(path, cancellationToken).GetAwaiter().GetResult(),
+                cancellationToken,
+                static abandoned => abandoned?.Dispose()).ConfigureAwait(false);
+        return verification.Completed
+            ? verification.Value
+            : throw ElevatedBrokerTransport.Failure(
+                $"Verifying the package broker executable did not finish in time for {path}; nothing was sent.",
+                path);
+    }
+
+    /// <summary>
+    /// The code reported for a failed write. A transport failure before the server was
+    /// authenticated is reported as <see cref="PolicyElevationProtocol.BrokerNotReachedErrorCode"/>,
+    /// so that it cannot be mistaken for the broker's own rejection codes.
+    /// </summary>
+    internal static string GetFailureCode(BrokerClientException exception, bool requestMayHaveBeenSent) =>
+        !requestMayHaveBeenSent
+        && exception.BrokerError is null
+        && exception.Kind is not (BrokerClientErrorKind.ServerVerificationFailed or BrokerClientErrorKind.ServerAuthenticationFailed)
+            ? PolicyElevationProtocol.BrokerNotReachedErrorCode
+            : GetBrokerErrorCode(exception);
+
+    /// <summary>
+    /// The code the unelevated editor receives. Only the code crosses the elevation channel, so an
+    /// older broker's busy reply, which reuses BrokerPaused, is reported as BrokerBusy here while
+    /// its message is still available.
+    /// </summary>
+    internal static string GetBrokerErrorCode(BrokerClientException exception) =>
+        exception.BrokerError is null
+            ? exception.Kind.ToString()
+            : BrokerBusyReply.Is(exception)
+                ? nameof(ErrorCode.BrokerBusy)
+                : exception.BrokerError.Code.ToString();
+
+    /// <param name="requestMayHaveBeenSent">
+    /// False when the server was never authenticated, so no request byte was written: whatever the
+    /// failure (a timeout connecting or verifying the server, for example), nothing was saved.
+    /// </param>
+    internal static PolicyElevationDisposition GetFailureDisposition(
+        BrokerClientException exception,
+        bool requestMayHaveBeenSent = true)
     {
         ArgumentNullException.ThrowIfNull(exception);
+        if (!requestMayHaveBeenSent)
+            return PolicyElevationDisposition.Rejected;
+
         return exception.Kind is
                 BrokerClientErrorKind.BrokerUnavailable
                 or BrokerClientErrorKind.Timeout
@@ -90,6 +155,8 @@ internal static class PolicyReplacementExecutor
             || (exception.Kind == BrokerClientErrorKind.BrokerError
                 && exception.BrokerError is null)
                     ? PolicyElevationDisposition.Unknown
+                    // Includes a pipe server that failed verification: that is checked before any
+                    // request byte is written, so nothing was sent and nothing was saved.
                     : PolicyElevationDisposition.Rejected;
     }
 

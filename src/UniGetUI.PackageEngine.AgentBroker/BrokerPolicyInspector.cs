@@ -17,6 +17,10 @@ public enum BrokerPolicyInspectionStatus
     PolicyUnavailable,
     InvalidResponse,
     UnsupportedPlatform,
+    /// <summary>The broker was over its connection limit and started nothing; retrying later may succeed.</summary>
+    Busy,
+    /// <summary>The pipe server could not be confirmed to be the Devolutions Agent service; nothing was sent.</summary>
+    ServerNotVerified,
 }
 
 public sealed record BrokerPolicyInspectionResult(
@@ -167,6 +171,16 @@ public sealed partial class BrokerPolicyInspector : IBrokerPolicyInspector
         if (BrokerPolicyFailure.IsAccessDenied(ex))
         {
             return BrokerPolicyInspectionStatus.AccessDenied;
+        }
+
+        if (BrokerPolicyFailure.IsBusy(ex))
+        {
+            return BrokerPolicyInspectionStatus.Busy;
+        }
+
+        if (BrokerFailureDescriber.IsServerNotVerified(ex))
+        {
+            return BrokerPolicyInspectionStatus.ServerNotVerified;
         }
 
         return ex.Kind switch

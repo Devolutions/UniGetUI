@@ -200,8 +200,10 @@ internal static class ElevatedUpdatesTip
 
             var setting = new ElevatedUpdatesSetting();
             ElevatedUpdatesStatus status = await setting.ReadAsync(CancellationToken.None);
-            TipOffer offer = await MayOfferAsync(status, () =>
-                PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(operation.Package, saved, CancellationToken.None));
+            TipOffer offer = await MayOfferAsync(
+                status,
+                () => PackageOperation.AgentAdvertisesUpdateAsync(operation.Package, CancellationToken.None),
+                () => PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(operation.Package, saved, CancellationToken.None));
             if (offer is TipOffer.NotNow)
             {
                 LookAgainLater();
@@ -258,11 +260,18 @@ internal static class ElevatedUpdatesTip
     /// that just ran, which would make its next one fail once the Agent runs them. A rule denying
     /// that package concerns it alone: another update may still get the tip. Without an active
     /// policy there is no rule to deny it, and the Agent evaluates nothing, so it is not asked.
+    /// Whatever the policy, the Agent must advertise updates for the package's manager, since it
+    /// refuses any other before a policy is consulted; another manager's update may get the tip.
     /// </summary>
-    internal static async Task<TipOffer> MayOfferAsync(ElevatedUpdatesStatus status, Func<Task<bool>> policyDeniesThisUpdate)
+    internal static async Task<TipOffer> MayOfferAsync(
+        ElevatedUpdatesStatus status,
+        Func<Task<bool>> agentUpdatesThisManager,
+        Func<Task<bool>> policyDeniesThisUpdate)
     {
         if (!status.CanTurnOn)
             return TipOffer.NotNow;
+        if (!await agentUpdatesThisManager())
+            return TipOffer.NotForThisPackage;
         if (status.Snapshot?.State == PolicyManagementState.Active && await policyDeniesThisUpdate())
             return TipOffer.NotForThisPackage;
         return TipOffer.Offer;

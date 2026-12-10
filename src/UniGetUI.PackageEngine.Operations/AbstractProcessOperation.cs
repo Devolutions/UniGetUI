@@ -122,12 +122,15 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (process.StartInfo.Arguments == "lol" && process.StartInfo.ArgumentList.Count is 0)
             throw new InvalidOperationException("StartInfo.Arguments has not been set");
 
+        PrepareProcessEnvironment();
+        bool ranPiped = ElevatorTokenSwitchFallback.ApplyPipedMode(process.StartInfo);
+
         Line("Executing process with StartInfo:", LineType.VerboseDetails);
         Line($" - FileName: \"{process.StartInfo.FileName.Trim()}\"", LineType.VerboseDetails);
         Line(
             process.StartInfo.ArgumentList.Count > 0
-                ? $" - Arguments: {string.Join(" ", process.StartInfo.ArgumentList.Select(argument => $"[{argument}]"))}"
-                : $" - Arguments: \"{process.StartInfo.Arguments.Trim()}\"",
+                ? $" - Arguments: {string.Join(" ", ElevatorTokenSwitchFallback.DescribeArguments(process.StartInfo.ArgumentList).Select(argument => $"[{argument}]"))}"
+                : $" - Arguments: \"{ElevatorTokenSwitchFallback.DescribeArguments(process.StartInfo.Arguments.Trim())}\"",
             LineType.VerboseDetails
         );
         Line($"Start Time: \"{DateTime.Now}\"", LineType.VerboseDetails);
@@ -158,7 +161,6 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (process.StartInfo.FileName == CoreData.ElevatorPath)
             CoreTools.PrepareForegroundForElevation();
 
-        PrepareProcessEnvironment();
         process.Start();
         if (CancellationToken.IsCancellationRequested)
         {
@@ -253,6 +255,20 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 output.Clear();
             if (line.Item2 is LineType.Error or LineType.StandardError or LineType.Information)
                 output.Add(line.Item1);
+        }
+
+        if (
+            !ranPiped
+            && ElevatorTokenSwitchFallback.RunsWindowsElevator(process.StartInfo)
+            && ElevatorTokenSwitchFallback.IsDenial(process.ExitCode, output)
+        )
+        {
+            ElevatorTokenSwitchFallback.RecordDenial();
+            Line(
+                CoreTools.Translate("The elevator could not switch the process token, retrying in piped mode"),
+                LineType.Information
+            );
+            return OperationVeredict.AutoRetry;
         }
 
         return await GetProcessVeredict(process.ExitCode, output);

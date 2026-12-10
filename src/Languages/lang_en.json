@@ -91,6 +91,7 @@
   "Could not save catalog file {0}: {1}": "Could not save catalog file {0}: {1}",
   "This package is already in the selected catalog.": "This package is already in the selected catalog.",
   "The selected package manager is not ready.": "The selected package manager is not ready.",
+  "The elevator could not switch the process token, retrying in piped mode": "The elevator could not switch the process token, retrying in piped mode",
   "Catalog package search failed: {0}": "Catalog package search failed: {0}",
   "Discard unsaved catalog changes?": "Discard unsaved catalog changes?",
   "New file": "New file",

@@ -390,15 +390,16 @@ local-identifier retry, which names the installed entry without scope or archite
 scope and architecture it leaves to WinGet when none is saved; PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
 for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
 `Uninstall-Module` names (none when the uninstall's custom arguments select one), and its
-`-AllowClobber` retry; the scope .NET Tool's `--global` (machine, unless a local tool or a tool
-path is asked for) and Scoop's `--global` (else user) select; Pip's `--break-system-packages` retry, and
+`-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
+and `--purge` (removing data) it adds; the user scope of .NET Tool, npm and Bun, whose commands run
+for the current user with or without `--global`; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
 asked about with no scope and at each scope the request can name (Pip's machine scope is sent as
 none); an install or update that passes no architecture is asked about with none and as each
 architecture the manager may pick (`LocalCommandShape.ArchitecturesItMayPick`: x86, x64 and arm64,
-plus neutral for WinGet, x86 and x64 for Chocolatey without `--forcex86`, and .NET Tool and Scoop
-installs without `--arch`), and a saved architecture the command does not pass is dropped from the request.
+plus neutral for WinGet, x86 and x64 for Chocolatey without `--forcex86`, .NET Tool and Scoop
+installs without `--arch`, and every Scoop update), and a saved architecture the command does not pass is dropped from the request.
 Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
@@ -413,7 +414,8 @@ cannot be asked; a listing that takes too long is cancelled, which stops the pro
 Programs a retry closes first are asked about as kill actions, and the request the Agent would get
 is checked with them, so one it refuses (Cargo's) never runs here merely because the Agent is
 away; one whose executable is unknown, which would be closed by its process id, cannot be asked
-about. The local request is built while what building the command changed (elevation, for one)
+about, and makes the request one the Agent cannot take, so it does not run here while the Agent is
+away either. The local request is built while what building the command changed (elevation, for one)
 still holds, so a command the Agent could not check keeps the Agent's route instead of failing
 after its pre-operations; it is built while `OperationRoute.Probing` is set, so helpers keep no
 state for an attempt that never runs (WinGet's installer trust). A run held to the policy this
@@ -424,7 +426,10 @@ command is checked again, since it may have changed it (Cargo's preserved build 
 explicit rule against any of it keeps the Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
 differently, such as a retry that changes the privileges (Chocolatey), the scope (Pip) or the
 arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
-refusal, or when the Agent cannot check it or does not answer, each with its own message. Only a
+refusal, or when the Agent cannot check it or does not answer, each with its own message. The
+command is prepared after the policy answered, and another operation on the package may have
+changed its privileges meanwhile: an attempt whose prepared command does not have the privileges
+asked about is asked about again (`PreparedAsPolicyChecked`), at most three times. Only a
 step not checked before runs when the Agent is away; one that differs from what the policy
 allowed does not. Only an answer of the policy is remembered: an attempt run while the Agent was
 away, refused this copy or had no policy allowed nothing, so a retry after it is not taken for a

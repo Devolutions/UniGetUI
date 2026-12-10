@@ -9,7 +9,9 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager;
 
 internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
 {
-    // An install pins the requested or listed version, an update the listed new one.
+    // An install pins the requested or listed version, an update the listed new one. npm runs
+    // for the current user whether or not it passes --global (the user's npm prefix, or the
+    // working folder): user scope, the only one the Agent runs npm at.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -19,7 +21,11 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
         if (operation is OperationType.Uninstall)
         {
             string localName = ResolveLocalName(package.Id);
-            return localName != package.Id ? new LocalCommandShape { PackageId = localName } : null;
+            return new LocalCommandShape
+            {
+                PackageId = localName != package.Id ? localName : null,
+                Scope = PackageScope.User,
+            };
         }
 
         string version = operation switch
@@ -28,7 +34,7 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             OperationType.Update => package.NewVersionString,
             _ => "",
         };
-        return version.Length > 0 ? new LocalCommandShape { Version = version } : null;
+        return new LocalCommandShape { Version = version.Length > 0 ? version : null, Scope = PackageScope.User };
     }
 
     public NpmPkgOperationHelper(Npm manager)

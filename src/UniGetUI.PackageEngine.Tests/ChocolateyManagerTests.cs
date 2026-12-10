@@ -303,6 +303,33 @@ public sealed class ChocolateyManagerTests : IDisposable
     }
 
     [Fact]
+    public void ParsersKeepPackagesWhoseIdStartsWithChocolatey()
+    {
+        var manager = new Chocolatey();
+
+        var installed = manager.ParseInstalledPackages(
+            ["Chocolatey v2.4.3", "chocolatey 2.4.3", "ChocolateyGUI 2.1.1", "2 packages installed."]
+        );
+        var updates = manager.ParseAvailableUpdates(
+            [
+                "Chocolatey v2.4.3",
+                "Outdated Packages",
+                " Output is package name | current version | available version | pinned?",
+                "",
+                "ChocolateyGUI|2.1.1|3.3.0|false",
+                "",
+                "Chocolatey has determined 1 package(s) are outdated. ",
+            ]
+        );
+
+        Assert.Equal(["chocolatey", "ChocolateyGUI"], installed.Select(p => p.Id));
+        var update = Assert.Single(updates);
+        Assert.Equal("ChocolateyGUI", update.Id);
+        Assert.Equal("2.1.1", update.VersionString);
+        Assert.Equal("3.3.0", update.NewVersionString);
+    }
+
+    [Fact]
     public void ParseSourcesNormalizesCommunityFeedsAndPreservesCustomFeeds()
     {
         var manager = new Chocolatey();

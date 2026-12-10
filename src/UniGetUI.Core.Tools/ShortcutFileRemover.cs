@@ -301,8 +301,20 @@ public static class ShortcutFileRemover
             process.Start();
             if (piped is not null)
             {
-                piped.WriteHeader(process.StandardInput);
-                process.StandardInput.Close();
+                try
+                {
+                    piped.WriteHeader(process.StandardInput);
+                    process.StandardInput.Close();
+                }
+                catch (IOException ex)
+                {
+                    Logger.Warn($"The elevator stopped reading its input early: {ex.Message}");
+                    try
+                    {
+                        process.StandardInput.Close();
+                    }
+                    catch (IOException) { }
+                }
             }
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();

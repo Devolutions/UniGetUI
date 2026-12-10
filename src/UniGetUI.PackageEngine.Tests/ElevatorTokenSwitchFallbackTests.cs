@@ -218,6 +218,32 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
         );
     }
 
+    [WindowsFact]
+    public async Task ACancelledPromptStillReportsTheElevatorsOutput()
+    {
+        ElevatorTokenSwitchFallback.RecordDenial();
+        Directory.CreateDirectory(_testRoot);
+        string launcher = Path.Combine(_testRoot, "UniGetUI.exe");
+        File.WriteAllText(launcher, "");
+        ElevatorTokenSwitchFallback.LauncherPath = launcher;
+        string path = Path.Combine(_testRoot, "elevator.cmd");
+        File.WriteAllLines(path,
+        [
+            "@echo off",
+            "echo Error: The operation was canceled by the user. 1>&2",
+            "exit /b 999",
+        ]);
+        CoreData.ElevatorPath = path;
+        CoreData.ElevatorArgs = "";
+
+        using var operation = new ElevatedOperation(padding: new string('x', 30000));
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Failed, operation.Status);
+        Assert.Equal(999, operation.LastReturnCode);
+        Assert.Contains(operation.GetOutput(), line => line.Item1.Contains("canceled by the user"));
+    }
+
     private string WriteLauncherChild()
     {
         Directory.CreateDirectory(_testRoot);
@@ -314,11 +340,13 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
     private sealed class ElevatedOperation : AbstractProcessOperation
     {
         private readonly bool _minimalEnvironment;
+        private readonly string? _padding;
 
-        public ElevatedOperation(bool minimalEnvironment = false)
+        public ElevatedOperation(bool minimalEnvironment = false, string? padding = null)
             : base(queue_enabled: false)
         {
             _minimalEnvironment = minimalEnvironment;
+            _padding = padding;
             Metadata.Title = "Elevated operation";
             Metadata.Status = "Running";
             Metadata.OperationInformation = "Elevated operation";
@@ -344,6 +372,8 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
                 process.StartInfo.Environment["SystemRoot"] = systemRoot;
             }
             process.StartInfo.Environment[EnvironmentName] = EnvironmentValue;
+            if (_padding is not null)
+                process.StartInfo.Environment["UNIGETUI_PADDING"] = _padding;
             process.StartInfo.FileName = CoreData.ElevatorPath;
             SetArgumentVector(["tool", "update"]);
         }

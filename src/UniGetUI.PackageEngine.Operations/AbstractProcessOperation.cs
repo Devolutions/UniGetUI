@@ -169,15 +169,23 @@ public abstract class AbstractProcessOperation : AbstractOperation
             return OperationVeredict.Canceled;
         }
 
-        if (piped is not null)
-            await piped.WriteHeaderAsync(process.StandardInput);
-
-        if (!Settings.Get(Settings.K.DisableNewProcessLineHandler))
+        try
         {
-            await process.StandardInput.WriteLineAsync("\r\n\r\n\r\n\r\n".AsMemory(), CancellationToken);
-        }
+            if (piped is not null)
+                await piped.WriteHeaderAsync(process.StandardInput);
 
-        process.StandardInput.Close();
+            if (!Settings.Get(Settings.K.DisableNewProcessLineHandler))
+            {
+                await process.StandardInput.WriteLineAsync("\r\n\r\n\r\n\r\n".AsMemory(), CancellationToken);
+            }
+
+            process.StandardInput.Close();
+        }
+        catch (IOException ex)
+        {
+            Logger.Warn($"The process stopped reading its input early: {ex.Message}");
+            CloseInputAfterBrokenPipe();
+        }
         try
         {
             process.BeginErrorReadLine();
@@ -275,6 +283,15 @@ public abstract class AbstractProcessOperation : AbstractOperation
         }
 
         return await GetProcessVeredict(process.ExitCode, output);
+    }
+
+    private void CloseInputAfterBrokenPipe()
+    {
+        try
+        {
+            process.StandardInput.Close();
+        }
+        catch (IOException) { }
     }
 
     protected override void OnRunCompleted()

@@ -594,6 +594,7 @@ namespace UniGetUI.PackageEngine.Operations
             Package.SetTag(PackageTag.OnQueue);
             IReadOnlyList<string> operationParameters;
             bool requiresAdminRights;
+            string? overriddenScope;
             lock (OverridesLock)
             {
                 var ownBefore = Package.OverridenOptions;
@@ -605,6 +606,7 @@ namespace UniGetUI.PackageEngine.Operations
                 // Read with the parameters: another operation's probe may set elevation on the
                 // package for a moment once the lock is released.
                 requiresAdminRights = RequiresAdminRights();
+                overriddenScope = Package.OverridenOptions.Scope;
                 NoteOwnOverrides(ownBefore);
             }
             var callVector = Package.Manager.Status.OperationCallArgs;
@@ -669,7 +671,7 @@ namespace UniGetUI.PackageEngine.Operations
                 _runRoutesThroughAgent is true ? requiresAdminRights : IsAdmin,
                 Options.InteractiveInstallation,
                 (Options.SkipHashCheck && Role is not OperationType.Uninstall),
-                Package.OverridenOptions.Scope ?? Options.InstallationScope,
+                overriddenScope ?? Options.InstallationScope,
                 throughAgent: _runRoutesThroughAgent is true
             );
         }
@@ -681,16 +683,27 @@ namespace UniGetUI.PackageEngine.Operations
         /// building that command (Scoop's global scope), or this process's own. Until then (queued),
         /// only the elevation the manager's helpers requested.
         /// </summary>
-        private void ApplyRouteCapabilities() =>
+        private void ApplyRouteCapabilities()
+        {
+            // Read under the lock: another operation's probe may set elevation or a scope on the
+            // package for a moment, which this run's badges must not show.
+            bool requiresAdminRights;
+            string? overriddenScope;
+            lock (OverridesLock)
+            {
+                requiresAdminRights = RequiresAdminRights();
+                overriddenScope = Package.OverridenOptions.Scope;
+            }
             ApplyCapabilities(
                 _runRoutesThroughAgent is false
-                    ? RequiresAdminRights() || _localCommandNeedsElevation || CoreTools.IsAdministrator()
-                    : RequiresAdminRights(),
+                    ? requiresAdminRights || _localCommandNeedsElevation || CoreTools.IsAdministrator()
+                    : requiresAdminRights,
                 Options.InteractiveInstallation,
                 (Options.SkipHashCheck && Role is not OperationType.Uninstall),
-                Package.OverridenOptions.Scope ?? Options.InstallationScope,
+                overriddenScope ?? Options.InstallationScope,
                 throughAgent: _runRoutesThroughAgent is true
             );
+        }
 
         /// <summary>
         /// Override to intercept operations and route through the Devolutions Agent broker

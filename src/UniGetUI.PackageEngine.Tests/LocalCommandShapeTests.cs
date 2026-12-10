@@ -130,14 +130,23 @@ public sealed class LocalCommandShapeTests
                 Assert.Equal(isShared, shape?.PassesNoScope);
                 Assert.Equal(isShared ? null : PackageScope.User, shape?.Scope);
             }
-            // A local tool does not use the global tools folder.
+            // A local tool does not use the global tools folder, but its manifest.
             DotNetPkgOperationHelper.GetEnvironmentVariable = name => name == "DOTNET_CLI_HOME" ? shared : null;
-            Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(
-                package, new InstallOptions { InstallationScope = PackageScope.Local }, OperationType.Install)?.Scope);
+            DotNetPkgOperationHelper.LocalManifestCheck = (_, _) => true;
+            var local = new InstallOptions { InstallationScope = PackageScope.Local };
+            Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(package, local, OperationType.Install)?.Scope);
+            DotNetPkgOperationHelper.LocalManifestCheck = (_, _) => false;
+            foreach (OperationType operation in new[] { OperationType.Install, OperationType.Uninstall })
+            {
+                LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, local, operation);
+                Assert.True(shape?.PassesNoScope);
+                Assert.Null(shape?.Scope);
+            }
         }
         finally
         {
             DotNetPkgOperationHelper.GetEnvironmentVariable = original;
+            DotNetPkgOperationHelper.LocalManifestCheck = DotNetPkgOperationHelper.LocalManifestIsTheUsers;
         }
     }
 
@@ -147,6 +156,31 @@ public sealed class LocalCommandShapeTests
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Assert.True(LocalCommandShape.IsInFolder(Path.Join(profile, "link", "tools"), profile));
         Assert.False(LocalCommandShape.IsInFolder(Path.Join(profile, "link", "..", "tools"), profile));
+        // Nor is a relative path, which the package manager resolves against its own folder.
+        Assert.False(LocalCommandShape.IsInFolder("tools", Environment.CurrentDirectory));
+        Assert.True(LocalCommandShape.IsInFolder(Path.Join(Environment.CurrentDirectory, "tools"), Environment.CurrentDirectory));
+    }
+
+    [Fact]
+    public void ADotNetToolManifestInAParentOfTheProfileIsNotTheUsers()
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-dotnet-manifest-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        Directory.CreateDirectory(profile);
+        try
+        {
+            Assert.True(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+            File.WriteAllText(Path.Join(root, "dotnet-tools.json"), "{}");
+            Assert.False(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+            // The nearest manifest wins: one in the profile's .config folder is the user's.
+            Directory.CreateDirectory(Path.Join(profile, ".config"));
+            File.WriteAllText(Path.Join(profile, ".config", "dotnet-tools.json"), "{}");
+            Assert.True(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]
@@ -205,11 +239,42 @@ public sealed class LocalCommandShapeTests
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalBinDir = '{shared}'"));
             // A mention this does not read leaves the folder unknown.
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"global\\u0044ir\" = '{shared}' # globalDir"));
+            // A key spelled with a Unicode escape, mentioned nowhere else.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"global\\u0044ir\" = '{shared}'"));
+            // A parent folder spelled with Unicode escapes in a value.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile}/\\u002e\\u002e/\\u002e\\u002e/shared\""));
+            // Other escapes are decoded: an escaped backslash is a separator, an unknown escape unreadable.
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile.Replace("/", "\\\\")}\""));
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile}\\q\""));
         }
         finally
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [Fact]
+    public void UnicodeEscapesAreFoundInBasicStringsOnly()
+    {
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"\\u0041\""));
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("\"\\U00000041\" = 1"));
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"\"\"\nline \\u0041\n\"\"\""));
+        // A string left open cannot be read past.
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"open"));
+        // Literal strings and comments hold no escapes, and an escaped backslash is not one.
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = 'C:\\Users\\me'"));
+        // Nor does a quote in a comment.
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("# don't" + "\n" + "key = 1"));
+        // A double quote in a literal string opens nothing.
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = '\"\\u0041\"'"));
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = 'open"));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = '''C:\\Users'''"));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("# \\u0041" + "\n" + "key = 1"));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = \"C:\\\\Users\""));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = \"a\\\"b\" # \\u0041"));
+
+        Assert.Equal("C:\\Users\tme\"", BunPkgOperationHelper.DecodeBasicString("C:\\\\Users\\tme\\\""));
+        Assert.Null(BunPkgOperationHelper.DecodeBasicString("trailing\\"));
     }
 
     [Fact]

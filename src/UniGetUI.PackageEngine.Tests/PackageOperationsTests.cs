@@ -5664,6 +5664,37 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Fact]
+    public async Task TheNextUpdateIsAskedAboutWithoutWhatTheLastRunsRetryLeft()
+    {
+        // The last run retried without scope and architecture (WinGet's not-applicable retry); the
+        // next update sends the saved scope again, and a rule denying that scope applies to it.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Options?.Scope == BrokerApiScope.Machine ? RuleDenial("no-machine-wide") : null,
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        package.OverridenOptions.WinGet_DropArchAndScope = true;
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package,
+                new InstallOptions { RunAsAdministrator = true, InstallationScope = PackageScope.Machine },
+                CancellationToken.None));
+            // Asking changed nothing on the package.
+            Assert.True(package.OverridenOptions.WinGet_DropArchAndScope);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]

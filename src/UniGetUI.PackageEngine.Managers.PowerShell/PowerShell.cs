@@ -20,6 +20,8 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
 
         public PowerShell()
         {
+            Dependencies = [PowerShellGetDependency.Create(this)];
+
             Capabilities = new ManagerCapabilities
             {
                 CanRunAsAdmin = true,

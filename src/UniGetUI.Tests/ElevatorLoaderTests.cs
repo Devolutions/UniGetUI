@@ -58,6 +58,18 @@ public sealed class ElevatorLoaderTests : IDisposable
         Assert.Null(ElevatorLoader.FindLinuxAskpassHelper([masked], null));
     }
 
+    [UnixFact]
+    public void SkipsAnAskpassHelperOnlyOthersCanExecute()
+    {
+        // root may execute a file whenever any execute bit is set.
+        if (Environment.UserName == "root") return;
+        string helper = CreateFile("libexec", "ksshaskpass");
+        File.SetUnixFileMode(helper, UnixFileMode.UserRead | UnixFileMode.UserWrite |
+            UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+
+        Assert.Null(ElevatorLoader.FindLinuxAskpassHelper([helper], null));
+    }
+
     [Fact]
     public void FindsAnAskpassHelperOnThePathInPreferenceOrder()
     {

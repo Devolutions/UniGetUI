@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
@@ -6,7 +7,7 @@ using UniGetUI.Core.Tools;
 
 namespace UniGetUI.Avalonia.Infrastructure;
 
-internal static class ElevatorLoader
+internal static partial class ElevatorLoader
 {
     public static async Task LoadAsync()
     {
@@ -303,7 +304,12 @@ internal static class ElevatorLoader
         if (OperatingSystem.IsWindows())
             return true;
 
-        const UnixFileMode anyExecute = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
-        return (File.GetUnixFileMode(path) & anyExecute) != 0;
+        // An execute bit for another user or group does not let sudo run it for us.
+        return access(path, X_OK) == 0;
     }
+
+    private const int X_OK = 1;
+
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int access(string path, int mode);
 }

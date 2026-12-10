@@ -10,8 +10,9 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager;
 internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
 {
     // An install pins the requested or listed version, an update the listed new one. npm runs
-    // for the current user whether or not it passes --global (the user's npm prefix, or the
-    // working folder): user scope, the only one the Agent runs npm at.
+    // for the current user whether or not it passes --global: user scope, the only one the Agent
+    // runs npm at. Its global prefix comes from npm's configuration, which may name a folder
+    // shared with every user once the command runs elevated.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -25,6 +26,7 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             {
                 PackageId = localName != package.Id ? localName : null,
                 Scope = PackageScope.User,
+                UserScopeOnlyUnelevated = UsesGlobalPrefix(package, options),
             };
         }
 
@@ -34,8 +36,17 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             OperationType.Update => package.NewVersionString,
             _ => "",
         };
-        return new LocalCommandShape { Version = version.Length > 0 ? version : null, Scope = PackageScope.User };
+        return new LocalCommandShape
+        {
+            Version = version.Length > 0 ? version : null,
+            Scope = PackageScope.User,
+            UserScopeOnlyUnelevated = UsesGlobalPrefix(package, options),
+        };
     }
+
+    // A local package goes to the working folder, the user's profile.
+    private static bool UsesGlobalPrefix(IPackage package, InstallOptions options) =>
+        (package.OverridenOptions.Scope ?? options.InstallationScope) is not PackageScope.Local;
 
     public NpmPkgOperationHelper(Npm manager)
         : base(manager) { }

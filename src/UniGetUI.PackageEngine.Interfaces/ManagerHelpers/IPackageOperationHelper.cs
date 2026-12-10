@@ -152,6 +152,37 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
 
         /// <summary>Arguments the command adds on its own, beyond the custom ones in the options.</summary>
         public IReadOnlyList<string> AddedArguments { get; init; } = [];
+
+        /// <summary>
+        /// Whether <see cref="Scope"/> holds only for a command that runs unelevated: it installs
+        /// into a folder not known to be the user's own (a tool path, a configured root or global
+        /// prefix), which an elevated command may share with every user. An elevated command is
+        /// then asked about as passing no scope, at each scope the request can name.
+        /// </summary>
+        public bool UserScopeOnlyUnelevated { get; init; }
+
+        /// <summary>Whether <paramref name="path"/> is in the current user's profile folder.</summary>
+        public static bool IsInUserProfile(string path)
+        {
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (profile.Length == 0 || path.Length == 0)
+                return false;
+            try
+            {
+                string full = Path.GetFullPath(path);
+                string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile));
+                StringComparison comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                    ? StringComparison.OrdinalIgnoreCase
+                    : StringComparison.Ordinal;
+                return full.Equals(root, comparison)
+                    || full.StartsWith(root + Path.DirectorySeparatorChar, comparison)
+                    || full.StartsWith(root + Path.AltDirectorySeparatorChar, comparison);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>A source a package manager's command may take a package from, as its configuration names it.</summary>

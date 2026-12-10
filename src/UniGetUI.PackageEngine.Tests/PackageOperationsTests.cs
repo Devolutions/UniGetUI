@@ -5752,6 +5752,36 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnElevatedCommandIntoAFolderNotKnownToBeTheUsersIsAskedAboutAtEveryScope(bool elevated)
+    {
+        // A tool path or global prefix outside the user's profile may be every user's once the
+        // command runs elevated: a rule against machine scope must be asked about too.
+        PackageOperation.ProcessElevationForTests = () => false;
+        try
+        {
+            var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+
+            var result = await RunBrokeredOperationAllowingLocalFallback(
+                transport,
+                userCanApproveElevation: true,
+                elevated: elevated,
+                describe: _ => new LocalCommandShape { Scope = PackageScope.User, UserScopeOnlyUnelevated = true });
+
+            Assert.True(result.RanLocally);
+            Assert.Equal(
+                elevated,
+                transport.EvaluatedRequests.Any(request => request.Options?.Scope is Devolutions.Now.Policy.Api.Scope.Machine));
+            Assert.Contains(transport.EvaluatedRequests, request => request.Options?.Scope is Devolutions.Now.Policy.Api.Scope.User);
+        }
+        finally
+        {
+            PackageOperation.ProcessElevationForTests = null;
+        }
+    }
+
     [Fact]
     public async Task ARefusedAttemptKeepsNothingOfTheCommandItWouldHaveRun()
     {

@@ -49,6 +49,63 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
+    public void ACargoRootOutsideTheUsersProfileHoldsUserScopeOnlyUnelevated()
+    {
+        var manager = new Cargo();
+        var package = new PackageBuilder().WithManager(manager).WithId("ripgrep")
+            .WithVersion("14.0.0").WithNewVersion("14.1.0").Build();
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string shared = Path.Join(Path.GetPathRoot(profile), "UniGetUI-shared-tools");
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+        {
+            Assert.True(manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { CustomInstallLocation = shared }, operation)?.UserScopeOnlyUnelevated);
+            Assert.False(manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { CustomInstallLocation = Path.Join(profile, "tools") }, operation)?.UserScopeOnlyUnelevated);
+        }
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(PackageScope.Global, true)]
+    [InlineData(PackageScope.Local, false)]
+    public void NpmHoldsUserScopeOnlyUnelevatedForItsGlobalPrefix(string scope, bool onlyUnelevated)
+    {
+        // The global prefix comes from npm's configuration and may be every user's folder; a
+        // local package goes to the user's folder.
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("1.0.0").Build();
+        var options = new InstallOptions { InstallationScope = scope };
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+            Assert.Equal(onlyUnelevated, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.UserScopeOnlyUnelevated);
+    }
+
+    [Fact]
+    public void ALocalBunPackageIsTheUsers()
+    {
+        var manager = new Bun();
+        var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("1.0.0").Build();
+        var options = new InstallOptions { InstallationScope = PackageScope.Local };
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+            Assert.False(manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.UserScopeOnlyUnelevated);
+    }
+
+    [Fact]
+    public void OnlyAFolderInTheUsersProfileIsTheirs()
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        Assert.True(LocalCommandShape.IsInUserProfile(profile));
+        Assert.True(LocalCommandShape.IsInUserProfile(Path.Join(profile, "tools", "bin")));
+        Assert.False(LocalCommandShape.IsInUserProfile(profile + "-other"));
+        Assert.False(LocalCommandShape.IsInUserProfile(Path.Join(Path.GetPathRoot(profile), "shared")));
+        Assert.False(LocalCommandShape.IsInUserProfile(""));
+    }
+
+    [Fact]
     public void NpmAndBunPinTheListedVersions()
     {
         foreach (var manager in new UniGetUI.PackageEngine.ManagerClasses.Manager.PackageManager[] { new Npm(), new Bun() })
@@ -116,6 +173,8 @@ public sealed class LocalCommandShapeTests
     [InlineData("", "C:\\tools", false)]
     public void DotNetToolDescribesTheScopeItsCommandPassesForEveryVerb(string scope, string toolPath, bool global)
     {
+        // A tool path outside the user's profile may be every user's once the command runs elevated.
+        bool onlyUnelevated = toolPath.Length > 0 && !LocalCommandShape.IsInUserProfile(toolPath);
         // --global installs into the user's profile, as a local tool or a tool path does: every
         // verb is asked about at user scope, not left with none.
         const string described = PackageScope.User;
@@ -129,7 +188,9 @@ public sealed class LocalCommandShapeTests
             foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
             {
                 Assert.Equal(global, manager.OperationHelper.GetParameters(package, options, operation).Contains("--global"));
-                Assert.Equal(described, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.Scope);
+                LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
+                Assert.Equal(described, shape?.Scope);
+                Assert.Equal(onlyUnelevated, shape?.UserScopeOnlyUnelevated);
             }
         }
         finally

@@ -137,11 +137,97 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
         string[] arguments = [.. startInfo.ArgumentList];
         Assert.Equal(["--piped", "--wait", "--integrity", "High", launcher, ElevatorTokenSwitchFallback.LauncherCommand], arguments[..6]);
         Assert.Equal(["winget.exe", "upgrade"], arguments[7..]);
-        Assert.Contains(
-            ElevatorTokenSwitchFallback.DecodeDelta(arguments[6]),
-            entry => entry.Name == "UNIGETUI_FALLBACK_TEST" && entry.Value == "a b&c"
-        );
+        var environment = ElevatorTokenSwitchFallback.DecodeDelta(arguments[6], out bool replace);
+        Assert.True(replace);
+        Assert.Equal([("UNIGETUI_FALLBACK_TEST", (string?)"a b&c")], environment);
     }
+
+    [WindowsFact]
+    public void TheLauncherReplacesTheEnvironmentForwardsInputAndRelaysTheExitCode()
+    {
+        string output = WriteLauncherChild();
+        Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_LEAK", "1");
+        try
+        {
+            string encoded = ElevatorTokenSwitchFallback.EncodeDelta(
+                [
+                    ("SystemRoot", Environment.GetEnvironmentVariable("SystemRoot")),
+                    ("UNIGETUI_LAUNCHER_TEST", "a b&c\"%x%^"),
+                ],
+                replace: true
+            );
+
+            int exitCode = RunLauncher(encoded, "hello-from-stdin");
+
+            Assert.Equal(7, exitCode);
+            Assert.Equal(
+                ["UNIGETUI_LAUNCHER_TEST=a b&c\"%x%^", "STDIN=hello-from-stdin"],
+                File.ReadAllLines(output)
+            );
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_LEAK", null);
+        }
+    }
+
+    [WindowsFact]
+    public void TheLauncherAppliesADeltaOnTopOfItsOwnEnvironment()
+    {
+        string output = WriteLauncherChild();
+        Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_LEAK", "1");
+        Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_KEPT", "kept");
+        try
+        {
+            string encoded = ElevatorTokenSwitchFallback.EncodeDelta(
+                [("UNIGETUI_LAUNCHER_LEAK", null), ("UNIGETUI_LAUNCHER_TEST", "value")]
+            );
+
+            Assert.Equal(7, RunLauncher(encoded, "x"));
+            Assert.Equal(
+                ["UNIGETUI_LAUNCHER_KEPT=kept", "UNIGETUI_LAUNCHER_TEST=value", "STDIN=x"],
+                File.ReadAllLines(output)
+            );
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_LEAK", null);
+            Environment.SetEnvironmentVariable("UNIGETUI_LAUNCHER_KEPT", null);
+        }
+    }
+
+    [WindowsFact]
+    public void TheLauncherReportsAProgramThatCannotStart()
+    {
+        int exitCode = ElevatorTokenSwitchFallback.RunEnvironmentLauncher(
+            [ElevatorTokenSwitchFallback.EncodeDelta([]), Path.Combine(_testRoot, "missing.exe")],
+            () => new MemoryStream(),
+            killOnClose: false
+        );
+
+        Assert.Equal(2, exitCode);
+    }
+
+    private string WriteLauncherChild()
+    {
+        Directory.CreateDirectory(_testRoot);
+        File.WriteAllLines(Path.Combine(_testRoot, "child.cmd"),
+        [
+            "@echo off",
+            "set UNIGETUI_LAUNCHER_>\"%~dp0output.txt\"",
+            "set /p LINE=",
+            "echo STDIN=%LINE%>>\"%~dp0output.txt\"",
+            "exit /b 7",
+        ]);
+        return Path.Combine(_testRoot, "output.txt");
+    }
+
+    private int RunLauncher(string encoded, string input) =>
+        ElevatorTokenSwitchFallback.RunEnvironmentLauncher(
+            [encoded, Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d", "/c", Path.Combine(_testRoot, "child.cmd")],
+            () => new MemoryStream(System.Text.Encoding.ASCII.GetBytes(input + "\r\n")),
+            killOnClose: false
+        );
 
     [WindowsFact]
     public async Task ADeniedTokenSwitchIsRetriedInPipedMode()
@@ -153,16 +239,16 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
 
         Assert.Equal(OperationStatus.Succeeded, first.Status);
         Assert.True(ElevatorTokenSwitchFallback.IsDenied);
-        Assert.Equal(["--piped tool update"], File.ReadAllLines(Path.Combine(_testRoot, "calls")));
-        Assert.Equal("--piped tool update", File.ReadAllText(arguments).Trim());
-        Assert.Contains(first.GetOutput(), line => line.Item1.Contains("[--piped] [tool] [update]"));
+        Assert.Equal(["--piped --wait tool update"], File.ReadAllLines(Path.Combine(_testRoot, "calls")));
+        Assert.Equal("--piped --wait tool update", File.ReadAllText(arguments).Trim());
+        Assert.Contains(first.GetOutput(), line => line.Item1.Contains("[--piped] [--wait] [tool] [update]"));
 
         using var second = new ElevatedOperation();
         await second.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(OperationStatus.Succeeded, second.Status);
         Assert.Equal(
-            ["--piped tool update", "--piped tool update"],
+            ["--piped --wait tool update", "--piped --wait tool update"],
             File.ReadAllLines(Path.Combine(_testRoot, "calls"))
         );
     }

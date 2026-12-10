@@ -22,6 +22,7 @@ public static partial class ElevatorTokenSwitchFallback
     private const int ElevatorErrorExitCode = 999;
     private const char SetPrefix = 'S';
     private const char UnsetPrefix = 'U';
+    private const char ReplacePrefix = 'R';
 
     private static readonly Lock _stateLock = new();
     private static bool? _denied;
@@ -80,17 +81,16 @@ public static partial class ElevatorTokenSwitchFallback
         if (!RunsWindowsElevator(startInfo) || !IsDenied)
             return false;
 
-        string flags = WrapInEnvironmentLauncher(startInfo) ? PipedFlag + " " + WaitFlag : PipedFlag;
+        WrapInEnvironmentLauncher(startInfo);
 
         if (startInfo.ArgumentList.Count > 0)
         {
-            if (flags != PipedFlag)
-                startInfo.ArgumentList.Insert(0, WaitFlag);
+            startInfo.ArgumentList.Insert(0, WaitFlag);
             startInfo.ArgumentList.Insert(0, PipedFlag);
         }
         else
         {
-            startInfo.Arguments = flags + " " + startInfo.Arguments;
+            startInfo.Arguments = $"{PipedFlag} {WaitFlag} {startInfo.Arguments}";
         }
         return true;
     }
@@ -132,10 +132,17 @@ public static partial class ElevatorTokenSwitchFallback
             return false;
         }
 
-        string encoded = EncodeDelta(ComputeDelta(startInfo.Environment, FreshUserEnvironment()));
-
-        int length = launcher.Length + LauncherCommand.Length + encoded.Length + startInfo.Arguments.Length
+        int fixedLength = launcher.Length + LauncherCommand.Length + startInfo.Arguments.Length
             + startInfo.ArgumentList.Sum(argument => argument.Length + 3);
+
+        string encoded = EncodeDelta(ComputeDelta(startInfo.Environment, null), replace: true);
+        if (fixedLength + encoded.Length > MaxCommandLineLength)
+        {
+            Logger.Warn("UniGetUI's environment is too large to pass whole, only its changes will reach the elevated process");
+            encoded = EncodeDelta(ComputeDelta(startInfo.Environment, FreshUserEnvironment()));
+        }
+
+        int length = fixedLength + encoded.Length;
         if (length > MaxCommandLineLength)
         {
             Logger.Warn(
@@ -194,9 +201,11 @@ public static partial class ElevatorTokenSwitchFallback
         return delta;
     }
 
-    internal static string EncodeDelta(IEnumerable<(string Name, string? Value)> delta)
+    internal static string EncodeDelta(IEnumerable<(string Name, string? Value)> delta, bool replace = false)
     {
         StringBuilder block = new();
+        if (replace)
+            block.Append(ReplacePrefix).Append(':').Append('\0');
         foreach (var (name, value) in delta)
         {
             if (name.Length is 0 || name.Contains('=') || name.Contains('\0') || value?.Contains('\0') is true)
@@ -213,17 +222,24 @@ public static partial class ElevatorTokenSwitchFallback
         return Convert.ToBase64String(Encoding.UTF8.GetBytes(block.ToString()));
     }
 
-    internal static List<(string Name, string? Value)> DecodeDelta(string encoded)
+    internal static List<(string Name, string? Value)> DecodeDelta(string encoded) => DecodeDelta(encoded, out _);
+
+    internal static List<(string Name, string? Value)> DecodeDelta(string encoded, out bool replace)
     {
         string block = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
         List<(string, string?)> delta = [];
+        replace = false;
         foreach (string entry in block.Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
             if (entry.Length < 2 || entry[1] != ':')
                 throw new FormatException("Malformed environment entry");
 
             string rest = entry[2..];
-            if (entry[0] == UnsetPrefix)
+            if (entry[0] == ReplacePrefix && rest.Length is 0)
+            {
+                replace = true;
+            }
+            else if (entry[0] == UnsetPrefix)
             {
                 if (rest.Length > 0)
                     delta.Add((rest, null));
@@ -294,7 +310,14 @@ public static partial class ElevatorTokenSwitchFallback
         return environment;
     }
 
-    public static int RunEnvironmentLauncher(IReadOnlyList<string> arguments)
+    public static int RunEnvironmentLauncher(IReadOnlyList<string> arguments) =>
+        RunEnvironmentLauncher(arguments, Console.OpenStandardInput, killOnClose: true);
+
+    internal static int RunEnvironmentLauncher(
+        IReadOnlyList<string> arguments,
+        Func<Stream> standardInput,
+        bool killOnClose
+    )
     {
         if (!OperatingSystem.IsWindows() || arguments.Count < 2)
         {
@@ -303,9 +326,10 @@ public static partial class ElevatorTokenSwitchFallback
         }
 
         List<(string Name, string? Value)> delta;
+        bool replace;
         try
         {
-            delta = DecodeDelta(arguments[0]);
+            delta = DecodeDelta(arguments[0], out replace);
         }
         catch (FormatException)
         {
@@ -321,6 +345,8 @@ public static partial class ElevatorTokenSwitchFallback
         };
         foreach (string argument in arguments.Skip(2))
             startInfo.ArgumentList.Add(argument);
+        if (replace)
+            startInfo.Environment.Clear();
         foreach (var (name, value) in delta)
         {
             if (value is null)
@@ -329,35 +355,40 @@ public static partial class ElevatorTokenSwitchFallback
                 startInfo.Environment[name] = value;
         }
 
-        using KillOnCloseJob? job = KillOnCloseJob.TryAssignCurrentProcess();
-
-        Process process;
+        using KillOnCloseJob? job = killOnClose ? KillOnCloseJob.TryAssignCurrentProcess() : null;
         try
         {
-            process = Process.Start(startInfo)
-                ?? throw new InvalidOperationException("The process could not be started");
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-        {
-            Console.Error.WriteLine($"Could not start {arguments[1]}: {ex.Message}");
-            return ex is Win32Exception win32 ? win32.NativeErrorCode : 1;
-        }
+            Process process;
+            try
+            {
+                process = Process.Start(startInfo)
+                    ?? throw new InvalidOperationException("The process could not be started");
+            }
+            catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+            {
+                Console.Error.WriteLine($"Could not start {arguments[1]}: {ex.Message}");
+                return ex is Win32Exception win32 ? win32.NativeErrorCode : 1;
+            }
 
-        using (process)
+            using (process)
+            {
+                Thread input = new(() => ForwardStandardInput(process, standardInput)) { IsBackground = true };
+                input.Start();
+                process.WaitForExit();
+                return process.ExitCode;
+            }
+        }
+        finally
         {
-            Thread input = new(() => ForwardStandardInput(process)) { IsBackground = true };
-            input.Start();
-            process.WaitForExit();
             job?.KeepProcessesOnClose();
-            return process.ExitCode;
         }
     }
 
-    private static void ForwardStandardInput(Process process)
+    private static void ForwardStandardInput(Process process, Func<Stream> standardInput)
     {
         try
         {
-            using Stream source = Console.OpenStandardInput();
+            using Stream source = standardInput();
             source.CopyTo(process.StandardInput.BaseStream);
         }
         catch (IOException) { }

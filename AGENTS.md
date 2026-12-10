@@ -386,14 +386,15 @@ command selects it (`UseLocalCommand`): the version it installs (`LocalTargetVer
 install's saved version if the manager honors it, an update's pinned version, otherwise unknown,
 since the manager may install a newer release than the one listed), and whatever the manager's
 helper says its command selects (`IPackageOperationHelper.DescribeLocalCommand`): WinGet's
-local-identifier retry, which names the installed entry without scope or architecture;
-PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
+local-identifier retry, which names the installed entry without scope or architecture, and the
+scope and architecture it leaves to WinGet when none is saved; PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
 for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
-`Uninstall-Module` names, and its `-AllowClobber` retry; Pip's `--break-system-packages` retry and
-its uninstall, which passes no scope; the version npm, Bun and Cargo pin, and the local name an npm
+`Uninstall-Module` names, and its `-AllowClobber` retry; Pip's `--break-system-packages` retry, and
+its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
 asked about with no scope and at each scope the request can name (Pip's machine scope is sent as
-none). Arguments a retry adds are refused, as a request the Agent
+none); an install or update that passes no architecture is asked about with none and as x86, x64
+and arm64. Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
 updates) is asked about with each source its configuration lists, under its configured name and
@@ -424,7 +425,11 @@ change.
 
 Whether an operation needs elevation here is asked of the command that would run here
 (`LocalAttemptNeedsElevation`), since some managers add it only while building that command
-(Scoop's global scope, WinGet's portable links on the local route). It is asked again before each
+(Scoop's global scope, WinGet's portable links on the local route). That command is built with the
+local route in the calling flow (`OperationRoute.Use`), which may be another run's: an uninstall
+checks the install replacing it from its own run. With delegation on, WinGet's portable links need
+elevation there whether or not the account can approve it, so a standard account keeps the Agent's
+verdict rather than losing the command aliases. It is asked again before each
 attempt of a run that went here because the Agent would not take it: an attempt retried after
 access was denied (Chocolatey) can need elevation the first one did not, and fails for a user who
 cannot approve it.
@@ -453,12 +458,15 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   elevation the account cannot approve, before its kill actions and pre-command
   (`RefusalBeforeStartAsync`) and again before each attempt; it does not run when a rule denies it.
   It is never retried without its version (WinGet's retry when no manifest matches it), which could
-  select the copy the update just installed.
+  select the copy the update just installed, and starts naming it even when an earlier uninstall
+  of that row left that retry behind. A copy whose version is unknown is not queued.
 - An install whose uninstall prerequisite removes the package first, on the Agent's route, is
   refused before that uninstall runs unless the Agent allows the installation, so a denied
   reinstall never leaves the package removed. What the uninstall changed in the overrides, as they
   stood when the install was checked (a Pip scope, elevation), is given back once it succeeds, so
-  the install runs as it was checked. An install built for the local route keeps them (Scoop's
+  the install runs as it was checked: only the fields that still hold what the uninstall left
+  (`GiveBackOwnChanges`), since another operation on the package may have changed others meanwhile.
+  An update's own uninstall-before-reinstall step gives its changes back the same way. An install built for the local route keeps them (Scoop's
   `--global` retry, for one), and each of its attempts is checked as it runs. An install that runs
   here because the Agent would not take it also keeps them, so before each attempt of its
   uninstall prerequisite, run here or through the Agent, the install is checked as it would then

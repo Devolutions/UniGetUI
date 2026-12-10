@@ -1635,6 +1635,23 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public void APrerequisiteGivesBackOnlyTheOverridesItChangedItself()
+    {
+        // The uninstall changed the scope; an update of the same package set WinGet's local
+        // identifier meanwhile, which is that update's to keep.
+        var before = new OverridenInstallationOptions();
+        var own = new OverridenInstallationOptions(scope: PackageScope.User);
+        var current = new OverridenInstallationOptions(scope: PackageScope.User) { WinGet_UseLocalIdentifier = true };
+
+        var given = PackageOperation.GiveBackOwnChanges(current, before, own);
+
+        Assert.Null(given.Scope);
+        Assert.True(given.WinGet_UseLocalIdentifier);
+        // A run that left nothing gives nothing back.
+        Assert.Equal(PackageScope.User, PackageOperation.GiveBackOwnChanges(current, before, null).Scope);
+    }
+
+    [Fact]
     public async Task ReinstallUninstallRefusesToRunThroughTheBrokerEnabledAfterQueueing()
     {
         bool originalSetting = Settings.Get(Settings.K.UseAgentBroker);

@@ -298,8 +298,11 @@ namespace UniGetUI.PackageEngine.Operations
                         // one), and each of its attempts is checked as it runs.
                         if (_overridesBeforePrerequisite is not { } before || !_builtForAgent || !RoutesThroughAgent)
                             return;
+                        // Only what the uninstall itself left: another operation on the package
+                        // (an update's WinGet retry, for one) may have changed others meanwhile.
                         lock (OverridesLock)
-                            package.OverridenOptions = GiveBackChangedOverrides(package.OverridenOptions, before);
+                            package.OverridenOptions = GiveBackOwnChanges(
+                                package.OverridenOptions, before, prerequisite._ownOverrides);
                     };
                 }
             }
@@ -332,8 +335,13 @@ namespace UniGetUI.PackageEngine.Operations
                     overridesBeforeUninstall ??= package.OverridenOptions;
                 _uninstallBeforeReinstall.OperationSucceeded += (_, _) =>
                 {
+                    // Only what the uninstall step itself left, as for an uninstall prerequisite.
                     if (overridesBeforeUninstall is { } overrides)
-                        package.OverridenOptions = overrides;
+                    {
+                        lock (OverridesLock)
+                            package.OverridenOptions = GiveBackOwnChanges(
+                                package.OverridenOptions, overrides, _uninstallBeforeReinstall._ownOverrides);
+                    }
                 };
                 _uninstallBeforeReinstall.OperationFailed += (_, _) => AdoptReinstallStepFailure();
                 _reinstallsThisAttempt = true;
@@ -2039,35 +2047,57 @@ namespace UniGetUI.PackageEngine.Operations
             return await EvaluateLocalAsync(client, local);
         }
 
+        /// <summary><paramref name="current"/> with each field that differs from <paramref name="before"/> set back to it.</summary>
         private static OverridenInstallationOptions GiveBackChangedOverrides(
             OverridenInstallationOptions current,
-            OverridenInstallationOptions before)
+            OverridenInstallationOptions before) => GiveBack(current, before, current, tracksOwn: false);
+
+        /// <summary>
+        /// <paramref name="current"/> with the fields an operation's run changed from
+        /// <paramref name="before"/> set back to it: only those that still hold what the run last
+        /// left in them (<paramref name="own"/>), since one another operation on the package changed
+        /// since is that one's. A run that left nothing gives nothing back.
+        /// </summary>
+        internal static OverridenInstallationOptions GiveBackOwnChanges(
+            OverridenInstallationOptions current,
+            OverridenInstallationOptions before,
+            OverridenInstallationOptions? own) =>
+            own is { } mine ? GiveBack(current, before, mine, tracksOwn: true) : current;
+
+        private static OverridenInstallationOptions GiveBack(
+            OverridenInstallationOptions current,
+            OverridenInstallationOptions before,
+            OverridenInstallationOptions mine,
+            bool tracksOwn)
         {
-            if (current.Scope != before.Scope)
+            bool GivesBack<T>(T now, T was, T left) =>
+                !EqualityComparer<T>.Default.Equals(now, was)
+                && (!tracksOwn || EqualityComparer<T>.Default.Equals(now, left));
+            if (GivesBack(current.Scope, before.Scope, mine.Scope))
                 current.Scope = before.Scope;
-            if (current.RunAsAdministrator != before.RunAsAdministrator)
+            if (GivesBack(current.RunAsAdministrator, before.RunAsAdministrator, mine.RunAsAdministrator))
                 current.RunAsAdministrator = before.RunAsAdministrator;
-            if (current.PowerShell_DoNotSetScopeParameter != before.PowerShell_DoNotSetScopeParameter)
+            if (GivesBack(current.PowerShell_DoNotSetScopeParameter, before.PowerShell_DoNotSetScopeParameter, mine.PowerShell_DoNotSetScopeParameter))
                 current.PowerShell_DoNotSetScopeParameter = before.PowerShell_DoNotSetScopeParameter;
-            if (current.PowerShell_AllowClobber != before.PowerShell_AllowClobber)
+            if (GivesBack(current.PowerShell_AllowClobber, before.PowerShell_AllowClobber, mine.PowerShell_AllowClobber))
                 current.PowerShell_AllowClobber = before.PowerShell_AllowClobber;
-            if (current.PowerShell_UpdateThroughInstall != before.PowerShell_UpdateThroughInstall)
+            if (GivesBack(current.PowerShell_UpdateThroughInstall, before.PowerShell_UpdateThroughInstall, mine.PowerShell_UpdateThroughInstall))
                 current.PowerShell_UpdateThroughInstall = before.PowerShell_UpdateThroughInstall;
-            if (current.WinGet_SpecifyVersion != before.WinGet_SpecifyVersion)
+            if (GivesBack(current.WinGet_SpecifyVersion, before.WinGet_SpecifyVersion, mine.WinGet_SpecifyVersion))
                 current.WinGet_SpecifyVersion = before.WinGet_SpecifyVersion;
-            if (current.Pip_BreakSystemPackages != before.Pip_BreakSystemPackages)
+            if (GivesBack(current.Pip_BreakSystemPackages, before.Pip_BreakSystemPackages, mine.Pip_BreakSystemPackages))
                 current.Pip_BreakSystemPackages = before.Pip_BreakSystemPackages;
-            if (current.Uv_PythonRequest != before.Uv_PythonRequest)
+            if (GivesBack(current.Uv_PythonRequest, before.Uv_PythonRequest, mine.Uv_PythonRequest))
                 current.Uv_PythonRequest = before.Uv_PythonRequest;
-            if (current.Uv_ManagedPython != before.Uv_ManagedPython)
+            if (GivesBack(current.Uv_ManagedPython, before.Uv_ManagedPython, mine.Uv_ManagedPython))
                 current.Uv_ManagedPython = before.Uv_ManagedPython;
-            if (current.Uv_NoPythonDownloads != before.Uv_NoPythonDownloads)
+            if (GivesBack(current.Uv_NoPythonDownloads, before.Uv_NoPythonDownloads, mine.Uv_NoPythonDownloads))
                 current.Uv_NoPythonDownloads = before.Uv_NoPythonDownloads;
-            if (current.WinGet_DropArchAndScope != before.WinGet_DropArchAndScope)
+            if (GivesBack(current.WinGet_DropArchAndScope, before.WinGet_DropArchAndScope, mine.WinGet_DropArchAndScope))
                 current.WinGet_DropArchAndScope = before.WinGet_DropArchAndScope;
-            if (current.WinGet_UseLocalIdentifier != before.WinGet_UseLocalIdentifier)
+            if (GivesBack(current.WinGet_UseLocalIdentifier, before.WinGet_UseLocalIdentifier, mine.WinGet_UseLocalIdentifier))
                 current.WinGet_UseLocalIdentifier = before.WinGet_UseLocalIdentifier;
-            if (current.PinUpdateToNewVersion != before.PinUpdateToNewVersion)
+            if (GivesBack(current.PinUpdateToNewVersion, before.PinUpdateToNewVersion, mine.PinUpdateToNewVersion))
                 current.PinUpdateToNewVersion = before.PinUpdateToNewVersion;
             return current;
         }

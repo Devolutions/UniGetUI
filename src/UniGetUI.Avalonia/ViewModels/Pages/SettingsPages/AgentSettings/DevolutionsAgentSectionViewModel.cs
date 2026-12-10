@@ -249,7 +249,9 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
             {
                 PolicyManagementState.Active when snapshot.Policy is { } policy => (
                     title,
-                    CoreTools.Translate("Package policy: {0}, with {1} rules", policy.Metadata.Id, policy.Rules.Count)),
+                    policy.Rules.Count == 1
+                        ? CoreTools.Translate("Package policy: {0}, with 1 rule", policy.Metadata.Id)
+                        : CoreTools.Translate("Package policy: {0}, with {1} rules", policy.Metadata.Id, policy.Rules.Count)),
                 PolicyManagementState.Missing => (
                     title,
                     CoreTools.Translate("It has no package policy yet.")),

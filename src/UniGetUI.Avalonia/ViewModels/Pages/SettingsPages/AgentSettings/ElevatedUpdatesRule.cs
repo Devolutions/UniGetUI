@@ -47,9 +47,10 @@ public sealed record ElevatedUpdatesInspection(
 }
 
 /// <summary>
-/// The one policy rule behind the "update installed apps without administrator prompts" setting.
-/// The setting stores nothing of its own: it is on exactly when this rule is in the active policy
-/// and enabled, so it can never disagree with the policy, and turning it off removes only this rule.
+/// The policy rule UniGetUI manages for the "update installed apps without administrator prompts"
+/// setting, and the inspection of what else in the policy allows or blocks those updates. The
+/// setting stores nothing of its own: whether it is on is <see cref="ElevatedUpdatesStatus.IsOn"/>,
+/// read from the policy and delegation each time, and turning it off removes only this rule.
 /// </summary>
 public static class ElevatedUpdatesRule
 {

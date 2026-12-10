@@ -3174,6 +3174,7 @@
   "Devolutions Agent could not report its package policy": "Devolutions Agent could not report its package policy",
   "The package policy could not be changed: {0}": "The package policy could not be changed: {0}",
   "Devolutions Agent is running": "Devolutions Agent is running",
+  "Package policy: {0}, with 1 rule": "Package policy: {0}, with 1 rule",
   "Package policy: {0}, with {1} rules": "Package policy: {0}, with {1} rules",
   "It has no package policy yet.": "It has no package policy yet.",
   "Its package policy is invalid. Open the policy to see why.": "Its package policy is invalid. Open the policy to see why.",

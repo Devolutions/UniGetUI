@@ -546,7 +546,8 @@ prompt). When someone changed the policy meanwhile, including a write that anoth
 superseded right after it was saved, it reads the policy again once and reports the change as
 applied only if that policy already has it; it never writes a second time, since each write starts
 its own elevated helper and so its own prompt. Turning it off removes the managed rule only,
-and turns `UseAgentBroker` off when no enabled Allow rule is left; a rule the administrator wrote
+and turns `UseAgentBroker` off when no enabled Allow rule is left, unless the policy's default
+decision is Allow, which still lets the Agent run other operations; a rule the administrator wrote
 is never touched. On a standard account, delegation also means that installs and uninstalls that
 need administrator rights and that no rule allows are refused instead of prompting (those that need
 none still run here), which the description says, and the tip confirms in a dialog before

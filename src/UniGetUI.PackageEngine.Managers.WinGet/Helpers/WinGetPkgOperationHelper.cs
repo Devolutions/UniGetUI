@@ -39,6 +39,8 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
     }
 
     // The local identifier retry selects the installed entry, without scope or architecture.
+    // Without --scope or --architecture, WinGet picks the installer itself, at either scope and
+    // for any architecture the machine runs.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -46,9 +48,19 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
     {
         string? localIdentifier = operation is not OperationType.Install ? GetSelectedLocalIdentifier(package) : null;
         bool drops = DropsArchAndScope(package, operation);
-        return localIdentifier is null && !drops
+        bool noScope = GetEffectiveScope(package, options, operation) is null;
+        // Only installs and updates pass an architecture.
+        bool noArchitecture = operation is not OperationType.Uninstall
+            && GetEffectiveArchitecture(package, options, operation: operation) is null;
+        return localIdentifier is null && !drops && !noScope && !noArchitecture
             ? null
-            : new LocalCommandShape { PackageId = localIdentifier, DropsArchitectureAndScope = drops };
+            : new LocalCommandShape
+            {
+                PackageId = localIdentifier,
+                DropsArchitectureAndScope = drops,
+                PassesNoScope = noScope,
+                PassesNoArchitecture = noArchitecture,
+            };
     }
 
     private static string? GetSelectedLocalIdentifier(IPackage package) =>
@@ -539,12 +551,21 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
 
         try
         {
+            // With delegation on, a run here instead of through the Agent needs elevation for the
+            // links whether or not this account can approve it: one that cannot then keeps the
+            // Agent's verdict, rather than running unelevated and losing the command aliases.
+            Func<bool> canElevate =
+                OperationRoute.ThroughAgent is false
+                && Settings.Get(Settings.K.UseAgentBroker)
+                && !package.Source.IsVirtualManager
+                    ? () => true
+                    : CanElevateAsCurrentAccount;
             if (
                 !PortableUpdateNeedsElevation(
                     portableEntry,
                     FindPortableLinksDirectory,
                     CanCreateSymlinksIn,
-                    CanElevateAsCurrentAccount
+                    canElevate
                 )
             )
                 return;

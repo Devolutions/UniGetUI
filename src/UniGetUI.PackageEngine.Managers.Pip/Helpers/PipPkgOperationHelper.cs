@@ -9,25 +9,31 @@ namespace UniGetUI.PackageEngine.Managers.PipManager;
 
 internal sealed class PipPkgOperationHelper : BasePkgOperationHelper
 {
-    // The retry after externally-managed-environment adds --break-system-packages, and pip
-    // uninstall takes no --user: it removes the copy it finds, whatever the saved scope.
+    // The retry after externally-managed-environment adds --break-system-packages. pip
+    // uninstall takes no --user: it removes the copy it finds, whatever the saved scope. An
+    // install or update without --user leaves the scope to pip, which falls back to the user
+    // site when the system one cannot be written.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
         OperationType operation)
     {
-        bool uninstall = operation is OperationType.Uninstall;
-        if (!uninstall && !package.OverridenOptions.Pip_BreakSystemPackages)
+        bool passesNoScope = operation is OperationType.Uninstall || !PassesUser(package, options);
+        if (!passesNoScope && !package.OverridenOptions.Pip_BreakSystemPackages)
             return null;
         return new LocalCommandShape
         {
-            PassesNoScope = uninstall,
+            PassesNoScope = passesNoScope,
             AddedArguments = package.OverridenOptions.Pip_BreakSystemPackages ? ["--break-system-packages"] : [],
         };
     }
 
     public PipPkgOperationHelper(Pip manager)
         : base(manager) { }
+
+    private static bool PassesUser(IPackage package, InstallOptions options) =>
+        package.OverridenOptions.Scope == PackageScope.User
+        || (package.OverridenOptions.Scope is null && options.InstallationScope == PackageScope.User);
 
     protected override IReadOnlyList<string> _getOperationParameters(
         IPackage package,
@@ -63,13 +69,7 @@ internal sealed class PipPkgOperationHelper : BasePkgOperationHelper
             if (options.PreRelease)
                 parameters.Add("--pre");
 
-            if (
-                package.OverridenOptions.Scope == PackageScope.User
-                || (
-                    package.OverridenOptions.Scope is null
-                    && options.InstallationScope == PackageScope.User
-                )
-            )
+            if (PassesUser(package, options))
                 parameters.Add("--user");
         }
 

@@ -20,6 +20,7 @@ using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Structs;
 using UniGetUI.PackageOperations;
+using BrokerArchitecture = Devolutions.Now.Policy.Api.Architecture;
 using BrokerClient = Devolutions.Now.Policy.Client.BrokerClient;
 using BrokerClientErrorKind = Devolutions.Now.Policy.Client.BrokerClientErrorKind;
 using BrokerClientException = Devolutions.Now.Policy.Client.BrokerClientException;
@@ -306,8 +307,11 @@ namespace UniGetUI.PackageEngine.Operations
                         // one), and each of its attempts is checked as it runs.
                         if (_overridesBeforePrerequisite is not { } before || !_builtForAgent || !RoutesThroughAgent)
                             return;
+                        // Only what the uninstall itself left: another operation on the package
+                        // (an update's WinGet retry, for one) may have changed others meanwhile.
                         lock (OverridesLock)
-                            package.OverridenOptions = GiveBackChangedOverrides(package.OverridenOptions, before);
+                            package.OverridenOptions = GiveBackOwnChanges(
+                                package.OverridenOptions, before, prerequisite._ownOverrides);
                     };
                 }
             }
@@ -340,8 +344,13 @@ namespace UniGetUI.PackageEngine.Operations
                     overridesBeforeUninstall ??= package.OverridenOptions;
                 _uninstallBeforeReinstall.OperationSucceeded += (_, _) =>
                 {
+                    // Only what the uninstall step itself left, as for an uninstall prerequisite.
                     if (overridesBeforeUninstall is { } overrides)
-                        package.OverridenOptions = overrides;
+                    {
+                        lock (OverridesLock)
+                            package.OverridenOptions = GiveBackOwnChanges(
+                                package.OverridenOptions, overrides, _uninstallBeforeReinstall._ownOverrides);
+                    }
                 };
                 _uninstallBeforeReinstall.OperationFailed += (_, _) => AdoptReinstallStepFailure();
                 _reinstallsThisAttempt = true;
@@ -814,7 +823,19 @@ namespace UniGetUI.PackageEngine.Operations
             _runHeldToPolicy = OperationRoute.BeginPolicyHold();
             // Under the lock: a probe of another operation sets and gives back overrides under it.
             lock (OverridesLock)
+            {
+                // An uninstall-previous step names the superseded version from its first attempt:
+                // an earlier uninstall of that row may have left WinGet's retry without it, which
+                // could select the copy the update just installed.
+                if (KeepsLocalRoute && CommandRole is OperationType.Uninstall
+                    && Package.OverridenOptions.WinGet_SpecifyVersion is false)
+                {
+                    var overrides = Package.OverridenOptions;
+                    overrides.WinGet_SpecifyVersion = null;
+                    Package.OverridenOptions = overrides;
+                }
                 _overridesAtRunStart = Package.OverridenOptions;
+            }
             base.OnRunStarting();
         }
 
@@ -1056,7 +1077,7 @@ namespace UniGetUI.PackageEngine.Operations
                 if (local.Request is not { } localRequest)
                     return null;
                 string localKey = LocalKey(local, elevatedHere);
-                if ((local.Sources is not null || local.OtherScopes is not null
+                if ((local.Sources is not null || local.OtherScopes is not null || local.OtherArchitectures is not null
                         || PolicyRequestKey(localRequest, elevatedHere) != PolicyRequestKey(request, agent.Elevated))
                     && !LetsItRunHere(await EvaluateLocalAsync(local, elevatedHere)))
                     return null;
@@ -1790,16 +1811,12 @@ namespace UniGetUI.PackageEngine.Operations
                 if (RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself)
                     return true;
 
-                bool? route = _runRoute?.Value;
-                _runRoute?.Value = false;
-                try
+                // In the calling flow, which may be another run's: an uninstall checks the install
+                // replacing it from its own run, whose route the helpers would otherwise read.
+                using (OperationRoute.Use(false))
                 {
                     Package.Manager.OperationHelper.GetParameters(Package, Options, CommandRole);
                     NoteOwnOverrides();
-                }
-                finally
-                {
-                    _runRoute?.Value = route;
                 }
                 return RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
             }
@@ -1821,6 +1838,8 @@ namespace UniGetUI.PackageEngine.Operations
                 // Helpers keep what an attempt they build commands for needs afterwards (WinGet's
                 // installer trust); this command never runs, and another operation's might.
                 using var probing = OperationRoute.BeginProbe();
+                // The local route, whatever run the calling flow belongs to (see LocalAttemptNeedsElevation).
+                using var local = OperationRoute.Use(false);
                 try
                 {
                     bool needsElevation = LocalAttemptNeedsElevation();
@@ -1842,7 +1861,8 @@ namespace UniGetUI.PackageEngine.Operations
             Exception? Error,
             IReadOnlyList<LocalCommandSource>? Sources = null,
             Func<CancellationToken, IReadOnlyList<LocalCommandSource>>? ListSources = null,
-            IReadOnlyList<BrokerScope>? OtherScopes = null);
+            IReadOnlyList<BrokerScope>? OtherScopes = null,
+            IReadOnlyList<BrokerArchitecture>? OtherArchitectures = null);
 
         /// <summary>
         /// Lists the sources a local request's command may use, which runs the package manager:
@@ -1916,7 +1936,8 @@ namespace UniGetUI.PackageEngine.Operations
             + (local.Sources is { } sources
                 ? "\u001d" + string.Join('\u001e', sources.Select(source => source.Name + "\u001c" + source.Url))
                 : "")
-            + (local.OtherScopes is { } scopes ? "\u001b" + string.Join('\u001e', scopes) : "");
+            + (local.OtherScopes is { } scopes ? "\u001b" + string.Join('\u001e', scopes) : "")
+            + (local.OtherArchitectures is { } architectures ? "\u001a" + string.Join('\u001e', architectures) : "");
 
         private LocalPolicyRequest BuildLocalPolicyRequest()
         {
@@ -1925,7 +1946,11 @@ namespace UniGetUI.PackageEngine.Operations
                 PackageOperationRequest request = BuildPolicyRequest();
                 UseLocalCommand(request, out LocalCommandShape? shape);
                 return new LocalPolicyRequest(
-                    request, null, ListSources: shape?.AnySourceOf, OtherScopes: ScopesLeftToTheManager(request, shape));
+                    request,
+                    null,
+                    ListSources: shape?.AnySourceOf,
+                    OtherScopes: ScopesLeftToTheManager(request, shape),
+                    OtherArchitectures: ArchitecturesLeftToTheManager(request, shape));
             }
             catch (Exception ex) when (ex is BrokerRequestValidationException or InvalidOperationException)
             {
@@ -1954,16 +1979,33 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         /// <summary>
+        /// The architectures the policy is also asked about when the local command of an install or
+        /// update passes none: the package manager then picks the installer (WinGet, after its
+        /// retry without architecture and scope, or when none is saved), so a rule against any of
+        /// them must be asked. Null when it passes one.
+        /// </summary>
+        private static IReadOnlyList<BrokerArchitecture>? ArchitecturesLeftToTheManager(
+            PackageOperationRequest request, LocalCommandShape? shape)
+        {
+            if (shape is not { PassesNoArchitecture: true } and not { DropsArchitectureAndScope: true }
+                || request.Operation is Devolutions.Now.Policy.Api.Operation.Uninstall
+                || request.Package.Architecture is not null)
+                return null;
+            return [BrokerArchitecture.X86, BrokerArchitecture.X64, BrokerArchitecture.Arm64];
+        }
+
+        /// <summary>
         /// Asks the policy about a local request: as built, and, when its command may take the
-        /// package from any configured source or leaves the scope to the package manager, as if
-        /// from each of those sources at each of those scopes. Returns the first decision that
-        /// does not let it run here, else the last one.
+        /// package from any configured source or leaves the scope or the architecture to the
+        /// package manager, as if from each of those sources at each of those scopes and
+        /// architectures. Returns the first decision that does not let it run here, else the last one.
         /// </summary>
         private async Task<BrokerDecisionInfo> EvaluateLocalAsync(BrokerClient client, LocalPolicyRequest local)
         {
             PackageOperationRequest request = local.Request!;
             BrokerDecisionInfo decision = (await client.Evaluate(request, CancellationToken)).Decision;
-            if ((local.Sources is null && local.OtherScopes is null) || !LetsItRunHere(decision))
+            if ((local.Sources is null && local.OtherScopes is null && local.OtherArchitectures is null)
+                || !LetsItRunHere(decision))
                 return decision;
 
             (string? Name, string? Url) named = (request.Source.Name, request.Source.Url);
@@ -1972,21 +2014,29 @@ namespace UniGetUI.PackageEngine.Operations
             List<(string? Name, string? Url)> sources =
                 [named, .. (local.Sources ?? []).Select(source => ((string?)source.Name, sendsUrl ? source.Url : null))];
             List<BrokerScope?> scopes = [passed, .. (local.OtherScopes ?? []).Select(scope => (BrokerScope?)scope)];
+            BrokerArchitecture? passedArchitecture = request.Package.Architecture;
+            List<BrokerArchitecture?> architectures =
+                [passedArchitecture, .. (local.OtherArchitectures ?? []).Select(architecture => (BrokerArchitecture?)architecture)];
             try
             {
-                foreach (BrokerScope? scope in scopes)
+                foreach (BrokerArchitecture? architecture in architectures)
                 {
-                    foreach ((string? name, string? url) in sources)
+                    foreach (BrokerScope? scope in scopes)
                     {
-                        // Asked above.
-                        if (scope == passed && name == named.Name && url == named.Url)
-                            continue;
-                        request.Options.Scope = scope;
-                        request.Source.Name = name;
-                        request.Source.Url = url;
-                        decision = (await client.Evaluate(request, CancellationToken)).Decision;
-                        if (!LetsItRunHere(decision))
-                            return decision;
+                        foreach ((string? name, string? url) in sources)
+                        {
+                            // Asked above.
+                            if (architecture == passedArchitecture && scope == passed
+                                && name == named.Name && url == named.Url)
+                                continue;
+                            request.Package.Architecture = architecture;
+                            request.Options.Scope = scope;
+                            request.Source.Name = name;
+                            request.Source.Url = url;
+                            decision = (await client.Evaluate(request, CancellationToken)).Decision;
+                            if (!LetsItRunHere(decision))
+                                return decision;
+                        }
                     }
                 }
             }
@@ -1994,6 +2044,7 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 (request.Source.Name, request.Source.Url) = named;
                 request.Options.Scope = passed;
+                request.Package.Architecture = passedArchitecture;
             }
             return decision;
         }
@@ -2005,35 +2056,57 @@ namespace UniGetUI.PackageEngine.Operations
             return await EvaluateLocalAsync(client, local);
         }
 
+        /// <summary><paramref name="current"/> with each field that differs from <paramref name="before"/> set back to it.</summary>
         private static OverridenInstallationOptions GiveBackChangedOverrides(
             OverridenInstallationOptions current,
-            OverridenInstallationOptions before)
+            OverridenInstallationOptions before) => GiveBack(current, before, current, tracksOwn: false);
+
+        /// <summary>
+        /// <paramref name="current"/> with the fields an operation's run changed from
+        /// <paramref name="before"/> set back to it: only those that still hold what the run last
+        /// left in them (<paramref name="own"/>), since one another operation on the package changed
+        /// since is that one's. A run that left nothing gives nothing back.
+        /// </summary>
+        internal static OverridenInstallationOptions GiveBackOwnChanges(
+            OverridenInstallationOptions current,
+            OverridenInstallationOptions before,
+            OverridenInstallationOptions? own) =>
+            own is { } mine ? GiveBack(current, before, mine, tracksOwn: true) : current;
+
+        private static OverridenInstallationOptions GiveBack(
+            OverridenInstallationOptions current,
+            OverridenInstallationOptions before,
+            OverridenInstallationOptions mine,
+            bool tracksOwn)
         {
-            if (current.Scope != before.Scope)
+            bool GivesBack<T>(T now, T was, T left) =>
+                !EqualityComparer<T>.Default.Equals(now, was)
+                && (!tracksOwn || EqualityComparer<T>.Default.Equals(now, left));
+            if (GivesBack(current.Scope, before.Scope, mine.Scope))
                 current.Scope = before.Scope;
-            if (current.RunAsAdministrator != before.RunAsAdministrator)
+            if (GivesBack(current.RunAsAdministrator, before.RunAsAdministrator, mine.RunAsAdministrator))
                 current.RunAsAdministrator = before.RunAsAdministrator;
-            if (current.PowerShell_DoNotSetScopeParameter != before.PowerShell_DoNotSetScopeParameter)
+            if (GivesBack(current.PowerShell_DoNotSetScopeParameter, before.PowerShell_DoNotSetScopeParameter, mine.PowerShell_DoNotSetScopeParameter))
                 current.PowerShell_DoNotSetScopeParameter = before.PowerShell_DoNotSetScopeParameter;
-            if (current.PowerShell_AllowClobber != before.PowerShell_AllowClobber)
+            if (GivesBack(current.PowerShell_AllowClobber, before.PowerShell_AllowClobber, mine.PowerShell_AllowClobber))
                 current.PowerShell_AllowClobber = before.PowerShell_AllowClobber;
-            if (current.PowerShell_UpdateThroughInstall != before.PowerShell_UpdateThroughInstall)
+            if (GivesBack(current.PowerShell_UpdateThroughInstall, before.PowerShell_UpdateThroughInstall, mine.PowerShell_UpdateThroughInstall))
                 current.PowerShell_UpdateThroughInstall = before.PowerShell_UpdateThroughInstall;
-            if (current.WinGet_SpecifyVersion != before.WinGet_SpecifyVersion)
+            if (GivesBack(current.WinGet_SpecifyVersion, before.WinGet_SpecifyVersion, mine.WinGet_SpecifyVersion))
                 current.WinGet_SpecifyVersion = before.WinGet_SpecifyVersion;
-            if (current.Pip_BreakSystemPackages != before.Pip_BreakSystemPackages)
+            if (GivesBack(current.Pip_BreakSystemPackages, before.Pip_BreakSystemPackages, mine.Pip_BreakSystemPackages))
                 current.Pip_BreakSystemPackages = before.Pip_BreakSystemPackages;
-            if (current.Uv_PythonRequest != before.Uv_PythonRequest)
+            if (GivesBack(current.Uv_PythonRequest, before.Uv_PythonRequest, mine.Uv_PythonRequest))
                 current.Uv_PythonRequest = before.Uv_PythonRequest;
-            if (current.Uv_ManagedPython != before.Uv_ManagedPython)
+            if (GivesBack(current.Uv_ManagedPython, before.Uv_ManagedPython, mine.Uv_ManagedPython))
                 current.Uv_ManagedPython = before.Uv_ManagedPython;
-            if (current.Uv_NoPythonDownloads != before.Uv_NoPythonDownloads)
+            if (GivesBack(current.Uv_NoPythonDownloads, before.Uv_NoPythonDownloads, mine.Uv_NoPythonDownloads))
                 current.Uv_NoPythonDownloads = before.Uv_NoPythonDownloads;
-            if (current.WinGet_DropArchAndScope != before.WinGet_DropArchAndScope)
+            if (GivesBack(current.WinGet_DropArchAndScope, before.WinGet_DropArchAndScope, mine.WinGet_DropArchAndScope))
                 current.WinGet_DropArchAndScope = before.WinGet_DropArchAndScope;
-            if (current.WinGet_UseLocalIdentifier != before.WinGet_UseLocalIdentifier)
+            if (GivesBack(current.WinGet_UseLocalIdentifier, before.WinGet_UseLocalIdentifier, mine.WinGet_UseLocalIdentifier))
                 current.WinGet_UseLocalIdentifier = before.WinGet_UseLocalIdentifier;
-            if (current.PinUpdateToNewVersion != before.PinUpdateToNewVersion)
+            if (GivesBack(current.PinUpdateToNewVersion, before.PinUpdateToNewVersion, mine.PinUpdateToNewVersion))
                 current.PinUpdateToNewVersion = before.PinUpdateToNewVersion;
             return current;
         }
@@ -3529,8 +3602,11 @@ namespace UniGetUI.PackageEngine.Operations
                         : package.OverridenOptions.Scope;
 
                 bool reinstalls = ReinstallsOnUpdate(package, opts, role, brokered);
+                // A copy whose version is unknown cannot be told from the one the update installs,
+                // and an uninstall of it cannot name the version it removes.
                 var matches = InstalledPackagesLoader.Instance.Packages.Where(p =>
                     p.IsSamePackageAs(package)
+                    && p.VersionString != "Unknown"
                     && !(reinstalls && p.VersionString == package.VersionString)
                     && (
                         string.IsNullOrEmpty(p.OverridenOptions.Scope)

@@ -124,7 +124,12 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
         // Without it Uninstall-Module removes the newest copy, which, after an update that keeps
         // the old one side by side, is the version just installed rather than the one listed.
         if (operation is OperationType.Uninstall && UninstalledVersion(package) is { } version)
+        {
             parameters.AddRange(["-RequiredVersion", version]);
+            // Uninstall-Module refuses a pre-release -RequiredVersion without it.
+            if (version.Contains('-'))
+                parameters.Add("-AllowPrerelease");
+        }
 
         if (usesInstallVerb)
         {

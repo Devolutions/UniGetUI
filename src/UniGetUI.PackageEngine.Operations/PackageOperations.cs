@@ -806,7 +806,19 @@ namespace UniGetUI.PackageEngine.Operations
             _runHeldToPolicy = OperationRoute.BeginPolicyHold();
             // Under the lock: a probe of another operation sets and gives back overrides under it.
             lock (OverridesLock)
+            {
+                // An uninstall-previous step names the superseded version from its first attempt:
+                // an earlier uninstall of that row may have left WinGet's retry without it, which
+                // could select the copy the update just installed.
+                if (KeepsLocalRoute && CommandRole is OperationType.Uninstall
+                    && Package.OverridenOptions.WinGet_SpecifyVersion is false)
+                {
+                    var overrides = Package.OverridenOptions;
+                    overrides.WinGet_SpecifyVersion = null;
+                    Package.OverridenOptions = overrides;
+                }
                 _overridesAtRunStart = Package.OverridenOptions;
+            }
             base.OnRunStarting();
         }
 
@@ -3458,8 +3470,11 @@ namespace UniGetUI.PackageEngine.Operations
                         : package.OverridenOptions.Scope;
 
                 bool reinstalls = ReinstallsOnUpdate(package, opts, role, brokered);
+                // A copy whose version is unknown cannot be told from the one the update installs,
+                // and an uninstall of it cannot name the version it removes.
                 var matches = InstalledPackagesLoader.Instance.Packages.Where(p =>
                     p.IsSamePackageAs(package)
+                    && p.VersionString != "Unknown"
                     && !(reinstalls && p.VersionString == package.VersionString)
                     && (
                         string.IsNullOrEmpty(p.OverridenOptions.Scope)

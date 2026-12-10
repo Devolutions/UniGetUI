@@ -2347,6 +2347,68 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task UpdateOperationDoesNotQueueACopyWhoseVersionIsUnknown()
+    {
+        var manager = CreateManager();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Tool")
+            .WithVersion("2.0.0")
+            .WithNewVersion("3.0.0")
+            .Build();
+        InitializeLoaders();
+        await InstalledPackagesLoader.Instance.AddForeign(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").WithVersion("Unknown").Build()
+        );
+
+        using var operation = new UpdatePackageOperation(
+            package,
+            new InstallOptions { UninstallPreviousVersionsOnUpdate = true }
+        );
+
+        Assert.Empty(GetInnerOperations(operation, "PostOperations"));
+    }
+
+    [Fact]
+    public async Task AnUninstallPreviousStepNamesTheVersionAnEarlierUninstallDropped()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // An earlier uninstall of the row retried without its version; the step names it again.
+        var seen = new List<bool?>();
+        var manager = new PackageManagerBuilder()
+            .WithName($"CleanupManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper =>
+            {
+                helper.ParametersFactory = (package, _, _) =>
+                {
+                    seen.Add(package.OverridenOptions.WinGet_SpecifyVersion);
+                    return ["echo", "uninstall"];
+                };
+                helper.ResultFactory = (_, _, _, _) => OperationVeredict.Success;
+            })
+            .Build();
+        var row = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").WithVersion("1.0.0").Build();
+        row.OverridenOptions.WinGet_SpecifyVersion = false;
+        InitializeLoaders();
+        using var step = new UninstallPackageOperation(row, new InstallOptions(), IgnoreParallelInstalls: true)
+        {
+            KeepsLocalRoute = true,
+        };
+
+        await step.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Succeeded, step.Status);
+        Assert.DoesNotContain(false, seen);
+    }
+
+    [Fact]
     public void UninstallOperationBuildsPreAndPostCommandsForUninstallPath()
     {
         var package = CreatePackage();

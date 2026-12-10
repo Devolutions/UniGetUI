@@ -187,6 +187,19 @@ public sealed class LocalCommandShapeTests
         Assert.Equal("1.2.0", manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.Version);
     }
 
+    [Theory]
+    [InlineData("3.0.0-beta10", true)]
+    [InlineData("3.0.0", false)]
+    public void PowerShellUninstallOfAPreReleaseAllowsIt(string version, bool allowsPrerelease)
+    {
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion(version).Build();
+
+        var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Uninstall);
+
+        Assert.Equal(allowsPrerelease, parameters.Contains("-AllowPrerelease"));
+    }
+
     [Fact]
     public void ChocolateyInstallsMayUseEveryConfiguredSource()
     {

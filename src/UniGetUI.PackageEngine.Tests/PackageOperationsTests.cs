@@ -5826,10 +5826,10 @@ public sealed class PackageOperationsTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task AnElevatedCommandIntoAFolderNotKnownToBeTheUsersIsAskedAboutAtEveryScope(bool elevated)
+    public async Task ACommandIntoAFolderNotKnownToBeTheUsersIsAskedAboutAtEveryScope(bool elevated)
     {
-        // A tool path or global prefix outside the user's profile may be every user's once the
-        // command runs elevated: a rule against machine scope must be asked about too.
+        // A tool path or global prefix outside the user's profile may be every user's, elevated
+        // or not: a rule against machine scope must be asked about too.
         PackageOperation.ProcessElevationForTests = () => false;
         try
         {
@@ -5839,12 +5839,10 @@ public sealed class PackageOperationsTests
                 transport,
                 userCanApproveElevation: true,
                 elevated: elevated,
-                describe: _ => new LocalCommandShape { Scope = PackageScope.User, UserScopeOnlyUnelevated = true });
+                describe: _ => new LocalCommandShape { PassesNoScope = true });
 
             Assert.True(result.RanLocally);
-            Assert.Equal(
-                elevated,
-                transport.EvaluatedRequests.Any(request => request.Options?.Scope is Devolutions.Now.Policy.Api.Scope.Machine));
+            Assert.Contains(transport.EvaluatedRequests, request => request.Options?.Scope is Devolutions.Now.Policy.Api.Scope.Machine);
             Assert.Contains(transport.EvaluatedRequests, request => request.Options?.Scope is Devolutions.Now.Policy.Api.Scope.User);
         }
         finally

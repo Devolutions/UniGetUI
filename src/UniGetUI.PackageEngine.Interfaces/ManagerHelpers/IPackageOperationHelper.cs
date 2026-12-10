@@ -154,16 +154,6 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         public IReadOnlyList<string> AddedArguments { get; init; } = [];
 
         /// <summary>
-        /// Whether <see cref="Scope"/> holds only for a command that runs unelevated: it installs
-        /// into a folder whose location UniGetUI does not know (npm's global prefix, which npm's
-        /// configuration chooses and which defaults to the user's own folder), and which an
-        /// elevated command may share with every user. An elevated command is then asked about as
-        /// passing no scope, at each scope the request can name. A folder known not to be the
-        /// user's is described that way whatever the elevation (<see cref="PassesNoScope"/>).
-        /// </summary>
-        public bool UserScopeOnlyUnelevated { get; init; }
-
-        /// <summary>
         /// Whether <paramref name="path"/> is known to be in the current user's profile folder:
         /// inside it, and reached through no link (symbolic link or junction), the profile folder
         /// itself included, since a link can lead to a folder every user shares.
@@ -174,10 +164,12 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// <summary>
         /// Whether <paramref name="path"/> is inside <paramref name="folder"/> and reached through
         /// no link from <paramref name="folder"/> down. Components that do not exist yet hold no link.
+        /// A path with a parent-directory component is not known to be: normalizing it would drop
+        /// the link before it (<c>profile/link/..</c>), which the program given the path follows.
         /// </summary>
         public static bool IsInFolder(string path, string folder)
         {
-            if (folder.Length == 0 || path.Length == 0)
+            if (folder.Length == 0 || path.Length == 0 || HasParentComponent(path))
                 return false;
             try
             {
@@ -207,6 +199,9 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
                 return false;
             }
         }
+
+        private static bool HasParentComponent(string path) =>
+            path.Split(['/', '\\']).Any(component => component == "..");
 
         private static bool IsLink(string path)
         {

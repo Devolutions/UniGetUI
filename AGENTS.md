@@ -548,8 +548,10 @@ none still run here), which the description and the tip say.
   (`AgentPolicyDeniesElevatedUpdateAsync`), asked about as the next update would send it: without
   what a retry of the last run left in the overrides, and with what the manager changes in its
   options (`ApplyOperationOverrides`, such as WinGet's architecture). The settings card and the
-  toast after turning it on say that updates from installer feeds, or with options the Agent cannot
-  run, still ask for approval. It counts as shown only once the window was visible to
+  toast after turning it on say that updates from installer feeds still ask for approval, and that
+  options the Agent cannot run (`BrokerRequestValidator`: Chocolatey's custom arguments, pre/post
+  commands on an elevated run) make an update fail until they are removed, since such a request
+  stays with the Agent rather than running here. It counts as shown only once the window was visible to
   show it, so automatic updates in the background do not use it up.
 
 ## Third-party notices

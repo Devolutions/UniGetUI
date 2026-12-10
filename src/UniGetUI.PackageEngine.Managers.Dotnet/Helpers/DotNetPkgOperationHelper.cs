@@ -27,13 +27,13 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
         bool sharedToolPath = options.CustomInstallLocation.Length > 0
             && !LocalCommandShape.IsInUserProfile(options.CustomInstallLocation);
         return operation is OperationType.Uninstall
-            ? new LocalCommandShape { Scope = PackageScope.User, UserScopeOnlyUnelevated = sharedToolPath }
+            ? new LocalCommandShape { Scope = sharedToolPath ? null : PackageScope.User, PassesNoScope = sharedToolPath }
             : new LocalCommandShape
             {
                 AnySourceOf = token => ListSources(Manager, token),
                 PassesNoArchitecture = ArchArgument(options.Architecture) is null,
-                Scope = PackageScope.User,
-                UserScopeOnlyUnelevated = sharedToolPath,
+                Scope = sharedToolPath ? null : PackageScope.User,
+                PassesNoScope = sharedToolPath,
             };
     }
 

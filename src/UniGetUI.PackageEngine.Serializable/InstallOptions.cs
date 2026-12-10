@@ -345,7 +345,7 @@ namespace UniGetUI.PackageEngine.Serializable
             // on whether the current settings instances are different from the default values.
             // This entry shall be checked the last one, to ensure all other properties are set
             this.OverridesNextLevelOpts =
-                data[nameof(OverridesNextLevelOpts)]?.GetValue<bool>() ?? DiffersFromDefault();
+                data[nameof(OverridesNextLevelOpts)]?.GetVal<bool>() ?? DiffersFromDefault();
         }
 
         public override JsonObject AsJsonNode()

@@ -1932,6 +1932,23 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public void APrerequisiteGivesBackOnlyTheOverridesItChangedItself()
+    {
+        // The uninstall changed the scope; an update of the same package set WinGet's local
+        // identifier meanwhile, which is that update's to keep.
+        var before = new OverridenInstallationOptions();
+        var own = new OverridenInstallationOptions(scope: PackageScope.User);
+        var current = new OverridenInstallationOptions(scope: PackageScope.User) { WinGet_UseLocalIdentifier = true };
+
+        var given = PackageOperation.GiveBackOwnChanges(current, before, own);
+
+        Assert.Null(given.Scope);
+        Assert.True(given.WinGet_UseLocalIdentifier);
+        // A run that left nothing gives nothing back.
+        Assert.Equal(PackageScope.User, PackageOperation.GiveBackOwnChanges(current, before, null).Scope);
+    }
+
+    [Fact]
     public async Task ReinstallUninstallRefusesToRunThroughTheBrokerEnabledAfterQueueing()
     {
         bool originalSetting = Settings.Get(Settings.K.UseAgentBroker);
@@ -2641,6 +2658,68 @@ public sealed class PackageOperationsTests
             .Order()
             .ToArray();
         Assert.Equal(["1.0.0", "1.5.0"], uninstalled);
+    }
+
+    [Fact]
+    public async Task UpdateOperationDoesNotQueueACopyWhoseVersionIsUnknown()
+    {
+        var manager = CreateManager();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Tool")
+            .WithVersion("2.0.0")
+            .WithNewVersion("3.0.0")
+            .Build();
+        InitializeLoaders();
+        await InstalledPackagesLoader.Instance.AddForeign(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").WithVersion("Unknown").Build()
+        );
+
+        using var operation = new UpdatePackageOperation(
+            package,
+            new InstallOptions { UninstallPreviousVersionsOnUpdate = true }
+        );
+
+        Assert.Empty(GetInnerOperations(operation, "PostOperations"));
+    }
+
+    [Fact]
+    public async Task AnUninstallPreviousStepNamesTheVersionAnEarlierUninstallDropped()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // An earlier uninstall of the row retried without its version; the step names it again.
+        var seen = new List<bool?>();
+        var manager = new PackageManagerBuilder()
+            .WithName($"CleanupManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper =>
+            {
+                helper.ParametersFactory = (package, _, _) =>
+                {
+                    seen.Add(package.OverridenOptions.WinGet_SpecifyVersion);
+                    return ["echo", "uninstall"];
+                };
+                helper.ResultFactory = (_, _, _, _) => OperationVeredict.Success;
+            })
+            .Build();
+        var row = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").WithVersion("1.0.0").Build();
+        row.OverridenOptions.WinGet_SpecifyVersion = false;
+        InitializeLoaders();
+        using var step = new UninstallPackageOperation(row, new InstallOptions(), IgnoreParallelInstalls: true)
+        {
+            KeepsLocalRoute = true,
+        };
+
+        await step.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Succeeded, step.Status);
+        Assert.DoesNotContain(false, seen);
     }
 
     [Fact]
@@ -5101,6 +5180,26 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ACommandThatPassesNoArchitectureIsAskedAboutEveryArchitecture()
+    {
+        // WinGet picks the installer when no architecture is passed: a rule against x64 applies.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package?.Architecture == BrokerApiArchitecture.X64
+                ? RuleDenial("no-x64")
+                : DefaultDenial(),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            describe: _ => new LocalCommandShape { PassesNoArchitecture = true });
+
+        Assert.False(result.RanLocally);
+        Assert.Contains(transport.EvaluatedRequests, request => request.Package?.Architecture == BrokerApiArchitecture.X86);
+    }
+
+    [Fact]
     public async Task OnlyARunThePolicyWasAskedAboutIsHeldToIt()
     {
         // Held, PowerShell names the repository the policy was asked about; with the Agent away
@@ -5234,6 +5333,82 @@ public sealed class PackageOperationsTests
             PackageOperation.BrokerTransportFactory = null;
             PackageOperation.BrokerUnreachableDiagnosis = null;
             PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
+    public async Task AnUninstallThroughTheAgentChecksItsReplacementAsTheLocalRouteBuildsIt()
+    {
+        // The install runs here; its uninstall prerequisite goes through the Agent and learns, on
+        // its retry, what makes the install need elevation on the local route only (as WinGet's
+        // portable links do). Checked from the uninstall's run, the install must still be built
+        // as the local route builds it: this account cannot approve that elevation.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Operation == BrokerApiOperation.Install ? DefaultDenial() : null,
+        };
+        transport.StatusScript.Enqueue(BrokerApiOperationStatus.Completed);
+        transport.StatusScript.Enqueue(BrokerApiOperationStatus.Completed);
+        ElevatesHereAfterRetryHelper? helper = null;
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                helper = new ElevatesHereAfterRetryHelper(m);
+                m.SetOperationHelper(helper);
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => false;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var uninstall = new UninstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+            using var install = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true, req: uninstall);
+
+            await install.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.True(helper!.Learned);
+            Assert.Equal(1, transport.RequestedPaths.Count(path => path == "/v1/package-operations/execute"));
+            Assert.NotEqual(OperationStatus.Succeeded, uninstall.Status);
+            Assert.Contains(uninstall.GetOutput(), line => line.Item1.Contains("installation that would replace", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    /// <summary>Asks for a retry once, after which its install command, built for the local route, needs elevation.</summary>
+    private sealed class ElevatesHereAfterRetryHelper(TestPackageManager manager) : BasePkgOperationHelper(manager)
+    {
+        private int _results;
+
+        public bool Learned { get; private set; }
+
+        protected override IReadOnlyList<string> _getOperationParameters(
+            IPackage package, InstallOptions options, OperationType operation)
+        {
+            if (Learned && operation is OperationType.Install && OperationRoute.ThroughAgent is false)
+                package.OverridenOptions.RunAsAdministrator = true;
+            return [];
+        }
+
+        protected override OperationVeredict _getOperationResult(
+            IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode)
+        {
+            if (++_results > 1)
+                return OperationVeredict.Success;
+            Learned = true;
+            return OperationVeredict.AutoRetry;
         }
     }
 

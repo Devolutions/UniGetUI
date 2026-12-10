@@ -5398,6 +5398,32 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal(expectElevation ? true : null, package.OverridenOptions.RunAsAdministrator);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, null)]
+    public void WinGetPortableLinksNeedElevationHereWithDelegationOnEvenWhenTheAccountCannotApproveIt(
+        bool delegationEnabled,
+        bool? expected)
+    {
+        // Run here instead of through the Agent, an update that cannot recreate the aliases
+        // unelevated needs elevation, so that a standard account keeps the Agent's verdict;
+        // without delegation, it runs unelevated as before.
+        var package = CreatePortablePackage(new WinGet());
+        Settings.Set(Settings.K.UseAgentBroker, delegationEnabled);
+
+        InRun(throughAgent: false, () => WithPortableLinkSeams(
+            canElevate: false,
+            canCreateSymlinks: false,
+            () => WinGetPkgOperationHelper.ApplyPortableLinkElevation(
+                package,
+                OperationType.Update,
+                FfmpegPortableEntry
+            )
+        ));
+
+        Assert.Equal(expected, package.OverridenOptions.RunAsAdministrator);
+    }
+
     /// <summary>
     /// Runs <paramref name="body"/> as part of an operation run whose route is decided, in a
     /// flow of its own so that the route does not outlive it.

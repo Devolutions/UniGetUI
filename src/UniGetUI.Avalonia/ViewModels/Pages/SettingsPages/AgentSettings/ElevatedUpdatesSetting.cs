@@ -209,7 +209,7 @@ public sealed class ElevatedUpdatesSetting
             return new(ElevatedUpdatesChangeStatus.Failed, DescribeInvalidPolicy());
 
         if (status.Inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
-            return new(ElevatedUpdatesChangeStatus.Failed, DescribeWhyAnotherRuleKeepsThemOn());
+            return new(ElevatedUpdatesChangeStatus.Failed, DescribeWhyThePolicyKeepsThemOn(status.Inspection));
 
         // Also when nothing allows the updates any more (the managed rule was disabled or removed
         // since the page was read): a disabled rule is still removed, and delegation is still
@@ -263,8 +263,18 @@ public sealed class ElevatedUpdatesSetting
     internal static string DescribeReinstallOnlyUpdatesHidden() =>
         CoreTools.Translate("Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.");
 
-    internal static string DescribeWhyAnotherRuleKeepsThemOn() =>
-        CoreTools.Translate("Another rule of the package policy allows these updates. Change the policy to turn them off.");
+    /// <summary>
+    /// Why turning the setting off would not stop these updates: the rule that allows them, or
+    /// the policy's Allow default, which no rule is behind.
+    /// </summary>
+    internal static string DescribeWhyThePolicyKeepsThemOn(ElevatedUpdatesInspection inspection) => inspection switch
+    {
+        { State: ElevatedUpdatesPolicyState.AllowedByDefault }
+            => CoreTools.Translate("The policy allows every operation that no rule denies. Change the policy to turn these updates off."),
+        { CoveringRuleId: { Length: > 0 } rule }
+            => CoreTools.Translate("The policy rule {0} allows these updates. Change the policy to turn them off.", rule),
+        _ => CoreTools.Translate("Another rule of the package policy allows these updates. Change the policy to turn them off."),
+    };
 
     internal static string DescribeUnreadablePolicy() =>
         CoreTools.Translate("Devolutions Agent could not report its package policy. Make sure that it is installed and running, then try again.");

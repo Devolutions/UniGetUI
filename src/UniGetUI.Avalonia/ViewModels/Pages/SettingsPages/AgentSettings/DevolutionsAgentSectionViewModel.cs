@@ -320,11 +320,11 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         {
             case ElevatedUpdatesPolicyState.AllowedByOtherRule:
                 return status.DelegationEnabled
-                    ? CoreTools.Translate("The policy rule {0} allows these updates. Change the policy to turn them off.", status.Inspection.CoveringRuleId ?? "")
+                    ? ElevatedUpdatesSetting.DescribeWhyThePolicyKeepsThemOn(status.Inspection)
                     : CoreTools.Translate("The policy rule {0} already allows these updates.", status.Inspection.CoveringRuleId ?? "") + delegationNote;
             case ElevatedUpdatesPolicyState.AllowedByDefault:
                 return status.DelegationEnabled
-                    ? CoreTools.Translate("The policy allows every operation that no rule denies. Change the policy to turn these updates off.")
+                    ? ElevatedUpdatesSetting.DescribeWhyThePolicyKeepsThemOn(status.Inspection)
                     : CoreTools.Translate("The policy already allows every operation that no rule denies.") + delegationNote;
         }
 

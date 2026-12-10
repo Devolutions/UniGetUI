@@ -251,7 +251,7 @@ internal static class ElevatedUpdatesTip
                 ? CoreTools.Translate("Most updates of installed apps no longer ask for administrator approval")
                 : CoreTools.Translate("Updates without administrator prompts could not be turned on"),
             Message = outcome.Status == ElevatedUpdatesChangeStatus.Applied
-                ? CoreTools.Translate("Updates from installer feeds, or with options Devolutions Agent cannot run, such as custom arguments, still ask. You can turn this off in Settings, under Administrator rights.")
+                ? CoreTools.Translate("Updates from installer feeds still ask. Options Devolutions Agent cannot run, such as custom arguments for Chocolatey, make an update fail until they are removed. You can turn this off in Settings, under Administrator rights.")
                 : outcome.Message ?? "",
             Severity = outcome.Status == ElevatedUpdatesChangeStatus.Applied
                 ? InfoBarSeverity.Success

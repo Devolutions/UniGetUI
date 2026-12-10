@@ -297,7 +297,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         // What keeps the switch from being turned on, or what it lets through, comes first: it
         // matters more than which rule allows the updates.
         if (ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason
-            && (!status.IsOn || status.Inspection.State == ElevatedUpdatesPolicyState.BlockedByRule))
+            && !status.IsOn)
             return reason;
 
         if (status.IsOn && status.Inspection.AuditMode)

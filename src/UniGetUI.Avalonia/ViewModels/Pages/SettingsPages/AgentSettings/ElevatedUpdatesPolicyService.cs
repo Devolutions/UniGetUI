@@ -87,7 +87,8 @@ public sealed class ElevatedUpdatesPolicyService
             ElevatedUpdatesInspection inspection = ElevatedUpdatesRule.Inspect(current);
             if (allowed && ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(inspection) is { } reason)
                 return Failed(reason);
-            if (!allowed && inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault)
+            if (!allowed && (inspection.AuditMode
+                || inspection.State is ElevatedUpdatesPolicyState.AllowedByOtherRule or ElevatedUpdatesPolicyState.AllowedByDefault))
                 return Failed(ElevatedUpdatesSetting.DescribeWhyThePolicyKeepsThemOn(inspection));
 
             // Turning on writes the managed rule only when nothing allows the updates yet. Turning

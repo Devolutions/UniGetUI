@@ -515,9 +515,11 @@ are still what UniGetUI writes. A rule with that id an administrator edited is t
 another rule when it allows the updates, and otherwise keeps the switch from being turned on, so it
 is never replaced or removed. An enabled Deny rule covering elevated updates (`BlockedByRule`), audit mode, under which
 the Agent also runs what the policy denies, or validity dates today falls outside of, under which
-the Agent refuses everything, keeps the switch from being turned on. Turning it off fails, without
-touching anything, when the policy cannot be read or another rule or the default allows the
-updates, which every read checks again, the one after a conflict included. Turning it on adds the
+the Agent refuses everything, keeps the switch from being turned on; audit mode is explained
+first, since it lets through what a Deny rule denies. While operations are delegated, audit mode
+also counts as on, whatever the rules say. Turning it off fails, without touching anything, when
+the policy cannot be read, is in audit mode, or another rule or the default allows the updates,
+which every read checks again, the one after a conflict included. Turning it on adds the
 managed rule when nothing allows such updates yet, creating a deny-by-default policy when the
 Agent has none, then turns on `UseAgentBroker`. The write goes through the policy editor's own
 path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC

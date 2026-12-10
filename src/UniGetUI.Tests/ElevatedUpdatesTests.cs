@@ -955,6 +955,42 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task UnderAuditModeDelegatedUpdatesAreOnAndCannotBeTurnedOffByRemovingTheRule()
+    {
+        // The Agent runs what its rules deny under audit mode: a deny-by-default policy with no
+        // rule for these updates, or a Deny rule, stops nothing while operations are delegated.
+        PolicyEditorDraftRule denyUpdates = DenyRule("deny-updates");
+        denyUpdates.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        PolicyEditorDraftDocument denied = Draft(denyUpdates);
+        denied.Enforcement.AuditMode = true;
+        var deniedHarness = new Harness(Active(denied)) { Delegation = true };
+
+        ElevatedUpdatesStatus deniedStatus = await deniedHarness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.True(deniedStatus.IsOn);
+        Assert.Contains("audit mode", DevolutionsAgentSectionViewModel.DescribeNote(deniedStatus));
+        Assert.Contains("audit mode", ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(deniedStatus.Inspection));
+
+        // Removing the managed rule would keep delegation on for the narrow Allow rule, and the
+        // updates with it.
+        PolicyEditorDraftRule allowInstalls = AllowRule("allow-installs");
+        allowInstalls.Match = new PolicyEditorDraftMatch { Operations = [Operation.Install] };
+        PolicyEditorDraftDocument managed = ElevatedUpdatesRule.WithRule(Draft(allowInstalls));
+        managed.Enforcement.AuditMode = true;
+        var harness = new Harness(Active(managed)) { Delegation = true };
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOffAsync(CancellationToken.None);
+
+        Assert.True(status.IsOn);
+        Assert.False(status.CanTurnOff);
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Contains("audit mode", outcome.Message);
+        Assert.Equal(0, harness.Write.CallCount);
+        Assert.True(harness.Delegation);
+    }
+
+    [Fact]
     public async Task AuditModeIsExplainedBeforeTheRuleThatAllowsTheUpdates()
     {
         PolicyEditorDraftDocument policy = Draft(AllowRule("allow-everything"));

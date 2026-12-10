@@ -3204,6 +3204,7 @@
   "Update installed apps without administrator prompts": "Update installed apps without administrator prompts",
   "Devolutions Agent": "Devolutions Agent",
   "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.": "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.",
+  "The package policy is in audit mode, so Devolutions Agent runs these updates whatever its rules say. Turn audit mode off in the policy to turn them off.": "The package policy is in audit mode, so Devolutions Agent runs these updates whatever its rules say. Turn audit mode off in the policy to turn them off.",
   "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.": "The package policy is in audit mode, so Devolutions Agent would also run operations the policy denies. Turn audit mode off in the policy before turning this on.",
   "The policy rule {0} denies these updates. Change the policy to allow them.": "The policy rule {0} denies these updates. Change the policy to allow them.",
   "The operation needs administrator privileges": "The operation needs administrator privileges",

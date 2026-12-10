@@ -13,8 +13,16 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
     internal const string ErrorVariableName = "UniGetUIOperationError";
 
     /// <summary>The version an uninstall removes, or null when the listed one is not a version.</summary>
-    private static string? UninstalledVersion(IPackage package) =>
-        CoreTools.IsValidPackageVersion(package.VersionString) ? package.VersionString : null;
+    // A version selector in the uninstall's custom arguments is the user's choice, and
+    // Uninstall-Module refuses -RequiredVersion beside it.
+    private static readonly string[] VersionSelectors = ["-AllVersions", "-RequiredVersion", "-MinimumVersion", "-MaximumVersion"];
+
+    private static string? UninstalledVersion(IPackage package, InstallOptions options) =>
+        CoreTools.IsValidPackageVersion(package.VersionString)
+        && !options.CustomParameters_Uninstall.Any(parameter =>
+            VersionSelectors.Contains(parameter.Split(':')[0].Trim(), StringComparer.OrdinalIgnoreCase))
+            ? package.VersionString
+            : null;
 
     public PowerShellPkgOperationHelper(PowerShell manager)
         : base(manager) { }
@@ -39,7 +47,7 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
             return new LocalCommandShape
             {
                 PassesNoScope = true,
-                Version = operation is OperationType.Uninstall ? UninstalledVersion(package) : null,
+                Version = operation is OperationType.Uninstall ? UninstalledVersion(package, options) : null,
             };
 
         string? scope = null;
@@ -123,7 +131,7 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
 
         // Without it Uninstall-Module removes the newest copy, which, after an update that keeps
         // the old one side by side, is the version just installed rather than the one listed.
-        if (operation is OperationType.Uninstall && UninstalledVersion(package) is { } version)
+        if (operation is OperationType.Uninstall && UninstalledVersion(package, options) is { } version)
         {
             parameters.AddRange(["-RequiredVersion", version]);
             // Uninstall-Module refuses a pre-release -RequiredVersion without it.

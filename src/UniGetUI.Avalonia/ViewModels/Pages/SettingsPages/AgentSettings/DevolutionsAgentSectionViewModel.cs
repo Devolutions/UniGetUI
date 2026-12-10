@@ -115,6 +115,9 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                 }
                 ElevatedUpdatesNote = "";
                 HasElevatedUpdatesNote = false;
+                // A change the tip started has ended by now, or is still under way: the spinner
+                // and the delegation switch follow that, as when the status could be read.
+                UpdateApplying();
             }
         }
         finally

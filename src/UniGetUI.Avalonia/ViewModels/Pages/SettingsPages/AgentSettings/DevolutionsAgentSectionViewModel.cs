@@ -25,6 +25,8 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     private readonly Action<string?, AutomationLiveSetting> _announce;
     private bool _applyingFromStatus;
     private bool _changing;
+    // Whether updates without prompts were on when the status was last read.
+    private bool _confirmedElevatedUpdates;
     private long _refreshGeneration;
 
     public event EventHandler? OpenPolicyRequested;
@@ -98,6 +100,21 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                 StatusTitle = CoreTools.Translate("Devolutions Agent could not report its package policy");
                 StatusDetail = ex.Message;
                 CanChangeElevatedUpdates = false;
+                // A switch the user just flipped would otherwise keep showing what they asked for,
+                // which a change that failed did not do: show what was last confirmed instead, and
+                // delegation as it is stored. The note described a status that no longer holds.
+                _applyingFromStatus = true;
+                try
+                {
+                    ElevatedUpdatesEnabled = _confirmedElevatedUpdates;
+                    DelegationEnabled = _getDelegation();
+                }
+                finally
+                {
+                    _applyingFromStatus = false;
+                }
+                ElevatedUpdatesNote = "";
+                HasElevatedUpdatesNote = false;
             }
         }
         finally
@@ -202,6 +219,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     {
         (StatusTitle, StatusDetail) = DescribeStatus(status);
 
+        _confirmedElevatedUpdates = status.IsOn;
         _applyingFromStatus = true;
         try
         {

@@ -561,8 +561,8 @@ turning it on.
   fail: they run elevated, which the Agent refuses before evaluating any rule, so the policy cannot
   be asked about running them here.
 - The tip's toast stays short, since it is narrow and cut after a few lines: what turning it on
-  changes besides updates (`ElevatedUpdatesTip.DescribeConsequences`) is confirmed in a dialog when
-  its button is pressed. Whether the update's manager learned elevation is read when the update
+  changes besides updates (`ElevatedUpdatesTip.DescribeConsequences`) is read and confirmed in a
+  dialog when its button is pressed, since delegation may have changed while the toast stayed open. Whether the update's manager learned elevation is read when the update
   succeeds, since a run built for the Agent that went local gives it back once it ends.
 - The **Delegate package operations** switch is disabled while the main switch or the tip applies
   a change (`ElevatedUpdatesSetting.IsChanging`, `ChangeStarted`; changes run one at a time), and

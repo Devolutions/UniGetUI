@@ -223,6 +223,19 @@ namespace UniGetUI.PackageEngine.Operations
 
         private Lock OverridesLock => OverridesLocks.GetValue(Package, _ => new Lock());
 
+        /// <summary>
+        /// Reads the package's overrides under the lock helper calls and the route decision's
+        /// probe hold while they change them, for a moment, and give them back.
+        /// </summary>
+        public T ReadOverrides<T>(Func<OverridenInstallationOptions, T> read)
+        {
+            lock (OverridesLock)
+                return read(Package.OverridenOptions);
+        }
+
+        /// <summary>For tests: the lock <see cref="ReadOverrides"/> takes for a package.</summary>
+        internal static Lock OverridesLockForTests(IPackage package) => OverridesLocks.GetValue(package, _ => new Lock());
+
         // The package override fields this run's own helper calls changed, with what they left.
         private OwnOverrides? _ownOverrides;
 
@@ -2796,12 +2809,6 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         /// <summary>
-        /// Whether a rule of the Devolutions Agent policy explicitly denies updating this package
-        /// elevated, as the request that update would send. Nothing runs: the Agent only evaluates
-        /// it. The default decision does not count, since a rule allowing elevated updates outranks
-        /// it. Throws when the request cannot be built or the Agent cannot be asked.
-        /// </summary>
-        /// <summary>
         /// Whether the Agent advertises updates for the package's manager. Asked of its
         /// capabilities, which it answers with or without a policy.
         /// </summary>
@@ -2812,10 +2819,25 @@ namespace UniGetUI.PackageEngine.Operations
             return BrokerRequestBuilder.AdvertisesUpdate(capabilities, package.Manager.Name);
         }
 
+        /// <summary>The most versions <see cref="AgentPolicyDeniesElevatedUpdateAsync"/> asks about besides none.</summary>
+        internal const int MaxVersionsAskedAbout = 16;
+
+        /// <summary>
+        /// Whether a rule of the Devolutions Agent policy explicitly denies updating this package
+        /// elevated, as the request that update would send. Nothing runs: the Agent only evaluates
+        /// it. The default decision does not count, since a rule allowing elevated updates outranks
+        /// it. Throws when the request cannot be built or the Agent cannot be asked.
+        /// </summary>
+        /// <param name="versionsToAskAbout">
+        /// Versions the next update might install that a rule limited to versions names (its exact
+        /// versions, its range's bounds): a request without a version matches no such rule, so it
+        /// is asked about with each of them too.
+        /// </param>
         public static async Task<bool> AgentPolicyDeniesElevatedUpdateAsync(
             IPackage package,
             InstallOptions options,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            IReadOnlyCollection<string>? versionsToAskAbout = null)
         {
             // Built as the next update would send it, not with what a retry of the last run left
             // in the overrides (WinGet's retry without scope and architecture omits the scope a
@@ -2841,9 +2863,17 @@ namespace UniGetUI.PackageEngine.Operations
                     package.OverridenOptions = before;
                 }
             }
-            // A later update installs a later version: unknown, so a rule limited to some versions
-            // is asked about too, rather than judged by the version just installed.
-            request.Package.Version = null;
+            // A later update installs a later version, which is unknown: asked about with no
+            // version, which a rule limited to versions never matches, and with each version such
+            // a rule names, so that one denying, say, every 3.x release counts.
+            string?[] versions =
+            [
+                null,
+                .. (versionsToAskAbout ?? [])
+                    .Where(version => !string.IsNullOrWhiteSpace(version))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(MaxVersionsAskedAbout),
+            ];
             // An update that starts unelevated (Chocolatey) is retried elevated: both are asked.
             bool startsElevated = await AgentUpdateStartsElevatedAsync(package, options);
             bool[] elevations = startsElevated ? [true] : [false, true];
@@ -2851,9 +2881,13 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 using var client = CreateBrokerClient(requestedElevation: elevated);
                 await client.GetCapabilities(cancellationToken);
-                BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
-                if (decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision))
-                    return true;
+                foreach (string? version in versions)
+                {
+                    request.Package.Version = version;
+                    BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
+                    if (decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision))
+                        return true;
+                }
             }
             return false;
         }

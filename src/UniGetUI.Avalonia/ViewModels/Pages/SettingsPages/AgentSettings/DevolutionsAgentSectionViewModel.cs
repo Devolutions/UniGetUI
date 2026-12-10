@@ -222,11 +222,15 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     {
         (StatusTitle, StatusDetail) = DescribeStatus(status);
 
-        _confirmedElevatedUpdates = status.IsOn;
+        // An Agent that does not answer says nothing about its policy: delegation and the rule
+        // are still there, and apply again once it is back, so the switch keeps what was last
+        // confirmed (the status title says the Agent is not running).
+        if (status.AgentAvailable)
+            _confirmedElevatedUpdates = status.IsOn;
         _applyingFromStatus = true;
         try
         {
-            ElevatedUpdatesEnabled = status.IsOn;
+            ElevatedUpdatesEnabled = _confirmedElevatedUpdates;
             DelegationEnabled = status.DelegationEnabled;
         }
         finally

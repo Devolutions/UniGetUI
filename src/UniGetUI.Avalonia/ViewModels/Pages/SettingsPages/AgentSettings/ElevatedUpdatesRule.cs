@@ -176,6 +176,39 @@ public static class ElevatedUpdatesRule
     public static bool HasManagedRule(PolicyEditorDraftDocument policy) => policy.Rules.Any(IsManagedRule);
 
     /// <summary>
+    /// The versions enabled Deny rules limited to versions name, for updates: their exact
+    /// versions, and their range's bounds (0.0.0 for a range open below). A request that names
+    /// no version matches none of these rules, so a future update, whose version is unknown, is
+    /// asked about with each of them.
+    /// </summary>
+    public static IReadOnlyList<string> VersionsDenyRulesName(PolicyEditorDraftDocument? policy)
+    {
+        if (policy is null)
+            return [];
+
+        var versions = new List<string>();
+        foreach (PolicyEditorDraftRule rule in policy.Rules)
+        {
+            if (!rule.Enabled || rule.Decision != Decision.Deny
+                || (rule.Match.Operations.Count > 0 && !rule.Match.Operations.Contains(Operation.Update)))
+                continue;
+
+            switch (rule.Match.VersionMode)
+            {
+                case PackageVersionMode.Exact:
+                    versions.AddRange(rule.Match.ExactVersions);
+                    break;
+                case PackageVersionMode.Range when rule.Match.VersionRange is { } range:
+                    versions.Add(string.IsNullOrWhiteSpace(range.MinVersion) ? "0.0.0" : range.MinVersion);
+                    if (!string.IsNullOrWhiteSpace(range.MaxVersion))
+                        versions.Add(range.MaxVersion);
+                    break;
+            }
+        }
+        return [.. versions.Where(version => !string.IsNullOrWhiteSpace(version)).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
     /// Whether <paramref name="policy"/> can allow any request: its default decision is Allow, or
     /// it contains an enabled Allow rule.
     /// </summary>

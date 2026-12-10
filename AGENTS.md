@@ -393,8 +393,11 @@ for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the versi
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
 asked about with no scope and at each scope the request can name (Pip's machine scope is sent as
-none); an install or update that passes no architecture is asked about with none and as x86, x64
-and arm64. Arguments a retry adds are refused, as a request the Agent
+none); an install or update that passes no architecture is asked about with none and as each
+architecture the manager may pick (`LocalCommandShape.ArchitecturesItMayPick`: x86, x64 and arm64,
+plus neutral for WinGet, x86 and x64 for Chocolatey without `--forcex86`, and .NET Tool without
+`--arch`), and a saved architecture the command does not pass is dropped from the request.
+Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
 updates) is asked about with each source its configuration lists, under its configured name and
@@ -450,7 +453,9 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   built for the Agent that went local gives back the package overrides it learned here
   (elevation, `-AllowClobber`, WinGet's local identifier), field by field and only where they
   changed and still hold what this run left (another operation's retry may have set them since),
-  since the Agent's request guards refuse some of them; a run that goes local again relearns them.
+  since the Agent's request guards refuse some of them. What a run left is noted per field and per
+  helper call (`OwnOverrides`): a field none of its calls changed is never its own, even when
+  another operation changed it in between; a run that goes local again relearns them.
   Everything else, such as the scope the success handlers record, is kept.
 - An update that runs here queues its uninstall-previous steps with `KeepsLocalRoute`: sent to the
   Agent, they would name no version and could select the copy the update just installed. With
@@ -474,7 +479,8 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 - Whether an operation is built for the Agent is read once, so its fixed actions always match.
 - Programs locking the package's files are offered to be closed only after a run here. A retry
   that runs here closes them itself; one that goes through the Agent sends their executable names
-  as kill actions.
+  as kill actions, and is refused, before its pre-operations, when one of them has no executable
+  the Agent could name.
 - Manager helper calls that read or write a package's overrides take a per-package lock, so the
   route decision's probe, which gives back what building the local command changed, cannot
   interleave with another operation's synchronous helper calls on that package. A managed

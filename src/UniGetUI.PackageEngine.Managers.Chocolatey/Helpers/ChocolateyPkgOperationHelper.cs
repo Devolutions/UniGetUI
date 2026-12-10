@@ -87,11 +87,19 @@ internal sealed partial class ChocolateyPkgOperationHelper : BasePkgOperationHel
         : base(manager) { }
 
     // choco install and upgrade search every configured source unless told, and an installed package's source is not recorded: the policy is asked about each configured source.
+    // Without --forcex86, choco picks the package's x64 or x86 installer itself; it has no arm64 one to ask about.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
         OperationType operation) =>
-        operation is OperationType.Uninstall ? null : new LocalCommandShape { AnySourceOf = token => ListSources(Manager, token) };
+        operation is OperationType.Uninstall
+            ? null
+            : new LocalCommandShape
+            {
+                AnySourceOf = token => ListSources(Manager, token),
+                PassesNoArchitecture = options.Architecture != Architecture.x86,
+                ArchitecturesItMayPick = [Architecture.x86, Architecture.x64],
+            };
 
     /// <summary>Lists the configured sources, as choco reports them; tests replace it.</summary>
     internal static Func<IPackageManager, CancellationToken, IReadOnlyList<LocalCommandSource>> ListSources { get; set; } =

@@ -134,6 +134,12 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         public bool PassesNoArchitecture { get; init; }
 
         /// <summary>
+        /// The architectures the package manager may pick when the command passes none, as
+        /// <see cref="Architecture"/> values or "neutral". Null for x86, x64 and arm64.
+        /// </summary>
+        public IReadOnlyList<string>? ArchitecturesItMayPick { get; init; }
+
+        /// <summary>
         /// The sources the command may take the package from, when it may take it from any
         /// configured one rather than the one the package names: the policy is then asked about
         /// each of them. Lists them from the package manager's own configuration, which can take

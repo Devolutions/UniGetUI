@@ -1032,6 +1032,12 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
 
     private void Package_PropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => Package_PropertyChanged(sender, e));
+            return;
+        }
+
         if (e.PropertyName == nameof(Package.Tag))
         {
             UpdateDisplayState();

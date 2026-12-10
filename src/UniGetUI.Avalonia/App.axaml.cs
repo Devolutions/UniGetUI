@@ -83,6 +83,13 @@ public partial class App : Application
                     return;
                 }
 
+                if (WindowCreationFailure.Matches(e.Exception))
+                {
+                    WindowCreationFailure.Log(e.Exception);
+                    e.Handled = true;
+                    return;
+                }
+
                 // #5285: the web view reports adapter-initialization failures from an
                 // `async void` continuation, so they land here instead of at the call site.
                 // NativeWebViewSupport pre-checks the common cause (no WebView2 runtime), but

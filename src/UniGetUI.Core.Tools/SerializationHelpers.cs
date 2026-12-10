@@ -99,17 +99,10 @@ public static class SerializationHelpers
 
     private static JsonNode? ConvertYamlScalar(YamlScalarNode scalar)
     {
+        // Keep scalars as text, as XML_to_JSON does. GetVal<T> parses booleans and numbers where
+        // a field needs them, and a version such as 24.10 is not turned into the number 24.1
         if (scalar.Value is null)
             return null;
-
-        if (bool.TryParse(scalar.Value, out bool boolValue))
-            return JsonValue.Create(boolValue);
-
-        if (long.TryParse(scalar.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long longValue))
-            return JsonValue.Create(longValue);
-
-        if (double.TryParse(scalar.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double doubleValue))
-            return JsonValue.Create(doubleValue);
 
         return JsonValue.Create(scalar.Value);
     }
@@ -169,16 +162,17 @@ public static class JsonNodeExtensions
     }
 
     /// <summary>
-    /// The same as JsonNode.AsArray, but can convert objects whose keys are integers to arrays
+    /// The same as JsonNode.AsArray, but also accepts what XML_to_JSON makes of a list:
+    /// the item itself when the list holds a single item, and an empty object when it holds none
     /// </summary>
     /// <param name="node"></param>
     /// <returns></returns>
     public static JsonArray AsArray2(this JsonNode node)
     {
-        if (node is JsonValue val)
+        if (node is JsonValue or JsonObject { Count: > 0 })
         {
             JsonArray result = new();
-            result.Add(val.DeepClone());
+            result.Add(node.DeepClone());
             return result;
         }
         else if (node is JsonObject obj && !obj.Any())

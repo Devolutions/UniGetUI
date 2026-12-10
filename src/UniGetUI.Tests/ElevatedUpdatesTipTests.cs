@@ -54,10 +54,55 @@ public sealed class ElevatedUpdatesTipTests
 
         ElevatedUpdatesTip.TipOffer offered = await ElevatedUpdatesTip.MayOfferAsync(
             StatusWith(PolicyEditorTestFixtures.BuildMissingManagement()),
+            () => Task.FromResult(true),
             () => { asked = true; throw new InvalidOperationException("The Agent has no policy."); });
 
         Assert.Equal(ElevatedUpdatesTip.TipOffer.Offer, offered);
         Assert.False(asked);
+    }
+
+    [Fact]
+    public async Task AnAgentThatDoesNotUpdateThePackagesManagerIsNotOfferedTheTipEvenWithoutAPolicy()
+    {
+        ElevatedUpdatesTip.TipOffer offered = await ElevatedUpdatesTip.MayOfferAsync(
+            StatusWith(PolicyEditorTestFixtures.BuildMissingManagement()),
+            () => Task.FromResult(false),
+            () => Task.FromResult(false));
+
+        Assert.Equal(ElevatedUpdatesTip.TipOffer.NotForThisPackage, offered);
+    }
+
+    [Fact]
+    public void OnlyAManagerWhoseUpdatesTheAgentAdvertisesIsUpdatedByIt()
+    {
+        var capabilities = new Devolutions.Now.Policy.Api.CapabilitiesResponse
+        {
+            ResponseKind = Devolutions.Now.Policy.Api.BrokerApi.CapabilitiesResponseKind,
+            ResponseVersion = Devolutions.Now.Policy.Api.BrokerApi.Version,
+            MaxRequestBodyBytes = 1_000_000,
+            Transports = [Devolutions.Now.Policy.Api.Transport.HttpNamedPipe],
+            Managers =
+            [
+                new Devolutions.Now.Policy.Api.ManagerCapability
+                {
+                    Manager = Devolutions.Now.Policy.Api.ManagerName.Npm,
+                    Operations = [Devolutions.Now.Policy.Api.Operation.Install, Devolutions.Now.Policy.Api.Operation.Update],
+                    Scopes = [Devolutions.Now.Policy.Api.Scope.User],
+                    Architectures = [Devolutions.Now.Policy.Api.Architecture.Neutral],
+                },
+                new Devolutions.Now.Policy.Api.ManagerCapability
+                {
+                    Manager = Devolutions.Now.Policy.Api.ManagerName.Pip,
+                    Operations = [Devolutions.Now.Policy.Api.Operation.Install],
+                    Scopes = [Devolutions.Now.Policy.Api.Scope.User],
+                    Architectures = [Devolutions.Now.Policy.Api.Architecture.Neutral],
+                },
+            ],
+        };
+
+        Assert.True(UniGetUI.PackageEngine.AgentBroker.BrokerRequestBuilder.AdvertisesUpdate(capabilities, Update().Manager.Name));
+        Assert.False(UniGetUI.PackageEngine.AgentBroker.BrokerRequestBuilder.AdvertisesUpdate(capabilities, PipUpdate().Manager.Name));
+        Assert.False(UniGetUI.PackageEngine.AgentBroker.BrokerRequestBuilder.AdvertisesUpdate(capabilities, DotNetUpdate().Manager.Name));
     }
 
     [Fact]
@@ -66,8 +111,8 @@ public sealed class ElevatedUpdatesTipTests
         var status = StatusWith(PolicyEditorTestFixtures.BuildActiveManagement());
         Assert.True(status.CanTurnOn);
 
-        Assert.Equal(ElevatedUpdatesTip.TipOffer.NotForThisPackage, await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(true)));
-        Assert.Equal(ElevatedUpdatesTip.TipOffer.Offer, await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(false)));
+        Assert.Equal(ElevatedUpdatesTip.TipOffer.NotForThisPackage, await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(true), () => Task.FromResult(true)));
+        Assert.Equal(ElevatedUpdatesTip.TipOffer.Offer, await ElevatedUpdatesTip.MayOfferAsync(status, () => Task.FromResult(true), () => Task.FromResult(false)));
     }
 
     [Fact]
@@ -82,7 +127,7 @@ public sealed class ElevatedUpdatesTipTests
         Assert.False(status.CanTurnOn);
 
         Assert.Equal(ElevatedUpdatesTip.TipOffer.NotNow, await ElevatedUpdatesTip.MayOfferAsync(
-            status, () => { asked = true; return Task.FromResult(false); }));
+            status, () => { asked = true; return Task.FromResult(true); }, () => { asked = true; return Task.FromResult(false); }));
         Assert.False(asked);
     }
 

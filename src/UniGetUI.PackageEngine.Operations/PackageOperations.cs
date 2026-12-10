@@ -2801,6 +2801,17 @@ namespace UniGetUI.PackageEngine.Operations
         /// it. The default decision does not count, since a rule allowing elevated updates outranks
         /// it. Throws when the request cannot be built or the Agent cannot be asked.
         /// </summary>
+        /// <summary>
+        /// Whether the Agent advertises updates for the package's manager. Asked of its
+        /// capabilities, which it answers with or without a policy.
+        /// </summary>
+        public static async Task<bool> AgentAdvertisesUpdateAsync(IPackage package, CancellationToken cancellationToken)
+        {
+            using var client = CreateBrokerClient(requestedElevation: false);
+            var capabilities = await client.GetCapabilities(cancellationToken);
+            return BrokerRequestBuilder.AdvertisesUpdate(capabilities, package.Manager.Name);
+        }
+
         public static async Task<bool> AgentPolicyDeniesElevatedUpdateAsync(
             IPackage package,
             InstallOptions options,

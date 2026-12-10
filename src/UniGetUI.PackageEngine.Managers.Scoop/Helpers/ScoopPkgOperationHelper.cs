@@ -13,8 +13,9 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
     public ScoopPkgOperationHelper(Scoop manager)
         : base(manager) { }
 
-    // Without --global, Scoop installs for the current user; without --arch, an install takes the
-    // build Scoop picks for the machine. Updates and uninstalls pass no architecture.
+    // Without --global, Scoop installs for the current user; without --arch, Scoop picks the
+    // build, which an update always leaves to it. --force (a pinned update) and --purge (removing
+    // data on uninstall) are added by this helper, not by the options the Agent request carries.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -22,7 +23,14 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
         new()
         {
             Scope = PassesGlobal(package, options) ? PackageScope.Machine : PackageScope.User,
-            PassesNoArchitecture = operation is OperationType.Install && ArchArgument(options.Architecture) is null,
+            PassesNoArchitecture = operation is OperationType.Update
+                || (operation is OperationType.Install && ArchArgument(options.Architecture) is null),
+            AddedArguments = operation switch
+            {
+                OperationType.Update when ((Scoop)Manager).IsPinnedInstall(package) => ["--force"],
+                OperationType.Uninstall when options.RemoveDataOnUninstall => ["--purge"],
+                _ => [],
+            },
         };
 
     private static bool PassesGlobal(IPackage package, InstallOptions options) =>

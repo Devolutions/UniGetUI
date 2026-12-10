@@ -10,7 +10,9 @@ namespace UniGetUI.PackageEngine.Managers.BunManager;
 
 internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
 {
-    // An install pins the requested or listed version, an update the listed new one.
+    // An install pins the requested or listed version, an update the listed new one. Bun runs
+    // for the current user whether or not it passes --global (the user's Bun directory, or the
+    // working folder): user scope, the only one the Agent runs Bun at.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
@@ -22,7 +24,7 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             OperationType.Update => package.NewVersionString,
             _ => "",
         };
-        return version.Length > 0 ? new LocalCommandShape { Version = version } : null;
+        return new LocalCommandShape { Version = version.Length > 0 ? version : null, Scope = PackageScope.User };
     }
 
     public BunPkgOperationHelper(Bun manager) : base(manager) { }

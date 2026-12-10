@@ -197,6 +197,9 @@ namespace UniGetUI.PackageEngine.Operations
         // copy of UniGetUI, or had no policy).
         private string? _policyCheckedRequest;
 
+        // The privileges the policy was last asked about for this run, with _policyCheckedRequest.
+        private bool? _policyCheckedElevated;
+
         // The policy's decision about the Agent's own request when the route was decided, or null
         // when it was not asked.
         private BrokerDecisionInfo? _agentDecision;
@@ -766,12 +769,28 @@ namespace UniGetUI.PackageEngine.Operations
                 // after access was denied, for one, now asks for elevation.
                 // Steps that keep the local route (uninstall-previous) skip the Agent while it is
                 // enabled, so they are held to the same rule as a run the Agent would not take.
-                if (await LocalAttemptRefusalAsync(beforePreOperations: false) is { } attemptRefusal)
-                    return FailWith(attemptRefusal);
+                // The command run is prepared after the policy was asked about it, and another
+                // operation on the package may change its privileges meanwhile (an elevation a
+                // retry learned): asked again until what runs is what was asked about.
+                for (int check = 1; ; check++)
+                {
+                    if (await LocalAttemptRefusalAsync(beforePreOperations: false) is { } attemptRefusal)
+                        return FailWith(attemptRefusal);
 
-                // The parameters were prepared before the route was known.
-                if (_builtForAgent)
-                    PrepareProcessStartInfo();
+                    // The parameters were prepared before the route was known.
+                    if (_builtForAgent || check > 1)
+                        PrepareProcessStartInfo();
+                    if (PreparedAsPolicyChecked())
+                        break;
+                    if (check == MaxPolicyChecksPerAttempt)
+                    {
+                        Line("The privileges of this attempt kept changing while Devolutions Agent was asked about it.", LineType.Error);
+                        return FailWith(new BrokerFailureDescription(
+                            CoreTools.Translate("The policy could not be checked"),
+                            CoreTools.Translate(
+                                "UniGetUI did not run this attempt because its privileges kept changing while Devolutions Agent was asked whether its policy allows it.")));
+                    }
+                }
                 return await InManagerTurn(PerformLocalOperation, refreshEnvironment: true);
             }
 
@@ -1410,6 +1429,17 @@ namespace UniGetUI.PackageEngine.Operations
             return changed;
         }
 
+        private const int MaxPolicyChecksPerAttempt = 3;
+
+        /// <summary>
+        /// Whether the prepared command runs with the privileges the policy was last asked about,
+        /// when this run is held to it: another operation may have changed them while it was asked.
+        /// </summary>
+        private bool PreparedAsPolicyChecked() =>
+            _policyCheckedRequest is null
+            || _policyCheckedElevated is not { } checkedElevated
+            || (_ranElevated == 1 || ProcessIsElevated()) == checkedElevated;
+
         /// <summary>
         /// Why an attempt that runs here instead of through the Agent must not run, or null to let
         /// it: it needs elevation this account cannot approve, or the policy refuses it. Steps that
@@ -1564,7 +1594,10 @@ namespace UniGetUI.PackageEngine.Operations
 
             string key = LocalKey(local, elevatedHere);
             if (key == _policyCheckedRequest)
+            {
+                _policyCheckedElevated = elevatedHere;
                 return null;
+            }
 
             // An attempt that differs from what the policy already allowed (its privileges, scope
             // or arguments) runs only once the policy allows it too: when the Agent cannot answer
@@ -1619,6 +1652,7 @@ namespace UniGetUI.PackageEngine.Operations
             }
 
             _policyCheckedRequest = key;
+            _policyCheckedElevated = elevatedHere;
             return null;
         }
 
@@ -2087,6 +2121,13 @@ namespace UniGetUI.PackageEngine.Operations
             lock (OverridesLock)
             {
                 bool elevated = RequiresAdminRights();
+                // A program this retry would close by its process id, its executable being
+                // unknown, is one the Agent cannot close: the request is not one it can take, so
+                // the retry does not run here merely because the Agent is away.
+                if (_lockingProcessesToClose.FirstOrDefault(process => process.ExecutableName.Length == 0) is { } unnamed)
+                    return new(null, new BrokerRequestValidationException([CoreTools.Translate(
+                        "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it.",
+                        unnamed.DisplayName)]), elevated);
                 try
                 {
                     return new(

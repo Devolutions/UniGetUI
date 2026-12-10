@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using Devolutions.Now.Policy.Api;
 using UniGetUI.Avalonia.ViewModels;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSettings;
 using UniGetUI.Avalonia.Views;
+using UniGetUI.Avalonia.Views.DialogPages;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
@@ -29,7 +31,13 @@ internal static class ElevatedUpdatesTip
     // Updates that succeeded while another one's check ran: one is checked at a time, so that an
     // update batch asks the Agent once, and the next one is checked when a check rejects only
     // the package it was about.
-    private static readonly TipCandidates<PackageOperation> Candidates = new();
+    private static readonly TipCandidates<TipCandidate> Candidates = new();
+
+    /// <summary>
+    /// An update that succeeded, with whether its manager had learned elevation when it did: an
+    /// update built for the Agent that ran here gives that back once it ends, before its check.
+    /// </summary>
+    internal readonly record struct TipCandidate(PackageOperation Operation, bool LearnedElevation);
 
     // When the last check found the setting could not be turned on, or failed: the Agent may be
     // started or the policy fixed meanwhile, so a later update looks again after a while.
@@ -41,7 +49,8 @@ internal static class ElevatedUpdatesTip
         if (!OperatingSystem.IsWindows() || operation is not UpdatePackageOperation update)
             return;
 
-        update.OperationSucceeded += (_, _) => _ = ConsiderAsync(update);
+        update.OperationSucceeded += (_, _) =>
+            _ = ConsiderAsync(new TipCandidate(update, update.Package.OverridenOptions.RunAsAdministrator is true));
     }
 
     // Only an update the Agent could have run: its manager is one the broker supports, and its
@@ -109,12 +118,13 @@ internal static class ElevatedUpdatesTip
         }
     }
 
-    private static Task ConsiderAsync(PackageOperation operation) =>
-        IsWorthSuggestingAfter(operation) ? Candidates.AddAsync(operation, ConsiderOneAsync) : Task.CompletedTask;
+    private static Task ConsiderAsync(TipCandidate candidate) =>
+        IsWorthSuggestingAfter(candidate.Operation) ? Candidates.AddAsync(candidate, ConsiderOneAsync) : Task.CompletedTask;
 
     /// <summary>Checks one update; returns whether the updates still pending are worth checking.</summary>
-    private static async Task<bool> ConsiderOneAsync(PackageOperation operation)
+    private static async Task<bool> ConsiderOneAsync(TipCandidate candidate)
     {
+        PackageOperation operation = candidate.Operation;
         // Another update's check may have shown it, or found it could not be turned on.
         if (!IsWorthSuggestingAfter(operation) || Environment.TickCount64 < Interlocked.Read(ref _retryAfter))
             return true;
@@ -126,7 +136,7 @@ internal static class ElevatedUpdatesTip
             // ask for a plain update too, whether or not the Agent has a policy to ask.
             InstallOptions saved = await InstallOptionsFactory.LoadApplicableAsync(operation.Package);
             if (!IsPlainUpdate(operation.Package, saved)
-                || !await NextUpdateGetsElevationThroughAgentAsync(operation, saved))
+                || !await NextUpdateGetsElevationThroughAgentAsync(operation, saved, candidate.LearnedElevation))
                 return true;
 
             var setting = new ElevatedUpdatesSetting();
@@ -167,10 +177,11 @@ internal static class ElevatedUpdatesTip
     /// this run (a retry after access was denied), which it learns again on the Agent's route. A
     /// one-off "Update as administrator" gives the next update none, and a standard request would
     /// fail as this one would have. The Agent must also accept the update as it would then send it.
+    /// Whether the manager learned it is read when the update succeeded (<paramref name="learnedByManager"/>).
     /// </summary>
-    internal static async Task<bool> NextUpdateGetsElevationThroughAgentAsync(PackageOperation operation, InstallOptions saved)
+    internal static async Task<bool> NextUpdateGetsElevationThroughAgentAsync(
+        PackageOperation operation, InstallOptions saved, bool learnedByManager)
     {
-        bool learnedByManager = operation.Package.OverridenOptions.RunAsAdministrator is true;
         if (!learnedByManager && !await PackageOperation.AgentUpdateStartsElevatedAsync(operation.Package, saved))
             return false;
 
@@ -225,14 +236,13 @@ internal static class ElevatedUpdatesTip
         if (MainWindow.Instance is not { IsVisible: true, WindowState: not WindowState.Minimized, DataContext: MainWindowViewModel main })
             return false;
 
+        // The toast is narrow and cut after a few lines: what turning it on changes besides
+        // updates is confirmed in a dialog before it is turned on, never left where it may be cut.
+        IReadOnlyList<string> consequences = DescribeConsequences(startsDelegation, CanApproveElevationHere(), ElevatedUpdatesSetting.ScoopIsInUse());
         var toast = new InfoBarViewModel
         {
             Title = CoreTools.Translate("Skip administrator prompts for updates?"),
-            Message = (CanApproveElevationHere()
-                ? CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. Turning this on asks for approval once.")
-                : CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. On this account, other operations that need administrator rights, such as installs, uninstalls, and interactive or pre-release updates, will then be refused unless the Agent's policy allows them. Turning this on asks for approval once."))
-                + (startsDelegation ? " " + CoreTools.Translate("WinGet updates that can only be applied by reinstalling the app are then no longer listed.") : "")
-                + (startsDelegation && ElevatedUpdatesSetting.ScoopIsInUse() ? " " + ElevatedUpdatesSetting.DescribeScoopGlobalUpdatesFail() : ""),
+            Message = CoreTools.Translate("Devolutions Agent can update apps that are already installed without asking for administrator approval each time. Turning this on asks for approval once."),
             Severity = InfoBarSeverity.Informational,
             IsClosable = true,
             IsOpen = true,
@@ -241,11 +251,53 @@ internal static class ElevatedUpdatesTip
         toast.ActionButtonCommand = new AsyncRelayCommand(async () =>
         {
             toast.IsOpen = false;
+            if (consequences.Count > 0 && !await ConfirmConsequencesAsync(consequences))
+                return;
             await TurnOnAsync(setting, main);
         });
         toast.OnClosed = () => main.DismissToast(toast);
         main.ShowToast(toast);
         return true;
+    }
+
+    /// <summary>
+    /// What turning the setting on changes besides updates: on an account that cannot approve
+    /// elevation, other elevated operations are refused unless the policy allows them; and when it
+    /// starts delegation, WinGet's reinstall-only updates are no longer listed and, while Scoop is
+    /// in use, its updates for all users fail.
+    /// </summary>
+    internal static IReadOnlyList<string> DescribeConsequences(bool startsDelegation, bool canApproveElevationHere, bool scoopInUse)
+    {
+        List<string> consequences = [];
+        if (!canApproveElevationHere)
+            consequences.Add(CoreTools.Translate("On this account, other operations that need administrator rights, such as installs, uninstalls, and interactive or pre-release updates, will then be refused unless the Agent's policy allows them."));
+        if (startsDelegation)
+            consequences.Add(CoreTools.Translate("WinGet updates that can only be applied by reinstalling the app are then no longer listed."));
+        if (startsDelegation && scoopInUse)
+            consequences.Add(ElevatedUpdatesSetting.DescribeScoopGlobalUpdatesFail());
+        return consequences;
+    }
+
+    private static async Task<bool> ConfirmConsequencesAsync(IReadOnlyList<string> consequences)
+    {
+        if (MainWindow.Instance is not { } owner)
+            return false;
+
+        var body = new StackPanel { Spacing = 12 };
+        foreach (string consequence in consequences)
+            body.Children.Add(new TextBlock { Text = consequence, TextWrapping = TextWrapping.Wrap });
+
+        var dialog = new ImmersiveConfirmationDialog(
+            CoreTools.Translate("Skip administrator prompts for updates?"),
+            body,
+            CoreTools.Translate("Turn on"),
+            CoreTools.Translate("Cancel"))
+        {
+            MaxWidth = 560,
+            FocusPrimaryButton = false,
+        };
+        await dialog.ShowDialog(owner);
+        return dialog.Result is true;
     }
 
     private static async Task TurnOnAsync(ElevatedUpdatesSetting setting, MainWindowViewModel main)

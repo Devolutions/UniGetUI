@@ -392,7 +392,9 @@ for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the versi
 `Uninstall-Module` names (none when the uninstall's custom arguments select one), and its
 `-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
 and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
-for the current user with or without `--global`; Pip's `--break-system-packages` retry, and
+for the current user with or without `--global`, except that an elevated one installing into a folder not known to
+be the user's (a tool path or Cargo root outside the profile, npm's global prefix, a Bun global directory
+outside it) is asked about at every scope (`LocalCommandShape.UserScopeOnlyUnelevated`); Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
 asked about with no scope and at each scope the request can name (Pip's machine scope is sent as

@@ -16,20 +16,26 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
     // dotnet tool install and update read every enabled feed of the NuGet configuration: the
     // policy is asked about each configured source. Without --arch, dotnet picks the host's.
     // Every verb runs for the current user: --global installs into the user's profile
-    // (DotNet.GlobalToolLocation), and a local tool or a tool path is the user's too. User scope
+    // (DotNet.GlobalToolLocation), and a local tool runs in the user's folder. A tool path outside
+    // the user's profile may be shared with every user once the command runs elevated. User scope
     // is the only one the Agent runs .NET tools at, whatever is saved.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
-        OperationType operation) =>
-        operation is OperationType.Uninstall
-            ? new LocalCommandShape { Scope = PackageScope.User }
+        OperationType operation)
+    {
+        bool sharedToolPath = options.CustomInstallLocation.Length > 0
+            && !LocalCommandShape.IsInUserProfile(options.CustomInstallLocation);
+        return operation is OperationType.Uninstall
+            ? new LocalCommandShape { Scope = PackageScope.User, UserScopeOnlyUnelevated = sharedToolPath }
             : new LocalCommandShape
             {
                 AnySourceOf = token => ListSources(Manager, token),
                 PassesNoArchitecture = ArchArgument(options.Architecture) is null,
                 Scope = PackageScope.User,
+                UserScopeOnlyUnelevated = sharedToolPath,
             };
+    }
 
     private static bool PassesGlobal(IPackage package, InstallOptions options)
     {

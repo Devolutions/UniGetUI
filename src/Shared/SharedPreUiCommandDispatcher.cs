@@ -51,6 +51,7 @@ internal static class SharedPreUiCommandDispatcher
     internal const string AutostartStateValueName = "AutostartState";
     internal const string AutostartRegisteredState = "registered";
     internal const string AutostartRemovedState = "removed";
+    internal const string AutostartFailedState = "failed";
 
     private const string EnableSecureSettingForUserArgument = SecureSettings.Args.ENABLE_FOR_USER;
     private const string DisableSecureSettingForUserArgument = SecureSettings.Args.DISABLE_FOR_USER;
@@ -410,7 +411,29 @@ internal static class SharedPreUiCommandDispatcher
         }
         catch (Exception ex)
         {
+            RecordFailedAutostart(root, stateSubKey);
             return ex.HResult;
+        }
+    }
+
+    private static void RecordFailedAutostart(RegistryKey root, string stateSubKey)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            using RegistryKey stateKey = root.CreateSubKey(stateSubKey);
+            if (stateKey.GetValue(AutostartStateValueName) is not AutostartRemovedState)
+            {
+                stateKey.SetValue(AutostartStateValueName, AutostartFailedState, RegistryValueKind.String);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Could not record the failed autostart registration: {ex.Message}");
         }
     }
 

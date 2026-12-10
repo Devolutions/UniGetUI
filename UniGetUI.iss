@@ -202,8 +202,8 @@ begin
   Find := '"' + ExpandConstant('{win}\System32\find.exe') + '"';
   Cmd := '"' + ExpandConstant('{win}\System32\cmd.exe') + '"';
   Command := Cmd + ' /d /c "' + Reg + ' query "HKCU\{#UserRunKey}" /v WingetUI | ' + Find + ' /i "'
-    + ExecutablePath + '" >nul && ' + Reg + ' delete "HKCU\{#UserRunKey}" /v WingetUI /f & ' + Reg
-    + ' delete "HKCU\{#AutostartStateKey}" /v AutostartState /f >nul 2>nul"';
+    + ExecutablePath + '" >nul && ' + Reg + ' delete "HKCU\{#UserRunKey}" /v WingetUI /f >nul && ' + Reg
+    + ' add "HKCU\{#AutostartStateKey}" /v AutostartState /t REG_SZ /d reset /f >nul"';
   RegWriteStringValue(HKLM64, '{#AutostartRemovalKey}', '', '{#MyAppName}');
   RegWriteStringValue(HKLM64, '{#AutostartRemovalKey}', 'Version', NewActiveSetupVersion);
   RegWriteStringValue(HKLM64, '{#AutostartRemovalKey}', 'StubPath', Command);

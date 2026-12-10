@@ -431,7 +431,52 @@ public sealed class CLIHandlerTests : IDisposable
     }
 
     [Theory]
+    [InlineData(null, "failed")]
+    [InlineData("registered", "failed")]
+    [InlineData("removed", "removed")]
+    public void RegisterAutostart_RecordsAFailedRegistrationWithoutForgettingARemoval(
+        string? recordedState,
+        string expectedState
+    )
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string testRoot = $@"Software\UniGetUI.Tests\{Guid.NewGuid():N}";
+        string stateSubKey = $@"{testRoot}\State";
+        try
+        {
+            if (recordedState is not null)
+            {
+                using Microsoft.Win32.RegistryKey state = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(stateSubKey);
+                state.SetValue(SharedPreUiCommandDispatcher.AutostartStateValueName, recordedState);
+            }
+
+            Assert.NotEqual(
+                SharedPreUiCommandDispatcher.WindowsCliExitCodes.Success,
+                SharedPreUiCommandDispatcher.RegisterAutostart(
+                    Microsoft.Win32.Registry.CurrentUser,
+                    $@"{testRoot}\{new string('x', 300)}",
+                    stateSubKey,
+                    @"C:\Program Files\UniGetUI\UniGetUI.exe",
+                    SharedPreUiCommandDispatcher.WindowsCliExitCodes
+                )
+            );
+
+            using Microsoft.Win32.RegistryKey? stateKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(stateSubKey);
+            Assert.Equal(expectedState, stateKey?.GetValue(SharedPreUiCommandDispatcher.AutostartStateValueName));
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(testRoot, throwOnMissingSubKey: false);
+        }
+    }
+
+    [Theory]
     [InlineData(null, true, "registered")]
+    [InlineData("reset", true, "registered")]
     [InlineData("failed", true, "registered")]
     [InlineData("registered", false, "removed")]
     [InlineData("removed", false, "removed")]

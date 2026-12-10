@@ -103,19 +103,32 @@ public static class OperationHistoryStore
         lock (_lock) return LoadUnlocked().FirstOrDefault(r => r.Id == id);
     }
 
-    /// <summary>Prepend a record (newest first), capping the store at <see cref="MaxEntries"/>.</summary>
+    /// <summary>
+    /// Adds a record in timestamp order (newest first), capping the store at
+    /// <see cref="MaxEntries"/> by dropping the oldest. Runs are saved as they end, on workers, so
+    /// one may be saved after a record taken later.
+    /// </summary>
     public static void Add(OperationHistoryRecord record)
     {
         lock (_lock)
         {
             var list = LoadUnlocked();
-            list.Insert(0, record);
+            DateTime time = TimeOf(record);
+            int index = list.FindIndex(existing => TimeOf(existing) <= time);
+            list.Insert(index < 0 ? list.Count : index, record);
             if (list.Count > MaxEntries)
                 list.RemoveRange(MaxEntries, list.Count - MaxEntries);
             SaveUnlocked();
         }
         Changed?.Invoke(null, EventArgs.Empty);
     }
+
+    // A record whose time cannot be read sorts as the oldest.
+    private static DateTime TimeOf(OperationHistoryRecord record) =>
+        DateTime.TryParse(record.TimestampUtc, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind, out DateTime time)
+            ? time.ToUniversalTime()
+            : DateTime.MinValue;
 
     public static void Remove(string id)
     {

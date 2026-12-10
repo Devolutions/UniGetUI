@@ -47,6 +47,42 @@ public sealed class OperationHistoryTests : IDisposable
         };
 
     [Fact]
+    public void Add_KeepsTimestampOrderWhenAnOlderRunIsSavedLast()
+    {
+        // Runs are saved on workers as they end: one taken earlier may be saved after a later one.
+        var newer = Record("newer");
+        var older = Record("older");
+        older.TimestampUtc = DateTime.UtcNow.AddMinutes(-5).ToString("O");
+
+        OperationHistoryStore.Add(newer);
+        OperationHistoryStore.Add(older);
+
+        var all = OperationHistoryStore.GetAll();
+        Assert.Equal(["newer", "older"], all.Select(record => record.Id));
+    }
+
+    [Fact]
+    public void Add_DropsTheOldestRecordWhenFull()
+    {
+        DateTime start = DateTime.UtcNow;
+        for (int i = 0; i < 1000; i++)
+        {
+            var record = Record("r" + i);
+            record.TimestampUtc = start.AddSeconds(i).ToString("O");
+            OperationHistoryStore.Add(record);
+        }
+        var stale = Record("stale");
+        stale.TimestampUtc = start.AddSeconds(-1).ToString("O");
+
+        OperationHistoryStore.Add(stale);
+
+        var all = OperationHistoryStore.GetAll();
+        Assert.Equal(1000, all.Count);
+        Assert.DoesNotContain(all, record => record.Id == "stale");
+        Assert.Equal("r999", all[0].Id);
+    }
+
+    [Fact]
     public void Add_PrependsNewestFirst()
     {
         OperationHistoryStore.Add(Record("a"));

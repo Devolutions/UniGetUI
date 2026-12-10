@@ -1107,9 +1107,46 @@ namespace UniGetUI.PackageEngine.Operations
             // is away, refuses this copy or has no policy runs as it would without the Agent.
             _runHeldToPolicy?.Value = (_runsHereInsteadOfAgent && _policyCheckedRequest is not null)
                 || (KeepsLocalRoute && IsBrokerEligible(Package));
+            // A run here that the Agent's route did not probe: some managers make the command
+            // elevated only while building it (Scoop's global scope), after the pre-operations.
+            // Only the managers the Agent supports, whose helpers its route already probes: no
+            // other helper has its command built an extra time.
+            if (!throughAgent && !_runsHereInsteadOfAgent && BrokerRequestBuilder.SupportsManager(Package.Manager.Name))
+                _localCommandNeedsElevation = ProbeLocalElevation();
             // Asking the Agent applies the manager's elevation requirements, which may differ from
             // what the badges showed when the operation was queued, whichever route it takes.
             ApplyRouteCapabilities();
+        }
+
+        /// <summary>
+        /// Whether the local command needs elevation, found by building it as the probe of the
+        /// Agent's route does, and giving back what building it changed.
+        /// </summary>
+        private bool ProbeLocalElevation()
+        {
+            lock (OverridesLock)
+            {
+                var before = Package.OverridenOptions;
+                var ownBefore = _ownOverrides?.Copy();
+                using var probing = OperationRoute.BeginProbe();
+                using var local = OperationRoute.Use(false);
+                try
+                {
+                    return LocalAttemptNeedsElevation();
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Only the badge depends on it: the run builds its command again, and reports
+                    // what fails there.
+                    Logger.Warn($"Could not tell whether {Package.Id}'s command needs elevation: {ex.Message}");
+                    return false;
+                }
+                finally
+                {
+                    Package.OverridenOptions = GiveBackChangedOverrides(Package.OverridenOptions, before);
+                    _ownOverrides = ownBefore;
+                }
+            }
         }
 
         /// <summary>

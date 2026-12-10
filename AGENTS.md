@@ -513,13 +513,18 @@ Agent applies the manager's elevation requirements: an operation the Agent runs 
 history keeps `OperationHistoryRecord.RanThroughAgent`, shown beside the status as an icon and in its
 tooltip and screen-reader name. A queued
 card shows only the elevation the manager's helpers requested; one that runs here also shows what
-the route decision found building its command (Scoop's global scope) and this process's own. The
+the route decision found building its command (Scoop's global scope) and this process's own; for
+a manager the Agent supports, that command is built for the badge even when the Agent's route was
+not asked about it (delegation off). The
 history says an operation ran with administrator privileges only when it did run here: a process
 reported an exit code, or the manager's own installer code completed it (`CompletedInProcess`),
 reporting through `ManagedRunElevation` whether it started anything elevated (an MSI through
-`runas`). A canceled record with exit code 999 is a dismissed prompt, even one written before
+`runas`, or an Inno or Burn installer whose per-machine entry it changed, wrote again or registered
+in the other registry view, which `ArpEntry.LastWritten` and the entry's hive and view tell). A canceled record with exit code 999 is a dismissed prompt, even one written before
 `ElevationPromptDismissed` existed. Both front-ends take the history record when the run ends
-(`RunEnded`), before a retry can change the operation, and write it on a worker.
+(`RunEnded`), before a retry can change the operation, and write it on a worker;
+`OperationHistoryStore.Add` keeps the records in timestamp order and drops the oldest, since a run
+may be saved after one taken later.
 
 The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
 whose main switch is **Update installed apps without administrator prompts**

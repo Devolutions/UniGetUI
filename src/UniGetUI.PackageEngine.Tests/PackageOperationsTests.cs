@@ -778,6 +778,45 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ALocalRunShowsTheElevationItsCommandWillRequestWithoutDelegation()
+    {
+        // Without delegation the Agent's route probes nothing: the badge is probed on its own.
+        if (CoreTools.IsAdministrator())
+            return;
+
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask,
+                    onParameters: package => package.OverridenOptions.RunAsAdministrator = true));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            AbstractOperation.BadgeCollection? badges = null;
+            operation.BadgesChanged += (_, updated) => badges = updated;
+
+            Assert.Null(await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+
+            Assert.NotEqual(true, package.OverridenOptions.RunAsAdministrator);
+            Assert.NotNull(badges);
+            Assert.True(badges!.AsAdministrator);
+            Assert.False(badges.ThroughAgent);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+        }
+    }
+
+    [Fact]
     public async Task ARunEndsBeforeAnythingAwaitingItResumes()
     {
         if (!OperatingSystem.IsWindows())

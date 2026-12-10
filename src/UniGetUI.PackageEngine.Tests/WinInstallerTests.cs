@@ -482,6 +482,20 @@ public sealed class WinInstallerTests : IDisposable
         Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated,
             [Entry("Tool_is1", "Tool", "0.9", perMachine: true)]));
 
+        // A reinstall of the same version writes its entry again; a copy left as it was is not
+        // this attempt's evidence.
+        var written = Entry("Tool_is1", "Tool", "1.0", perMachine: true) with { LastWritten = 2 };
+        ArpEntries.Source = () => [written];
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, [written with { LastWritten = 1 }]));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, [written]));
+
+        // An x86 copy reinstalled as x64 registers an entry in the other registry view.
+        var x86 = written with { Location = new UniGetUI.PackageEngine.Interfaces.ArpInstalledEntry(UniGetUI.PackageEngine.Interfaces.ArpHive.Machine, UniGetUI.PackageEngine.Interfaces.ArpView.Registry32, "Tool_is1") };
+        var x64 = written with { Location = new UniGetUI.PackageEngine.Interfaces.ArpInstalledEntry(UniGetUI.PackageEngine.Interfaces.ArpHive.Machine, UniGetUI.PackageEngine.Interfaces.ArpView.Registry64, "Tool_is1") };
+        ArpEntries.Source = () => [x86, x64];
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, [x86]));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, [x86, x64]));
+
         // An NSIS installer does not elevate itself, and one started elevated is reported already.
         ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
         var nsis = Item("Tool", "Tool", "1.0", new InstallerDetails(InstallerKind.Nsis, UninstallKey: "Tool_is1"));

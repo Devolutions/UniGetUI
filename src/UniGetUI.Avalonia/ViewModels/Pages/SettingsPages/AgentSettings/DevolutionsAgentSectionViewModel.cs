@@ -312,9 +312,10 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                 "The package policy is outside its validity dates, so Devolutions Agent refuses every operation until it is valid again.");
         }
 
-        // Turning it on also starts delegating operations, which hides some WinGet updates.
+        // Turning it on also starts delegating operations, which hides some WinGet updates and
+        // makes global Scoop updates fail.
         string delegationNote = status.TurningOnStartsDelegation
-            ? " " + ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden()
+            ? " " + ElevatedUpdatesSetting.DescribeWhatDelegationChanges()
             : "";
         switch (status.Inspection.State)
         {
@@ -330,7 +331,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
 
         // Explain only a switch that cannot be changed, or what turning it on also changes.
         if (status.TurningOnStartsDelegation)
-            return ElevatedUpdatesSetting.DescribeReinstallOnlyUpdatesHidden();
+            return ElevatedUpdatesSetting.DescribeWhatDelegationChanges();
         if (status.CanTurnOn || status.CanTurnOff)
             return "";
 

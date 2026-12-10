@@ -3,6 +3,7 @@ using UniGetUI.Avalonia.Infrastructure;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.PolicyEditor;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
+using UniGetUI.PackageEngine;
 using UniGetUI.PackageEngine.AgentBroker.PolicyManagement;
 using UniGetUI.PackageEngine.AgentBroker.PolicyWriteElevation;
 
@@ -268,8 +269,20 @@ public sealed class ElevatedUpdatesSetting
     internal static string DescribeElevationProhibited() =>
         CoreTools.Translate("UniGetUI is set to prohibit any kind of elevation, so it asks Devolutions Agent for no update that needs administrator rights. Allow elevation above to turn this on.");
 
-    internal static string DescribeReinstallOnlyUpdatesHidden() =>
-        CoreTools.Translate("Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.");
+    internal static string DescribeWhatDelegationChanges() =>
+        CoreTools.Translate("Turning this on also delegates package operations to Devolutions Agent. While they are delegated, WinGet updates that can only be applied by reinstalling the app are not listed.")
+        + (ScoopIsInUse() ? " " + DescribeScoopGlobalUpdatesFail() : "");
+
+    /// <summary>
+    /// A Scoop app installed for all users updates elevated, which the Agent refuses before any
+    /// rule is evaluated: the policy cannot be asked about it, so it is not run here instead.
+    /// </summary>
+    internal static string DescribeScoopGlobalUpdatesFail() =>
+        CoreTools.Translate("While they are delegated, updates of Scoop apps installed for all users fail, since Devolutions Agent does not run Scoop with administrator rights.");
+
+    /// <summary>Whether Scoop is enabled and found, so that its limitation under delegation applies; tests replace it.</summary>
+    internal static Func<bool> ScoopIsInUse { get; set; } = () =>
+        PEInterface.Managers.Any(manager => manager.Name == "Scoop" && manager.IsEnabled() && manager.IsReady());
 
     /// <summary>
     /// Why turning the setting off would not stop these updates: audit mode, under which the

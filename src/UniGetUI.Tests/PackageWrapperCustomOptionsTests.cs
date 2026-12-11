@@ -25,6 +25,7 @@ public sealed class PackageWrapperCustomOptionsTests : IDisposable
 
     private readonly InstalledPackagesLoader _previousInstalled = InstalledPackagesLoader.Instance;
     private readonly UpgradablePackagesLoader _previousUpgradable = UpgradablePackagesLoader.Instance;
+    private readonly PackageBundlesLoader _previousBundles = PackageBundlesLoader.Instance;
 
     public PackageWrapperCustomOptionsTests()
     {
@@ -42,6 +43,7 @@ public sealed class PackageWrapperCustomOptionsTests : IDisposable
     {
         InstalledPackagesLoader.Instance = _previousInstalled;
         UpgradablePackagesLoader.Instance = _previousUpgradable;
+        PackageBundlesLoader.Instance = _previousBundles;
         Settings.ResetSettings();
         CoreData.TEST_DataDirectoryOverride = null;
         SecureSettings.TEST_SecureSettingsRootOverride = null;

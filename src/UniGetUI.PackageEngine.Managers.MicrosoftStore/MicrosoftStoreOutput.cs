@@ -62,8 +62,16 @@ internal static partial class MicrosoftStoreOutput
     [GeneratedRegex(@"^\s*v?(\d+(?:\.\d+){1,3}(?:\s*-\s*[^\r\n]+)?)\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex VersionLineRegex();
 
+    [GeneratedRegex(
+        @"^(Pending|Starting|Acquiring License|Ready to Download|Paused):\s*\d+(\.\d+)?\s*%$",
+        RegexOptions.IgnoreCase
+    )]
+    private static partial Regex WaitingStageRegex();
+
     internal static string StripAnsi(string line) =>
         line.Contains('\x1B') ? AnsiEscapeRegex().Replace(line, "") : line;
+
+    internal static bool IsWaitingStageLine(string line) => WaitingStageRegex().IsMatch(StripAnsi(line).Trim());
 
     internal static bool LooksLikeStoreProductId(string? value) => StoreProductIds.IsProductId(value);
 

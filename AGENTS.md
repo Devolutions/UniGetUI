@@ -531,6 +531,99 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went.
 
+The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
+whose main switch is **Update installed apps without administrator prompts**
+(`ElevatedUpdatesSetting`). It is on when `UseAgentBroker` is on and the policy allows elevated
+updates (`ElevatedUpdatesRule.Inspect`): through another enabled Allow rule that covers every
+plain update, elevated or not (one limited to elevated requests misses Chocolatey's first,
+unelevated one), through an Allow default decision, or through the rule UniGetUI manages
+(`unigetui-elevated-updates`), looked at last and only while its decision, match and constraints
+are still what UniGetUI writes. A rule with that id an administrator edited is theirs: it counts as
+another rule when it allows the updates, and otherwise keeps the switch from being turned on, so it
+is never replaced or removed. An enabled Deny rule covering elevated updates (`BlockedByRule`), audit mode, under which
+the Agent also runs what the policy denies, or validity dates today falls outside of, under which
+the Agent refuses everything, keeps the switch from being turned on; audit mode is explained
+first, since it lets through what a Deny rule denies. While operations are delegated, audit mode
+also counts as on, whatever the rules say. Turning it off fails, without touching anything, when
+the policy cannot be read, is in audit mode, or another rule or the default allows the updates,
+which every read checks again, the one after a conflict included. Turning it on adds the
+managed rule when nothing allows such updates yet, creating a deny-by-default policy when the
+Agent has none, then turns on `UseAgentBroker`. The write goes through the policy editor's own
+path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC
+prompt). When someone changed the policy meanwhile, including a write that another writer
+superseded right after it was saved, it reads the policy again once and reports the change as
+applied only if that policy already has it; it never writes a second time, since each write starts
+its own elevated helper and so its own prompt. A write saved and then superseded still counts as
+written when the policy read again keeps its rule unchanged, so it is taken back like any other.
+A write whose result is unknown is read again the same way, without a second write; when the Agent
+reported committing it and only the refresh after it failed, it counts as written too. While the
+Agent does not answer, the switch keeps what it last confirmed, except that delegation turned off or
+elevation prohibited here turn it off. Turning it off removes the managed rule only,
+and turns `UseAgentBroker` off when no enabled Allow rule is left, unless the policy's default
+decision is Allow, which still lets the Agent run other operations; a rule the administrator wrote
+is never touched. On a standard account, delegation also means that installs and uninstalls that
+need administrator rights and that no rule allows are refused instead of prompting (those that need
+none still run here), which the description says, and the tip confirms in a dialog before
+turning it on.
+
+- The managed rule goes last, so every rule an administrator wrote is evaluated before it. It
+  matches plain updates only, elevated or not: its match excludes custom arguments, commands,
+  locations, hash skipping, interactive and pre-release runs, processes to close and
+  uninstall-previous, so such an update gets the default decision and the administrator prompt
+  instead of an explicit denial, and its constraints are all false as a second guard. Matching
+  unelevated updates too keeps the Agent's route for a manager that asks for elevation only after
+  access is denied (Chocolatey). A policy rule must name at least one criterion, so "allow
+  everything" is written as every operation.
+- Delegation is changed through `AgentDelegation.Set`, which reloads a loaded or loading updates
+  listing, since WinGet lists the updates it can only apply by reinstalling only while nothing is
+  delegated. It waits for the scan in progress, since a reload asked for during one is dropped, and
+  reloads the listing only, so it starts no automatic updates. While Scoop is in use, the settings
+  card and the tip also say that delegation makes updates of Scoop apps installed for all users
+  fail: they run elevated, which the Agent refuses before evaluating any rule, so the policy cannot
+  be asked about running them here.
+- The tip's toast stays short, since it is narrow and cut after a few lines: what turning it on
+  changes besides updates (`ElevatedUpdatesTip.DescribeConsequences`) is read and confirmed in a
+  dialog when its button is pressed, since delegation may have changed while the toast stayed open. What the update's run left (whether its manager learned elevation, its route, programs it
+  closed, WinGet's local retries, its options) is read when it succeeds, since a retry or the run's end
+  changes it (a run built for the Agent that went local gives elevation back once it ends); the check
+  itself runs in the background, so it neither delays the other success handlers nor fails the update.
+- The **Delegate package operations** switch is disabled while the main switch or the tip applies
+  a change (`ElevatedUpdatesSetting.IsChanging`, `ChangeStarted`; changes run one at a time), and
+  the result of a change, or why it was undone, is announced to screen readers. An Agent error
+  without a translated message of its own is shown bounded and without control characters.
+- Policy writes need an installation standard users cannot replace
+  (`PackagedPolicyWriteElevationEligibility`), so a development build shows the switch disabled.
+- After an update succeeds that UniGetUI ran elevated itself, `ElevatedUpdatesTip` offers once
+  (`ElevatedUpdatesTipShown`) to turn the switch on, only when the Agent answers and the switch can
+  be turned on from here. The update must be one the managed rule allows, judged on the request it
+  would send (the location included, such as a WinGet portable package's detected folder), must
+  not uninstall first or have closed programs first (`ClosedProgramsFirst`), and the package's saved
+  options, which its next update runs with, must ask for such an update too, whether or not the
+  Agent has a policy. No rule of the policy may deny that package's elevated update
+  (`AgentPolicyDeniesElevatedUpdateAsync`), asked about as the next update would send it: without
+  what a retry of the last run left in the overrides, and with what the manager changes in its
+  options (`ApplyOperationOverrides`, such as WinGet's architecture), with no version and with each
+  version a Deny rule limited to versions names (`ElevatedUpdatesRule.VersionsDenyRulesName`: its
+  exact versions, its range's bounds, and the release of a pre-release lower bound when the range
+  excludes pre-releases), since a request without a version matches no such rule. Rules naming only
+  other managers or other exact identifiers are left out, so are versions that package's request
+  could not carry (`BrokerRequestValidator.CanNameVersion`), and a sample the Agent refuses to read
+  decides nothing; more versions than it asks about (`MaxVersionsAskedAbout`) count as a denial.
+  Whatever the policy, the Agent's capabilities must cover that next update as it would be sent
+  (`BrokerRequestBuilder.CapabilitiesAccept`: manager, operation, scope, architecture, custom
+  parameters and location). The next update must also get
+  the elevation this one succeeded with through the Agent (`NextUpdateGetsElevationThroughAgentAsync`):
+  its saved options or the manager ask for it, or the manager learned it during this run and learns
+  it again there, not a one-off "Update as administrator"; and the Agent must accept that elevated
+  request (`BrokerRequestValidator`, which refuses elevation for Pip, npm and others). Updates that
+  succeed while one is checked wait their turn (`TipCandidates`) and are checked after a check that
+  rejects only its own package. The settings card and the
+  toast after turning it on say that updates from installer feeds still ask for approval, and that
+  options the Agent cannot run (`BrokerRequestValidator`: Chocolatey's custom arguments, pre/post
+  commands on an elevated run) make an update fail until they are removed, since such a request
+  stays with the Agent rather than running here. It counts as shown only once the window was visible to
+  show it, so automatic updates in the background do not use it up.
+
 ## Third-party notices
 
 Every release ships `THIRD-PARTY-NOTICES.txt` and `.json` next to the binaries, generated from the

@@ -20,5 +20,12 @@ public sealed partial class Administrator : UserControl, ISettingsPage
         InitializeComponent();
         VM.RestartRequired += (s, e) => RestartRequired?.Invoke(s, e);
         VM.NavigationRequested += (s, e) => NavigationRequested?.Invoke(s, e);
+        AgentSection.OpenPolicyRequested += (_, _) => VM.NavigateToAgentPolicyInspectorCommand.Execute(null);
+        // Prohibiting elevation turns the elevated-updates setting off: show it.
+        VM.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AdministratorViewModel.IsElevationEnabled))
+                AgentSection.Refresh();
+        };
     }
 }

@@ -5898,6 +5898,362 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Theory]
+    [InlineData("rule", true)]
+    [InlineData("default", false)]
+    [InlineData("allow", false)]
+    public async Task OnlyAnExplicitRuleCountsAsDenyingAnElevatedUpdate(string decision, bool denied)
+    {
+        var transport = new ScriptedBrokerTransport
+        {
+            Denial = decision switch
+            {
+                "rule" => RuleDenial("no-contoso"),
+                "default" => DefaultDenial(),
+                _ => null,
+            },
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            bool result = await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions { RunAsAdministrator = true }, CancellationToken.None);
+
+            Assert.Equal(denied, result);
+            var request = Assert.Single(transport.EvaluatedRequests);
+            Assert.Equal(BrokerApiElevation.Elevated, request.Client?.RequestedElevation);
+            Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARuleLimitedToVersionsIsAskedAboutWithTheVersionsItNames(bool versionsGiven)
+    {
+        // A request without a version matches no rule limited to versions (3.x here).
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Version == "3.0.0" ? RuleDenial("no-3x") : null,
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.Equal(versionsGiven, await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package,
+                new InstallOptions { RunAsAdministrator = true },
+                CancellationToken.None,
+                versionsGiven ? ["3.0.0", "4.0.0"] : null));
+            Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version is null);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
+    public async Task VersionsTheRequestCannotCarryAreNotAskedAndTooManyCountAsDenied()
+    {
+        // Another manager's syntax (Pip's epoch) cannot be this package's next version, and a
+        // sample the Agent refuses to read was decided by no rule.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package.Version switch
+            {
+                "1!2.0" => RuleDenial("pip-epoch"),
+                "5.0.0" => new BrokerApiDecisionInfo { Decision = BrokerApiDecision.Deny, RuleId = "<validation-failure>" },
+                _ => null,
+            },
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            var options = new InstallOptions { RunAsAdministrator = true };
+            Assert.False(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, options, CancellationToken.None, ["1!2.0", "5.0.0"]));
+            Assert.DoesNotContain(transport.EvaluatedRequests, request => request.Package.Version == "1!2.0");
+            Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version == "5.0.0");
+
+            // Asking about only some of them could miss the rule that denies the update.
+            int asked = transport.EvaluatedRequests.Count;
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package,
+                options,
+                CancellationToken.None,
+                [.. Enumerable.Range(1, PackageOperation.MaxVersionsAskedAbout + 1).Select(major => $"{major}.0.0")]));
+            Assert.Equal(asked, transport.EvaluatedRequests.Count);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
+    public async Task OverridesAreReadUnderTheLockProbesHold()
+    {
+        // A probe clears the learned elevation for a moment, under the package's lock, and gives
+        // it back: a read in between must not see it cleared.
+        var package = new PackageBuilder().WithId("Contoso.Locked").Build();
+        package.OverridenOptions.RunAsAdministrator = true;
+        using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+        Lock overridesLock = PackageOperation.OverridesLockForTests(package);
+        Task<bool> reading;
+        lock (overridesLock)
+        {
+            package.OverridenOptions.RunAsAdministrator = false;
+            reading = Task.Run(() => operation.ReadOverrides(overrides => overrides.RunAsAdministrator is true));
+            Assert.False(reading.Wait(TimeSpan.FromMilliseconds(300)));
+            package.OverridenOptions.RunAsAdministrator = true;
+        }
+        Assert.True(await reading.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
+    [Fact]
+    public async Task TheNextUpdateIsAskedAboutWithoutWhatTheLastRunsRetryLeft()
+    {
+        // The last run retried without scope and architecture (WinGet's not-applicable retry); the
+        // next update sends the saved scope again, and a rule denying that scope applies to it.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Options?.Scope == BrokerApiScope.Machine ? RuleDenial("no-machine-wide") : null,
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        package.OverridenOptions.WinGet_DropArchAndScope = true;
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package,
+                new InstallOptions { RunAsAdministrator = true, InstallationScope = PackageScope.Machine },
+                CancellationToken.None));
+            // Asking changed nothing on the package.
+            Assert.True(package.OverridenOptions.WinGet_DropArchAndScope);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task AnUpdateThatStartsUnelevatedIsAskedAboutBothItsRequests(bool runsAsAdministrator, bool denied)
+    {
+        // Chocolatey starts unelevated and retries elevated: a rule denying the first request
+        // refuses the update before its retry.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                ? null
+                : RuleDenial("no-standard-contoso"),
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.Equal(denied, await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions { RunAsAdministrator = runsAsAdministrator }, CancellationToken.None));
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
+    public async Task AnUpdateTheManagerElevatesForTheAgentIsAskedAboutElevatedOnly()
+    {
+        // WinGet elevates a machine-scope installer on the Agent's route too: its update never
+        // sends the unelevated request a rule denies, so that rule does not refuse it.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                ? null
+                : RuleDenial("no-standard-contoso"),
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ElevatesForTheAgentHelper(m));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.False(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions(), CancellationToken.None));
+            var request = Assert.Single(transport.EvaluatedRequests);
+            Assert.Equal(BrokerApiElevation.Elevated, request.Client?.RequestedElevation);
+            // Asking changed nothing on the package.
+            Assert.Null(package.OverridenOptions.RunAsAdministrator);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
+    public async Task TheNextUpdateIsAskedAboutWithWhatTheManagerChangesInItsOptions()
+    {
+        // WinGet updates a package named for 32-bit as x86 whatever the saved architecture: a
+        // rule denying x86 applies to its next update.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package?.Architecture == BrokerApiArchitecture.X86
+                ? RuleDenial("no-x86")
+                : null,
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new UpdatesAsX86Helper(m));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        var saved = new InstallOptions { RunAsAdministrator = true, Architecture = "x64" };
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(package, saved, CancellationToken.None));
+            // The saved options are left as they were.
+            Assert.Equal("x64", saved.Architecture);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    private sealed class UpdatesAsX86Helper(TestPackageManager manager) : BasePkgOperationHelper(manager)
+    {
+        public override void ApplyOperationOverrides(IPackage package, InstallOptions options, OperationType operation)
+        {
+            if (operation is OperationType.Update)
+                options.Architecture = "x86";
+        }
+
+        protected override IReadOnlyList<string> _getOperationParameters(
+            IPackage package, InstallOptions options, OperationType operation) => [];
+
+        protected override OperationVeredict _getOperationResult(
+            IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode) =>
+            OperationVeredict.Success;
+    }
+
+    private sealed class ElevatesForTheAgentHelper(TestPackageManager manager) : BasePkgOperationHelper(manager)
+    {
+        public override void ApplyElevationRequirements(IPackage package, InstallOptions options, OperationType operation)
+        {
+            if (OperationRoute.ThroughAgent is true)
+                package.OverridenOptions.RunAsAdministrator = true;
+        }
+
+        protected override IReadOnlyList<string> _getOperationParameters(
+            IPackage package, InstallOptions options, OperationType operation) => [];
+
+        protected override OperationVeredict _getOperationResult(
+            IPackage package, OperationType operation, IReadOnlyList<string> processOutput, int returnCode) =>
+            OperationVeredict.Success;
+    }
+
+    [Fact]
+    public async Task TheNextUpdateIsAskedAboutWithAnUnknownVersion()
+    {
+        // A rule denying only later versions must not be judged by the version just installed.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Package?.Version is "2.0.0" ? null : RuleDenial("no-3.x"),
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions(), CancellationToken.None));
+            Assert.All(transport.EvaluatedRequests, request => Assert.Null(request.Package?.Version));
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
+    [Fact]
+    public async Task AnElevationLearnedHereDoesNotSkipTheUnelevatedRequest()
+    {
+        // A Chocolatey update run here learned to elevate, but its saved options do not ask for
+        // it: the next update through the Agent starts unelevated, which a rule denies.
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Client?.RequestedElevation is BrokerApiElevation.Elevated
+                ? null
+                : RuleDenial("no-standard-contoso"),
+        };
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        package.OverridenOptions.RunAsAdministrator = true;
+        PackageOperation.BrokerTransportFactory = () => transport;
+        try
+        {
+            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
+                package, new InstallOptions(), CancellationToken.None));
+            Assert.Contains(transport.EvaluatedRequests,
+                request => request.Client?.RequestedElevation is BrokerApiElevation.Standard);
+        }
+        finally
+        {
+            PackageOperation.BrokerTransportFactory = null;
+        }
+    }
+
     [Fact]
     public async Task ARequestTheAgentCannotTakeStaysRefusedForAStandardUser()
     {

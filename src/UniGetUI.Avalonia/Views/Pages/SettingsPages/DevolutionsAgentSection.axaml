@@ -1,0 +1,137 @@
+<UserControl x:Class="UniGetUI.Avalonia.Views.Pages.SettingsPages.DevolutionsAgentSection"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:automation="clr-namespace:Avalonia.Automation;assembly=Avalonia.Controls"
+             xmlns:vm="using:UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSettings"
+             xmlns:settings="using:UniGetUI.Avalonia.Views.Controls.Settings"
+             xmlns:t="using:UniGetUI.Avalonia.MarkupExtensions"
+             x:DataType="vm:DevolutionsAgentSectionViewModel">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.help">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Opacity" Value="0.7"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+        </Style>
+        <Style Selector="TextBlock.validation-error">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource StatusErrorForeground}"/>
+        </Style>
+        <Style Selector="TextBlock.toggle-state-label">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+        <Style Selector="ToggleSwitch">
+            <Setter Property="OnContent" Value="{x:Null}"/>
+            <Setter Property="OffContent" Value="{x:Null}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="automation:AutomationProperties.ControlTypeOverride" Value="CheckBox"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Orientation="Vertical">
+        <settings:TranslatedTextBlock Text="Devolutions Agent"
+                                      FontSize="14"
+                                      FontWeight="SemiBold"
+                                      Margin="44,32,4,8"
+                                      automation:AutomationProperties.HeadingLevel="2"/>
+
+        <!-- What the Agent is doing right now -->
+        <settings:SettingsCard x:Name="AgentStatusCard"
+                               BorderThickness="1,1,1,0"
+                               CornerRadius="8,8,0,0">
+            <settings:SettingsCard.Header>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="{Binding StatusTitle}" FontSize="14" TextWrapping="Wrap"
+                               automation:AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock Classes="help" Text="{Binding StatusDetail}"
+                               IsVisible="{Binding StatusDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                </StackPanel>
+            </settings:SettingsCard.Header>
+            <settings:SettingsCard.Content>
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <ProgressBar IsIndeterminate="True" Width="60" VerticalAlignment="Center"
+                                 IsVisible="{Binding IsLoading}"/>
+                    <Button x:Name="RefreshAgentStatusButton"
+                            Command="{Binding RefreshAndAnnounceCommand}"
+                            Content="{t:Translate Refresh}"
+                            IsEnabled="{Binding !IsLoading}"
+                            automation:AutomationProperties.Name="{t:Translate Refresh the Devolutions Agent status}"/>
+                </StackPanel>
+            </settings:SettingsCard.Content>
+        </settings:SettingsCard>
+
+        <!-- The one setting most people want -->
+        <settings:SettingsCard x:Name="ElevatedUpdatesCard"
+                               Header="{t:Translate Update installed apps without administrator prompts}"
+                               BorderThickness="1,1,1,0"
+                               CornerRadius="0">
+            <settings:SettingsCard.Description>
+                <StackPanel Spacing="4">
+                    <TextBlock Classes="help"
+                               Text="{t:Translate Text='Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. This covers plain updates from the package managers the Agent supports; updates from installer feeds are not covered and still ask for approval. Every other operation, such as an install, an uninstall, or an interactive or pre-release update, follows the policy of Devolutions Agent: what it allows also runs without a prompt, and what it does not cover still asks for approval on an administrator account, or is refused on a standard account if it needs administrator rights. Options the Agent cannot run, such as custom arguments for Chocolatey, or commands to run before or after an operation with administrator rights, make it fail until they are removed. Changing this setting asks for administrator approval once.'}"/>
+                    <TextBlock x:Name="ElevatedUpdatesNoteText" Classes="help"
+                               Text="{Binding ElevatedUpdatesNote}" IsVisible="{Binding HasElevatedUpdatesNote}"/>
+                    <TextBlock x:Name="ElevatedUpdatesErrorText" Classes="validation-error"
+                               Text="{Binding ElevatedUpdatesError}" IsVisible="{Binding HasElevatedUpdatesError}"
+                               automation:AutomationProperties.LiveSetting="Assertive"/>
+                </StackPanel>
+            </settings:SettingsCard.Description>
+            <settings:SettingsCard.Content>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ProgressBar IsIndeterminate="True" Width="60" Margin="0,0,8,0" VerticalAlignment="Center"
+                                 IsVisible="{Binding IsApplying}"/>
+                    <Panel automation:AutomationProperties.AccessibilityView="Raw" IsVisible="{Binding !IsApplying}">
+                        <Panel IsVisible="{Binding ElevatedUpdatesEnabled}">
+                            <TextBlock Classes="toggle-state-label" Text="{t:Translate Enabled}"/>
+                        </Panel>
+                        <Panel IsVisible="{Binding !ElevatedUpdatesEnabled}">
+                            <TextBlock Classes="toggle-state-label" Text="{t:Translate Disabled}"/>
+                        </Panel>
+                    </Panel>
+                    <ToggleSwitch x:Name="ElevatedUpdatesToggle"
+                                  IsChecked="{Binding ElevatedUpdatesEnabled, Mode=TwoWay}"
+                                  IsEnabled="{Binding CanChangeElevatedUpdates}"
+                                  automation:AutomationProperties.Name="{t:Translate Update installed apps without administrator prompts}"
+                                  automation:AutomationProperties.HelpText="{t:Translate Text='Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. This covers plain updates from the package managers the Agent supports; updates from installer feeds are not covered and still ask for approval. Every other operation, such as an install, an uninstall, or an interactive or pre-release update, follows the policy of Devolutions Agent: what it allows also runs without a prompt, and what it does not cover still asks for approval on an administrator account, or is refused on a standard account if it needs administrator rights. Options the Agent cannot run, such as custom arguments for Chocolatey, or commands to run before or after an operation with administrator rights, make it fail until they are removed. Changing this setting asks for administrator approval once.'}"/>
+                </StackPanel>
+            </settings:SettingsCard.Content>
+        </settings:SettingsCard>
+
+        <!-- Send everything to the Agent, not only what the rule above covers -->
+        <settings:SettingsCard x:Name="UseAgentBrokerCard"
+                               Header="{t:Translate Delegate package operations to the Devolutions Agent broker}"
+                               BorderThickness="1,1,1,0"
+                               CornerRadius="0">
+            <settings:SettingsCard.Description>
+                <TextBlock Classes="help"
+                           Text="{t:Translate Text='When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. When the Agent is unavailable or no rule of its policy covers an operation, UniGetUI runs it itself if it needs no administrator rights or you can approve administrator prompts. Operations a policy rule denies, or that the Agent refuses before checking its rules, fail for everyone.'}"/>
+            </settings:SettingsCard.Description>
+            <settings:SettingsCard.Content>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Panel automation:AutomationProperties.AccessibilityView="Raw">
+                        <Panel IsVisible="{Binding DelegationEnabled}">
+                            <TextBlock Classes="toggle-state-label" Text="{t:Translate Enabled}"/>
+                        </Panel>
+                        <Panel IsVisible="{Binding !DelegationEnabled}">
+                            <TextBlock Classes="toggle-state-label" Text="{t:Translate Disabled}"/>
+                        </Panel>
+                    </Panel>
+                    <ToggleSwitch x:Name="UseAgentBrokerToggle"
+                                  IsChecked="{Binding DelegationEnabled, Mode=TwoWay}"
+                                  IsEnabled="{Binding !IsApplying}"
+                                  automation:AutomationProperties.Name="{t:Translate Delegate package operations to the Devolutions Agent broker}"
+                                  automation:AutomationProperties.HelpText="{t:Translate Text='When enabled, install, update and uninstall operations for supported package managers will be performed by the Devolutions Agent service instead of requesting UAC elevation. When the Agent is unavailable or no rule of its policy covers an operation, UniGetUI runs it itself if it needs no administrator rights or you can approve administrator prompts. Operations a policy rule denies, or that the Agent refuses before checking its rules, fail for everyone.'}"/>
+                </StackPanel>
+            </settings:SettingsCard.Content>
+        </settings:SettingsCard>
+
+        <settings:SettingsPageButton x:Name="AgentPolicyInspectorCard"
+                                    Icon="ClipboardList"
+                                    Text="{t:Translate Inspect active package broker policy}"
+                                    UnderText="{t:Translate Check Devolutions Agent reachability and review the policy currently enforced for package operations.}"
+                                    Command="{Binding OpenPolicyCommand}"
+                                    CornerRadius="0,0,8,8"/>
+    </StackPanel>
+</UserControl>

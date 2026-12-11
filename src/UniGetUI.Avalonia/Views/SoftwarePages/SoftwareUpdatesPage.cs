@@ -32,6 +32,7 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
     private MenuItem? _menuReleaseNotes;
     private IPackage? _releaseNotesPackage;
     private MenuItem? _menuManual;
+    private MenuItem? _menuReinstall;
 
     public SoftwareUpdatesPage() : base(new PackagesPageData
     {
@@ -200,6 +201,13 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         };
         menuUninstall.Click += (_, _) => _ = LaunchUninstallFromUpdates([SelectedItem!]);
 
+        _menuReinstall = new MenuItem
+        {
+            Header = CoreTools.Translate("Reinstall package"),
+            Icon = LoadMenuIcon("download"),
+        };
+        _menuReinstall.Click += (_, _) => _ = InstalledPackagesPage.LaunchReinstall(SelectedItem);
+
         var menuIgnore = new MenuItem
         {
             Header = CoreTools.Translate("Ignore updates for this package"),
@@ -281,6 +289,7 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         menu.Items.Add(new Separator());
         menu.Items.Add(menuUninstallThenUpdate);
         menu.Items.Add(menuUninstall);
+        menu.Items.Add(_menuReinstall);
         menu.Items.Add(new Separator());
         menu.Items.Add(menuIgnore);
         menu.Items.Add(menuSkipVersion);
@@ -296,7 +305,7 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
     {
         if (_menuAsAdmin is null || _menuInteractive is null || _menuSkipHash is null
             || _menuDownloadInstaller is null || _menuOpenInstallLocation is null
-            || _menuReleaseNotes is null || _menuManual is null)
+            || _menuReleaseNotes is null || _menuManual is null || _menuReinstall is null)
         {
             Logger.Warn("Context menu items are null on SoftwareUpdatesPage");
             return;
@@ -307,6 +316,8 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         _menuInteractive.IsEnabled = caps.CanRunInteractively;
         _menuSkipHash.IsEnabled = caps.CanSkipIntegrityChecks;
         _menuDownloadInstaller.IsEnabled = caps.CanDownloadInstaller;
+        // Every row here is an installed package, so reinstalling is always offered.
+        _menuReinstall.IsEnabled = !package.Source.IsVirtualManager;
         _menuOpenInstallLocation.IsEnabled =
             package.Manager.DetailsHelper.GetInstallLocation(package) is not null;
 

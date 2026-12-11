@@ -69,6 +69,34 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task Bundles_ReinstallAnAlreadyInstalledEntry()
+    {
+        // The entry is seeded as installed (4.1.0), so the bundles action menu offers a reinstall.
+        await ResetAsync(TuiPageIds.Bundles);
+        var manager = TuiEngine.FindManager("Winget")!;
+        var imported = new ImportedPackage(
+            new SerializablePackage
+            {
+                Name = "Contoso Editor",
+                Id = "Contoso.Editor",
+                Version = "4.1.0",
+            },
+            manager,
+            manager.DefaultSource
+        );
+        await (await OnUi(() => TuiBundleService.AddPackagesAsync([imported])));
+        await WaitForTextAsync("Contoso Editor");
+        await EnterPage();
+        await Type("m");
+        await ChooseAsync("Reinstall package");
+        await WaitForOperationsToFinishAsync();
+
+        NAssert.That(InstalledVersion("Winget", "Contoso.Editor"), Is.EqualTo("4.3.1"));
+        var record = OperationHistoryStore.GetAll().Single(r => r.PackageId == "Contoso.Editor");
+        NAssert.That(record.Kind, Is.EqualTo("install-package"));
+    }
+
+    [Test]
     public async Task Bundles_InstallUsesExplicitScopeWithManagerDefaults()
     {
         await ResetAsync(TuiPageIds.Bundles);

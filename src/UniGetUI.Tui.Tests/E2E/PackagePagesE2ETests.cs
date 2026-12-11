@@ -419,6 +419,41 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task ReinstallPackage_FromTheDiscoverMenu()
+    {
+        // Contoso Editor is seeded as installed (4.1.0), so the search result offers a reinstall.
+        await ResetAsync(TuiPageIds.Discover);
+        await EnterPage();
+        await Type("contoso editor");
+        await Key(K.Enter);
+        await WaitForTextAsync("Contoso Editor");
+        await Key(K.Down);
+        await Type("m");
+        await ChooseAsync("Reinstall package");
+        await WaitForOperationsToFinishAsync();
+
+        NAssert.That(InstalledVersion("Winget", "Contoso.Editor"), Is.EqualTo("4.3.1"));
+        var record = OperationHistoryStore.GetAll().Single(r => r.PackageId == "Contoso.Editor");
+        NAssert.That(record.Kind, Is.EqualTo("install-package"));
+    }
+
+    [Test]
+    public async Task ReinstallPackage_FromTheUpdatesMenu()
+    {
+        await ResetAsync(TuiPageIds.Updates);
+        await WaitForTextAsync("Contoso Editor", "4.3.1");
+        await EnterPage();
+        await FilterPackagesAsync("Contoso Editor");
+        await Type("m");
+        await ChooseAsync("Reinstall package");
+        await WaitForOperationsToFinishAsync();
+
+        NAssert.That(InstalledVersion("Winget", "Contoso.Editor"), Is.EqualTo("4.3.1"));
+        var record = OperationHistoryStore.GetAll().Single(r => r.PackageId == "Contoso.Editor");
+        NAssert.That(record.Kind, Is.EqualTo("install-package"));
+    }
+
+    [Test]
     public async Task UpdateToVersion_FromTheInstalledPage()
     {
         await ResetAsync(TuiPageIds.Installed);

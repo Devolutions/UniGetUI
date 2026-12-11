@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
@@ -6,7 +7,7 @@ using UniGetUI.Core.Tools;
 
 namespace UniGetUI.Avalonia.Infrastructure;
 
-internal static class ElevatorLoader
+internal static partial class ElevatorLoader
 {
     public static async Task LoadAsync()
     {
@@ -228,6 +229,10 @@ internal static class ElevatorLoader
                     UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
                     UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
             }
+            else
+            {
+                askpass = FindLinuxAskpassHelper(LinuxAskpassHelpers, Environment.GetEnvironmentVariable("PATH"));
+            }
 
             if (askpass != null)
             {
@@ -257,4 +262,54 @@ internal static class ElevatorLoader
 
         Logger.Warn("No elevation tool found (pkexec/sudo). Admin operations will fail.");
     }
+
+    internal static readonly string[] LinuxAskpassHelpers =
+    [
+        "lxqt-openssh-askpass",
+        "ksshaskpass",
+        "/usr/lib/openssh/gnome-ssh-askpass",
+        "/usr/libexec/openssh/gnome-ssh-askpass",
+        "ssh-askpass",
+        "/usr/libexec/openssh/ssh-askpass",
+        "/usr/lib/ssh/ssh-askpass",
+    ];
+
+    internal static string? FindLinuxAskpassHelper(IEnumerable<string> candidates, string? pathVariable)
+    {
+        string[] directories = (pathVariable ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
+        foreach (string candidate in candidates)
+        {
+            if (Path.IsPathRooted(candidate))
+            {
+                if (IsExecutableFile(candidate))
+                    return candidate;
+                continue;
+            }
+
+            foreach (string directory in directories)
+            {
+                string path = Path.Join(directory, candidate);
+                if (IsExecutableFile(path))
+                    return path;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsExecutableFile(string path)
+    {
+        if (!File.Exists(path))
+            return false;
+        if (OperatingSystem.IsWindows())
+            return true;
+
+        // An execute bit for another user or group does not let sudo run it for us.
+        return access(path, X_OK) == 0;
+    }
+
+    private const int X_OK = 1;
+
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int access(string path, int mode);
 }

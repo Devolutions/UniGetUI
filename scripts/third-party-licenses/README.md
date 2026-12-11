@@ -31,7 +31,8 @@ files are written either way.
   errors without stopping the release; a missing file does stop it.
 - After a stable release is published, `commit-third-party-notices` opens a pull request that
   copies the win-x64 files to `src/UniGetUI.Avalonia/ThirdPartyNotices/` when a component changed.
-  It uses `DEVOLUTIONSBOT_TOKEN`, since GitHub runs no checks on pull requests opened with
+  It uses `DEVOLUTIONSBOT_WRITE_TOKEN` from the `publish-prod` environment (`DEVOLUTIONSBOT_TOKEN`
+  cannot push), since GitHub runs no checks on pull requests opened with
   `GITHUB_TOKEN`; a re-run updates the same branch and pull request. Development builds ship that
   copy; never commit one generated locally.
 - The wrapper deletes any notices files in the output folder before anything else, so a run that

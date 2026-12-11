@@ -11,7 +11,9 @@ public sealed record DriversElevation(
     bool IsProhibited,
     string ElevatorPath,
     IReadOnlyList<string> ElevatorArguments,
-    Action? BeforePrompt = null);
+    Action? BeforePrompt = null,
+    Func<ProcessStartInfo, (bool Piped, string? InputHeader)>? ApplyPipedMode = null,
+    Func<int, string, bool>? TokenSwitchDenied = null);
 
 public interface IDriverScriptRunner
 {
@@ -34,7 +36,18 @@ public sealed class PowerShellDriverScriptRunner(Func<DriversElevation> elevatio
         if (context is { IsProhibited: true })
             throw new DriversException(DriversErrorKind.ElevationProhibited, "Elevation is prohibited by the settings.");
         bool throughElevator = context is { IsAdministrator: false };
+        (ScriptOutput result, bool tokenSwitchDenied) = await RunOnceAsync(script, context, throughElevator, cancellationToken);
+        if (tokenSwitchDenied)
+            (result, _) = await RunOnceAsync(script, context, throughElevator, cancellationToken);
+        return result;
+    }
+
+    private static async Task<(ScriptOutput Output, bool TokenSwitchDenied)> RunOnceAsync(string script, DriversElevation? context, bool throughElevator, CancellationToken cancellationToken)
+    {
         ProcessStartInfo startInfo = BuildStartInfo(throughElevator ? context : null);
+        (bool piped, string? inputHeader) = throughElevator && context!.ApplyPipedMode is { } applyPipedMode
+            ? applyPipedMode(startInfo)
+            : (false, null);
 
         if (throughElevator) context!.BeforePrompt?.Invoke();
 
@@ -54,6 +67,8 @@ public sealed class PowerShellDriverScriptRunner(Func<DriversElevation> elevatio
             Task<string> stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
             try
             {
+                if (inputHeader is not null)
+                    await process.StandardInput.WriteLineAsync(inputHeader);
                 await process.StandardInput.WriteAsync(script);
                 process.StandardInput.Close();
             }
@@ -77,9 +92,12 @@ public sealed class PowerShellDriverScriptRunner(Func<DriversElevation> elevatio
             string error = await stderr;
             if (error.Length > 0)
                 Logger.Warn($"Driver script wrote to standard error: {error.Trim()}");
+            ScriptOutput result = new(process.ExitCode, output, error);
+            if (throughElevator && !piped && context!.TokenSwitchDenied?.Invoke(process.ExitCode, output + "\n" + error) is true)
+                return (result, true);
             if (throughElevator && IsElevationCancelled(process.ExitCode, output, error))
                 throw new DriversException(DriversErrorKind.ElevationCancelled, "The administrator prompt was cancelled.", ErrorCancelled);
-            return new ScriptOutput(process.ExitCode, output, error);
+            return (result, false);
         }
     }
 

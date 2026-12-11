@@ -3194,5 +3194,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "ඔබේ පරිගණකය නැවත ආරම්භ කරන තෙක් {0} රැඳී සිටි බැවින්, UniGetUI දැන් එය නැවත උත්සාහ කරයි",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "මෙහෙයුම් {0}ක් ඔබේ පරිගණකය නැවත ආරම්භ කරන තෙක් රැඳී සිටි බැවින්, UniGetUI දැන් ඒවා නැවත උත්සාහ කරයි",
   "Retry after the next restart": "ඊළඟ වර නැවත ආරම්භ කිරීමෙන් පසු නැවත උත්සාහ කරන්න",
-  "Don't retry after the restart": "නැවත ආරම්භ කිරීමෙන් පසු නැවත උත්සාහ නොකරන්න"
+  "Don't retry after the restart": "නැවත ආරම්භ කිරීමෙන් පසු නැවත උත්සාහ නොකරන්න",
+  "Alternatively, you can install {0} manually:": "නැතහොත්, ඔබට {0} අතින් ස්ථාපනය කළ හැකිය:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "මෙහි විස්තර කර ඇති පරිදි, PowerShell Gallery වෙතින් PackageManagement {0} සහ PowerShellGet {1} බාගත කර ඒවා {2} වෙත උපුටාගන්න:"
 }

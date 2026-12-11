@@ -3190,5 +3190,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0}은(는) 컴퓨터가 다시 시작되기를 기다리고 있었으므로 UniGetUI가 지금 다시 시도합니다",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0}개 작업이 컴퓨터가 다시 시작되기를 기다리고 있었으므로 UniGetUI가 지금 다시 시도합니다",
   "Retry after the next restart": "다음에 다시 시작한 후 재시도",
-  "Don't retry after the restart": "다시 시작한 후 재시도하지 않음"
+  "Don't retry after the restart": "다시 시작한 후 재시도하지 않음",
+  "Alternatively, you can install {0} manually:": "또는 {0}을(를) 수동으로 설치할 수 있습니다:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery에서 PackageManagement {0} 및 PowerShellGet {1}을 다운로드한 다음, 여기에 설명된 대로 {2}에 압축을 푸세요:"
 }

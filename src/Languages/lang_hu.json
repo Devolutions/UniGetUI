@@ -3194,5 +3194,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "A(z) {0} a számítógép újraindítására várt, ezért az UniGetUI most újra megpróbálja végrehajtani",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "A(z) {0} művelet a számítógép újraindítására várt, ezért az UniGetUI most újra megpróbálja végrehajtani őket",
   "Retry after the next restart": "Újrapróbálás a következő újraindítás után",
-  "Don't retry after the restart": "Ne próbálja újra az újraindítás után"
+  "Don't retry after the restart": "Ne próbálja újra az újraindítás után",
+  "Alternatively, you can install {0} manually:": "Másik lehetőségként manuálisan is telepítheti a(z) {0} csomagot:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Töltse le a PackageManagement {0} és a PowerShellGet {1} csomagokat a PowerShell Gallery webhelyéről, majd az itt leírtak szerint csomagolja ki őket a következő helyre: {2}:"
 }

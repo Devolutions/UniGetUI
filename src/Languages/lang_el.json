@@ -3194,5 +3194,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "Η λειτουργία {0} περίμενε να επανεκκινήσετε τον υπολογιστή σας, οπότε το UniGetUI την επαναλαμβάνει τώρα",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "Οι {0} λειτουργίες περίμεναν να επανεκκινήσετε τον υπολογιστή σας, οπότε το UniGetUI τις επαναλαμβάνει τώρα",
   "Retry after the next restart": "Επανάληψη μετά την επόμενη επανεκκίνηση",
-  "Don't retry after the restart": "Να μην επαναληφθεί μετά την επανεκκίνηση"
+  "Don't retry after the restart": "Να μην επαναληφθεί μετά την επανεκκίνηση",
+  "Alternatively, you can install {0} manually:": "Εναλλακτικά, μπορείτε να εγκαταστήσετε το {0} με μη αυτόματο τρόπο:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Κατεβάστε τα PackageManagement {0} και PowerShellGet {1} από το PowerShell Gallery και αποσυμπιέστε τα στο {2}, όπως περιγράφεται εδώ:"
 }

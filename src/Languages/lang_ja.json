@@ -3187,5 +3187,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0}はコンピューターの再起動待ちだったため、UniGetUIが再試行しています",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0}件の操作はコンピューターの再起動待ちだったため、UniGetUIが再試行しています",
   "Retry after the next restart": "次回の再起動後に再試行",
-  "Don't retry after the restart": "再起動後に再試行しない"
+  "Don't retry after the restart": "再起動後に再試行しない",
+  "Alternatively, you can install {0} manually:": "または、{0}を手動でインストールできます：",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell GalleryからPackageManagement {0}とPowerShellGet {1}をダウンロードし、こちらの説明に従って{2}に展開してください："
 }

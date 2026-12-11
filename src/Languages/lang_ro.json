@@ -3194,5 +3194,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0} aștepta repornirea computerului, așa că UniGetUI reîncearcă acum",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0} operațiuni așteptau repornirea computerului, așa că UniGetUI le reîncearcă acum",
   "Retry after the next restart": "Reîncearcă după următoarea repornire",
-  "Don't retry after the restart": "Nu reîncerca după repornire"
+  "Don't retry after the restart": "Nu reîncerca după repornire",
+  "Alternatively, you can install {0} manually:": "Alternativ, poți instala {0} manual:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Descarcă PackageManagement {0} și PowerShellGet {1} din PowerShell Gallery și extrage-le în {2}, după cum este descris aici:"
 }

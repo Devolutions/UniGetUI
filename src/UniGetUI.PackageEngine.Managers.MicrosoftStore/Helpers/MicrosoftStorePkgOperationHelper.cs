@@ -125,6 +125,24 @@ internal sealed class MicrosoftStorePkgOperationHelper : BasePkgOperationHelper,
         return null;
     }
 
+    internal static TimeSpan StallTimeout = TimeSpan.FromMinutes(2);
+
+    public override OperationStallPolicy? GetStallPolicy(IPackage package, OperationType operation) =>
+        operation is OperationType.Uninstall
+            ? null
+            : new OperationStallPolicy(
+                StallTimeout,
+                MicrosoftStoreOutput.IsWaitingStageLine,
+                CoreTools.Translate(
+                    "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page",
+                    new Dictionary<string, object?>
+                    {
+                        { "package", package.Name },
+                        { "minutes", (int)Math.Ceiling(StallTimeout.TotalMinutes) },
+                    }
+                )
+            );
+
     public async Task<OperationVeredict?> TryPerformAsync(
         IPackage package,
         InstallOptions options,

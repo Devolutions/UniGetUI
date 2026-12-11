@@ -3190,5 +3190,6 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0} was waiting for your computer to restart, so UniGetUI is retrying it now",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now",
   "Retry after the next restart": "Retry after the next restart",
-  "Don't retry after the restart": "Don't retry after the restart"
+  "Don't retry after the restart": "Don't retry after the restart",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page"
 }

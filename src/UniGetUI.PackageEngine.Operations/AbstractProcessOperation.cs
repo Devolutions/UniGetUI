@@ -184,8 +184,15 @@ public abstract class AbstractProcessOperation : AbstractOperation
         }
 
         using CancellationTokenSource stallWatch = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
-        if (GetStallPolicy() is { } stallPolicy)
-            _ = WatchForStallAsync(process, stallPolicy, stallWatch.Token);
+        Task stallWatcher = GetStallPolicy() is { } stallPolicy
+            ? WatchForStallAsync(process, stallPolicy, stallWatch.Token)
+            : Task.CompletedTask;
+
+        async Task StopWatchingForStallAsync()
+        {
+            stallWatch.Cancel();
+            await stallWatcher.ConfigureAwait(false);
+        }
 
         try
         {
@@ -256,6 +263,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
             await WaitForProcessExitAsync().ConfigureAwait(false);
+            await StopWatchingForStallAsync().ConfigureAwait(false);
             return OperationVeredict.Canceled;
         }
 
@@ -266,10 +274,11 @@ public abstract class AbstractProcessOperation : AbstractOperation
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
             await WaitForProcessExitAsync().ConfigureAwait(false);
+            await StopWatchingForStallAsync().ConfigureAwait(false);
             return OperationVeredict.Canceled;
         }
 
-        stallWatch.Cancel();
+        await StopWatchingForStallAsync().ConfigureAwait(false);
         LastReturnCode = process.ExitCode;
         Line($"End Time: \"{DateTime.Now}\"", LineType.VerboseDetails);
         Line(
@@ -403,16 +412,18 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     return;
 
                 string? waitingLine;
-                long idle;
                 lock (_stallLock)
                 {
                     waitingLine = _lastOutputLine;
-                    idle = Environment.TickCount64 - _lastOutputChange;
+                    if (
+                        waitingLine is null
+                        || Environment.TickCount64 - _lastOutputChange < policy.Timeout.TotalMilliseconds
+                        || !policy.IsWaitingLine(waitingLine)
+                    )
+                        continue;
+                    StalledOn = policy;
                 }
-                if (waitingLine is null || idle < policy.Timeout.TotalMilliseconds || !policy.IsWaitingLine(waitingLine))
-                    continue;
 
-                StalledOn = policy;
                 Logger.Warn($"The process printed \"{waitingLine}\" for {policy.Timeout} without any other output, so it is being stopped");
                 Line($"No progress for {policy.Timeout} while waiting at \"{waitingLine}\": stopping the process", LineType.VerboseDetails);
                 KillProcessTree(target);

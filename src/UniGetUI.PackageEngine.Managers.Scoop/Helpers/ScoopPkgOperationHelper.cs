@@ -129,9 +129,53 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
             return OperationVeredict.AutoRetry;
         }
 
-        if (output_string.Contains("ERROR") || returnCode is not 0)
+        if (returnCode is not 0)
+            return OperationVeredict.Failure;
+
+        if (operation is not OperationType.Uninstall && InstalledPastEveryError(processOutput, package.Id))
+            return OperationVeredict.Success;
+
+        if (output_string.Contains("ERROR"))
             return OperationVeredict.Failure;
 
         return OperationVeredict.Success;
+    }
+
+    private static bool InstalledPastEveryError(IReadOnlyList<string> processOutput, string packageId)
+    {
+        if (!processOutput.Any(line => ReportsInstalled(line, packageId)))
+            return false;
+
+        for (int i = 0; i < processOutput.Count; i++)
+        {
+            if (!processOutput[i].Contains("ERROR"))
+                continue;
+
+            string? app = FirstQuotedName(processOutput[i]);
+            if (app is null)
+                continue;
+
+            if (!processOutput.Skip(i + 1).Any(line => ReportsInstalled(line, app)))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static string? FirstQuotedName(string line)
+    {
+        int start = line.IndexOf('\'');
+        if (start < 0)
+            return null;
+
+        int end = line.IndexOf('\'', start + 1);
+        return end > start + 1 ? line[(start + 1)..end] : null;
+    }
+
+    private static bool ReportsInstalled(string line, string appName)
+    {
+        string trimmed = line.Trim();
+        return trimmed.StartsWith($"'{appName}' (", StringComparison.OrdinalIgnoreCase)
+            && trimmed.EndsWith(") was installed successfully!", StringComparison.Ordinal);
     }
 }

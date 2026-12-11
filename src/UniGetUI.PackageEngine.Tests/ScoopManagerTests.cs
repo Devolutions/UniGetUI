@@ -779,6 +779,136 @@ public sealed class ScoopManagerTests : IDisposable
     }
 
     [Fact]
+    public void OperationResultSucceedsWhenScoopPurgedAFailedInstallFirst()
+    {
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("arke").Build();
+
+        var purged = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Install,
+            [
+                "WARN  Purging previous failed installation of arke.",
+                "ERROR 'arke' isn't installed correctly.",
+                "Removing older version (0.12.3).",
+                "'arke' was uninstalled.",
+                "Installing 'arke' (0.12.3) [64bit] from 'personal' bucket",
+                "Creating shim for 'arke'.",
+                "'arke' (0.12.3) was installed successfully!",
+            ],
+            0
+        );
+        var purgedDependency = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Install,
+            [
+                "WARN  Purging previous failed installation of vcredist.",
+                "ERROR 'vcredist' isn't installed correctly.",
+                "'vcredist' was uninstalled.",
+                "Installing 'vcredist' (14.0) [64bit] from 'extras' bucket",
+                "'vcredist' (14.0) was installed successfully!",
+                "Installing 'arke' (0.12.3) [64bit] from 'personal' bucket",
+                "'arke' (0.12.3) was installed successfully!",
+            ],
+            0
+        );
+
+        OperationAssert.HasVeredict(purged, OperationVeredict.Success);
+        OperationAssert.HasVeredict(purgedDependency, OperationVeredict.Success);
+    }
+
+    [Fact]
+    public void OperationResultFailsWhenADependencyWasSkippedBeforeTheTargetInstalled()
+    {
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("arke").Build();
+
+        var veredict = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Install,
+            [
+                "ERROR 'vcredist' doesn't support current architecture!",
+                "Installing 'arke' (0.12.3) [64bit] from 'personal' bucket",
+                "'arke' (0.12.3) was installed successfully!",
+            ],
+            0
+        );
+
+        OperationAssert.HasVeredict(veredict, OperationVeredict.Failure);
+    }
+
+    [Fact]
+    public void OperationResultReadsRealUpdateLogs()
+    {
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("arke").Build();
+
+        var updated = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Update,
+            [
+                "Updating 'arke' (0.12.2 -> 0.12.3)",
+                "Downloading new version",
+                "Uninstalling 'arke' (0.12.2)",
+                "Unlinking C:\\Scoop\\apps\\arke\\current",
+                "Installing 'arke' (0.12.3) [64bit] from 'personal' bucket",
+                "'arke' (0.12.3) was installed successfully!",
+            ],
+            0
+        );
+        var skipped = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Update,
+            [
+                "Updating 'arke' (0.12.2 -> 0.12.3)",
+                "ERROR The following instances of \"arke\" are still running. Close them and try again.",
+                "Running process detected, skip updating.",
+            ],
+            0
+        );
+
+        OperationAssert.HasVeredict(updated, OperationVeredict.Success);
+        OperationAssert.HasVeredict(skipped, OperationVeredict.Failure);
+    }
+
+    [Fact]
+    public void OperationResultStillFailsOnErrorWithoutTheTargetsSuccessLine()
+    {
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("arke").Build();
+
+        var unsupported = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Install,
+            ["ERROR 'arke' doesn't support current architecture!"],
+            0
+        );
+        var otherAppInstalled = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Install,
+            ["'arke-helper' (1.0.0) was installed successfully!", "ERROR 'arke' doesn't support current architecture!"],
+            0
+        );
+        var nonZeroExit = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Install,
+            ["'arke' (0.12.3) was installed successfully!"],
+            1
+        );
+        var uninstall = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Uninstall,
+            ["'arke' (0.12.3) was installed successfully!", "ERROR Couldn't remove 'C:\\Scoop\\apps\\arke'; it may be in use."],
+            0
+        );
+
+        OperationAssert.HasVeredict(unsupported, OperationVeredict.Failure);
+        OperationAssert.HasVeredict(otherAppInstalled, OperationVeredict.Failure);
+        OperationAssert.HasVeredict(nonZeroExit, OperationVeredict.Failure);
+        OperationAssert.HasVeredict(uninstall, OperationVeredict.Failure);
+    }
+
+    [Fact]
     public void OperationResultDoesNotElevateShimFailureWhenElevationProhibited()
     {
         Settings.Set(Settings.K.ProhibitElevation, true);

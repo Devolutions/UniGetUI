@@ -80,11 +80,23 @@ internal static class TuiOperationRegistry
 
         if (_ops.Contains(op)) return;
         _ops.Add(op);
+        // A card removed before its run ended may still wait for the run to record it. Under the
+        // lock a delayed cleanup of that removal, on a worker, takes: it then either detached the
+        // handlers already, or finds the removal gone and leaves them. A removal still pending
+        // means they were never detached: they stay as they are, since the run raises its events
+        // without the lock and would find no handler between a detach and a new attach.
+        lock (_historyLock)
+        {
+            if (!_removedAwaitingHistory.Remove(op))
+            {
+                op.OperationFinished += OnOpFinished;
+                op.RunEnded += OnOpRunEnded;
+            }
+        }
         op.StatusChanged += OnOpStatusChanged;
         op.OperationStarting += OnOpStarting;
         op.OperationSucceeded += OnOpSucceeded;
         op.OperationFailed += OnOpFailed;
-        op.OperationFinished += OnOpFinished;
         op.LogLineAdded += OnOpLogLine;
         if (op.Status is OperationStatus.InQueue or OperationStatus.Running) TrackBatchRun(op);
         RaiseChanged();
@@ -102,7 +114,22 @@ internal static class TuiOperationRegistry
         op.OperationStarting -= OnOpStarting;
         op.OperationSucceeded -= OnOpSucceeded;
         op.OperationFailed -= OnOpFailed;
-        op.OperationFinished -= OnOpFinished;
+        // A run that has not completed is still recorded once it ends, even when its card is
+        // cleared as soon as it publishes its terminal status, before OperationFinished: the
+        // handlers that record it stay until then. They go once the run completes, which is after
+        // its RunEnded handlers have run, also when those ran before the card was cleared.
+        // Each removal is its own: the cleanup it schedules undoes only that one.
+        object removal = new();
+        lock (_historyLock)
+            _removedAwaitingHistory[op] = removal;
+        if (op.ActiveRun is { } run)
+            _ = run.ContinueWith(
+                _ => DetachHistoryIfRemoved(op, removal),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        else
+            DetachHistoryIfRemoved(op, removal);
         op.LogLineAdded -= OnOpLogLine;
         if (op.Status is OperationStatus.Succeeded or OperationStatus.Failed or OperationStatus.Canceled)
             FinishBatchRun(op, op.Status);
@@ -221,19 +248,74 @@ internal static class TuiOperationRegistry
     {
         if (sender is not AbstractOperation op) return;
 
-        // The terminal line is appended after the finished events fire; record once the run task is done.
-        OperationStatus completedStatus = op.Status;
-        _ = RecordHistoryAfterCompletionAsync(op, op.MainThread(), completedStatus);
+        // The terminal line is appended after the finished events fire: the record is taken when
+        // the run ends, which comes after it and before a retry can reset what describes the run.
+        // The outcome the run published: a cancellation that saw it running may set Status since.
+        _historyPending[op] = op.RunOutcome ?? op.Status;
         RaiseChanged();
     }
 
+    private static void OnOpRunEnded(object? sender, EventArgs e)
+    {
+        if (sender is not AbstractOperation op) return;
+        if (_historyPending.TryRemove(op, out OperationStatus completedStatus))
+            _ = RecordHistoryAfterCompletionAsync(op, Task.CompletedTask, completedStatus);
+        DetachHistoryIfRemoved(op, removal: null);
+    }
+
+    /// <summary>
+    /// Detaches the history handlers of an operation whose card was removed, unless it was
+    /// tracked again since: by <paramref name="removal"/> when given, else by whichever removal
+    /// is pending. Checking and detaching hold the lock <see cref="Track"/> subscribes under, so
+    /// it never detaches handlers a later tracking added.
+    /// </summary>
+    private static void DetachHistoryIfRemoved(AbstractOperation op, object? removal)
+    {
+        lock (_historyLock)
+        {
+            if (!_removedAwaitingHistory.TryGetValue(op, out object? pending)
+                || (removal is not null && !ReferenceEquals(pending, removal)))
+                return;
+            _removedAwaitingHistory.Remove(op);
+            DetachingHistoryForTests?.Invoke(op);
+            op.OperationFinished -= OnOpFinished;
+            op.RunEnded -= OnOpRunEnded;
+        }
+    }
+
+    /// <summary>For tests: whether a removed operation is still waiting for its run to be recorded.</summary>
+    internal static bool AwaitsHistoryForTests(AbstractOperation op)
+    {
+        lock (_historyLock)
+            return _removedAwaitingHistory.ContainsKey(op);
+    }
+
+    /// <summary>For tests: called while a removed operation's history handlers are being detached.</summary>
+    internal static Action<AbstractOperation>? DetachingHistoryForTests { get; set; }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<AbstractOperation, OperationStatus> _historyPending = new();
+
+    // Operations whose card was removed while their run was still to be recorded, each with the
+    // removal it awaits; guarded, with their history subscriptions, by _historyLock.
+    private static readonly Lock _historyLock = new();
+    private static readonly Dictionary<AbstractOperation, object> _removedAwaitingHistory = [];
+
     private static void OnOpLogLine(object? sender, (string, AbstractOperation.LineType) line) => RaiseChanged();
 
+    /// <summary>
+    /// Takes the operation's history record now, so that a retry cannot change it, and writes it
+    /// on a worker once <paramref name="completion"/> is done.
+    /// </summary>
     internal static Task RecordHistoryAfterCompletionAsync(
         AbstractOperation op, Task completion, OperationStatus completedStatus)
-        => completion.ContinueWith(_ => RecordHistory(op, completedStatus), TaskScheduler.Default);
+    {
+        OperationHistoryRecord? record = CaptureHistory(op, completedStatus);
+        return record is null
+            ? Task.CompletedTask
+            : completion.ContinueWith(_ => SaveHistory(record), TaskScheduler.Default);
+    }
 
-    private static void RecordHistory(AbstractOperation op, OperationStatus completedStatus)
+    private static OperationHistoryRecord? CaptureHistory(AbstractOperation op, OperationStatus completedStatus)
     {
         try
         {
@@ -244,7 +326,21 @@ internal static class TuiOperationRegistry
                 OperationStatus.Canceled => OperationHistoryRecord.StatusCanceled,
                 _ => completedStatus.ToString().ToLowerInvariant(),
             };
-            OperationHistoryStore.Add(OperationHistoryRecord.FromOperation(op, status));
+            return OperationHistoryRecord.FromOperation(op, status);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Failed to read the operation for its history");
+            Logger.Warn(ex);
+            return null;
+        }
+    }
+
+    private static void SaveHistory(OperationHistoryRecord record)
+    {
+        try
+        {
+            OperationHistoryStore.Add(record);
         }
         catch (Exception ex)
         {

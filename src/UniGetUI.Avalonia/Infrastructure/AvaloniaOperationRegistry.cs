@@ -105,17 +105,34 @@ public static class AvaloniaOperationRegistry
             Dispatcher.UIThread.Post(UpdateTrayStatus);
         };
 
-        // Record history only once the run task has fully completed. The terminal success/failure/cancel
-        // line is appended AFTER the OperationSucceeded/Failed/Finished events fire, so recording during
-        // those events would persist truncated output and a wrong failure summary (and read the log
-        // concurrently with the writer). MainThread() returns the still-running run task here.
+        // Record history once the run has ended. The terminal success/failure/cancel line is appended
+        // AFTER the OperationSucceeded/Failed/Finished events fire, so recording during those events
+        // would persist truncated output and a wrong failure summary (and read the log concurrently
+        // with the writer). RunEnded comes after that line and before anything awaiting the run
+        // resumes, so a retry cannot reset what describes the run (its route, its exit code) first.
+        // The outcome is the one the run published (RunOutcome): a cancellation that comes in after
+        // the run finished (Cancel() saw it running) can set Status to Canceled before this reads it.
+        var historyLock = new object();
+        OperationStatus? finishedStatus = null;
         op.OperationFinished += (_, _) =>
         {
             _ = RunElevationCleanupAsync();
-
-            op.MainThread().ContinueWith(
-                _ => RecordOperationHistory(op, StatusStringFor(op.Status)),
-                TaskScheduler.Default);
+            lock (historyLock)
+                finishedStatus = op.RunOutcome ?? op.Status;
+        };
+        // RunEnded may run on the UI thread (a run refused before it starts): the record is taken
+        // there, before a retry can change the operation, and written on a worker.
+        op.RunEnded += (_, _) =>
+        {
+            OperationStatus? status;
+            lock (historyLock)
+            {
+                status = finishedStatus;
+                finishedStatus = null;
+            }
+            if (status is { } completed
+                && CaptureOperationHistory(op, StatusStringFor(completed)) is { } record)
+                _ = Task.Run(() => SaveOperationHistory(record));
         };
     }
 
@@ -327,11 +344,25 @@ public static class AvaloniaOperationRegistry
         _ => status.ToString().ToLowerInvariant(),
     };
 
-    private static void RecordOperationHistory(AbstractOperation op, string status)
+    private static OperationHistoryRecord? CaptureOperationHistory(AbstractOperation op, string status)
     {
         try
         {
-            OperationHistoryStore.Add(OperationHistoryRecord.FromOperation(op, status));
+            return OperationHistoryRecord.FromOperation(op, status);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("Failed to read the operation for its history");
+            Logger.Warn(ex);
+            return null;
+        }
+    }
+
+    private static void SaveOperationHistory(OperationHistoryRecord record)
+    {
+        try
+        {
+            OperationHistoryStore.Add(record);
         }
         catch (Exception ex)
         {

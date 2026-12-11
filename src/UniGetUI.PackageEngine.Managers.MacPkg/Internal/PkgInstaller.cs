@@ -2,6 +2,7 @@ using System.Diagnostics;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Managers.InstallerFeeds;
+using UniGetUI.PackageEngine.Structs;
 
 namespace UniGetUI.PackageEngine.Managers.MacPkgManager.Internal;
 
@@ -47,7 +48,12 @@ internal static class PkgInstaller
         {
             progress(OperationProgress.ForStage(OperationProgressStage.Installing));
             if (await PkgHelperClient.TryInstallAsync(feedId, item, log) is { } verdict)
+            {
+                // The helper is a root LaunchDaemon: what it installed, it installed as root.
+                if (verdict == OperationVeredict.Success)
+                    ManagedRunElevation.ReportElevated();
                 return verdict;
+            }
             log("The UniGetUI package helper did not install this package; asking for administrator rights instead.");
         }
         if (!IsRoot() && RootExecutable() is { } executable)
@@ -303,10 +309,13 @@ internal static class PkgInstaller
             + $"else /bin/rm -rf {staging}; [ -e {previous} ] && /bin/mv {previous} {destination}; exit 1; fi";
     }
 
-    private static Task<(int, string)> RunAsRootAsync(string command, string displayName, CancellationToken cancellationToken) =>
-        IsRoot()
+    private static Task<(int, string)> RunAsRootAsync(string command, string displayName, CancellationToken cancellationToken)
+    {
+        ManagedRunElevation.ReportElevated();
+        return IsRoot()
             ? RunProcess("/bin/sh", ["-c", command], cancellationToken)
             : RunProcess(OsaScriptPath, ["-e", ElevatedScript(command, displayName)], cancellationToken);
+    }
 
     // osascript's "with administrator privileges" shows the standard macOS password dialog and
     // runs the shell command as root.

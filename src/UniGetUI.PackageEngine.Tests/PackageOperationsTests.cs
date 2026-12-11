@@ -551,6 +551,525 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ARunRefusedBeforeItStartsHasNoExitCodeFromThePreviousRun()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
+        Settings.Set(Settings.K.ProhibitElevation, false);
+        try
+        {
+            var manager = new PackageManagerBuilder()
+                .WithName($"ExitCodeManager{Guid.NewGuid():N}")
+                .ConfigureManager(manager =>
+                {
+                    manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                    manager.ExecutableArguments = "/c";
+                })
+                .ConfigureCapabilities(capabilities => capabilities with { ElevatesItself = true })
+                .ConfigureOperation(helper =>
+                {
+                    helper.ParametersFactory = (_, _, _) => ["exit", "3"];
+                    helper.ResultFactory = (_, _, _, _) => OperationVeredict.Failure;
+                })
+                .Build();
+            var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+            InitializeLoaders();
+            using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+            await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+            Assert.Equal(3, operation.LastReturnCode);
+
+            // The retry is refused before it starts a process.
+            Settings.Set(Settings.K.ProhibitElevation, true);
+            await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+            Assert.Equal(OperationStatus.Failed, operation.Status);
+            Assert.Null(operation.LastReturnCode);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.ProhibitElevation, originalProhibitElevation);
+        }
+    }
+
+    [Fact]
+    public async Task ADismissedElevationPromptIsRecordedAsSuch()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // What the elevator reports when the user dismisses the prompt.
+        var manager = new PackageManagerBuilder()
+            .WithName($"DismissedPromptManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) =>
+                ["echo", "Error:", "The", "operation", "was", "canceled", "by", "the", "user.&", "exit", "999"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Canceled, operation.Status);
+        Assert.True(operation.ElevationPromptDismissed);
+        Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(
+            operation, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusCanceled).ElevationPromptDismissed);
+    }
+
+    [Fact]
+    public async Task OnlyWhatTheProcessPrintedCountsTowardsAnElevatorRefusal()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // pkexec's refusal, as two lines on standard error, after UniGetUI's own lines.
+        var manager = new PackageManagerBuilder()
+            .WithName($"RefusingElevatorManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) =>
+                ["(echo", "Error", "executing", "command", "as", "another", "user:", "Not", "authorized&", "echo", "This", "incident", "has", "been", "reported.)", "1>&2&", "exit", "127"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.True(operation.GetOutput().Count > operation.LastProcessOutput.Count);
+        Assert.Equal(2, operation.LastProcessOutput.Count);
+        Assert.True(AbstractProcessOperation.IsElevatorRefusal("pkexec", 127, operation.LastProcessOutput, refusedBeforeStart: false));
+    }
+
+    [Fact]
+    public async Task ALastLineWithoutANewlineCountsTowardsTheElevatorCheck()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        // Three lines, the last unterminated, then pkexec's exit code: the command ran.
+        var manager = new PackageManagerBuilder()
+            .WithName($"UnterminatedManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) =>
+                ["echo", "one&", "echo", "two&", "<nul", "set", "/p", "=three&", "exit", "127"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(3, operation.LastProcessOutput.Count);
+        Assert.Contains(operation.GetOutput(), line => line.Item1 == "three");
+        Assert.False(AbstractProcessOperation.IsElevatorRefusal("pkexec", 127, operation.LastProcessOutput, refusedBeforeStart: false));
+    }
+
+    [Fact]
+    public async Task ALongRunKeepsOnlyWhatTheElevatorCheckReads()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var manager = new PackageManagerBuilder()
+            .WithName($"VerboseManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) =>
+                ["for", "/L", "%i", "in", "(1,1,500)", "do", "@echo", "progress", "%i"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.True(operation.LastProcessOutput.Count <= 3);
+        Assert.False(AbstractProcessOperation.IsElevatorRefusal("pkexec", 127, operation.LastProcessOutput, refusedBeforeStart: false));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AManagedInstallerReportsWhetherItRanElevated(bool elevated)
+    {
+        // An elevated UniGetUI runs everything elevated.
+        if (!elevated && CoreTools.IsAdministrator())
+            return;
+
+        var manager = new PackageManagerBuilder()
+            .ConfigureManager(m => m.SetOperationHelper(new ControlledManagedOperationHelper(m, (_, _) =>
+            {
+                // An MSI started through runas from an unelevated UniGetUI.
+                if (elevated)
+                    ManagedRunElevation.ReportElevated();
+                return Task.CompletedTask;
+            })))
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Msi").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(OperationStatus.Succeeded, operation.Status);
+        Assert.True(operation.CompletedInProcess);
+        Assert.Equal(elevated, operation.WillRunElevated);
+    }
+
+    [Fact]
+    public async Task ARunThatGoesHereShowsTheElevationItsCommandWillRequest()
+    {
+        // An elevated UniGetUI shows the shield whatever the command requests.
+        if (CoreTools.IsAdministrator())
+            return;
+
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var transport = new ScriptedBrokerTransport { Denial = DefaultDenial() };
+        // Building the command makes it elevated, as Scoop's global scope does; the route
+        // decision gives that back once it has found it.
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask,
+                    onParameters: package => package.OverridenOptions.RunAsAdministrator = true));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            AbstractOperation.BadgeCollection? badges = null;
+            operation.BadgesChanged += (_, updated) => badges = updated;
+
+            Assert.Null(await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+
+            Assert.NotEqual(true, package.OverridenOptions.RunAsAdministrator);
+            Assert.NotNull(badges);
+            Assert.True(badges!.AsAdministrator);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
+    public async Task ALocalRunShowsTheElevationItsCommandWillRequestWithoutDelegation()
+    {
+        // Without delegation the Agent's route probes nothing: the badge is probed on its own.
+        if (CoreTools.IsAdministrator())
+            return;
+
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask,
+                    onParameters: package => package.OverridenOptions.RunAsAdministrator = true));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            AbstractOperation.BadgeCollection? badges = null;
+            operation.BadgesChanged += (_, updated) => badges = updated;
+
+            Assert.Null(await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+
+            Assert.NotEqual(true, package.OverridenOptions.RunAsAdministrator);
+            Assert.NotNull(badges);
+            Assert.True(badges!.AsAdministrator);
+            Assert.False(badges.ThroughAgent);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+        }
+    }
+
+    [Fact]
+    public async Task TheBadgeProbeChangesNoOptionAndDoesNotBlockTheCallingThread()
+    {
+        // Some helpers change the options while building the command (Apt's elevation): the badge
+        // probe must not keep that for a run a pre-operation may stop. Building a command can wait
+        // for a catalog (WinGet), so the probe runs off the calling thread, which may be the UI's.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool? probedOnPoolThread = null;
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask,
+                    onParametersWithOptions: (_, options) =>
+                    {
+                        probedOnPoolThread ??= Thread.CurrentThread.IsThreadPoolThread;
+                        options.RunAsAdministrator = true;
+                    }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            AbstractOperation.BadgeCollection? badges = null;
+            operation.BadgesChanged += (_, updated) => badges = updated;
+
+            // Started from a thread that is not the pool's, as from the UI thread.
+            Task<string?>? refusal = null;
+            var caller = new Thread(() => refusal = operation.InvokeRefusalBeforeStartForTests());
+            caller.Start();
+            caller.Join();
+            Assert.Null(await refusal!.WaitAsync(TimeSpan.FromSeconds(10)));
+
+            Assert.True(probedOnPoolThread);
+            Assert.False(operation.Options.RunAsAdministrator);
+            Assert.NotNull(badges);
+            Assert.True(badges!.AsAdministrator);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+        }
+    }
+
+    [Fact]
+    public async Task AStalledBadgeProbeDoesNotHoldTheRouteDecision()
+    {
+        // Building a WinGet command can wait for its catalog indefinitely; the pre-command, which
+        // comes after the route decision, may be what restores it.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        TimeSpan originalTimeout = PackageOperation.BadgeProbeTimeout;
+        using var gate = new ManualResetEventSlim();
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask,
+                    onParametersWithOptions: (probed, options) =>
+                    {
+                        // What the probe sets stays its own while it waits.
+                        probed.OverridenOptions.RunAsAdministrator = true;
+                        gate.Wait(TimeSpan.FromSeconds(20));
+                        options.RunAsAdministrator = true;
+                    }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Stalled").Build();
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        PackageOperation.BadgeProbeTimeout = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+
+            Assert.Null(await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.False(gate.IsSet);
+            // The stalled probe holds no lock other operations wait for, and changed nothing they see.
+            Lock overridesLock = PackageOperation.OverridesLockForTests(package);
+            Assert.True(overridesLock.TryEnter(TimeSpan.Zero));
+            overridesLock.Exit();
+            Assert.NotEqual(true, package.OverridenOptions.RunAsAdministrator);
+        }
+        finally
+        {
+            gate.Set();
+            PackageOperation.BadgeProbeTimeout = originalTimeout;
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AManagedInstallerThatStartsElevatedShowsTheShield(bool startsElevated)
+    {
+        // Installer feeds launch a per-machine installer through runas: their placeholder command
+        // asks for no elevation, so the helper says so itself.
+        var manager = new PackageManagerBuilder()
+            .WithName($"FeedManager{Guid.NewGuid():N}")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\feed.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m, (_, _) => Task.CompletedTask, startsElevated: _ => startsElevated));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Feed").Build();
+        using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+        AbstractOperation.BadgeCollection? badges = null;
+        operation.BadgesChanged += (_, updated) => badges = updated;
+
+        Assert.Null(await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.NotNull(badges);
+        Assert.Equal(startsElevated || CoreTools.IsAdministrator(), badges!.AsAdministrator);
+        // Preparing its placeholder command, which asks for no elevation, keeps the shield.
+        operation.PrepareProcessStartInfoForTests();
+        Assert.Equal(startsElevated || CoreTools.IsAdministrator(), badges!.AsAdministrator);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task AManagedInstallerThatStartedElevatedAndFailedKeepsItsElevation(bool started, bool recorded)
+    {
+        // An MSI started through runas that returned 1603 ran elevated; a failure from the checks
+        // made before anything is installed did not run at all.
+        if (CoreTools.IsAdministrator())
+            return;
+        var manager = new PackageManagerBuilder()
+            .ConfigureManager(m => m.SetOperationHelper(new ControlledManagedOperationHelper(m, (_, _) =>
+            {
+                if (started)
+                    ManagedRunElevation.ReportElevated();
+                return Task.CompletedTask;
+            }, veredict: _ => OperationVeredict.Failure)))
+            .Build();
+        using var operation = new BrokerProbingInstallPackageOperation(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Msi").Build(), new InstallOptions());
+
+        Assert.Equal(OperationVeredict.Failure, await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+
+        Assert.Equal(recorded, operation.CompletedInProcess);
+        var record = UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(
+            operation, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusFailed);
+        Assert.Equal(recorded ? true : null, record.CompletedInProcess);
+        if (recorded)
+            Assert.True(record.RanElevated);
+    }
+
+    [Fact]
+    public async Task ARunEndsBeforeAnythingAwaitingItResumes()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var manager = new PackageManagerBuilder()
+            .WithName($"RunEndedManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper => helper.ParametersFactory = (_, _, _) => ["exit", "0"])
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+        var started = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool? runTaskCompletedWhenEnded = null;
+        OperationStatus? statusWhenEnded = null;
+        operation.RunEnded += (_, _) =>
+        {
+            // A run that ends before MainThread() returns has not handed its task to anyone yet,
+            // so nothing awaiting it can have resumed; blocking on it here would deadlock.
+            runTaskCompletedWhenEnded = started.Task.IsCompleted && started.Task.Result.IsCompleted;
+            statusWhenEnded = operation.Status;
+        };
+
+        Task run = operation.MainThread();
+        started.SetResult(run);
+        await run.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.False(runTaskCompletedWhenEnded);
+        Assert.Equal(OperationStatus.Succeeded, statusWhenEnded);
+    }
+
+    [Theory]
+    [InlineData("sudo: no password was provided", true)]
+    [InlineData("sudo: a password is required", true)]
+    [InlineData("sudo: 3 incorrect password attempts", true)]
+    [InlineData("sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper", true)]
+    [InlineData("E: Unable to locate package contoso", false)]
+    [InlineData("Enter the new password for the database:", false)]
+    public void SudoRefusingThePasswordPromptIsRecognised(string line, bool refused)
+    {
+        Assert.Equal(refused, AbstractProcessOperation.IsSudoAuthenticationFailure(line));
+        Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal("sudo", 1, [line], refusedBeforeStart: false));
+    }
+
+    [Theory]
+    // A localized refusal counts once this attempt's sudo -v was refused.
+    [InlineData("sudo", 1, "sudo: Ein Passwort ist notwendig", true, true)]
+    [InlineData("sudo", 1, "sudo: Ein Passwort ist notwendig", false, false)]
+    // The command's own failure is not a refusal, whatever happened before.
+    [InlineData("sudo", 1, "E: Paket contoso kann nicht gefunden werden.", true, false)]
+    [InlineData("sudo", 100, "sudo: a password is required", true, false)]
+    // pkexec: 126 for a dismissed dialog, 127 for refused authentication, in any language.
+    [InlineData("pkexec", 126, "Fehler beim Ausführen des Befehls als anderer Benutzer: Anfrage abgelehnt", false, true)]
+    [InlineData("pkexec", 127, "Error executing command as another user: Not authorized", false, true)]
+    [InlineData("pkexec", 1, "E: Unable to locate package contoso", false, false)]
+    [InlineData("Elevator.exe", 126, "", false, false)]
+    public void AnElevatorRefusingItsPromptIsRecognisedInAnyLanguage(
+        string elevator, int exitCode, string line, bool refusedBeforeStart, bool refused)
+    {
+        Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal(elevator, exitCode, [line], refusedBeforeStart));
+    }
+
+    [Fact]
+    public async Task AnInstallTheManagersOwnCodeCompletedIsRecordedAsCompletedInProcess()
+    {
+        var manager = CreateControlledManagedManager(serializesOperations: false, (_, _) => Task.CompletedTask);
+        using var operation = new BrokerProbingInstallPackageOperation(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Managed").Build(),
+            new InstallOptions());
+
+        OperationVeredict veredict = await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(OperationVeredict.Success, veredict);
+        Assert.True(operation.CompletedInProcess);
+        Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(
+            operation, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusSucceeded).CompletedInProcess);
+    }
+
+    [Fact]
+    public void PkexecRefusingTheRequestIsToldApartFromACommandThatReturned126()
+    {
+        // pkexec's own report: its error, and on some systems a notice that it was reported.
+        Assert.True(AbstractProcessOperation.IsElevatorRefusal(
+            "pkexec", 127, ["Error executing command as another user: Not authorized", "", "This incident has been reported."], false));
+
+        // The package manager started and failed with 126 after saying what it was doing.
+        Assert.False(AbstractProcessOperation.IsElevatorRefusal(
+            "pkexec", 126, ["Reading package lists...", "Building dependency tree...", "E: contoso: permission denied"], false));
+    }
+
+    [Fact]
     public async Task PackageOperationsStartWithTheManagersProcessEnvironment()
     {
         if (!OperatingSystem.IsWindows())
@@ -2615,9 +3134,14 @@ public sealed class PackageOperationsTests
         Action<IPackage>? onParameters = null,
         Func<IPackage, OperationVeredict>? veredict = null,
         Func<IPackage, LocalCommandShape?>? describe = null,
-        Func<IPackage, OperationType, LocalCommandShape?>? describeFor = null
+        Func<IPackage, OperationType, LocalCommandShape?>? describeFor = null,
+        Action<IPackage, InstallOptions>? onParametersWithOptions = null,
+        Func<IPackage, bool?>? startsElevated = null
     ) : BasePkgOperationHelper(manager), IManagedPackageOperationHelper
     {
+        public bool? StartsElevated(IPackage package, InstallOptions options, OperationType operation) =>
+            startsElevated?.Invoke(package);
+
         public override LocalCommandShape? DescribeLocalCommand(
             IPackage package,
             InstallOptions options,
@@ -2643,6 +3167,7 @@ public sealed class PackageOperationsTests
         )
         {
             onParameters?.Invoke(package);
+            onParametersWithOptions?.Invoke(package, options);
             return [];
         }
 
@@ -7055,9 +7580,9 @@ public sealed class PackageOperationsTests
     /// Builds an Agent-eligible install with kill, pre and post actions, decides its route as
     /// a run does before its pre-operations, and returns the actions the run would add.
     /// </summary>
-    private static async Task<(IReadOnlyList<AbstractOperation.InnerOperation> Pre, IReadOnlyList<AbstractOperation.InnerOperation> Post, List<string> Paths)>
+    private static async Task<(IReadOnlyList<AbstractOperation.InnerOperation> Pre, IReadOnlyList<AbstractOperation.InnerOperation> Post, List<string> Paths, AbstractOperation.BadgeCollection? Badges)>
         ResolveRouteOfAnOperationWithActions(
-            ScriptedBrokerTransport transport, bool userCanApproveElevation, bool elevated = false)
+            ScriptedBrokerTransport transport, bool userCanApproveElevation, bool elevated = false, bool withActions = true)
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
         PackageOperation.BrokerTransportFactory = () => transport;
@@ -7070,16 +7595,20 @@ public sealed class PackageOperationsTests
                 .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
                 .Build();
             var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
-            var options = new InstallOptions
-            {
-                PreInstallCommand = "echo before",
-                PostInstallCommand = "echo after",
-                KillBeforeOperation = ["contoso"],
-                RunAsAdministrator = elevated,
-            };
+            var options = withActions
+                ? new InstallOptions
+                {
+                    PreInstallCommand = "echo before",
+                    PostInstallCommand = "echo after",
+                    KillBeforeOperation = ["contoso"],
+                    RunAsAdministrator = elevated,
+                }
+                : new InstallOptions { RunAsAdministrator = elevated };
             using var operation = new BrokerProbingInstallPackageOperation(package, options);
+            AbstractOperation.BadgeCollection? badges = null;
+            operation.BadgesChanged += (_, collection) => badges = collection;
             Assert.Null(await operation.InvokeRefusalBeforeStartForTests());
-            return (operation.AttemptPreOperationsForTests(), operation.RunPostOperationsForTests(), transport.RequestedPaths);
+            return (operation.AttemptPreOperationsForTests(), operation.RunPostOperationsForTests(), transport.RequestedPaths, badges);
         }
         finally
         {
@@ -7092,9 +7621,10 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task RunningLocallyWhatWasBuiltForTheAgentRunsItsOwnActions()
     {
-        var (pre, post, paths) = await ResolveRouteOfAnOperationWithActions(
+        var (pre, post, paths, badges) = await ResolveRouteOfAnOperationWithActions(
             new ScriptedBrokerTransport { Denial = DefaultDenial() }, userCanApproveElevation: true);
 
+        Assert.False(badges?.ThroughAgent ?? false);
         Assert.Contains("/v1/package-operations/evaluate", paths);
         Assert.DoesNotContain("/v1/package-operations/execute", paths);
         Assert.Equal(
@@ -7104,11 +7634,28 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task AnElevatedRunThatGoesHereShowsTheAdministratorPromptOnceItsRouteIsDecided()
+    {
+        // Without pre/post commands, which the Agent refuses on an elevated request.
+        var (_, _, _, badges) = await ResolveRouteOfAnOperationWithActions(
+            new ScriptedBrokerTransport { Denial = DefaultDenial() },
+            userCanApproveElevation: true,
+            elevated: true,
+            withActions: false);
+
+        Assert.NotNull(badges);
+        Assert.True(badges.AsAdministrator);
+        Assert.False(badges.ThroughAgent);
+    }
+
+    [Fact]
     public async Task RunningThroughTheAgentLeavesItsActionsToTheAgent()
     {
-        var (pre, post, _) = await ResolveRouteOfAnOperationWithActions(
+        var (pre, post, _, badges) = await ResolveRouteOfAnOperationWithActions(
             new ScriptedBrokerTransport(), userCanApproveElevation: true);
 
+        // Known before anything runs: the card shows the Agent instead of a UAC prompt.
+        Assert.True(badges?.ThroughAgent);
         Assert.Empty(pre);
         Assert.Empty(post);
     }
@@ -7116,7 +7663,7 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task AStandardUserIsNotRoutedLocallyAndTheAgentIsNotAskedTwice()
     {
-        var (pre, post, paths) = await ResolveRouteOfAnOperationWithActions(
+        var (pre, post, paths, _) = await ResolveRouteOfAnOperationWithActions(
             new ScriptedBrokerTransport { Denial = DefaultDenial() }, userCanApproveElevation: false, elevated: true);
 
         Assert.Empty(pre);
@@ -7163,6 +7710,46 @@ public sealed class PackageOperationsTests
             Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
             PackageOperation.BrokerTransportFactory = null;
             PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
+    public async Task ARunRefusedBeforeItStartsDoesNotKeepThePreviousRunsAgentRoute()
+    {
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
+        var transport = new ScriptedBrokerTransport();
+        transport.StatusScript.Enqueue(BrokerApiOperationStatus.Completed);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .ConfigureCapabilities(capabilities => capabilities with { ElevatesItself = true })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => false;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        Settings.Set(Settings.K.ProhibitElevation, false);
+        try
+        {
+            InitializeLoaders();
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(operation.RanThroughAgent);
+
+            // The next run is refused before it reaches the Agent.
+            Settings.Set(Settings.K.ProhibitElevation, true);
+            await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Equal(OperationStatus.Failed, operation.Status);
+            Assert.False(operation.RanThroughAgent);
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            Settings.Set(Settings.K.ProhibitElevation, originalProhibitElevation);
+            PackageOperation.BrokerTransportFactory = null;
             PackageOperation.LocalElevationAvailability = null;
         }
     }
@@ -7775,6 +8362,8 @@ public sealed class PackageOperationsTests
         public Task<OperationVeredict> InvokePerformOperationForTests() => PerformOperation();
 
         public Task<string?> InvokeRefusalBeforeStartForTests() => RefusalBeforeStartAsync();
+
+        public void PrepareProcessStartInfoForTests() => PrepareProcessStartInfo();
 
         public IReadOnlyList<InnerOperation> AttemptPreOperationsForTests() => GetAttemptPreOperations();
 

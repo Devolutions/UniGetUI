@@ -115,9 +115,31 @@ public abstract partial class AbstractOperation : IDisposable
 
     public bool SystemRestartRequired { get; private set; }
 
-    public void ApplyCapabilities(bool admin, bool interactive, bool skiphash, string? scope)
+    /// <summary>
+    /// The terminal status the current run published, or null before it published one. Unlike
+    /// <see cref="Status"/>, a cancellation that comes in after the run finished (Cancel() saw it
+    /// running) does not change it: read it, not <see cref="Status"/>, to record the run.
+    /// </summary>
+    public OperationStatus? RunOutcome { get; private set; }
+
+    private void PublishOutcome(OperationStatus outcome)
     {
-        BadgesChanged?.Invoke(this, new BadgeCollection(admin, interactive, skiphash, scope));
+        RunOutcome = outcome;
+        Status = outcome;
+    }
+
+    public void ApplyCapabilities(
+        bool admin,
+        bool interactive,
+        bool skiphash,
+        string? scope,
+        bool throughAgent = false
+    )
+    {
+        BadgesChanged?.Invoke(
+            this,
+            new BadgeCollection(admin, interactive, skiphash, scope, throughAgent)
+        );
     }
 
     private readonly List<InnerOperation> PreOperations = [];
@@ -317,6 +339,20 @@ public abstract partial class AbstractOperation : IDisposable
         }
     }
 
+    /// <summary>
+    /// The run that has started and not completed yet, or null: it completes once its
+    /// <see cref="RunEnded"/> handlers have run, even when it already published its terminal
+    /// status. Reading it starts nothing.
+    /// </summary>
+    public Task? ActiveRun
+    {
+        get
+        {
+            lock (CancellationLock)
+                return ActiveRunTask is { IsCompleted: false } run ? run : null;
+        }
+    }
+
     public Task MainThread()
     {
         TaskCompletionSource completionSource;
@@ -349,13 +385,38 @@ public abstract partial class AbstractOperation : IDisposable
     {
         try
         {
+            RunOutcome = null;
             OnRunStarting();
             await MainThreadCore(cancellationSource).ConfigureAwait(false);
-            completionSource.SetResult();
         }
         catch (Exception ex)
         {
+            RaiseRunEnded();
             completionSource.SetException(ex);
+            return;
+        }
+
+        RaiseRunEnded();
+        completionSource.SetResult();
+    }
+
+    /// <summary>
+    /// Raised once a run has ended and its log is complete, before anything awaiting the run
+    /// resumes: a retry cannot have reset the state that describes the run yet, so this is where
+    /// to record it.
+    /// </summary>
+    public event EventHandler? RunEnded;
+
+    private void RaiseRunEnded()
+    {
+        try
+        {
+            RunEnded?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn("A handler of the end of an operation run failed");
+            Logger.Warn(ex);
         }
     }
 
@@ -476,7 +537,7 @@ public abstract partial class AbstractOperation : IDisposable
 
             if (result is OperationVeredict.Success or OperationVeredict.RestartRequired)
             {
-                Status = OperationStatus.Succeeded;
+                PublishOutcome(OperationStatus.Succeeded);
                 OperationSucceeded?.Invoke(this, EventArgs.Empty);
                 OperationFinished?.Invoke(this, EventArgs.Empty);
                 Line(Metadata.SuccessMessage, LineType.Information);
@@ -490,7 +551,7 @@ public abstract partial class AbstractOperation : IDisposable
             }
             else if (result == OperationVeredict.Failure)
             {
-                Status = OperationStatus.Failed;
+                PublishOutcome(OperationStatus.Failed);
                 OperationFailed?.Invoke(this, EventArgs.Empty);
                 OperationFinished?.Invoke(this, EventArgs.Empty);
                 Line(Metadata.FailureMessage, LineType.Error);
@@ -503,7 +564,7 @@ public abstract partial class AbstractOperation : IDisposable
             }
             else if (result == OperationVeredict.Canceled)
             {
-                Status = OperationStatus.Canceled;
+                PublishOutcome(OperationStatus.Canceled);
                 OperationFinished?.Invoke(this, EventArgs.Empty);
                 Line(CoreTools.Translate("Operation canceled by user"), LineType.Error);
             }
@@ -530,7 +591,7 @@ public abstract partial class AbstractOperation : IDisposable
             RemoveFromQueue(this);
 
             MarkRunAsStarted(runCancellation);
-            Status = OperationStatus.Failed;
+            PublishOutcome(OperationStatus.Failed);
             try
             {
                 OperationFinished?.Invoke(this, EventArgs.Empty);
@@ -573,7 +634,7 @@ public abstract partial class AbstractOperation : IDisposable
 
     private void CompleteCanceledRun()
     {
-        Status = OperationStatus.Canceled;
+        PublishOutcome(OperationStatus.Canceled);
         OperationFinished?.Invoke(this, EventArgs.Empty);
         Line(CoreTools.Translate("Operation canceled by user"), LineType.Error);
     }
@@ -1038,7 +1099,8 @@ public abstract partial class AbstractOperation : IDisposable
 
     /// <summary>
     /// Called when a run, first or retried, starts: before its cancellation and preflight
-    /// checks, in the flow the whole run continues in.
+    /// checks, in the flow the whole run continues in, so state describing the previous run
+    /// never reaches this one's outcome.
     /// </summary>
     protected virtual void OnRunStarting() { }
 

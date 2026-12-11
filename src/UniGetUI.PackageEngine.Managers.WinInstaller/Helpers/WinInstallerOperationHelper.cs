@@ -40,6 +40,21 @@ internal sealed class WinInstallerOperationHelper : BasePkgOperationHelper, IMan
             ? UninstallAsync(package, log, progress)
             : InstallAsync(package, options, operation, log, progress, cancellationToken), CancellationToken.None);
 
+    // From the feed listing and Apps and Features as last read: the run reads both again.
+    public bool? StartsElevated(IPackage package, InstallOptions options, OperationType operation)
+    {
+        if (operation == OperationType.Uninstall)
+        {
+            return _manager.ListInstalled()
+                .FirstOrDefault(p => string.Equals(p.Item.Id, package.Id, StringComparison.OrdinalIgnoreCase)) is { } installed
+                ? WinInstallerRunner.UninstallStartsElevated(installed.Entry)
+                : null;
+        }
+        return _manager.FindFeedItem(package, TargetVersion(package, options, operation), currentOnly: true) is { } item
+            ? WinInstallerRunner.InstallStartsElevated(item)
+            : null;
+    }
+
     private async Task<OperationVeredict?> InstallAsync(IPackage package, InstallOptions options,
         OperationType operation, Action<string> log, Action<OperationProgress> progress,
         CancellationToken cancellationToken)

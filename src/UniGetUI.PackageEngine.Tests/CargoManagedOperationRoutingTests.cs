@@ -64,6 +64,10 @@ public sealed class CargoManagedOperationRoutingTests
             Task<OperationVeredict> firstRun = first.Run();
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Task<OperationVeredict> secondRun = second.Run();
+            // Its route decision builds its command off the calling thread first.
+            var waitUntil = DateTime.UtcNow.AddSeconds(10);
+            while (!second.IsWaitingForManager && !secondRun.IsCompleted && DateTime.UtcNow < waitUntil)
+                await Task.Delay(10);
             Assert.True(second.IsWaitingForManager);
             Assert.Equal(["first"], manager.Helper.Calls);
             release.TrySetResult();

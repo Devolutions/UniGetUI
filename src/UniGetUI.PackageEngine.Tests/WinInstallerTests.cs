@@ -458,6 +458,52 @@ public sealed class WinInstallerTests : IDisposable
     }
 
     [Fact]
+    public void AnInstallerThatElevatedItselfIsRecognizedByItsPerMachineEntry()
+    {
+        // Inno Setup and WiX Burn ask for administrator rights themselves when they install for
+        // every user: started unelevated, they leave a per-machine entry.
+        WinInstallerRunner.IsAdministrator = () => false;
+        var inno = Item("Tool", "Tool", "1.0", new InstallerDetails(InstallerKind.Inno, UninstallKey: "Tool_is1"));
+        var unelevated = new InstallerProcess("setup.exe", "/VERYSILENT", false);
+
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, []));
+
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: false)];
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, []));
+
+        // An older per-machine copy updated in place is this attempt's.
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated,
+            [Entry("Tool_is1", "Tool", "0.9", perMachine: true)]));
+
+        // A per-user install beside an older per-machine copy left that copy as it was.
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "0.9", perMachine: true), Entry("Tool_is1", "Tool", "1.0", perMachine: false)];
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated,
+            [Entry("Tool_is1", "Tool", "0.9", perMachine: true)]));
+
+        // A reinstall of the same version writes its entry again; a copy left as it was is not
+        // this attempt's evidence.
+        var written = Entry("Tool_is1", "Tool", "1.0", perMachine: true) with { LastWritten = 2 };
+        ArpEntries.Source = () => [written];
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, [written with { LastWritten = 1 }]));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, [written]));
+
+        // An x86 copy reinstalled as x64 registers an entry in the other registry view.
+        var x86 = written with { Location = new UniGetUI.PackageEngine.Interfaces.ArpInstalledEntry(UniGetUI.PackageEngine.Interfaces.ArpHive.Machine, UniGetUI.PackageEngine.Interfaces.ArpView.Registry32, "Tool_is1") };
+        var x64 = written with { Location = new UniGetUI.PackageEngine.Interfaces.ArpInstalledEntry(UniGetUI.PackageEngine.Interfaces.ArpHive.Machine, UniGetUI.PackageEngine.Interfaces.ArpView.Registry64, "Tool_is1") };
+        ArpEntries.Source = () => [x86, x64];
+        Assert.True(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, [x86]));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated, [x86, x64]));
+
+        // An NSIS installer does not elevate itself, and one started elevated is reported already.
+        ArpEntries.Source = () => [Entry("Tool_is1", "Tool", "1.0", perMachine: true)];
+        var nsis = Item("Tool", "Tool", "1.0", new InstallerDetails(InstallerKind.Nsis, UninstallKey: "Tool_is1"));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(nsis, unelevated, []));
+        Assert.False(WinInstallerRunner.InstalledPerMachineBySelfElevation(inno, unelevated with { Elevated = true }, []));
+    }
+
+    [Fact]
     public async Task AnUninstallSucceedsOnceItsEntryIsGone()
     {
         string uninstaller = WriteFile("uninst.exe", [0]);
@@ -478,6 +524,29 @@ public sealed class WinInstallerTests : IDisposable
         WinInstallerRunner.RunProcess = _ => Task.FromResult(0);
         Assert.Equal(OperationVeredict.Failure, await WinInstallerRunner.UninstallAsync("Tool", new InstallerDetails(InstallerKind.Nsis), entry, log.Add, _ => { }));
         Assert.Contains(log, l => l.Contains("still listed"));
+    }
+
+    [Fact]
+    public async Task AnUninstallerReportsItsElevationOnlyOnceItRan()
+    {
+        // A per-machine uninstaller starts through runas: reported even when it fails, and not
+        // when the prompt was dismissed, which starts nothing.
+        string uninstaller = WriteFile("uninst-elevated.exe", [0]);
+        var entry = Entry("Tool", "Tool", "1.0", uninstall: $"\"{uninstaller}\"", quiet: $"\"{uninstaller}\" /quiet");
+        ArpEntries.Source = () => [entry];
+
+        WinInstallerRunner.RunProcess = _ => Task.FromResult(1603);
+        var failed = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+        await WinInstallerRunner.UninstallAsync("Tool", new InstallerDetails(InstallerKind.Exe), entry, _ => { }, _ => { });
+        Assert.True(failed.Started);
+        Assert.True(failed.Elevated);
+
+        WinInstallerRunner.RunProcess = _ => throw new System.ComponentModel.Win32Exception(1223);
+        var dismissed = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+        Assert.Equal(OperationVeredict.Canceled,
+            await WinInstallerRunner.UninstallAsync("Tool", new InstallerDetails(InstallerKind.Exe), entry, _ => { }, _ => { }));
+        Assert.False(dismissed.Started);
+        Assert.False(dismissed.Elevated);
     }
 
     [Fact]

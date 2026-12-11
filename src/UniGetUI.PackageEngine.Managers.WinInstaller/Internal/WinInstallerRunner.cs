@@ -3,7 +3,9 @@ using System.Diagnostics;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Managers.InstallerFeeds;
+using UniGetUI.PackageEngine.Structs;
 
 namespace UniGetUI.PackageEngine.Managers.WinInstallerManager.Internal;
 
@@ -45,11 +47,15 @@ internal static class WinInstallerRunner
             string logFile = Path.Combine(staging, "install.log");
             var process = InstallProcess(item, staged, logFile);
             log($"Installing {item.Name} {item.Version}: {Path.GetFileName(process.FileName)} {process.Arguments}");
+            var entriesBefore = SelfElevationMayApply(item, process) ? ArpEntries.Read() : null;
             if (await RunAsync(process, log) is not { } code)
                 return OperationVeredict.Canceled;
             var verdict = Verdict(code, log);
             if (verdict == OperationVeredict.Failure && File.Exists(logFile))
                 LogMsiErrors(logFile, log);
+            else if (verdict == OperationVeredict.Success && entriesBefore is not null
+                && InstalledPerMachineBySelfElevation(item, process, entriesBefore))
+                ManagedRunElevation.ReportElevated();
             return verdict;
         }
         finally
@@ -59,6 +65,34 @@ internal static class WinInstallerRunner
             catch (UnauthorizedAccessException) { }
         }
     }
+
+    /// <summary>
+    /// Whether an installer started unelevated elevated itself, as Inno Setup and WiX Burn do when
+    /// they install for every user: the entry this attempt registered or changed is per-machine,
+    /// which needs administrator rights this process did not have. An entry left as it was, such
+    /// as an older per-machine copy beside a new per-user one, is not this attempt's evidence; one
+    /// written again (a reinstall of the same version) or registered in the other registry view
+    /// (an x86 copy reinstalled as x64) is.
+    /// </summary>
+    internal static bool InstalledPerMachineBySelfElevation(WinFeedItem item, InstallerProcess process,
+        IReadOnlyList<ArpEntry> entriesBefore)
+    {
+        if (!SelfElevationMayApply(item, process))
+            return false;
+        var unchanged = entriesBefore.Select(Fingerprint).ToHashSet();
+        var changed = ArpEntries.Read().Where(e => !unchanged.Contains(Fingerprint(e))).ToArray();
+        return InstalledMatcher.Find(item, changed) is { PerMachine: true };
+    }
+
+    private static bool SelfElevationMayApply(WinFeedItem item, InstallerProcess process) =>
+        !process.Elevated
+        && item.Details.Kind is InstallerKind.Inno or InstallerKind.Burn
+        && !IsAdministrator();
+
+    private static (string Key, bool PerMachine, string? Version, string? Name, ArpHive? Hive, ArpView? View, long? Written)
+        Fingerprint(ArpEntry entry) =>
+        (entry.Key.ToUpperInvariant(), entry.PerMachine, entry.DisplayVersion, entry.DisplayName,
+            entry.Location?.Hive, entry.Location?.View, entry.LastWritten);
 
     internal static string StagedName(WinFeedItem item)
     {
@@ -96,9 +130,16 @@ internal static class WinInstallerRunner
                 + "Publish an installer with a valid Authenticode signature, or set allowUnsignedPackages on its catalog.");
     }
 
+    /// <summary>Whether installing <paramref name="item"/> starts its installer elevated: a per-machine one, from a standard process.</summary>
+    internal static bool InstallStartsElevated(WinFeedItem item) =>
+        !IsAdministrator() && (item.Details.Kind == InstallerKind.Msi ? !item.Details.PerUser : item.Details.PerMachine);
+
+    /// <summary>Whether uninstalling <paramref name="entry"/> starts its uninstaller elevated.</summary>
+    internal static bool UninstallStartsElevated(ArpEntry entry) => entry.PerMachine && !IsAdministrator();
+
     internal static InstallerProcess InstallProcess(WinFeedItem item, string staged, string logFile)
     {
-        bool elevated = !IsAdministrator() && (item.Details.Kind == InstallerKind.Msi ? !item.Details.PerUser : item.Details.PerMachine);
+        bool elevated = InstallStartsElevated(item);
         string arguments = item.Details.InstallArguments ?? InstallerKinds.InstallArguments(item.Details.Kind)
             ?? throw new InvalidDataException($"No silent switches are known for {item.Name}.");
         return item.Details.Kind == InstallerKind.Msi
@@ -138,7 +179,7 @@ internal static class WinInstallerRunner
 
     internal static InstallerProcess? UninstallProcess(InstallerDetails? details, ArpEntry entry)
     {
-        bool elevated = entry.PerMachine && !IsAdministrator();
+        bool elevated = UninstallStartsElevated(entry);
         string? extra = details?.UninstallArguments;
         if (entry.WindowsInstaller && InstallerDetails.Guid(entry.Key) is { } productCode)
             return new InstallerProcess(MsiExecPath, $"/x {productCode} {extra ?? "/qn /norestart"}", elevated);
@@ -197,7 +238,14 @@ internal static class WinInstallerRunner
                 + "and elevation is prohibited in UniGetUI's settings.");
         try
         {
-            return await RunProcess(process);
+            // Reported once it ran: a dismissed prompt throws, and started nothing. An installer
+            // started through runas runs elevated whatever this process runs with, and is
+            // reported so even when it then fails.
+            int code = await RunProcess(process);
+            ManagedRunElevation.ReportStarted();
+            if (process.Elevated)
+                ManagedRunElevation.ReportElevated();
+            return code;
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorElevationRequired && !process.Elevated)
         {

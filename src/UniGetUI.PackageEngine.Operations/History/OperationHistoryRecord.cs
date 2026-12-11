@@ -45,6 +45,22 @@ public sealed class OperationHistoryRecord
     /// written before this was tracked, and for operations that never ran a process.
     /// </summary>
     public bool? RanElevated { get; set; }
+    /// <summary>
+    /// True when the user dismissed the elevation prompt, so nothing ran elevated although the
+    /// elevator returned an exit code. Null otherwise, including on older records.
+    /// </summary>
+    public bool? ElevationPromptDismissed { get; set; }
+    /// <summary>
+    /// True when the manager's own installer code ran the operation in this process, which reports
+    /// no exit code: it succeeded, or started its installer whatever that returned. Null otherwise,
+    /// including on older records.
+    /// </summary>
+    public bool? CompletedInProcess { get; set; }
+    /// <summary>
+    /// True when the Devolutions Agent ran the operation, without a UAC prompt. Null otherwise,
+    /// including on records written before this was tracked.
+    /// </summary>
+    public bool? RanThroughAgent { get; set; }
     public bool? RequiresReinstallToUpdate { get; set; }
     public string? PackageScope { get; set; }
     public bool SystemRestartRequired { get; set; }
@@ -114,6 +130,9 @@ public sealed class OperationHistoryRecord
                     };
                     record.OptionsJson = pop.Options.AsJsonString();
                     record.RanElevated = pop.WillRunElevated;
+                    record.RanThroughAgent = pop.RanThroughAgent ? true : null;
+                    record.ElevationPromptDismissed = pop.ElevationPromptDismissed ? true : null;
+                    record.CompletedInProcess = pop.CompletedInProcess ? true : null;
                     record.RequiresReinstallToUpdate = pop.Package.RequiresReinstallToUpdate ? true : null;
                     record.PackageScope = pop.Package.OverridenOptions.Scope;
                     break;
@@ -129,6 +148,8 @@ public sealed class OperationHistoryRecord
                     record.PackageName = sop.ManagerSource.Name;
                     record.ManagerName = sop.ManagerSource.Manager.Id;
                     record.SourceName = sop.ManagerSource.Name;
+                    record.RanElevated = sop.RanElevated;
+                    record.ElevationPromptDismissed = sop.ElevationPromptDismissed ? true : null;
                     break;
             }
 

@@ -153,9 +153,18 @@
                             <DataGridTemplateColumn Header="{t:Translate Status}" Width="1.1*" MinWidth="100" Tag="status">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate x:DataType="vm:OperationHistoryRowViewModel">
-                                        <controls:StatusBadge Text="{Binding StatusLabel}"
-                                                              Severity="{Binding StatusSeverity}"
-                                                              ToolTip.Tip="{Binding StatusTooltip}"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <controls:StatusBadge Text="{Binding StatusLabel}"
+                                                                  Severity="{Binding StatusSeverity}"
+                                                                  ToolTip.Tip="{Binding StatusTooltip}"
+                                                                  automation:AutomationProperties.AccessibilityView="Control"
+                                                                  automation:AutomationProperties.Name="{Binding StatusAccessibleName}"/>
+                                            <controls:SvgIcon Path="{Binding RouteIconPath}" Width="14" Height="14"
+                                                              VerticalAlignment="Center"
+                                                              IsVisible="{Binding HasRoute}"
+                                                              ToolTip.Tip="{Binding RouteLabel}"
+                                                              automation:AutomationProperties.AccessibilityView="Raw"/>
+                                        </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>

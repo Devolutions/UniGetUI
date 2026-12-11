@@ -17,6 +17,22 @@ namespace UniGetUI.PackageEngine.Operations
         public IManagerSource ManagerSource => Source;
         public bool ForceAsAdministrator { get; private set; }
 
+        /// <summary>Whether the last attempt's command ran elevated: through the elevator, or from an elevated UniGetUI.</summary>
+        public bool RanElevated { get; private set; }
+
+        /// <summary>
+        /// Whether the last attempt ended because the user dismissed or failed the elevation
+        /// prompt: the elevator returned an exit code (999 from UAC, or sudo's and pkexec's own
+        /// refusal), but nothing ran elevated.
+        /// </summary>
+        public bool ElevationPromptDismissed { get; private set; }
+
+        /// <summary>Reads, before the source helper's verdict, whether the elevator refused to run the command.</summary>
+        protected void NoteElevationRefusal(int returnCode) =>
+            ElevationPromptDismissed = !CancellationToken.IsCancellationRequested
+                && process.StartInfo.FileName == CoreData.ElevatorPath
+                && (returnCode is 999 || ElevatorRefusedToRunTheCommand(returnCode));
+
         public SourceOperation(IManagerSource source, IReadOnlyList<InnerOperation>? preOps)
             : base(false, preOps)
         {
@@ -162,6 +178,8 @@ namespace UniGetUI.PackageEngine.Operations
                 }
             }
 
+            RanElevated = admin || CoreTools.IsAdministrator();
+            ElevationPromptDismissed = false;
             ApplyCapabilities(admin, false, false, null);
         }
 
@@ -188,6 +206,7 @@ namespace UniGetUI.PackageEngine.Operations
             List<string> Output
         )
         {
+            NoteElevationRefusal(ReturnCode);
             return Task.Run(() =>
                 Source.Manager.SourcesHelper.GetAddOperationVeredict(
                     Source,
@@ -252,6 +271,7 @@ namespace UniGetUI.PackageEngine.Operations
             List<string> Output
         )
         {
+            NoteElevationRefusal(ReturnCode);
             return Task.Run(() =>
                 Source.Manager.SourcesHelper.GetRemoveOperationVeredict(
                     Source,

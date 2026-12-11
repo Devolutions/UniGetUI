@@ -33,7 +33,11 @@ public static class OperationHistoryStore
                 var typeInfo = OperationHistoryJsonContext.Default.ListOperationHistoryRecord;
                 using (var stream = File.OpenRead(FilePath))
                     _cache = JsonSerializer.Deserialize(stream, typeInfo) ?? [];
+                // A null entry in the file describes no operation; kept, it would reach every
+                // reader and the ordering of every record added after it.
+                _cache.RemoveAll(record => record is null);
                 ClampLoadedRecordsUnlocked(_cache);
+                SortNewestFirstUnlocked(_cache);
             }
             else
             {
@@ -50,6 +54,22 @@ public static class OperationHistoryStore
             _cache = [];
         }
         return _cache;
+    }
+
+    /// <summary>
+    /// Puts loaded records in the order <see cref="Add"/> keeps (newest first, ties in stored
+    /// order). Older versions prepended records as workers saved them, so a store written by one
+    /// may be out of order, and trimming would then drop a newer record before an older one.
+    /// </summary>
+    private static void SortNewestFirstUnlocked(List<OperationHistoryRecord> records)
+    {
+        // A record that cannot be read (null) sorts as the oldest, like one with no time.
+        OperationHistoryRecord[] sorted =
+        [
+            .. records.OrderByDescending(TimeOf),
+        ];
+        records.Clear();
+        records.AddRange(sorted);
     }
 
     private static void ClampLoadedRecordsUnlocked(List<OperationHistoryRecord> records)
@@ -103,19 +123,32 @@ public static class OperationHistoryStore
         lock (_lock) return LoadUnlocked().FirstOrDefault(r => r.Id == id);
     }
 
-    /// <summary>Prepend a record (newest first), capping the store at <see cref="MaxEntries"/>.</summary>
+    /// <summary>
+    /// Adds a record in timestamp order (newest first), capping the store at
+    /// <see cref="MaxEntries"/> by dropping the oldest. Runs are saved as they end, on workers, so
+    /// one may be saved after a record taken later.
+    /// </summary>
     public static void Add(OperationHistoryRecord record)
     {
         lock (_lock)
         {
             var list = LoadUnlocked();
-            list.Insert(0, record);
+            DateTime time = TimeOf(record);
+            int index = list.FindIndex(existing => TimeOf(existing) <= time);
+            list.Insert(index < 0 ? list.Count : index, record);
             if (list.Count > MaxEntries)
                 list.RemoveRange(MaxEntries, list.Count - MaxEntries);
             SaveUnlocked();
         }
         Changed?.Invoke(null, EventArgs.Empty);
     }
+
+    // A record whose time cannot be read sorts as the oldest.
+    private static DateTime TimeOf(OperationHistoryRecord? record) =>
+        record is not null && DateTime.TryParse(record.TimestampUtc, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind, out DateTime time)
+            ? time.ToUniversalTime()
+            : DateTime.MinValue;
 
     public static void Remove(string id)
     {

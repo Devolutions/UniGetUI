@@ -89,11 +89,41 @@ public partial class OperationHistoryRowViewModel : ViewModelBase
                 ? CoreTools.Translate(
                     "This operation finished, but the computer must be restarted before the changes take effect")
                 : StatusLabel;
-            return Record.ExitCode is { } code
-                ? $"{status} ({CoreTools.Translate("Exit code: {0}", code)})"
-                : status;
+            if (Record.ExitCode is { } code)
+                status = $"{status} ({CoreTools.Translate("Exit code: {0}", code)})";
+            return RouteLabel is { } route ? $"{status}\n{route}" : status;
         }
     }
+
+    /// <summary>
+    /// What a screen reader announces for the status cell: the status and how the operation ran,
+    /// which sighted users see as an icon beside the badge and read in its tooltip.
+    /// </summary>
+    public string StatusAccessibleName => RouteLabel is { } route ? $"{StatusLabel}. {route}" : StatusLabel;
+
+    public bool HasRoute => RouteLabel is not null;
+
+    /// <summary>The icon the operation card showed for this route.</summary>
+    public string RouteIconPath => Record.RanThroughAgent is true
+        ? "avares://UniGetUI/Assets/Symbols/clipboard_list.svg"
+        : "avares://UniGetUI/Assets/Symbols/uac.svg";
+
+    /// <summary>
+    /// How the operation ran, when it did and that matters: accepted by the Agent, or a process
+    /// (or the manager's own installer code) that ran elevated here. <see cref="OperationHistoryRecord.RanElevated"/> alone is the
+    /// elevation that was requested, which a request the Agent refused also has.
+    /// </summary>
+    public string? RouteLabel => Record switch
+    {
+        { RanThroughAgent: true } => CoreTools.Translate("Run by Devolutions Agent, without an administrator prompt"),
+        { ElevationPromptDismissed: true } => null,
+        // Records written before ElevationPromptDismissed existed: exit code 999 on a canceled
+        // run is the elevator reporting the dismissed prompt, so nothing ran elevated.
+        { Status: OperationHistoryRecord.StatusCanceled, ExitCode: 999 } => null,
+        { RanElevated: true, ExitCode: not null } or { RanElevated: true, CompletedInProcess: true }
+            => CoreTools.Translate("Run with administrator privileges"),
+        _ => null,
+    };
 
     public DateTime Timestamp
         => DateTime.TryParse(Record.TimestampUtc, null,

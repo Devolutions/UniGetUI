@@ -47,6 +47,82 @@ public sealed class OperationHistoryTests : IDisposable
         };
 
     [Fact]
+    public void Add_KeepsTimestampOrderWhenAnOlderRunIsSavedLast()
+    {
+        // Runs are saved on workers as they end: one taken earlier may be saved after a later one.
+        var newer = Record("newer");
+        var older = Record("older");
+        older.TimestampUtc = DateTime.UtcNow.AddMinutes(-5).ToString("O");
+
+        OperationHistoryStore.Add(newer);
+        OperationHistoryStore.Add(older);
+
+        var all = OperationHistoryStore.GetAll();
+        Assert.Equal(["newer", "older"], all.Select(record => record.Id));
+    }
+
+    [Fact]
+    public void AStoreSavedOutOfOrderIsSortedWhenLoaded()
+    {
+        // Older versions prepended records as workers saved them, so a run that ended earlier
+        // could be stored before one that ended later.
+        DateTime start = DateTime.UtcNow;
+        var oldest = Record("oldest");
+        oldest.TimestampUtc = start.AddMinutes(-10).ToString("O");
+        var middle = Record("middle");
+        middle.TimestampUtc = start.AddMinutes(-5).ToString("O");
+        var newest = Record("newest");
+        newest.TimestampUtc = start.ToString("O");
+        File.WriteAllText(_tempFile, System.Text.Json.JsonSerializer.Serialize(
+            new List<OperationHistoryRecord> { middle, newest, oldest },
+            OperationHistoryJsonContext.Default.ListOperationHistoryRecord));
+        OperationHistoryStore.InvalidateCache();
+
+        var added = Record("added");
+        added.TimestampUtc = start.AddMinutes(-7).ToString("O");
+        OperationHistoryStore.Add(added);
+
+        Assert.Equal(
+            ["newest", "middle", "added", "oldest"],
+            OperationHistoryStore.GetAll().Select(record => record.Id));
+    }
+
+    [Fact]
+    public void ANullEntryInTheStoredFileIsDroppedWhenLoaded()
+    {
+        var stored = Record("stored");
+        stored.TimestampUtc = DateTime.UtcNow.AddMinutes(-5).ToString("O");
+        File.WriteAllText(_tempFile, "[null, " + System.Text.Json.JsonSerializer.Serialize(
+            stored, OperationHistoryJsonContext.Default.OperationHistoryRecord) + "]");
+        OperationHistoryStore.InvalidateCache();
+
+        OperationHistoryStore.Add(Record("added"));
+
+        Assert.Equal(["added", "stored"], OperationHistoryStore.GetAll().Select(record => record.Id));
+    }
+
+    [Fact]
+    public void Add_DropsTheOldestRecordWhenFull()
+    {
+        DateTime start = DateTime.UtcNow;
+        for (int i = 0; i < 1000; i++)
+        {
+            var record = Record("r" + i);
+            record.TimestampUtc = start.AddSeconds(i).ToString("O");
+            OperationHistoryStore.Add(record);
+        }
+        var stale = Record("stale");
+        stale.TimestampUtc = start.AddSeconds(-1).ToString("O");
+
+        OperationHistoryStore.Add(stale);
+
+        var all = OperationHistoryStore.GetAll();
+        Assert.Equal(1000, all.Count);
+        Assert.DoesNotContain(all, record => record.Id == "stale");
+        Assert.Equal("r999", all[0].Id);
+    }
+
+    [Fact]
     public void Add_PrependsNewestFirst()
     {
         OperationHistoryStore.Add(Record("a"));

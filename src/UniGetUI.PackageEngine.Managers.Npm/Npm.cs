@@ -173,7 +173,8 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
         // error (extraneous or invalid packages) while still printing the whole tree. With
         // --global, both exit 1 with an ENOENT error when the global prefix folder does not
         // exist, which only means that nothing is installed globally. Any other nonzero exit,
-        // or one without JSON output, is a failed listing.
+        // or one without JSON output, is a failed listing, as is an ENOENT error for a path
+        // inside node_modules, such as a deleted global package folder.
         internal static bool IsListingFailure(int exitCode, string output, string? scope)
         {
             if (exitCode == 0)
@@ -199,7 +200,25 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                 && errorObject["current"] is null
                 && errorObject["latest"] is null
                 && errorObject["code"]?.ToString() != "ELSPROBLEMS"
-                && !(scope == PackageScope.Global && errorObject["code"]?.ToString() == "ENOENT");
+                && !(scope == PackageScope.Global && IsMissingGlobalPrefix(errorObject));
+        }
+
+        // The error names the missing path in quotes, as in
+        // "ENOENT: no such file or directory, lstat 'C:\Users\user\AppData\Roaming\npm'".
+        private static bool IsMissingGlobalPrefix(JsonObject errorObject)
+        {
+            if (errorObject["code"]?.ToString() != "ENOENT")
+                return false;
+
+            string summary = errorObject["summary"]?.ToString() ?? "";
+            int start = summary.IndexOf('\'');
+            int end = start < 0 ? -1 : summary.IndexOf('\'', start + 1);
+            if (end < 0)
+                return false;
+
+            return !summary[(start + 1)..end]
+                .Split('\\', '/')
+                .Contains("node_modules", StringComparer.OrdinalIgnoreCase);
         }
 
         protected override IReadOnlyList<Package> GetInstalledPackages_UnSafe()

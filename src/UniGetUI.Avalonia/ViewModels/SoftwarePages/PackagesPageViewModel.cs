@@ -61,6 +61,7 @@ public struct PackagesPageData
     public OperationType PageRole;
     // Discover sets it: a Price column is offered while an enabled manager reports prices.
     public bool ShowsPrices;
+    public bool ShowsCustomOptions;
     public AbstractPackageLoader Loader;
 
     public string PageName;
@@ -163,6 +164,7 @@ public partial class PackagesPageViewModel : ViewModelBase
     public bool SimilarSearchEnabled { get; private set; }
     public readonly bool OptionalColumnsAvailable;
     private readonly bool _showsPrices;
+    public bool ShowsCustomOptions { get; }
     // Settable so a page can say why it is empty; takes effect on the next list update.
     public string NoPackagesText { get; set; }
     public readonly string NoMatchesText;
@@ -342,6 +344,9 @@ public partial class PackagesPageViewModel : ViewModelBase
         RoleIsUpdateLike = data.PageRole == OperationType.Update;
         OptionalColumnsAvailable = data.PageRole != OperationType.Uninstall;
         _showsPrices = data.ShowsPrices;
+        ShowsCustomOptions = data.ShowsCustomOptions;
+        if (ShowsCustomOptions)
+            InstallOptionsFactory.OptionsSaved += InstallOptions_Saved;
         LoadColumnLayout();
         ColumnLayoutChanged += LoadColumnLayout;
         ReloadButtonVisible = !DisableReload;
@@ -578,6 +583,7 @@ public partial class PackagesPageViewModel : ViewModelBase
             var filter = BuildPackageFilter(out string query);
             FilteredPackages.ApplyChanges(toRemove, added.Where(filter));
             UpdateFilteredState(query);
+            RefreshCustomOptions(added);
         }
         else
         {
@@ -590,10 +596,44 @@ public partial class PackagesPageViewModel : ViewModelBase
                 AddPackageToSourcesList(pkg);
             }
             FilterPackages();
+            RefreshCustomOptions(_wrappedPackages);
         }
 
         // A finished load starts its own preload; this covers changes outside one, such as bundle additions
         if (!Loader.IsLoading) StartRowValuePreload();
+    }
+
+    private int _customOptionsRefreshQueued;
+
+    private void InstallOptions_Saved(object? sender, EventArgs e)
+    {
+        if (Interlocked.Exchange(ref _customOptionsRefreshQueued, 1) == 1) return;
+        _ = RefreshAllCustomOptionsAfterSavesAsync();
+    }
+
+    private async Task RefreshAllCustomOptionsAfterSavesAsync()
+    {
+        await Task.Delay(CustomOptionsSaveCoalescingDelay);
+        Volatile.Write(ref _customOptionsRefreshQueued, 0);
+        Dispatcher.UIThread.Post(() => RefreshCustomOptions(_wrappedPackages));
+    }
+
+    private static readonly TimeSpan CustomOptionsSaveCoalescingDelay = TimeSpan.FromMilliseconds(300);
+
+    internal void RefreshCustomOptions(IEnumerable<PackageWrapper> rows)
+    {
+        if (!ShowsCustomOptions) return;
+        var batch = rows.Select(row => (Row: row, Request: row.BeginCustomOptionsRead())).ToArray();
+        if (batch.Length == 0) return;
+        _ = Task.Run(() =>
+        {
+            var values = batch.Select(item => item.Row.ReadHasCustomOptions()).ToArray();
+            Dispatcher.UIThread.Post(() =>
+            {
+                for (int i = 0; i < batch.Length; i++)
+                    batch[i].Row.ApplyCustomOptions(batch[i].Request, values[i]);
+            });
+        });
     }
 
     /// <summary>

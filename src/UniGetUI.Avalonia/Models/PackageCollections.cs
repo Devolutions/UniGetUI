@@ -214,6 +214,17 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
     public bool ShowsReinstallIcon => RequiresReinstallToUpdate && !InstallerHostChanged;
     public string? ReinstallTooltip { get; }
 
+    public bool HasCustomOptions { get; private set; }
+    public string? CustomOptionsTooltip =>
+        HasCustomOptions ? CoreTools.Translate("This package has its own installation options") : null;
+    public string? CardHelpText =>
+        (ReinstallTooltip, CustomOptionsTooltip) switch
+        {
+            ({ } reinstall, { } options) => $"{reinstall} {options}",
+            (var reinstall, var options) => reinstall ?? options,
+        };
+    private int _customOptionsRequest;
+
     public bool InstalledVersionIsUnverified => Package.InstalledVersionIsUnverified;
     public string? InstalledVersionTooltip { get; private set; }
 
@@ -1080,6 +1091,34 @@ public sealed class PackageWrapper : INotifyPropertyChanged, IDisposable, IPacka
         TagIconVisible = symbol.Length > 0;
         TagSymbolIconPath = TagIconVisible ? $"avares://UniGetUI/Assets/Symbols/{symbol}.svg" : "";
         TagBackdropIconPath = TagIconVisible ? $"avares://UniGetUI/Assets/Symbols/{backdrop}.svg" : "";
+    }
+
+    internal int BeginCustomOptionsRead() => ++_customOptionsRequest;
+
+    internal bool? ReadHasCustomOptions()
+    {
+        try
+        {
+            return InstallOptionsFactory.LoadForPackage(Package).OverridesNextLevelOpts;
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Could not read the installation options of {Package.Id}: {ex.Message}");
+            return null;
+        }
+    }
+
+    internal void ApplyCustomOptions(int request, bool? hasCustomOptions)
+    {
+        if (hasCustomOptions is not { } value
+            || _lifetimeCts.IsCancellationRequested
+            || request != _customOptionsRequest
+            || HasCustomOptions == value)
+            return;
+        HasCustomOptions = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasCustomOptions)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CustomOptionsTooltip)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CardHelpText)));
     }
 
     public void Dispose()

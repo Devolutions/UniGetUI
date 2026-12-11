@@ -46,6 +46,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
         PageTitle = CoreTools.Translate("Installed Packages"),
         IconName = "InstalledPackages",
         PageRole = OperationType.Uninstall,
+        ShowsCustomOptions = true,
         Loader = InstalledPackagesLoader.Instance ?? new InstalledPackagesLoader([]),
         MegaQueryBlockEnabled = false,
         DisableSuggestedResultsRadio = true,

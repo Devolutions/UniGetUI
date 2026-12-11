@@ -39,6 +39,7 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         PageTitle = CoreTools.Translate("Software Updates"),
         IconName = "update",
         PageRole = OperationType.Update,
+        ShowsCustomOptions = true,
         Loader = UpgradablePackagesLoader.Instance ?? new UpgradablePackagesLoader([]),
         MegaQueryBlockEnabled = false,
         DisableSuggestedResultsRadio = true,

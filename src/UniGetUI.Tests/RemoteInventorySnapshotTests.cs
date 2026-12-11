@@ -76,7 +76,9 @@ public sealed class RemoteInventorySnapshotTests
         public bool ExpectsInstalledPackages => true;
         public bool IsInitializing { get; set; }
         public IReadOnlyList<ManagerMaintenanceAction> GetMaintenanceActions() => [];
-        public IReadOnlyList<IPackage> GetAvailableUpdates() => throw new NotSupportedException();
+        public Func<IReadOnlyList<IPackage>>? AvailableUpdates { get; set; }
+        public IReadOnlyList<IPackage> GetAvailableUpdates() =>
+            AvailableUpdates?.Invoke() ?? throw new NotSupportedException();
         public IReadOnlyList<IPackage> GetInstalledPackages()
         {
             ListingGate?.Wait(TimeSpan.FromSeconds(30));

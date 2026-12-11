@@ -193,10 +193,16 @@ public static class IpcPackageApi
             .ToArray();
     }
 
-    public static IReadOnlyList<IpcPackageInfo> ListUpgradablePackages(string? managerName = null)
+    public static IReadOnlyList<IpcPackageInfo> ListUpgradablePackages(string? managerName = null) =>
+        ListUpgradablePackages(managerName, listingOnly: false);
+
+    private static IReadOnlyList<IpcPackageInfo> ListUpgradablePackages(
+        string? managerName,
+        bool listingOnly
+    )
     {
         var pendingRestartKeys = PendingRebootStore.GetPendingKeys();
-        return GetUpgradablePackagesSnapshot(managerName)
+        return GetUpgradablePackagesSnapshot(managerName, listingOnly)
             .DistinctBy(GetPackageIdentity)
             .Select(package => ToIpcPackageInfo(package, pendingRestartKeys))
             .OrderBy(package => package.Name, StringComparer.OrdinalIgnoreCase)
@@ -214,7 +220,7 @@ public static class IpcPackageApi
             await loader.ReloadPackagesListingOnly();
         }
 
-        return ListUpgradablePackages(managerName);
+        return ListUpgradablePackages(managerName, listingOnly: true);
     }
 
     public static Task<IpcPackageOperationResult> InstallPackageAsync(
@@ -1090,21 +1096,29 @@ public static class IpcPackageApi
         await loader.ReloadPackages();
     }
 
-    private static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(string? managerName) =>
-        GetUpgradablePackagesSnapshot(UpgradablePackagesLoader.Instance, managerName, GetManagers);
+    private static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(
+        string? managerName,
+        bool listingOnly = false
+    ) =>
+        GetUpgradablePackagesSnapshot(
+            UpgradablePackagesLoader.Instance,
+            managerName,
+            GetManagers,
+            listingOnly
+        );
 
     internal static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(
         AbstractPackageLoader? loader,
         string? managerName,
-        Func<string?, IReadOnlyList<IPackageManager>> getManagers
+        Func<string?, IReadOnlyList<IPackageManager>> getManagers,
+        bool listingOnly = false
     )
     {
+        Func<AbstractPackageLoader, Task> reload = listingOnly
+            ? loader => loader.ReloadPackagesListingOnly()
+            : loader => loader.ReloadPackages();
         long generation = loader?.LoadGeneration ?? 0;
-        var loaderPackages = GetLoaderPackages(
-            loader,
-            managerName,
-            loader => loader.ReloadPackages()
-        );
+        var loaderPackages = GetLoaderPackages(loader, managerName, reload);
         for (
             int attempt = 0;
             attempt < 3
@@ -1115,11 +1129,7 @@ public static class IpcPackageApi
         )
         {
             generation = loader.LoadGeneration;
-            loaderPackages = GetLoaderPackages(
-                loader,
-                managerName,
-                loader => loader.ReloadPackages()
-            );
+            loaderPackages = GetLoaderPackages(loader, managerName, reload);
         }
 
         if (loaderPackages.Count > 0)
@@ -1127,9 +1137,11 @@ public static class IpcPackageApi
             return loaderPackages;
         }
 
-        return ManagersMissingFromLastScan(loader?.LastCompletedScan, getManagers(managerName))
-            .SelectMany(manager => manager.GetAvailableUpdates())
-            .ToArray();
+        var missing = ManagersMissingFromLastScan(loader?.LastCompletedScan, getManagers(managerName));
+        using (listingOnly ? PackageListingScope.EnterListingOnly() : null)
+        {
+            return missing.SelectMany(manager => manager.GetAvailableUpdates()).ToArray();
+        }
     }
 
     internal static IReadOnlyList<IPackageManager> ManagersMissingFromLastScan(

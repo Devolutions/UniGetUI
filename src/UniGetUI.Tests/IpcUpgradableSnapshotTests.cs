@@ -71,6 +71,41 @@ public sealed class IpcUpgradableSnapshotTests : IDisposable
     }
 
     [Fact]
+    public async Task RefreshAsksAManagerTheScanSkippedInsideTheListingOnlyScope()
+    {
+        var listed = new RemoteInventorySnapshotTests.SnapshotManager("listed");
+        var late = new RemoteInventorySnapshotTests.SnapshotManager("late");
+        var scopes = new List<bool>();
+        late.AvailableUpdates = () =>
+        {
+            scopes.Add(PackageListingScope.IsListingOnly);
+            return [];
+        };
+        var loader = new TestUpgradableLoader([listed]);
+        await loader.ReloadPackages();
+
+        Assert.Empty(IpcPackageApi.GetUpgradablePackagesSnapshot(loader, null, _ => [late], listingOnly: true));
+        Assert.Empty(IpcPackageApi.GetUpgradablePackagesSnapshot(loader, null, _ => [late]));
+
+        Assert.Equal([true, false], scopes);
+        Assert.False(PackageListingScope.IsListingOnly);
+    }
+
+    [Fact]
+    public void RefreshReadOfAnUnloadedListStartsAListingOnlyLoad()
+    {
+        var manager = new RemoteInventorySnapshotTests.SnapshotManager("a");
+        var loader = new TestUpgradableLoader([manager]);
+        loader.Updates = m => [Update(m, "2.0")];
+        var finishedLoads = new List<bool>();
+        loader.FinishedLoading += (_, e) => finishedLoads.Add(e.ListingOnly);
+
+        Assert.Single(IpcPackageApi.GetUpgradablePackagesSnapshot(loader, null, _ => [manager], listingOnly: true));
+
+        Assert.Equal([true], finishedLoads);
+    }
+
+    [Fact]
     public async Task AManagerReinitializedAfterTheScanIsAskedDirectlyUntilTheNextScan()
     {
         var manager = new RemoteInventorySnapshotTests.SnapshotManager("a");

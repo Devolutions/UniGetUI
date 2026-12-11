@@ -436,6 +436,66 @@ public sealed class PowerShellManagerTests
     }
 
     [Fact]
+    public void InstalledListingLoadsScriptModulesUnderARestrictedExecutionPolicy()
+    {
+        DirectoryInfo moduleRoot = Directory.CreateTempSubdirectory("unigetui-powershell-policy-");
+        string? parentModulePath = Environment.GetEnvironmentVariable(WindowsPowerShellModulePath.VariableName);
+        string? parentPolicy = Environment.GetEnvironmentVariable("PSExecutionPolicyPreference");
+        try
+        {
+            DirectoryInfo moduleDirectory = moduleRoot.CreateSubdirectory("UniGetUIPolicyFixture");
+            File.WriteAllText(
+                Path.Join(moduleDirectory.FullName, "UniGetUIPolicyFixture.psm1"),
+                """
+                function Get-InstalledModule {
+                    [pscustomobject]@{Name='Fixture'; Version='1.2.3'; Repository='Local'; InstalledLocation='C:\Fixture'}
+                }
+                Export-ModuleMember -Function Get-InstalledModule
+                """
+            );
+            Environment.SetEnvironmentVariable(
+                WindowsPowerShellModulePath.VariableName,
+                string.Join(
+                    Path.PathSeparator,
+                    moduleRoot.FullName,
+                    Path.Join(
+                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                        "WindowsPowerShell",
+                        "Modules"
+                    ),
+                    Path.Join(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules")
+                )
+            );
+            Environment.SetEnvironmentVariable("PSExecutionPolicyPreference", "Restricted");
+            var manager = new ListingPowerShell
+            {
+                Status = new ManagerStatus
+                {
+                    Found = true,
+                    ExecutablePath = Path.Join(
+                        Environment.SystemDirectory,
+                        "WindowsPowerShell",
+                        "v1.0",
+                        "powershell.exe"
+                    ),
+                    ExecutableCallArgs = PowerShell.CallArguments,
+                },
+            };
+
+            using var scope = PackageListingScope.EnterListingOnly();
+            IReadOnlyList<Package> packages = manager.ListInstalled();
+
+            Assert.Equal("Fixture", Assert.Single(packages).Id);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(WindowsPowerShellModulePath.VariableName, parentModulePath);
+            Environment.SetEnvironmentVariable("PSExecutionPolicyPreference", parentPolicy);
+            moduleRoot.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public void InstalledListingWorksWhenStartedFromPowerShell7()
     {
         DirectoryInfo coreHome = Directory.CreateTempSubdirectory("unigetui-pwsh-home-");

@@ -231,6 +231,7 @@ public static class ShortcutFileRemover
         Cancelled,
         Failed,
         ElevatorUnusable,
+        TokenSwitchDenied,
     }
 
     private static bool RunElevatedDeletion(IReadOnlyList<string> targets)
@@ -246,7 +247,9 @@ public static class ShortcutFileRemover
         }
 
         ElevationResult result = RunThroughElevator(targets);
-        if (result is not ElevationResult.ElevatorUnusable)
+        if (result is ElevationResult.TokenSwitchDenied)
+            result = RunThroughElevator(targets);
+        if (result is not ElevationResult.ElevatorUnusable and not ElevationResult.TokenSwitchDenied)
             return result is ElevationResult.Succeeded;
 
         _elevatorUnusable = true;
@@ -276,6 +279,8 @@ public static class ShortcutFileRemover
             foreach (string target in targets)
                 process.StartInfo.ArgumentList.Add(target);
 
+            PipedElevation? piped = ElevatorTokenSwitchFallback.ApplyPipedMode(process.StartInfo);
+
             List<string> output = [];
             void Collect(object _, DataReceivedEventArgs line)
             {
@@ -294,6 +299,23 @@ public static class ShortcutFileRemover
 
             CoreTools.PrepareForegroundForElevation();
             process.Start();
+            if (piped is not null)
+            {
+                try
+                {
+                    piped.WriteHeader(process.StandardInput);
+                    process.StandardInput.Close();
+                }
+                catch (IOException ex)
+                {
+                    Logger.Warn($"The elevator stopped reading its input early: {ex.Message}");
+                    try
+                    {
+                        process.StandardInput.Close();
+                    }
+                    catch (IOException) { }
+                }
+            }
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             process.WaitForExit();
@@ -309,6 +331,11 @@ public static class ShortcutFileRemover
                 cancelledByUser = output.Any(line =>
                     line.Contains(ElevatorCancelledByUser, StringComparison.OrdinalIgnoreCase)
                 );
+                if (piped is null && ElevatorTokenSwitchFallback.IsDenial(process.ExitCode, output))
+                {
+                    ElevatorTokenSwitchFallback.RecordDenial();
+                    return ElevationResult.TokenSwitchDenied;
+                }
             }
 
             if (process.ExitCode <= 0)

@@ -369,6 +369,88 @@ public sealed class MicrosoftStoreManagerTests
     }
 
     [Fact]
+    public void InstallationErrorWithExitCodeZeroIsAFailure()
+    {
+        string[] output =
+        [
+            "Checking updates…",
+            "Checking updates for Windows Notepad…",
+            "Installation error: The package could not be installed because resources it",
+            "modifies are currently in use. (0x80073D02)",
+        ];
+
+        Assert.Equal(
+            "Installation error: The package could not be installed because resources it modifies are currently in use. (0x80073D02)",
+            new StoreCommandResult(output, "", 0, TimedOut: false).FailureMessage
+        );
+        Assert.Equal(
+            OperationVeredict.Failure,
+            MicrosoftStoreOutput.EvaluateOperationOutput(OperationType.Update, output, returnCode: 0)
+        );
+
+        RunWithIsolatedSettings(() =>
+        {
+            var manager = new MicrosoftStore();
+            var pkg = new PackageBuilder()
+                .WithManager(manager)
+                .WithId("Microsoft.WindowsNotepad_8wekyb3d8bbwe")
+                .WithName("Windows Notepad")
+                .Build();
+            Assert.Equal(OperationVeredict.Failure, manager.OperationHelper.GetResult(pkg, OperationType.Update, output, 0));
+        });
+    }
+
+    [Fact]
+    public void EveryErrorLineStoreExePrintsFailsTheRun()
+    {
+        string[][] failures =
+        [
+            ["Error executing command 'update': The operation was canceled."],
+            ["\x1B[38;5;196mInstallation error: \x1B[0mThe package could not be installed."],
+            ["❌ Cancelled"],
+        ];
+        foreach (string[] output in failures)
+        {
+            Assert.False(new StoreCommandResult(output, "", 0, TimedOut: false).Succeeded);
+            Assert.Equal(
+                OperationVeredict.Failure,
+                MicrosoftStoreOutput.EvaluateOperationOutput(OperationType.Update, output, returnCode: 0)
+            );
+        }
+
+        Assert.Equal(
+            OperationVeredict.Failure,
+            MicrosoftStoreOutput.EvaluateOperationOutput(OperationType.Install, ["Product not found."], returnCode: 0)
+        );
+    }
+
+    [Fact]
+    public void AWrappedErrorLineIsReportedWhole()
+    {
+        Assert.Equal(
+            "Error: Installation failed: net_http_message_not_success_statuscode_reason, 404, Not Found",
+            new StoreCommandResult(
+                [
+                    "",
+                    "\x1B[38;5;8mError: Installation failed: net_http_message_not_success_statuscode_reason, 404,\x1B[0m",
+                    "\x1B[38;5;8mNot Found\x1B[0m",
+                ],
+                "",
+                0,
+                TimedOut: false
+            ).FailureMessage
+        );
+        Assert.Equal(
+            "Error: first",
+            new StoreCommandResult(["Error: first", "", "unrelated"], "", 0, TimedOut: false).FailureMessage
+        );
+        Assert.Equal(
+            "Error: first",
+            new StoreCommandResult(["Error: first", "❌ second"], "", 0, TimedOut: false).FailureMessage
+        );
+    }
+
+    [Fact]
     public void UnownedPaidInstallShowsTheStoresOwnMessage()
     {
         // Verbatim store.exe output for an app the user has not bought, wrapped by the console.
@@ -2697,6 +2779,25 @@ public sealed class MicrosoftStoreManagerTests
                     OperationType.Update,
                     ["Error: Update failed."],
                     MicrosoftStore.StatusControlCExit
+                )
+            );
+            Assert.Equal(0, polls);
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(
+                    storePkg,
+                    OperationType.Update,
+                    ["Installation error: The package could not be installed because resources it", "modifies are currently in use. (0x80073D02)"],
+                    MicrosoftStore.StatusControlCExit
+                )
+            );
+            Assert.Equal(
+                OperationVeredict.Failure,
+                manager.OperationHelper.GetResult(
+                    storePkg,
+                    OperationType.Update,
+                    ["Installation error: The package could not be installed because resources it", "modifies are currently in use. (0x80073D02)"],
+                    0
                 )
             );
             Assert.Equal(0, polls);

@@ -1205,7 +1205,7 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
 /// <summary>
 /// The outcome of one <c>store.exe</c> run. <c>store.exe</c> exits with 0 even when it fails, so
-/// a run also counts as failed when it prints an <c>Error:</c> or ❌ line.
+/// a run also counts as failed when it prints an error line (<see cref="MicrosoftStoreOutput.IsErrorLine"/>).
 /// </summary>
 internal sealed record StoreCommandResult(IReadOnlyList<string> Output, string Error, int ExitCode, bool TimedOut)
 {
@@ -1218,23 +1218,12 @@ internal sealed record StoreCommandResult(IReadOnlyList<string> Output, string E
         if (timedOut)
             return "store.exe did not finish in time";
 
-        string? errorLine = FindErrorLine(output) ?? FindErrorLine(error.Split('\n'));
+        string? errorLine =
+            MicrosoftStoreOutput.FindErrorMessage(output) ?? MicrosoftStoreOutput.FindErrorMessage(error.Split('\n'));
         if (exitCode != 0)
             return errorLine is null ? $"store.exe exited with code {exitCode}" : $"{errorLine} (exit code {exitCode})";
 
         return errorLine;
-    }
-
-    private static string? FindErrorLine(IEnumerable<string> lines)
-    {
-        foreach (string rawLine in lines)
-        {
-            string line = MicrosoftStoreOutput.StripAnsi(rawLine).Trim();
-            if (line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) || line.Contains('❌'))
-                return line;
-        }
-
-        return null;
     }
 }
 

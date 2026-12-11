@@ -1553,8 +1553,15 @@ namespace UniGetUI.PackageEngine.Operations
 
         private void ExplainFileInUse(List<string> output)
         {
-            if (!output.Any(line => line.Contains("[WinError 32]", StringComparison.Ordinal)))
+            if (
+                !output.Any(line =>
+                    line.Contains("[WinError 32]", StringComparison.Ordinal)
+                    || line.Contains("0x80073D02", StringComparison.OrdinalIgnoreCase)
+                )
+            )
+            {
                 return;
+            }
 
             _failedBecauseFileInUse = true;
             Metadata.FailureMessage = CoreTools.Translate(

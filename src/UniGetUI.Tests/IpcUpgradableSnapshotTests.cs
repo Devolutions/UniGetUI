@@ -56,6 +56,42 @@ public sealed class IpcUpgradableSnapshotTests : IDisposable
     }
 
     [Fact]
+    public async Task RefreshLoadIsListingOnlySoItStartsNoAutomaticUpdates()
+    {
+        var manager = new RemoteInventorySnapshotTests.SnapshotManager("a");
+        var loader = new TestUpgradableLoader([manager]);
+        loader.Updates = m => [Update(m, "2.0")];
+        await loader.ReloadPackages();
+        var finishedLoads = new List<bool>();
+        loader.FinishedLoading += (_, e) => finishedLoads.Add(e.ListingOnly);
+
+        await IpcPackageApi.RefreshUpgradablePackagesAsync();
+
+        Assert.Equal([true], finishedLoads);
+    }
+
+    [Fact]
+    public async Task AManagerReinitializedAfterTheScanIsAskedDirectlyUntilTheNextScan()
+    {
+        var manager = new RemoteInventorySnapshotTests.SnapshotManager("a");
+        var loader = new TestUpgradableLoader([manager]);
+        await loader.ReloadPackages();
+        Assert.Empty(IpcPackageApi.ManagersMissingFromLastScan(loader.LastCompletedScan, [manager]));
+
+        IpcPackageApi.ForgetLastScanOf(manager);
+
+        Assert.Equal([manager], IpcPackageApi.ManagersMissingFromLastScan(loader.LastCompletedScan, [manager]));
+        Assert.Throws<NotSupportedException>(
+            () => IpcPackageApi.GetUpgradablePackagesSnapshot(loader, "a", _ => [manager])
+        );
+
+        await loader.ReloadPackages();
+
+        Assert.Empty(IpcPackageApi.ManagersMissingFromLastScan(loader.LastCompletedScan, [manager]));
+        Assert.Empty(IpcPackageApi.GetUpgradablePackagesSnapshot(loader, "a", _ => [manager]));
+    }
+
+    [Fact]
     public async Task EmptyListOfAManagerTheScanListedIsReturnedWithoutAskingItDirectly()
     {
         var manager = new RemoteInventorySnapshotTests.SnapshotManager("a");

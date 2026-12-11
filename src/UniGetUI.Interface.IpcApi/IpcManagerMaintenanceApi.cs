@@ -196,7 +196,14 @@ public static class IpcManagerMaintenanceApi
 
     private static async Task ReloadManagerAsync(IPackageManager manager)
     {
-        await Task.Run(manager.Initialize);
+        try
+        {
+            await Task.Run(manager.Initialize);
+        }
+        finally
+        {
+            IpcPackageApi.ForgetLastScanOf(manager);
+        }
     }
 
     private static void EnsureConfirmed(IpcManagerMaintenanceRequest request, string action)

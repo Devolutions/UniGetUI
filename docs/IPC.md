@@ -476,6 +476,7 @@ packages this machine is waiting on a restart for. See
 | `GET` | `/uniget/v1/packages/search` | Yes | Query `query`, optional `manager`, optional `maxResults` | `package search` | Search endpoint. |
 | `GET` | `/uniget/v1/packages/installed` | Yes | Optional query `manager` | `package installed` | Installed packages. |
 | `GET` | `/uniget/v1/packages/updates` | Yes | Optional query `manager` | `package updates` | Upgradable packages. |
+| `POST` | `/uniget/v1/packages/updates/refresh` | Yes | Optional query `manager` | `package updates --refresh` | Starts an update check after any running one ends, then returns the upgradable packages it found. |
 | `GET` | `/uniget/v1/packages/details` | Yes | Package action query set | `package details` | Details payload. |
 | `GET` | `/uniget/v1/packages/versions` | Yes | Package action query set | `package versions` | Installable versions. |
 | `GET` | `/uniget/v1/packages/ignored` | Yes | None | `package ignored list` | Ignored-update rules. |

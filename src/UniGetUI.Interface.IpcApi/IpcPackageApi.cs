@@ -203,6 +203,14 @@ public static class IpcPackageApi
             .ToArray();
     }
 
+    public static async Task<IReadOnlyList<IpcPackageInfo>> RefreshUpgradablePackagesAsync(
+        string? managerName = null
+    )
+    {
+        await RefreshUpgradablePackagesSnapshotAsync();
+        return ListUpgradablePackages(managerName);
+    }
+
     public static Task<IpcPackageOperationResult> InstallPackageAsync(
         IpcPackageActionRequest request
     )
@@ -1076,19 +1084,55 @@ public static class IpcPackageApi
         await loader.ReloadPackages();
     }
 
-    private static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(string? managerName)
+    private static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(string? managerName) =>
+        GetUpgradablePackagesSnapshot(UpgradablePackagesLoader.Instance, managerName, GetManagers);
+
+    internal static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(
+        AbstractPackageLoader? loader,
+        string? managerName,
+        Func<string?, IReadOnlyList<IPackageManager>> getManagers
+    )
     {
         var loaderPackages = GetLoaderPackages(
-            UpgradablePackagesLoader.Instance,
+            loader,
             managerName,
             loader => loader.ReloadPackages()
         );
+        if (loaderPackages.Count == 0 && loader is { IsLoading: true })
+        {
+            loaderPackages = GetLoaderPackages(
+                loader,
+                managerName,
+                loader => loader.ReloadPackages()
+            );
+        }
+
         if (loaderPackages.Count > 0)
         {
             return loaderPackages;
         }
 
-        return GetManagers(managerName).SelectMany(manager => manager.GetAvailableUpdates()).ToArray();
+        return ManagersMissingFromLastScan(loader?.LastCompletedScan, getManagers(managerName))
+            .SelectMany(manager => manager.GetAvailableUpdates())
+            .ToArray();
+    }
+
+    internal static IReadOnlyList<IPackageManager> ManagersMissingFromLastScan(
+        CompletedPackageScan? scan,
+        IReadOnlyList<IPackageManager> managers
+    )
+    {
+        if (scan is null)
+        {
+            return managers;
+        }
+
+        return managers
+            .Where(manager =>
+                !scan.SucceededManagers.Contains(manager)
+                && scan.FailedManagers?.ContainsKey(manager) != true
+            )
+            .ToArray();
     }
 
     private static IReadOnlyList<IPackage> GetLoaderPackages(

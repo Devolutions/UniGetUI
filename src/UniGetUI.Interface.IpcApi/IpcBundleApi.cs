@@ -585,9 +585,10 @@ public static class IpcBundleApi
 
         foreach (var package in packages)
         {
-            if (package is ImportedPackage imported)
+            // Backups pass installed packages, which are plain packages rather than bundle entries
+            if (package is Package && !package.Source.IsVirtualManager)
             {
-                exportableData.packages.Add(await imported.AsSerializableAsync());
+                exportableData.packages.Add(await package.AsSerializableAsync());
             }
             else
             {

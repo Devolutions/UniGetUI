@@ -3194,5 +3194,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0} המתין להפעלה מחדש של המחשב, ולכן UniGetUI מנסה לבצע אותו שוב כעת",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0} פעולות המתינו להפעלה מחדש של המחשב, ולכן UniGetUI מנסה לבצע אותן שוב כעת",
   "Retry after the next restart": "נסה שוב לאחר ההפעלה מחדש הבאה",
-  "Don't retry after the restart": "אל תנסה שוב לאחר ההפעלה מחדש"
+  "Don't retry after the restart": "אל תנסה שוב לאחר ההפעלה מחדש",
+  "Alternatively, you can install {0} manually:": "לחלופין, ניתן להתקין את {0} באופן ידני:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "הורד את PackageManagement {0} ואת PowerShellGet {1} מ-PowerShell Gallery וחלץ אותם אל {2}, כפי שמתואר כאן:"
 }

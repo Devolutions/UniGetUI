@@ -47,6 +47,11 @@ internal static class SharedPreUiCommandDispatcher
     internal const string RegisterAutostartArgument = "--register-autostart";
     internal const string AutostartRunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     internal const string AutostartValueName = "WingetUI";
+    internal const string AutostartStateSubKey = @"Software\Devolutions\UniGetUI";
+    internal const string AutostartStateValueName = "AutostartState";
+    internal const string AutostartRegisteredState = "registered";
+    internal const string AutostartRemovedState = "removed";
+    internal const string AutostartFailedState = "failed";
 
     private const string EnableSecureSettingForUserArgument = SecureSettings.Args.ENABLE_FOR_USER;
     private const string DisableSecureSettingForUserArgument = SecureSettings.Args.DISABLE_FOR_USER;
@@ -365,12 +370,19 @@ internal static class SharedPreUiCommandDispatcher
             return exitCodes.Failed;
         }
 
-        return RegisterAutostart(Registry.CurrentUser, AutostartRunSubKey, executablePath, exitCodes);
+        return RegisterAutostart(
+            Registry.CurrentUser,
+            AutostartRunSubKey,
+            AutostartStateSubKey,
+            executablePath,
+            exitCodes
+        );
     }
 
     internal static int RegisterAutostart(
         RegistryKey root,
         string runSubKey,
+        string stateSubKey,
         string executablePath,
         SharedPreUiCommandExitCodes exitCodes
     )
@@ -383,12 +395,45 @@ internal static class SharedPreUiCommandDispatcher
         try
         {
             using RegistryKey runKey = root.CreateSubKey(runSubKey);
+            using RegistryKey stateKey = root.CreateSubKey(stateSubKey);
+            if (
+                runKey.GetValue(AutostartValueName) is null
+                && stateKey.GetValue(AutostartStateValueName) is AutostartRegisteredState or AutostartRemovedState
+            )
+            {
+                stateKey.SetValue(AutostartStateValueName, AutostartRemovedState, RegistryValueKind.String);
+                return exitCodes.Success;
+            }
+
             runKey.SetValue(AutostartValueName, $"\"{executablePath}\" --daemon", RegistryValueKind.String);
+            stateKey.SetValue(AutostartStateValueName, AutostartRegisteredState, RegistryValueKind.String);
             return exitCodes.Success;
         }
         catch (Exception ex)
         {
+            RecordFailedAutostart(root, stateSubKey);
             return ex.HResult;
+        }
+    }
+
+    private static void RecordFailedAutostart(RegistryKey root, string stateSubKey)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        try
+        {
+            using RegistryKey stateKey = root.CreateSubKey(stateSubKey);
+            if (stateKey.GetValue(AutostartStateValueName) is not AutostartRemovedState)
+            {
+                stateKey.SetValue(AutostartStateValueName, AutostartFailedState, RegistryValueKind.String);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Warn($"Could not record the failed autostart registration: {ex.Message}");
         }
     }
 

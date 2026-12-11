@@ -222,7 +222,22 @@ public partial class DriversViewModel : ViewModelBase
         Settings.Get(Settings.K.ProhibitElevation),
         CoreData.ElevatorPath,
         CoreData.ElevatorArgumentVector,
-        CoreTools.PrepareForegroundForElevation);
+        CoreTools.PrepareForegroundForElevation,
+        ApplyPipedMode,
+        TokenSwitchDenied);
+
+    private static (bool Piped, string? InputHeader) ApplyPipedMode(System.Diagnostics.ProcessStartInfo startInfo) =>
+        ElevatorTokenSwitchFallback.ApplyPipedMode(startInfo) is { } piped
+            ? (true, piped.StandardInputHeader)
+            : (false, null);
+
+    private static bool TokenSwitchDenied(int exitCode, string output)
+    {
+        if (!ElevatorTokenSwitchFallback.IsDenial(exitCode, output.Split('\n')))
+            return false;
+        ElevatorTokenSwitchFallback.RecordDenial();
+        return true;
+    }
 
     public ObservableCollection<DriverUpdateItemViewModel> Updates { get; } = [];
 

@@ -683,6 +683,14 @@ public sealed class ScoopManagerTests : IDisposable
         );
     }
 
+    // Issue #4157: parallel updates of an out-of-date Scoop each ran Scoop's self-update, and
+    // their concurrent "git pull"s failed every one with "Cannot fast-forward to multiple branches".
+    [Fact]
+    public void ScoopSerializesItsOperations()
+    {
+        Assert.True(new Scoop().Capabilities.SerializesOperations);
+    }
+
     [Fact]
     public void OperationResultPromotesGlobalRetryWhenScoopRequestsGlobalFlag()
     {

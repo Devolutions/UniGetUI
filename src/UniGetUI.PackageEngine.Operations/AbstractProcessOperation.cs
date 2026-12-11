@@ -122,6 +122,9 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (process.StartInfo.Arguments == "lol" && process.StartInfo.ArgumentList.Count is 0)
             throw new InvalidOperationException("StartInfo.Arguments has not been set");
 
+        PrepareProcessEnvironment();
+        PipedElevation? piped = ElevatorTokenSwitchFallback.ApplyPipedMode(process.StartInfo);
+
         Line("Executing process with StartInfo:", LineType.VerboseDetails);
         Line($" - FileName: \"{process.StartInfo.FileName.Trim()}\"", LineType.VerboseDetails);
         Line(
@@ -158,7 +161,6 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (process.StartInfo.FileName == CoreData.ElevatorPath)
             CoreTools.PrepareForegroundForElevation();
 
-        PrepareProcessEnvironment();
         process.Start();
         if (CancellationToken.IsCancellationRequested)
         {
@@ -167,12 +169,23 @@ public abstract class AbstractProcessOperation : AbstractOperation
             return OperationVeredict.Canceled;
         }
 
-        if (!Settings.Get(Settings.K.DisableNewProcessLineHandler))
+        try
         {
-            await process.StandardInput.WriteLineAsync("\r\n\r\n\r\n\r\n".AsMemory(), CancellationToken);
-        }
+            if (piped is not null)
+                await piped.WriteHeaderAsync(process.StandardInput);
 
-        process.StandardInput.Close();
+            if (!Settings.Get(Settings.K.DisableNewProcessLineHandler))
+            {
+                await process.StandardInput.WriteLineAsync("\r\n\r\n\r\n\r\n".AsMemory(), CancellationToken);
+            }
+
+            process.StandardInput.Close();
+        }
+        catch (IOException ex)
+        {
+            Logger.Warn($"The process stopped reading its input early: {ex.Message}");
+            CloseInputAfterBrokenPipe();
+        }
         try
         {
             process.BeginErrorReadLine();
@@ -255,7 +268,30 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 output.Add(line.Item1);
         }
 
+        if (
+            piped is null
+            && ElevatorTokenSwitchFallback.RunsWindowsElevator(process.StartInfo)
+            && ElevatorTokenSwitchFallback.IsDenial(process.ExitCode, output)
+        )
+        {
+            ElevatorTokenSwitchFallback.RecordDenial();
+            Line(
+                CoreTools.Translate("The elevator could not switch the process token, retrying in piped mode"),
+                LineType.Information
+            );
+            return OperationVeredict.AutoRetry;
+        }
+
         return await GetProcessVeredict(process.ExitCode, output);
+    }
+
+    private void CloseInputAfterBrokenPipe()
+    {
+        try
+        {
+            process.StandardInput.Close();
+        }
+        catch (IOException) { }
     }
 
     protected override void OnRunCompleted()

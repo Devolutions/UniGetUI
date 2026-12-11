@@ -3194,5 +3194,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0} ishte në pritje të rinisjes së kompjuterit, ndaj UniGetUI po e provon përsëri tani",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0} veprime ishin në pritje të rinisjes së kompjuterit, ndaj UniGetUI po i provon përsëri tani",
   "Retry after the next restart": "Provo përsëri pas rinisjes së ardhshme",
-  "Don't retry after the restart": "Mos e provo përsëri pas rinisjes"
+  "Don't retry after the restart": "Mos e provo përsëri pas rinisjes",
+  "Alternatively, you can install {0} manually:": "Përndryshe, mund ta instalosh {0} manualisht:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Shkarko PackageManagement {0} dhe PowerShellGet {1} nga PowerShell Gallery dhe shpaketoji në {2}, siç përshkruhet këtu:"
 }

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -22,6 +23,20 @@ namespace UniGetUI.PackageEngine.Managers.MicrosoftStoreManager;
 public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvider
 {
     public const string ManagerId = "msstore";
+
+    /// <summary>Product ID of Microsoft Store itself (<c>store.exe</c> lives inside this package).</summary>
+    internal const string StoreProductId = "9WZDNCRFJBMP";
+
+    /// <summary>Package family name of Microsoft Store itself.</summary>
+    internal const string StorePackageFamilyName = "Microsoft.WindowsStore_8wekyb3d8bbwe";
+
+    // AppX Deployment Service registers the updated Store package with
+    // ForceTargetApplicationShutdownOption, which terminates store.exe itself (typically
+    // STATUS_CONTROL_C_EXIT, 0xC000013A) right before committing the new version to the AppModel
+    // repository.
+    internal const int StatusControlCExit = unchecked((int)0xC000013A);
+    internal const int DbgTerminateProcess = unchecked((int)0x40010004);
+    internal const int ErrorProcessAborted = 1067;
 
     /// <summary>
     /// Offered as the new version of an update whose version <c>store updates</c> does not report.
@@ -100,6 +115,17 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
     /// <summary>Clock for the installed snapshot. Replaceable for tests.</summary>
     internal Func<DateTime> UtcNow { get; set; } = () => DateTime.UtcNow;
+
+    /// <summary>
+    /// How long to wait for AppX registration to commit the new Microsoft Store package after
+    /// Windows terminates <c>store.exe</c> during a self-update.
+    /// </summary>
+    internal TimeSpan SelfUpdateRegistrationTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    internal TimeSpan SelfUpdatePollInterval { get; set; } = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>Delay hook for self-update registration polling. Replaceable for tests.</summary>
+    internal Action<TimeSpan> Sleep { get; set; } = Thread.Sleep;
 
     internal string? ExecutablePathOverride { get; set; }
 
@@ -962,6 +988,125 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
     internal void RememberUpdateTarget(string packageId, string target) =>
         Identities.RememberUpdateTarget(packageId, target);
 
+    /// <summary>
+    /// Whether <paramref name="package"/> is Microsoft Store itself, whose MSIX package contains
+    /// <c>store.exe</c>.
+    /// </summary>
+    internal bool IsSelfPackage(IPackage package) =>
+        IsSelfIdentifier(package.Id) || IsSelfIdentifier(GetUpdateTarget(package));
+
+    private static bool IsSelfIdentifier(string? value) =>
+        value?.Trim() is { Length: > 0 } trimmed
+        && (
+            trimmed.Equals(StoreProductId, StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals(StorePackageFamilyName, StringComparison.OrdinalIgnoreCase)
+        );
+
+    /// <summary>
+    /// Confirms whether a non-zero exit from <c>store.exe update</c> on Microsoft Store itself was
+    /// caused by Windows shutting down <c>store.exe</c> to finish registering the updated Store
+    /// package. Waits briefly for AppX registration to commit the newer version in the AppModel
+    /// repository before reporting success, so callers and subsequent <c>store.exe</c> runs see
+    /// the updated package.
+    /// </summary>
+    internal bool ConfirmSelfUpdateAfterTermination(
+        IPackage package,
+        IReadOnlyList<string> processOutput,
+        int returnCode
+    )
+    {
+        if (!IsSelfPackage(package))
+            return false;
+
+        if (
+            MicrosoftStoreOutput.EvaluateOperationOutput(OperationType.Update, processOutput, returnCode: 0)
+            != OperationVeredict.Success
+        )
+        {
+            return false;
+        }
+
+        if (!TryResolveSelfUpdateBaselineVersion(package, out Version? baseline))
+            return false;
+
+        if (TryDetectNewerSelfVersion(baseline, out string? updatedVersion))
+        {
+            LogConfirmedSelfUpdate(baseline, updatedVersion, returnCode);
+            return true;
+        }
+
+        if (!ShouldWaitForSelfUpdateRegistration(processOutput, returnCode))
+            return false;
+
+        DateTime deadline = UtcNow() + SelfUpdateRegistrationTimeout;
+        int maxPolls =
+            SelfUpdatePollInterval > TimeSpan.Zero
+                ? (int)Math.Ceiling(SelfUpdateRegistrationTimeout / SelfUpdatePollInterval)
+                : 0;
+
+        for (int poll = 0; poll < maxPolls && UtcNow() < deadline; poll++)
+        {
+            Sleep(SelfUpdatePollInterval);
+            if (TryDetectNewerSelfVersion(baseline, out updatedVersion))
+            {
+                LogConfirmedSelfUpdate(baseline, updatedVersion, returnCode);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ShouldWaitForSelfUpdateRegistration(IReadOnlyList<string> processOutput, int returnCode) =>
+        returnCode is StatusControlCExit or DbgTerminateProcess or ErrorProcessAborted
+        || MicrosoftStoreOutput.MentionsUpdateProgress(processOutput);
+
+    private bool TryResolveSelfUpdateBaselineVersion(IPackage package, [NotNullWhen(true)] out Version? baseline)
+    {
+        if (TryParseMsixVersion(package.VersionString, out baseline))
+            return true;
+
+        string? snapshotVersion = PeekInstalledSnapshot()?.FindByFamilyName(StorePackageFamilyName)?.Item.Version;
+        return TryParseMsixVersion(snapshotVersion, out baseline);
+    }
+
+    private bool TryDetectNewerSelfVersion(Version baseline, [NotNullWhen(true)] out string? updatedVersion)
+    {
+        InstalledAppx.Invalidate();
+        InstalledAppxPackage? current = InstalledAppx.Find([StorePackageFamilyName], null, null);
+        if (
+            current is not null
+            && TryParseMsixVersion(current.Version, out Version? installed)
+            && installed > baseline
+        )
+        {
+            InvalidateInstalledSnapshot();
+            updatedVersion = current.Version;
+            return true;
+        }
+
+        updatedVersion = null;
+        return false;
+    }
+
+    private static bool TryParseMsixVersion(string? value, [NotNullWhen(true)] out Version? parsed)
+    {
+        if (value?.Trim() is { Length: > 0 } trimmed && Version.TryParse(trimmed, out Version? raw))
+        {
+            parsed = new Version(raw.Major, raw.Minor, Math.Max(raw.Build, 0), Math.Max(raw.Revision, 0));
+            return true;
+        }
+
+        parsed = null;
+        return false;
+    }
+
+    private static void LogConfirmedSelfUpdate(Version baseline, string updatedVersion, int returnCode) =>
+        Logger.Info(
+            $"Microsoft Store updated itself from {baseline} to {updatedVersion} "
+                + $"(store.exe exited with 0x{returnCode:X} when Windows terminated it to register the update)."
+        );
+
     /// <summary>Finds the Product ID of a package without running anything.</summary>
     internal bool TryGetProductId(IPackage package, out string productId)
     {
@@ -1060,7 +1205,7 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
 
 /// <summary>
 /// The outcome of one <c>store.exe</c> run. <c>store.exe</c> exits with 0 even when it fails, so
-/// a run also counts as failed when it prints an <c>Error:</c> or ❌ line.
+/// a run also counts as failed when it prints an error line (<see cref="MicrosoftStoreOutput.IsErrorLine"/>).
 /// </summary>
 internal sealed record StoreCommandResult(IReadOnlyList<string> Output, string Error, int ExitCode, bool TimedOut)
 {
@@ -1073,23 +1218,12 @@ internal sealed record StoreCommandResult(IReadOnlyList<string> Output, string E
         if (timedOut)
             return "store.exe did not finish in time";
 
-        string? errorLine = FindErrorLine(output) ?? FindErrorLine(error.Split('\n'));
+        string? errorLine =
+            MicrosoftStoreOutput.FindErrorMessage(output) ?? MicrosoftStoreOutput.FindErrorMessage(error.Split('\n'));
         if (exitCode != 0)
             return errorLine is null ? $"store.exe exited with code {exitCode}" : $"{errorLine} (exit code {exitCode})";
 
         return errorLine;
-    }
-
-    private static string? FindErrorLine(IEnumerable<string> lines)
-    {
-        foreach (string rawLine in lines)
-        {
-            string line = MicrosoftStoreOutput.StripAnsi(rawLine).Trim();
-            if (line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) || line.Contains('❌'))
-                return line;
-        }
-
-        return null;
     }
 }
 

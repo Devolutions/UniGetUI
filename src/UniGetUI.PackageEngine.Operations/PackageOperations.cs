@@ -2991,11 +2991,29 @@ namespace UniGetUI.PackageEngine.Operations
             return $"{Environment.UserDomainName}\\{Environment.UserName}";
         }
 
+        protected sealed override OperationStallPolicy? GetStallPolicy() =>
+            Package.Manager.OperationHelper.GetStallPolicy(Package, CommandRole);
+
         protected sealed override Task<OperationVeredict> GetProcessVeredict(
             int ReturnCode,
             List<string> Output
         )
         {
+            FailedBecauseApplicationRunning = false;
+            LockingProcesses = [];
+            _failedBecauseFileInUse = false;
+            FailedBecauseUpdateNotSupported = false;
+            FailureChangedPackage = false;
+            WaitsForWindowsInstallerBeforeNextAttempt = false;
+            FailedBecauseWindowsInstallerBusy = false;
+
+            if (StalledOn is { } stall)
+            {
+                Metadata.FailureTitle = _genericFailureTitle;
+                Metadata.FailureMessage = stall.Explanation;
+                return Task.FromResult(OperationVeredict.Failure);
+            }
+
             OperationVeredict veredict;
             lock (OverridesLock)
             {
@@ -3024,14 +3042,6 @@ namespace UniGetUI.PackageEngine.Operations
                 }
                 NoteOwnOverrides(ownBefore);
             }
-
-            FailedBecauseApplicationRunning = false;
-            LockingProcesses = [];
-            _failedBecauseFileInUse = false;
-            FailedBecauseUpdateNotSupported = false;
-            FailureChangedPackage = false;
-            WaitsForWindowsInstallerBeforeNextAttempt = false;
-            FailedBecauseWindowsInstallerBusy = false;
 #if WINDOWS
             if (Package.Manager is WinGet winget && winget.ReportedWindowsInstallerBusy(Output, ReturnCode))
             {
@@ -3345,8 +3355,15 @@ namespace UniGetUI.PackageEngine.Operations
 
         private void ExplainFileInUse(List<string> output)
         {
-            if (!output.Any(line => line.Contains("[WinError 32]", StringComparison.Ordinal)))
+            if (
+                !output.Any(line =>
+                    line.Contains("[WinError 32]", StringComparison.Ordinal)
+                    || line.Contains("0x80073D02", StringComparison.OrdinalIgnoreCase)
+                )
+            )
+            {
                 return;
+            }
 
             _failedBecauseFileInUse = true;
             Metadata.FailureMessage = CoreTools.Translate(

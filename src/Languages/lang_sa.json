@@ -3194,5 +3194,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0} भवतः सङ्गणकस्य पुनरारम्भं प्रतीक्षमाणम् आसीत्, अतः UniGetUI इदानीं तत् पुनः प्रयतते",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0} कार्याणि भवतः सङ्गणकस्य पुनरारम्भं प्रतीक्षमाणानि आसन्, अतः UniGetUI इदानीं तानि पुनः प्रयतते",
   "Retry after the next restart": "अग्रिमपुनरारम्भानन्तरं पुनः प्रयतताम्",
-  "Don't retry after the restart": "पुनरारम्भानन्तरं पुनः मा प्रयतताम्"
+  "Don't retry after the restart": "पुनरारम्भानन्तरं पुनः मा प्रयतताम्",
+  "Alternatively, you can install {0} manually:": "अथवा, भवान् {0} स्वहस्तेन स्थापयितुं शक्नोति:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery तः PackageManagement {0} तथा PowerShellGet {1} अवतारयतु, अत्र वर्णितरीत्या तानि {2} मध्ये उद्धरतु:"
 }

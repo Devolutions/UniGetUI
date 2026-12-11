@@ -1,11 +1,12 @@
 name: Pull Request Labeler
 
 on:
-  pull_request_target:
-    types: [opened, reopened, edited, synchronize, ready_for_review]
+  workflow_run:
+    workflows: [Pull Request Labeler Trigger]
+    types: [completed]
 
 concurrency:
-  group: pr-labeler-${{ github.event.pull_request.number }}
+  group: pr-labeler-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 permissions:
@@ -15,19 +16,61 @@ permissions:
 
 jobs:
   label:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
 
     steps:
+    - name: Find the pull request
+      id: pr
+      uses: actions/github-script@v9
+      env:
+        HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+        HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+        HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      with:
+        script: |
+          const { HEAD_OWNER, HEAD_REPOSITORY, HEAD_BRANCH, HEAD_SHA } = process.env;
+          const { owner, repo } = context.repo;
+
+          if (!HEAD_OWNER || !HEAD_BRANCH || !HEAD_SHA) {
+            core.info('The run names no head repository, branch or commit; nothing to label.');
+            return;
+          }
+
+          const pulls = await github.paginate(github.rest.pulls.list, {
+            owner,
+            repo,
+            state: 'open',
+            head: `${HEAD_OWNER}:${HEAD_BRANCH}`,
+            per_page: 100,
+          });
+
+          const pr = pulls.find(p => p.head.sha === HEAD_SHA);
+          if (!pr) {
+            core.info(`No open pull request has ${HEAD_REPOSITORY}@${HEAD_SHA} as its head; a newer run will label it.`);
+            return;
+          }
+
+          core.info(`Labeling pull request #${pr.number}.`);
+          core.setOutput('number', String(pr.number));
+
     - name: Label by changed files
+      if: steps.pr.outputs.number != ''
       uses: actions/labeler@v7
+      with:
+        pr-number: ${{ steps.pr.outputs.number }}
 
     - name: Copy the type label from linked issues
+      if: steps.pr.outputs.number != ''
       uses: actions/github-script@v9
+      env:
+        PR_NUMBER: ${{ steps.pr.outputs.number }}
       with:
         script: |
           const typeLabels = ['bug', 'new-feature', 'enhancement'];
           const { owner, repo } = context.repo;
-          const number = context.payload.pull_request.number;
+          const number = Number(process.env.PR_NUMBER);
 
           const result = await github.graphql(`
             query($owner: String!, $repo: String!, $number: Int!) {

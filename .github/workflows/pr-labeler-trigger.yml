@@ -1,0 +1,22 @@
+name: Pull Request Labeler Trigger
+
+on:
+  pull_request:
+    types: [opened, reopened, edited, synchronize, ready_for_review]
+
+concurrency:
+  group: pr-labeler-trigger-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Hand the pull request to the labeler
+      env:
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        echo "Pull request #$PR_NUMBER will be labeled by the Pull Request Labeler workflow."

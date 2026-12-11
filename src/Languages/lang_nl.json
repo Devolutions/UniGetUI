@@ -3194,5 +3194,7 @@
   "{0} was waiting for your computer to restart, so UniGetUI is retrying it now": "{0} wachtte tot je computer opnieuw werd opgestart, dus UniGetUI probeert het nu opnieuw",
   "{0} operations were waiting for your computer to restart, so UniGetUI is retrying them now": "{0} bewerkingen wachtten tot je computer opnieuw werd opgestart, dus UniGetUI probeert ze nu opnieuw",
   "Retry after the next restart": "Opnieuw proberen na de volgende herstart",
-  "Don't retry after the restart": "Niet opnieuw proberen na de herstart"
+  "Don't retry after the restart": "Niet opnieuw proberen na de herstart",
+  "Alternatively, you can install {0} manually:": "Je kunt {0} ook handmatig installeren:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Download PackageManagement {0} en PowerShellGet {1} uit de PowerShell Gallery en pak ze uit in {2}, zoals hier beschreven:"
 }

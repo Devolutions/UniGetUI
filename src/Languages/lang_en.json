@@ -91,6 +91,7 @@
   "Could not save catalog file {0}: {1}": "Could not save catalog file {0}: {1}",
   "This package is already in the selected catalog.": "This package is already in the selected catalog.",
   "The selected package manager is not ready.": "The selected package manager is not ready.",
+  "The elevator could not switch the process token, retrying in piped mode": "The elevator could not switch the process token, retrying in piped mode",
   "Catalog package search failed: {0}": "Catalog package search failed: {0}",
   "Discard unsaved catalog changes?": "Discard unsaved catalog changes?",
   "New file": "New file",
@@ -821,6 +822,8 @@
   "Click on Install to begin the installation process. If you skip the installation, UniGetUI may not work as expected.": "Click on Install to begin the installation process. If you skip the installation, UniGetUI may not work as expected.",
   "Alternatively, you can also install {0} by running the following command in a Windows PowerShell prompt:": "Alternatively, you can also install {0} by running the following command in a Windows PowerShell prompt:",
   "Alternatively, you can also install {0} by running the following command in a terminal:": "Alternatively, you can also install {0} by running the following command in a terminal:",
+  "Alternatively, you can install {0} manually:": "Alternatively, you can install {0} manually:",
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:",
   "No supported package manager was found. Please install {0} manually and restart UniGetUI.": "No supported package manager was found. Please install {0} manually and restart UniGetUI.",
   "Install {0}": "Install {0}",
   "Do not show this dialog again for {0}": "Do not show this dialog again for {0}",
@@ -3257,5 +3260,6 @@
   "WinGet updates that can only be applied by reinstalling the app are then no longer listed.": "WinGet updates that can only be applied by reinstalling the app are then no longer listed.",
   "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.": "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.",
   "{0} was not uninstalled: the installation that would replace it cannot run. {1}": "{0} was not uninstalled: the installation that would replace it cannot run. {1}",
-  "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it.": "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it."
+  "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it.": "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it.",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page"
 }

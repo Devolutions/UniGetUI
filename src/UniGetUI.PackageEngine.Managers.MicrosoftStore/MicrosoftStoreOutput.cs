@@ -62,8 +62,16 @@ internal static partial class MicrosoftStoreOutput
     [GeneratedRegex(@"^\s*v?(\d+(?:\.\d+){1,3}(?:\s*-\s*[^\r\n]+)?)\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex VersionLineRegex();
 
+    [GeneratedRegex(
+        @"^(Pending|Starting|Acquiring License|Ready to Download|Paused):\s*\d+(\.\d+)?\s*%$",
+        RegexOptions.IgnoreCase
+    )]
+    private static partial Regex WaitingStageRegex();
+
     internal static string StripAnsi(string line) =>
         line.Contains('\x1B') ? AnsiEscapeRegex().Replace(line, "") : line;
+
+    internal static bool IsWaitingStageLine(string line) => WaitingStageRegex().IsMatch(StripAnsi(line).Trim());
 
     internal static bool LooksLikeStoreProductId(string? value) => StoreProductIds.IsProductId(value);
 
@@ -433,7 +441,8 @@ internal static partial class MicrosoftStoreOutput
                 continue;
 
             if (
-                line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
+                IsErrorLine(line)
+                || line.StartsWith("Product not found", StringComparison.OrdinalIgnoreCase)
                 || line.StartsWith("Unknown parameter", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("No product found", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("No matches found", StringComparison.OrdinalIgnoreCase)
@@ -444,7 +453,6 @@ internal static partial class MicrosoftStoreOutput
                 || line.Contains("Access is denied", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("Access denied", StringComparison.OrdinalIgnoreCase)
                 || IsPurchaseRequiredLine(line)
-                || line.Contains('\u274C') // ❌
             )
             {
                 return OperationVeredict.Failure;
@@ -454,8 +462,47 @@ internal static partial class MicrosoftStoreOutput
         return OperationVeredict.Success;
     }
 
+    internal static bool IsErrorLine(string line) =>
+        line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
+        || line.StartsWith("Error executing command", StringComparison.OrdinalIgnoreCase)
+        || line.StartsWith("Installation error:", StringComparison.OrdinalIgnoreCase)
+        || line.Contains('❌');
+
+    internal static string? FindErrorMessage(IEnumerable<string> lines)
+    {
+        string? message = null;
+        foreach (string rawLine in lines)
+        {
+            string line = StripAnsi(rawLine).Trim();
+            if (message is null)
+            {
+                if (IsErrorLine(line))
+                    message = line;
+                continue;
+            }
+
+            if (line.Length == 0 || IsErrorLine(line))
+                break;
+
+            message += " " + line;
+        }
+
+        return message;
+    }
+
     internal static bool MentionsPurchaseRequired(IReadOnlyList<string> processOutput) =>
         processOutput.Any(line => IsPurchaseRequiredLine(StripAnsi(line)));
+
+    /// <summary>
+    /// True when <c>store.exe</c> reported download or installation progress before exiting.
+    /// </summary>
+    internal static bool MentionsUpdateProgress(IReadOnlyList<string> processOutput) =>
+        processOutput.Any(rawLine =>
+        {
+            string line = StripAnsi(rawLine).Trim();
+            return line.StartsWith("Downloading:", StringComparison.OrdinalIgnoreCase)
+                || line.StartsWith("Installing:", StringComparison.OrdinalIgnoreCase);
+        });
 
     // store.exe prints "Error: You don't own this product. You can purchase it from the Microsoft
     // Store app." and exits with 0; the apostrophe may be typographic.

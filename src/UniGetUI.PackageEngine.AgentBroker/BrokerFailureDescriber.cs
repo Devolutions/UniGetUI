@@ -110,13 +110,7 @@ public static class BrokerFailureDescriber
         ErrorResponse? error = exception.BrokerError;
         string? brokerMessage = string.IsNullOrWhiteSpace(error?.Message) ? null : error.Message.Trim();
 
-        // The broker answers both "busy" (connection limit, retried by the client) and "no valid
-        // policy" with BrokerPaused over HTTP 503; only the busy reply says so in its message.
-        bool busy = error is null
-            ? exception.StatusCode is 503
-            : error.Code is ErrorCode.BrokerPaused
-                && brokerMessage?.Contains("busy", StringComparison.OrdinalIgnoreCase) is true;
-        if (busy)
+        if (IsBusy(exception))
         {
             return new(
                 CoreTools.Translate("The Devolutions Agent is busy"),
@@ -184,6 +178,23 @@ public static class BrokerFailureDescriber
                 CoreTools.Translate("Operation failed via broker"),
                 brokerMessage ?? exception.Message),
         };
+    }
+
+    /// <summary>
+    /// Whether the broker refused because it has no valid package policy to enforce. The broker
+    /// answers both "busy" (connection limit, retried by the client) and "no valid policy" with
+    /// BrokerPaused over HTTP 503; only the busy reply says so in its message.
+    /// </summary>
+    public static bool IsPausedWithoutPolicy(BrokerClientException exception) =>
+        exception.BrokerError?.Code is ErrorCode.BrokerPaused && !IsBusy(exception);
+
+    private static bool IsBusy(BrokerClientException exception)
+    {
+        ErrorResponse? error = exception.BrokerError;
+        return error is null
+            ? exception.StatusCode is 503
+            : error.Code is ErrorCode.BrokerPaused
+                && error.Message?.Contains("busy", StringComparison.OrdinalIgnoreCase) is true;
     }
 
     private static string? DescribeErrorDetails(ErrorResponse error, string? brokerMessage)

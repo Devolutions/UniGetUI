@@ -352,6 +352,185 @@ version (as an explicit `Version`, which WinGet passes as `--version`).
   update is launched or after its options are saved, and every update is checked again by
   `RefusalBeforeStart` before any pre-operation runs.
 
+## Devolutions Agent broker
+
+With `UseAgentBroker` on, `PackageOperation.PerformBrokerOperation` sends supported operations to
+the Devolutions Agent package broker instead of running them, so that its policy can allow
+elevated operations without a UAC prompt.
+
+When the broker will not run an operation, UniGetUI runs it itself, as if the broker were off,
+when that needs no prompt the user could not approve: the operation needs no elevation (it is not
+requested elevated and the manager does not elevate itself; with `ProhibitElevation` set nothing
+is requested elevated), or the user could approve the elevation prompt (a member of
+Administrators, or UniGetUI already elevated) and `ProhibitElevation` is off. Anyone can run an
+unelevated operation, and such a user could run the package manager as administrator anyway, so
+the broker is a convenience for them, not a boundary. This applies only when the broker would
+refuse the request before evaluating any rule - the Agent is unreachable or does not answer in
+time, refuses this copy of UniGetUI, or has no valid policy - or through the policy's default decision (rule id `<default>`:
+no rule covers it). A request an explicit rule denies, or that the broker refuses before
+evaluating rules (`<validation-failure>`), still fails, so an administrator can still ban
+something for everyone. Standard users keep the broker's verdict on elevated operations.
+Only a request the Agent could take runs here because the Agent is away, refuses this copy or has
+no policy. A request the Agent cannot take whatever its policy says (`BrokerRequestValidator`)
+runs here only once the policy has been asked about it, so never while the Agent is away.
+Once the policy has to be asked about what would run here (after a default denial, or for such
+a request), an answer that does not come keeps the Agent's route. Rules match on nearly everything the Agent
+refuses (pre/post commands, custom arguments, a custom location, processes to close,
+uninstall-previous, the privileges), so only the arm32 architecture, which the Agent cannot name,
+is left out of the request it is asked about (`BuildBareBrokerRequest`); any other such request
+stays with the Agent, which reports why it refuses it.
+
+When the policy is what lets a run go here, it is asked about what would run here: with the
+privileges the command has here (an elevated UniGetUI passes its token on), and as the local
+command selects it (`UseLocalCommand`): the version it installs (`LocalTargetVersion`: an
+install's saved version if the manager honors it, an update's pinned version, otherwise unknown,
+since the manager may install a newer release than the one listed), and whatever the manager's
+helper says its command selects (`IPackageOperationHelper.DescribeLocalCommand`): WinGet's
+local-identifier retry, which names the installed entry without scope or architecture, and the
+scope and architecture it leaves to WinGet when none is saved; PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
+for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
+`Uninstall-Module` names (none when the uninstall's custom arguments select one), and its
+`-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
+and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
+for the current user with or without `--global`, except that one installing into a folder not known to be
+the user's (a tool path, .NET's global tools folder, Cargo root, or Bun's global package or executable folder, from its
+environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link,
+the profile's own included, named with a `..` component, relative, or that cannot be read; a bunfig.toml holding a Unicode
+escape is not read) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
+chooses, a local npm project found in a parent of the profile (a local npm command passes `--no-global`, so that npm's
+own global setting cannot turn it global), and a local .NET tool manifest found there; Chocolatey's
+machine scope, for every verb; Pip's `--break-system-packages` retry, and
+its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
+alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
+asked about with no scope and at each scope the request can name (Pip's machine scope is sent as
+none); an install or update that passes no architecture is asked about with none and as each
+architecture the manager may pick (`LocalCommandShape.ArchitecturesItMayPick`: x86, x64 and arm64,
+plus neutral for WinGet, x86 and x64 for Chocolatey without `--forcex86`, .NET Tool and Scoop
+installs without `--arch`, and every Scoop update), and a saved architecture the command does not pass is dropped from the request.
+Arguments a retry adds are refused, as a request the Agent
+cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
+package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
+updates, and Windows PowerShell's `Update-Module`, which updates each copy from the repository it
+came from) is asked about with each source its configuration lists, under its configured name and
+the name UniGetUI shows, read again before every attempt so that a source added since is asked
+about too. The list runs the package manager, so it is read only when the policy is asked, off
+the calling thread and within `SourceListingTimeout`; .NET Tool reads its NuGet configuration
+anew for it, so a configuration file created since counts. A rule denying any of them keeps the
+Agent's route; a list that cannot be read, takes too long, or names a Chocolatey source whose name
+cannot be told from its location (rather than nuget.org alone, or nothing) means the policy
+cannot be asked; a listing that takes too long is cancelled, which stops the process it runs.
+Programs a retry closes first are asked about as kill actions, and the request the Agent would get
+is checked with them, so one it refuses (Cargo's) never runs here merely because the Agent is
+away; one whose executable is unknown, which would be closed by its process id, cannot be asked
+about, and makes the request one the Agent cannot take, so it does not run here while the Agent is
+away either. The local request is built while what building the command changed (elevation, for one)
+still holds, so a command the Agent could not check keeps the Agent's route instead of failing
+after its pre-operations; it is built while `OperationRoute.Probing` is set, so helpers keep no
+state for an attempt that never runs (WinGet's installer trust). Every other build of an attempt's
+command is such a probe too, and what it changes is given back, until the attempt has passed its
+checks: only then is the command that runs built, under the overrides lock, so a refused attempt
+keeps nothing either. The Agent route builds its request from the overrides and never keeps a
+local command. A run held to the policy this
+way, and only one the policy was asked about, is marked
+(`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
+from the repository the policy was asked about, and so does Windows PowerShell's `Install-Module`. A managed installer that falls back to its process
+command is checked again, since it may have changed it (Cargo's preserved build arguments). An
+explicit rule against any of it keeps the Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
+differently, such as a retry that changes the privileges (Chocolatey), the scope (Pip) or the
+arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
+refusal, or when the Agent cannot check it or does not answer, each with its own message. The
+command is prepared after the policy answered, and another operation on the package may have
+changed its privileges or the overrides that select what it does (WinGet's local identifier, a
+scope) meanwhile: an attempt whose prepared command does not have the privileges asked about, or
+was built from other overrides (`PolicyRelevantOverrides`), is asked about again
+(`PreparedAsPolicyChecked`), at most three times. Only a
+step not checked before runs when the Agent is away; one that differs from what the policy
+allowed does not. Only an answer of the policy is remembered: an attempt run while the Agent was
+away, refused this copy or had no policy allowed nothing, so a retry after it is not taken for a
+change.
+
+Whether an operation needs elevation here is asked of the command that would run here
+(`LocalAttemptNeedsElevation`), since some managers add it only while building that command
+(Scoop's global scope, WinGet's portable links on the local route). That command is built with the
+local route in the calling flow (`OperationRoute.Use`), which may be another run's: an uninstall
+checks the install replacing it from its own run. With delegation on, WinGet's portable links need
+elevation there whether or not the account can approve it, so a standard account keeps the Agent's
+verdict rather than losing the command aliases. It is asked again before each
+attempt of a run that went here because the Agent would not take it: an attempt retried after
+access was denied (Chocolatey) can need elevation the first one did not, and fails for a user who
+cannot approve it.
+
+The route is decided once per run, before any pre-operation (`ResolveRouteAsync`, called from
+`RefusalBeforeStartAsync`), by asking the Agent without running anything
+(`/v1/package-operations/evaluate`). Everything the route changes follows from that one decision:
+
+- An operation built for the Agent leaves kill/pre/post actions and uninstall-previous to it, and
+  never reinstalls on update. It also builds those local actions, which `GetAttemptPreOperations`
+  and `GetRunPostOperations` add when its run goes local. An update that would reinstall when run
+  here keeps the Agent's route, since that needs the uninstall step planned at construction.
+- `OperationRoute.ThroughAgent` carries the route to manager helpers; WinGet reads it instead of
+  the setting (portable-link elevation, the local-identifier retry). It is held per asynchronous
+  flow, started by `OnRunStarting`, so two operations on one package never see each other's route
+  and code outside a run (the install options dialog) follows the setting.
+- Automatic retries keep the run's route; the next run, retried or requested, decides again. A run
+  built for the Agent that went local gives back the package overrides it learned here
+  (elevation, `-AllowClobber`, WinGet's local identifier), field by field and only where they
+  changed and still hold what this run left (another operation's retry may have set them since),
+  since the Agent's request guards refuse some of them. What a run left is noted per field and per
+  helper call (`OwnOverrides`): a field none of its calls changed is never its own, even when
+  another operation changed it in between; a run that goes local again relearns them.
+  Everything else, such as the scope the success handlers record, is kept.
+- An update that runs here queues its uninstall-previous steps with `KeepsLocalRoute`: sent to the
+  Agent, they would name no version and could select the copy the update just installed. With
+  delegation on, such a step still asks the policy about its uninstall, and is checked for
+  elevation the account cannot approve, before its kill actions and pre-command
+  (`RefusalBeforeStartAsync`) and again before each attempt; it does not run when a rule denies it.
+  It is never retried without its version (WinGet's retry when no manifest matches it), which could
+  select the copy the update just installed, and starts naming it even when an earlier uninstall
+  of that row left that retry behind. A copy whose version is unknown is not queued.
+- An install whose uninstall prerequisite removes the package first, on the Agent's route, is
+  refused before that uninstall runs unless the Agent allows the installation, so a denied
+  reinstall never leaves the package removed. What the uninstall changed in the overrides, as they
+  stood when the install was checked (a Pip scope, elevation), is given back once it succeeds, so
+  the install runs as it was checked: only the fields that still hold what the uninstall left
+  (`GiveBackOwnChanges`), since another operation on the package may have changed others meanwhile.
+  An update's own uninstall-before-reinstall step gives its changes back the same way. An install built for the local route keeps them (Scoop's
+  `--global` retry, for one), and each of its attempts is checked as it runs. An install that runs
+  here because the Agent would not take it also keeps them, so before each attempt of its
+  uninstall prerequisite, run here or through the Agent, the install is checked as it would then
+  run, and the uninstall does not run when the install could not (`ReplacementInstallRefusalAsync`).
+- Whether an operation is built for the Agent is read once, so its fixed actions always match.
+- Programs locking the package's files are offered to be closed only after a run here. A retry
+  that runs here closes them itself; one that goes through the Agent sends their executable names
+  as kill actions, and is refused, before its pre-operations, when one of them has no executable
+  the Agent could name. The same holds for the running app a "close the app" retry closes: where
+  it is closed is decided with the retry's route, not when the retry is chosen.
+- Manager helper calls that read or write a package's overrides take a per-package lock, so the
+  route decision's probe, which gives back what building the local command changed, cannot
+  interleave with another operation's synchronous helper calls on that package. A managed
+  operation's asynchronous `TryPerformAsync` is not covered.
+- Only an operation built for the Agent asks it. One built for the local route that finds the
+  setting turned on since keeps the previous behaviour (Agent route, and a reinstall step refuses),
+  and leaves uninstall-previous to the Agent: its local uninstall-previous steps do not run
+  (`RunsFixedPostOperation`).
+- Once the route is the Agent, its verdict is final: a broker that goes away, or a policy that
+  disappears, between the decision and the request fails the operation, and a request whose
+  connection drops after it was sent never runs here, since the broker may already be running it.
+- Managers that serialize their operations (`SerializesOperations`) take their turn on both routes.
+  An attempt that runs here is checked in its turn, once the environment it runs with was
+  refreshed (`CheckThenPerformLocalAttemptAsync`), since an operation before it may have changed
+  what its command selects (`CARGO_INSTALL_ROOT`).
+  A request sent to the Agent counts as running until a terminal status, or a refusal that starts
+  no work, says otherwise. One still unresolved when the attempt ends (tracking timed out, a status
+  query failed, a cancellation unconfirmed, or the execute answer lost) keeps its manager busy
+  until the Agent reports it ended, for at most `BrokerUnresolvedOperationWait`. An unreachable
+  broker does not end the wait, and a request whose answer was lost, having no id to ask about,
+  waits the whole of it.
+- A refusal of the evaluation request itself is left to the Agent path to report: unlike a refused
+  capabilities request, it can be a policy decision.
+
+`PackageOperation.RanThroughAgent` tells which way the last attempt went.
+
 ## Third-party notices
 
 Every release ships `THIRD-PARTY-NOTICES.txt` and `.json` next to the binaries, generated from the

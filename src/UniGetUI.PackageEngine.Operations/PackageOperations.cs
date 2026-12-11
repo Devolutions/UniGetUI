@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using UniGetUI.Core.Classes;
 using UniGetUI.Core.Data;
@@ -19,16 +20,20 @@ using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Structs;
 using UniGetUI.PackageOperations;
+using BrokerArchitecture = Devolutions.Now.Policy.Api.Architecture;
 using BrokerClient = Devolutions.Now.Policy.Client.BrokerClient;
 using BrokerClientErrorKind = Devolutions.Now.Policy.Client.BrokerClientErrorKind;
 using BrokerClientException = Devolutions.Now.Policy.Client.BrokerClientException;
 using BrokerDecision = Devolutions.Now.Policy.Api.Decision;
+using BrokerDecisionInfo = Devolutions.Now.Policy.Api.DecisionInfo;
 using BrokerElevation = Devolutions.Now.Policy.Api.Elevation;
+using BrokerEvaluationResponse = Devolutions.Now.Policy.Api.EvaluationResponse;
 using BrokerEventFrame = Devolutions.Now.Policy.Api.EventFrame;
 using BrokerEventFrameException = Devolutions.Now.Policy.Api.EventFrameException;
 using BrokerExecutionResponse = Devolutions.Now.Policy.Api.ExecutionResponse;
 using BrokerOperationEventChannel = Devolutions.Now.Policy.Client.OperationEventChannel;
 using BrokerOperationStatus = Devolutions.Now.Policy.Api.OperationStatus;
+using BrokerScope = Devolutions.Now.Policy.Api.Scope;
 using BrokerStatusResponse = Devolutions.Now.Policy.Api.StatusResponse;
 using OperationCancelQuery = Devolutions.Now.Policy.Client.OperationCancelQuery;
 using OperationStatusQuery = Devolutions.Now.Policy.Client.OperationStatusQuery;
@@ -79,6 +84,12 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         internal static TimeSpan BrokerOperationTimeout = TimeSpan.FromHours(1);
 
+        /// <summary>
+        /// How long a manager that cannot run two operations at once stays busy for an Agent
+        /// operation that may still be running.
+        /// </summary>
+        internal static TimeSpan BrokerUnresolvedOperationWait = TimeSpan.FromHours(1);
+
         protected List<string> DesktopShortcutsBeforeStart = [];
         protected List<string>? StartMenuShortcutsBeforeStart;
 
@@ -88,6 +99,9 @@ namespace UniGetUI.PackageEngine.Operations
         private readonly UninstallPackageOperation? _uninstallBeforeReinstall;
         private readonly UninstallPackageOperation? _uninstallPrerequisite;
         internal static TimeSpan ReinstallCheckTimeout { get; set; } = TimeSpan.FromSeconds(60);
+
+        /// <summary>How long listing the sources a local command may use can take before the policy is deemed impossible to ask.</summary>
+        internal static TimeSpan SourceListingTimeout { get; set; } = TimeSpan.FromSeconds(30);
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<
             string,
             Lazy<Task<string?>>
@@ -121,6 +135,164 @@ namespace UniGetUI.PackageEngine.Operations
         private int _windowsInstallerBusyRetries;
         public Task SuccessHandled { get; private set; } = Task.CompletedTask;
         private IReadOnlyList<string> _closeRunningAppProcessNames = [];
+
+        /// <summary>
+        /// Whether this operation was built to run through the Devolutions Agent, which then
+        /// owns its kill/pre/post actions and never reinstalls on update.
+        /// </summary>
+        private readonly bool _builtForAgent;
+
+        /// <summary>The kill/pre actions to run here when an Agent-built run goes local.</summary>
+        private readonly IReadOnlyList<InnerOperation> _localOnlyPreOperations = [];
+
+        /// <summary>The post actions to run here when an Agent-built run goes local.</summary>
+        private readonly IReadOnlyList<InnerOperation> _localOnlyPostOperations = [];
+
+        /// <summary>
+        /// An Agent-built update that would reinstall when run here. It keeps the Agent's route:
+        /// reinstalling needs the uninstall step and checks planned when the operation is built.
+        /// </summary>
+        private readonly bool _reinstallsOnlyLocally;
+
+        /// <summary>The route of the current run, decided once before anything runs.</summary>
+        private bool? _runRoutesThroughAgent;
+
+        /// <summary>The route the current run's own flow sees through <see cref="OperationRoute"/>.</summary>
+        private StrongBox<bool?>? _runRoute;
+
+        /// <summary>The package's overrides when the current run started.</summary>
+        private OverridenInstallationOptions? _overridesAtRunStart;
+
+        /// <summary>
+        /// An Agent operation this run could not see end: its tracking timed out, or its
+        /// cancellation could not be confirmed. It may still be running.
+        /// </summary>
+        private string? _unresolvedBrokerOperationId;
+        private bool _unresolvedBrokerOperationElevated;
+
+        /// <summary>
+        /// Whether a request this run sent to the Agent may still be running: from the moment
+        /// it is sent until a terminal status, or a refusal that starts no work, is seen. Its
+        /// operation id is <see cref="_unresolvedBrokerOperationId"/>, when one was returned.
+        /// </summary>
+        private bool _brokerOperationMayBeRunning;
+
+        /// <summary>Whether this run goes here because the Agent would not take it.</summary>
+        private bool _runsHereInsteadOfAgent;
+
+        /// <summary>For an uninstall an install runs first, that install, which inherits what this uninstall learns.</summary>
+        private PackageOperation? _replacementInstall;
+
+        // What the policy was last asked about for running this run here (PolicyRequestKey), or
+        // null when the route was decided without asking it (the Agent was away, refused this
+        // copy of UniGetUI, or had no policy).
+        private string? _policyCheckedRequest;
+
+        // The privileges the policy was last asked about for this run, with _policyCheckedRequest.
+        private bool? _policyCheckedElevated;
+
+        // The package overrides that shape the command (PolicyRelevantOverrides) when the policy
+        // was last asked about it, and when the command run was last prepared.
+        private string? _policyCheckedOverrides;
+        private string? _preparedOverrides;
+
+        // Whether the command run, as last prepared, asks for elevation itself.
+        private bool _preparedRequestsElevation;
+
+        // Whether this attempt passed its checks, so that building its command may keep what the
+        // attempt needs afterwards (WinGet's installer trust). Until then a command is built only
+        // to show what it would run, and what building it changed is given back.
+        private bool _attemptCleared;
+
+        // The policy's decision about the Agent's own request when the route was decided, or null
+        // when it was not asked.
+        private BrokerDecisionInfo? _agentDecision;
+
+        // Serializes what reads or writes a package's overrides through its manager's helpers,
+        // so a probe that gives back what it changed cannot interleave with another operation.
+        private static readonly ConditionalWeakTable<IPackage, Lock> OverridesLocks = new();
+
+        private Lock OverridesLock => OverridesLocks.GetValue(Package, _ => new Lock());
+
+        // The package override fields this run's own helper calls changed, with what they left.
+        private OwnOverrides? _ownOverrides;
+
+        /// <summary>
+        /// The package override fields a run's own helper calls changed, each with the value the
+        /// last call that changed it left, noted under the package's overrides lock. A field the
+        /// run did not change is not in it, even when another operation changed it meanwhile, so
+        /// it is never given back as this run's.
+        /// </summary>
+        internal sealed class OwnOverrides
+        {
+            internal OverridenInstallationOptions Values;
+            private readonly HashSet<string> _fields = [];
+
+            /// <summary>Notes the fields one helper call changed, from <paramref name="before"/> it ran to <paramref name="after"/>.</summary>
+            internal void Note(OverridenInstallationOptions before, OverridenInstallationOptions after)
+            {
+                Track(nameof(OverridenInstallationOptions.Scope), before.Scope, after.Scope, ref Values.Scope);
+                Track(nameof(OverridenInstallationOptions.RunAsAdministrator), before.RunAsAdministrator, after.RunAsAdministrator, ref Values.RunAsAdministrator);
+                Track(nameof(OverridenInstallationOptions.PowerShell_DoNotSetScopeParameter), before.PowerShell_DoNotSetScopeParameter, after.PowerShell_DoNotSetScopeParameter, ref Values.PowerShell_DoNotSetScopeParameter);
+                Track(nameof(OverridenInstallationOptions.PowerShell_AllowClobber), before.PowerShell_AllowClobber, after.PowerShell_AllowClobber, ref Values.PowerShell_AllowClobber);
+                Track(nameof(OverridenInstallationOptions.PowerShell_UpdateThroughInstall), before.PowerShell_UpdateThroughInstall, after.PowerShell_UpdateThroughInstall, ref Values.PowerShell_UpdateThroughInstall);
+                Track(nameof(OverridenInstallationOptions.WinGet_SpecifyVersion), before.WinGet_SpecifyVersion, after.WinGet_SpecifyVersion, ref Values.WinGet_SpecifyVersion);
+                Track(nameof(OverridenInstallationOptions.Pip_BreakSystemPackages), before.Pip_BreakSystemPackages, after.Pip_BreakSystemPackages, ref Values.Pip_BreakSystemPackages);
+                Track(nameof(OverridenInstallationOptions.Uv_PythonRequest), before.Uv_PythonRequest, after.Uv_PythonRequest, ref Values.Uv_PythonRequest);
+                Track(nameof(OverridenInstallationOptions.Uv_ManagedPython), before.Uv_ManagedPython, after.Uv_ManagedPython, ref Values.Uv_ManagedPython);
+                Track(nameof(OverridenInstallationOptions.Uv_NoPythonDownloads), before.Uv_NoPythonDownloads, after.Uv_NoPythonDownloads, ref Values.Uv_NoPythonDownloads);
+                Track(nameof(OverridenInstallationOptions.WinGet_DropArchAndScope), before.WinGet_DropArchAndScope, after.WinGet_DropArchAndScope, ref Values.WinGet_DropArchAndScope);
+                Track(nameof(OverridenInstallationOptions.WinGet_UseLocalIdentifier), before.WinGet_UseLocalIdentifier, after.WinGet_UseLocalIdentifier, ref Values.WinGet_UseLocalIdentifier);
+                Track(nameof(OverridenInstallationOptions.PinUpdateToNewVersion), before.PinUpdateToNewVersion, after.PinUpdateToNewVersion, ref Values.PinUpdateToNewVersion);
+            }
+
+            private void Track<T>(string field, T before, T after, ref T value)
+            {
+                if (EqualityComparer<T>.Default.Equals(before, after))
+                    return;
+                value = after;
+                _fields.Add(field);
+            }
+
+            /// <summary>Whether this run changed <paramref name="field"/> and it still holds what this run left (<paramref name="left"/>).</summary>
+            internal bool StillHolds<T>(string field, T now, T left) =>
+                _fields.Contains(field) && EqualityComparer<T>.Default.Equals(now, left);
+
+            internal OwnOverrides Copy()
+            {
+                var copy = new OwnOverrides { Values = Values };
+                copy._fields.UnionWith(_fields);
+                return copy;
+            }
+        }
+
+        // The overrides this install was checked with, before its uninstall prerequisite ran.
+        private OverridenInstallationOptions? _overridesBeforePrerequisite;
+
+        // Whether this run runs here while delegation is on (OperationRoute.HeldToAgentPolicy).
+        private StrongBox<bool>? _runHeldToPolicy;
+
+        /// <summary>
+        /// Notes what this run's helper calls since <paramref name="before"/>, read under the same
+        /// hold of OverridesLock, changed in the package overrides.
+        /// </summary>
+        private void NoteOwnOverrides(OverridenInstallationOptions before) =>
+            (_ownOverrides ??= new()).Note(before, Package.OverridenOptions);
+
+        /// <summary>
+        /// Test seam: substitutes whether this process runs elevated, for the privileges the
+        /// policy is asked about. Always null in production.
+        /// </summary>
+        internal static Func<bool>? ProcessElevationForTests;
+
+        private static bool ProcessIsElevated() => ProcessElevationForTests?.Invoke() ?? CoreTools.IsAdministrator();
+
+        /// <summary>
+        /// Runs here whatever the setting: an uninstall-previous step queued by an update that
+        /// runs here. Sent to the Agent, it would name no version, which can select the copy
+        /// the update just installed.
+        /// </summary>
+        internal bool KeepsLocalRoute { get; init; }
         private readonly List<string> _brokerKillBeforeOperationAdded = [];
         private readonly string _genericFailureTitle;
         private readonly string _genericFailureMessage;
@@ -149,23 +321,70 @@ namespace UniGetUI.PackageEngine.Operations
             bool IgnoreParallelInstalls = false,
             AbstractOperation? req = null
         )
+            // Eligibility is read once: the setting may change while the operation is built.
+            : this(package, options, role, IgnoreParallelInstalls, req, IsBrokerEligible(package)) { }
+
+        private PackageOperation(
+            IPackage package,
+            InstallOptions options,
+            OperationType role,
+            bool IgnoreParallelInstalls,
+            AbstractOperation? req,
+            bool builtForAgent
+        )
             : base(
                 !IgnoreParallelInstalls,
-                _getPreInstallOps(package, options, role, req),
-                _getPostInstallOps(package, options, role)
+                _getPreInstallOps(options, role, builtForAgent, req),
+                _getPostInstallOps(package, options, role, builtForAgent)
             )
         {
             Package = package;
             Role = role;
+            _builtForAgent = builtForAgent;
+            if (_builtForAgent)
+            {
+                _localOnlyPreOperations = _getPreInstallOps(options, role, brokered: false);
+                _localOnlyPostOperations = _getPostInstallOps(package, options, role, brokered: false);
+            }
             if (role is OperationType.Install)
+            {
                 _uninstallPrerequisite = req as UninstallPackageOperation;
+                // The install was checked with the overrides it had before its prerequisite ran;
+                // what the uninstall learned on its retries (a Pip scope, elevation) is given back.
+                if (_uninstallPrerequisite is { } prerequisite)
+                {
+                    prerequisite._replacementInstall = this;
+                    // Normally taken when the install is checked (RefusalBeforeStartAsync), before
+                    // the prerequisite prepares anything; a prerequisite started on its own takes it here.
+                    prerequisite.OperationStarting += (_, _) =>
+                    {
+                        lock (OverridesLock)
+                            _overridesBeforePrerequisite ??= package.OverridenOptions;
+                    };
+                    prerequisite.OperationSucceeded += (_, _) =>
+                    {
+                        // Only the Agent's route checked the install ahead with these overrides;
+                        // run here, it keeps what the uninstall learned (Scoop's --global, for
+                        // one), and each of its attempts is checked as it runs.
+                        if (_overridesBeforePrerequisite is not { } before || !_builtForAgent || !RoutesThroughAgent)
+                            return;
+                        // Only what the uninstall itself left: another operation on the package
+                        // (an update's WinGet retry, for one) may have changed others meanwhile.
+                        lock (OverridesLock)
+                            package.OverridenOptions = GiveBackOwnChanges(
+                                package.OverridenOptions, before, prerequisite._ownOverrides);
+                    };
+                }
+            }
             if (role is OperationType.Update)
             {
                 var unpinned = options.WithoutSavedVersion();
                 options = UpdateVersionPin.Apply(package, unpinned, role);
                 _autoPinned = !ReferenceEquals(options, unpinned);
             }
-            if (ReinstallsOnUpdate(package, options, role))
+            _reinstallsOnlyLocally =
+                _builtForAgent && ReinstallsOnUpdate(package, options, role, brokered: false);
+            if (ReinstallsOnUpdate(package, options, role, _builtForAgent))
             {
                 Options = PinReinstallVersion(package, options);
                 Logger.Info(
@@ -186,8 +405,13 @@ namespace UniGetUI.PackageEngine.Operations
                     overridesBeforeUninstall ??= package.OverridenOptions;
                 _uninstallBeforeReinstall.OperationSucceeded += (_, _) =>
                 {
+                    // Only what the uninstall step itself left, as for an uninstall prerequisite.
                     if (overridesBeforeUninstall is { } overrides)
-                        package.OverridenOptions = overrides;
+                    {
+                        lock (OverridesLock)
+                            package.OverridenOptions = GiveBackOwnChanges(
+                                package.OverridenOptions, overrides, _uninstallBeforeReinstall._ownOverrides);
+                    }
                 };
                 _uninstallBeforeReinstall.OperationFailed += (_, _) => AdoptReinstallStepFailure();
                 _reinstallsThisAttempt = true;
@@ -204,7 +428,10 @@ namespace UniGetUI.PackageEngine.Operations
             Enqueued += (_, _) =>
             {
                 if (Package.Manager.OperationHelper.AppliesElevationRequirementsWhenQueued)
-                    Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
+                {
+                    lock (OverridesLock)
+                        Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
+                }
 
                 ApplyCapabilities(
                     RequiresAdminRights(),
@@ -261,6 +488,12 @@ namespace UniGetUI.PackageEngine.Operations
             BrokerRequestValidator.RequestsElevation(Package, Options);
 
         private volatile int _ranElevated = -1;
+
+        /// <summary>
+        /// Whether the last attempt of this operation was accepted and run by the Devolutions
+        /// Agent broker, rather than by UniGetUI itself.
+        /// </summary>
+        public bool RanThroughAgent { get; private set; }
 
         public virtual bool WillRunElevated =>
             _ranElevated switch
@@ -355,14 +588,44 @@ namespace UniGetUI.PackageEngine.Operations
         {
             bool IsAdmin = CoreTools.IsAdministrator();
             Package.SetTag(PackageTag.OnQueue);
-            var operationParameters = Package.Manager.OperationHelper.GetParameters(
-                Package,
-                Options,
-                CommandRole
-            );
+            IReadOnlyList<string> operationParameters;
+            bool requiresAdminRights;
+            lock (OverridesLock)
+            {
+                var ownBefore = Package.OverridenOptions;
+                _preparedOverrides = PolicyRelevantOverrides(ownBefore);
+                // An attempt that has not passed its checks yet may still be refused: helpers keep
+                // nothing for it, since another operation on the package may be waiting for what
+                // they keep, and what building it changed is given back.
+                bool committed = _attemptCleared;
+                var ownOverridesBefore = committed ? null : _ownOverrides?.Copy();
+                OperationRoute.ProbeScope? probing = committed ? null : OperationRoute.BeginProbe();
+                try
+                {
+                    operationParameters = Package.Manager.OperationHelper.GetParameters(
+                        Package,
+                        Options,
+                        CommandRole
+                    );
+                    // Read with the parameters: another operation's probe may set elevation on the
+                    // package for a moment once the lock is released.
+                    requiresAdminRights = RequiresAdminRights();
+                    _preparedRequestsElevation = requiresAdminRights;
+                    NoteOwnOverrides(ownBefore);
+                }
+                finally
+                {
+                    probing?.Dispose();
+                    if (!committed)
+                    {
+                        Package.OverridenOptions = GiveBackChangedOverrides(Package.OverridenOptions, ownBefore);
+                        _ownOverrides = ownOverridesBefore;
+                    }
+                }
+            }
             var callVector = Package.Manager.Status.OperationCallArgs;
 
-            if (RequiresAdminRights() && IsAdmin is false)
+            if (requiresAdminRights && IsAdmin is false)
             {
                 IsAdmin = true;
                 if (
@@ -432,6 +695,19 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         protected override async Task<OperationVeredict> PerformOperation()
         {
+            try
+            {
+                return await PerformAttemptAsync();
+            }
+            finally
+            {
+                // The next attempt is checked again before its command keeps anything.
+                _attemptCleared = false;
+            }
+        }
+
+        private async Task<OperationVeredict> PerformAttemptAsync()
+        {
             // Observational stage marker only: structured progress starts as indeterminate
             // with the role's stage label (e.g. "Installing..."). Re-reported on every
             // attempt, so AutoRetry restarts also reset any previous speed. This changes
@@ -452,10 +728,24 @@ namespace UniGetUI.PackageEngine.Operations
                 }
             );
 
+            RanThroughAgent = false;
             if (WaitsForWindowsInstallerBeforeNextAttempt && !await WaitForWindowsInstallerAsync())
                 return OperationVeredict.Canceled;
 
-            if (IsReinstallStep && ShouldUseAgentBroker())
+            // A run started outside MainThread (tests) has no route of its own yet.
+            if (_runRoute is null || !OperationRoute.IsCurrent(_runRoute))
+            {
+                _runRoute = OperationRoute.Begin();
+                _runHeldToPolicy = OperationRoute.BeginPolicyHold();
+            }
+
+            // Normally decided before the pre-operations; automatic retries keep that route.
+            await ResolveRouteAsync();
+            bool throughAgent = RoutesThroughAgent;
+            _runRoute.Value = throughAgent;
+            Logger.Info($"[AgentBroker] Route for {Package.Id}: {(throughAgent ? "Devolutions Agent" : "local")} (manager={Package.Manager.Name}, virtualSource={Package.Source.IsVirtualManager})");
+
+            if (IsReinstallStep && throughAgent)
             {
                 Line(
                     "The Devolutions Agent was enabled after this update was queued; the package was left installed. Retry the update to run it through the Agent.",
@@ -464,55 +754,267 @@ namespace UniGetUI.PackageEngine.Operations
                 return OperationVeredict.Failure;
             }
 
-            if (!ShouldUseAgentBroker())
-            {
-                if (!Package.Manager.Capabilities.SerializesOperations)
-                    return await PerformLocalOperation();
+            // Checked in the manager's turn, once the environment it runs with was refreshed: an
+            // operation before it may have changed what the command selects (CARGO_INSTALL_ROOT).
+            if (!throughAgent)
+                return await InManagerTurn(CheckThenPerformLocalAttemptAsync, refreshEnvironment: true);
 
-                SemaphoreSlim gate = ManagerOperationGates.GetOrAdd(
-                    Package.Manager.Name,
-                    _ => new SemaphoreSlim(1, 1)
-                );
-                if (!await gate.WaitAsync(0))
+            // An uninstall that an install running here runs first may itself go through the
+            // Agent: a retry of it (Chocolatey's elevation) changes what that install inherits, so
+            // the install is checked as it would then run before the package is removed.
+            if (await ReplacementInstallRefusalAsync() is { } replacementRefusal)
+                return FailWith(replacementRefusal);
+
+            // The Agent's request is built from the overrides, not from the local command, which
+            // was only shown: helpers keep nothing for a command that does not run here.
+            return await InManagerTurn(PerformBrokerOperation, refreshEnvironment: false);
+        }
+
+        /// <summary>
+        /// Checks an attempt that runs here and runs it, in the manager's turn: what the policy is
+        /// asked about is built from the environment the command runs with.
+        /// </summary>
+        private async Task<OperationVeredict> CheckThenPerformLocalAttemptAsync()
+        {
+            // What an attempt needs is known only once it is prepared: an attempt retried
+            // after access was denied, for one, now asks for elevation.
+            // Steps that keep the local route (uninstall-previous) skip the Agent while it is
+            // enabled, so they are held to the same rule as a run the Agent would not take.
+            // The command run is prepared after the policy was asked about it, and another
+            // operation on the package may change its privileges meanwhile (an elevation a
+            // retry learned): asked again until what runs is what was asked about.
+            for (int check = 1; ; check++)
+            {
+                if (await LocalAttemptRefusalAsync() is { } attemptRefusal)
+                    return FailWith(attemptRefusal);
+
+                // The parameters were prepared before the route was known, and only to show
+                // them. The command that runs is built once it is known to be the one checked,
+                // under the same lock, so what it keeps is never a refused attempt's.
+                bool asChecked = true;
+                lock (OverridesLock)
                 {
-                    Line(
-                        CoreTools.Translate(
-                            "Waiting for another {0} operation to finish...",
-                            Package.Manager.DisplayName
-                        ),
-                        LineType.ProgressIndicator
-                    );
-                    IsWaitingForManager = true;
-                    try
+                    if (_policyCheckedRequest is not null)
                     {
-                        await gate.WaitAsync(CancellationToken);
+                        PrepareProcessStartInfo();
+                        asChecked = PreparedAsPolicyChecked();
                     }
-                    catch (OperationCanceledException)
+                    if (asChecked)
                     {
-                        return OperationVeredict.Canceled;
-                    }
-                    finally
-                    {
-                        IsWaitingForManager = false;
+                        _attemptCleared = true;
+                        PrepareProcessStartInfo();
                     }
                 }
+                if (asChecked)
+                    break;
+                if (check == MaxPolicyChecksPerAttempt)
+                {
+                    Line("The privileges of this attempt kept changing while Devolutions Agent was asked about it.", LineType.Error);
+                    return FailWith(new BrokerFailureDescription(
+                        CoreTools.Translate("The policy could not be checked"),
+                        CoreTools.Translate(
+                            "UniGetUI did not run this attempt because its privileges kept changing while Devolutions Agent was asked whether its policy allows it.")));
+                }
+            }
+            return await PerformLocalOperation();
+        }
 
+        /// <summary>
+        /// Runs the operation, here or through the Agent, waiting first for any other operation
+        /// of a manager that cannot run two operations at once, whichever way that one runs.
+        /// </summary>
+        private async Task<OperationVeredict> InManagerTurn(
+            Func<Task<OperationVeredict>> run,
+            bool refreshEnvironment
+        )
+        {
+            if (!Package.Manager.Capabilities.SerializesOperations)
+                return await run();
+
+            SemaphoreSlim gate = ManagerOperationGates.GetOrAdd(
+                Package.Manager.Name,
+                _ => new SemaphoreSlim(1, 1)
+            );
+            if (!await gate.WaitAsync(0))
+            {
+                Line(
+                    CoreTools.Translate(
+                        "Waiting for another {0} operation to finish...",
+                        Package.Manager.DisplayName
+                    ),
+                    LineType.ProgressIndicator
+                );
+                IsWaitingForManager = true;
                 try
                 {
-                    RefreshProcessEnvironment();
-                    return await PerformLocalOperation();
+                    await gate.WaitAsync(CancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return OperationVeredict.Canceled;
                 }
                 finally
                 {
-                    gate.Release();
+                    IsWaitingForManager = false;
                 }
             }
 
-            return await PerformBrokerOperation();
+            _unresolvedBrokerOperationId = null;
+            _brokerOperationMayBeRunning = false;
+            try
+            {
+                if (refreshEnvironment)
+                    RefreshProcessEnvironment();
+                return await run();
+            }
+            finally
+            {
+                if (_brokerOperationMayBeRunning)
+                    _ = ReleaseWhenBrokerOperationEndsAsync(
+                        gate, _unresolvedBrokerOperationId, _unresolvedBrokerOperationElevated, Package.Manager.DisplayName);
+                else
+                    gate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Keeps a manager that cannot run two operations at once busy until an Agent operation
+        /// that may still be running ends, so no operation of that manager starts here meanwhile.
+        /// Only a terminal status ends the wait early: a broker that cannot be reached may still
+        /// be running it, and a request whose answer was lost has no id to ask about. Bounded by
+        /// <see cref="BrokerUnresolvedOperationWait"/>.
+        /// </summary>
+        private static async Task ReleaseWhenBrokerOperationEndsAsync(
+            SemaphoreSlim gate,
+            string? operationId,
+            bool elevated,
+            string managerName
+        )
+        {
+            TimeSpan wait = BrokerUnresolvedOperationWait;
+            try
+            {
+                using var deadline = new CancellationTokenSource(wait);
+                if (operationId is null)
+                {
+                    Logger.Warn(
+                        $"[AgentBroker] {managerName} operations wait up to {wait}, since a request whose answer was lost may be running on the broker");
+                    try
+                    {
+                        await Task.Delay(Timeout.Infinite, deadline.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    Logger.Warn($"[AgentBroker] {managerName} operations may start again");
+                    return;
+                }
+
+                Logger.Warn(
+                    $"[AgentBroker] {managerName} operations wait until broker operation {operationId} ends, since it may still be running");
+                string? lastFailure = null;
+                while (true)
+                {
+                    try
+                    {
+                        using var client = CreateBrokerClient(elevated);
+                        BrokerStatusResponse status = await QueryBrokerTerminalStatus(client, operationId, deadline.Token);
+                        Logger.Info($"[AgentBroker] Broker operation {operationId} ended: {status.Status}");
+                        return;
+                    }
+                    catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        // Logged once per distinct failure: this may repeat until the deadline.
+                        if (ex.Message != lastFailure)
+                            Logger.Warn($"[AgentBroker] Could not read the status of broker operation {operationId}: {ex.Message}");
+                        lastFailure = ex.Message;
+                    }
+
+                    try
+                    {
+                        await Task.Delay(BrokerStatusPollIntervalMs, deadline.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+
+                Logger.Warn(
+                    $"[AgentBroker] Broker operation {operationId} did not report an end within {wait}; {managerName} operations may start again");
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        protected override void OnRunStarting()
+        {
+            _runRoute = OperationRoute.Begin();
+            _runHeldToPolicy = OperationRoute.BeginPolicyHold();
+            // Under the lock: a probe of another operation sets and gives back overrides under it.
+            lock (OverridesLock)
+            {
+                // An uninstall-previous step names the superseded version from its first attempt:
+                // an earlier uninstall of that row may have left WinGet's retry without it, which
+                // could select the copy the update just installed.
+                if (KeepsLocalRoute && CommandRole is OperationType.Uninstall
+                    && Package.OverridenOptions.WinGet_SpecifyVersion is false)
+                {
+                    var overrides = Package.OverridenOptions;
+                    overrides.WinGet_SpecifyVersion = null;
+                    Package.OverridenOptions = overrides;
+                }
+                _overridesAtRunStart = Package.OverridenOptions;
+            }
+            base.OnRunStarting();
         }
 
         protected override void OnRunCompleted()
         {
+            // What a run built for the Agent learned here (elevation, -AllowClobber, WinGet's
+            // local identifier...) is local-path state: the next run may go through the Agent,
+            // whose request guards refuse some of it. A run that goes here again relearns it.
+            // Only those fields are given back, and only where they changed, so the scope the
+            // success handlers record and what another operation learned are left alone.
+            // A field is given back only while it still holds what this run left in it: one that
+            // another operation on the package changed since (its own retry) is that one's.
+            if (_builtForAgent && _runRoutesThroughAgent is false
+                && _overridesAtRunStart is { } atStart && _ownOverrides is { } own)
+            {
+                using var _ = OverridesLock.EnterScope();
+                var overrides = Package.OverridenOptions;
+                if (overrides.RunAsAdministrator != atStart.RunAsAdministrator
+                    && own.StillHolds(nameof(OverridenInstallationOptions.RunAsAdministrator), overrides.RunAsAdministrator, own.Values.RunAsAdministrator))
+                    overrides.RunAsAdministrator = atStart.RunAsAdministrator;
+                if (overrides.PowerShell_AllowClobber != atStart.PowerShell_AllowClobber
+                    && own.StillHolds(nameof(OverridenInstallationOptions.PowerShell_AllowClobber), overrides.PowerShell_AllowClobber, own.Values.PowerShell_AllowClobber))
+                    overrides.PowerShell_AllowClobber = atStart.PowerShell_AllowClobber;
+                if (overrides.WinGet_UseLocalIdentifier != atStart.WinGet_UseLocalIdentifier
+                    && own.StillHolds(nameof(OverridenInstallationOptions.WinGet_UseLocalIdentifier), overrides.WinGet_UseLocalIdentifier, own.Values.WinGet_UseLocalIdentifier))
+                    overrides.WinGet_UseLocalIdentifier = atStart.WinGet_UseLocalIdentifier;
+                // Set by WinGet's not-applicable retry: an Agent request would omit the scope
+                // and architecture the user asked for.
+                if (overrides.WinGet_DropArchAndScope != atStart.WinGet_DropArchAndScope
+                    && own.StillHolds(nameof(OverridenInstallationOptions.WinGet_DropArchAndScope), overrides.WinGet_DropArchAndScope, own.Values.WinGet_DropArchAndScope))
+                    overrides.WinGet_DropArchAndScope = atStart.WinGet_DropArchAndScope;
+                Package.OverridenOptions = overrides;
+            }
+            _overridesAtRunStart = null;
+            _ownOverrides = null;
+            _runsHereInsteadOfAgent = false;
+            _policyCheckedRequest = null;
+            _policyCheckedElevated = null;
+            _policyCheckedOverrides = null;
+            _agentDecision = null;
+
+            // The next run, retried or requested by the user, looks at the Agent again.
+            _runRoutesThroughAgent = null;
             _windowsInstallerBusyRetries = 0;
             WaitsForWindowsInstallerBeforeNextAttempt = false;
             base.OnRunCompleted();
@@ -549,11 +1051,24 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 try
                 {
+                    OverridenInstallationOptions ownBefore;
+                    lock (OverridesLock)
+                        ownBefore = Package.OverridenOptions;
                     var result = await managed.TryPerformAsync(Package, Options, CommandRole,
                         message => Line(message, LineType.Information), ReportProgress, CancellationToken);
+                    // What the installer code set in the overrides is this run's too.
+                    lock (OverridesLock)
+                        NoteOwnOverrides(ownBefore);
                     if (result is not null)
                         return result.Value;
-                    // Resolution may have pinned an initially unversioned request before fallback.
+                    // Resolution may have pinned an initially unversioned request before fallback,
+                    // or added arguments (Cargo's preserved build settings): checked again before
+                    // the command that runs keeps anything.
+                    _attemptCleared = false;
+                    PrepareProcessStartInfo();
+                    if (await LocalAttemptRefusalAsync() is { } fallbackRefusal)
+                        return FailWith(fallbackRefusal);
+                    _attemptCleared = true;
                     PrepareProcessStartInfo();
                 }
                 catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
@@ -573,17 +1088,621 @@ namespace UniGetUI.PackageEngine.Operations
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> ManagerOperationGates =
             new();
 
+        internal static SemaphoreSlim ManagerGateForTests(string managerName) =>
+            ManagerOperationGates.GetOrAdd(managerName, _ => new SemaphoreSlim(1, 1));
+
+        internal static bool ManagerIsBusyForTests(string managerName) =>
+            ManagerOperationGates.TryGetValue(managerName, out var gate) && gate.CurrentCount == 0;
+
         /// <summary>
-        /// Determines whether this operation should be routed through the agent broker.
+        /// Whether this run goes through the Devolutions Agent broker: the route decided for
+        /// the run, or, before that, whether the operation is eligible for it.
         /// </summary>
-        private bool ShouldUseAgentBroker()
+        private bool RoutesThroughAgent =>
+            _runRoutesThroughAgent ?? (IsBrokerEligible(Package) && !KeepsLocalRoute);
+
+        /// <summary>
+        /// Decides, once per run and before anything runs, whether it goes through the Agent.
+        /// An eligible run goes local only for a user who could approve the elevation prompt,
+        /// and only when the Agent will not take it before evaluating any rule: it is
+        /// unreachable, refuses this copy of UniGetUI, has no valid policy, or no rule of its
+        /// policy covers the request. Deciding up front keeps everything the route changes
+        /// consistent: kill/pre/post actions, WinGet's parameters, and automatic retries.
+        /// </summary>
+        private async Task ResolveRouteAsync()
         {
-            // NOTE: Change this condition to enable agent broker by default when ready.
-            // Currently opt-in via settings.
-            bool eligible = IsBrokerEligible(Package);
-            Logger.Info($"[AgentBroker] ShouldUseAgentBroker check: eligible={eligible}, manager={Package.Manager.Name}, virtualSource={Package.Source.IsVirtualManager}");
-            return eligible;
+            if (_runRoutesThroughAgent is not null)
+                return;
+
+            // Brokered semantics while the Agent is asked; the result is set below.
+            _runRoute?.Value = null;
+            bool throughAgent = IsBrokerEligible(Package) && !KeepsLocalRoute;
+            // Only an operation built for the Agent has the local actions to run here instead.
+            if (throughAgent && _builtForAgent && !_reinstallsOnlyLocally
+                && await WhyTheAgentWillNotRunThisAsync() is { } reason)
+            {
+                Line(reason.Explanation, LineType.Information);
+                Logger.Info($"[AgentBroker] Running {Package.Id} locally because {reason.LogReason}");
+                throughAgent = false;
+                _runsHereInsteadOfAgent = true;
+            }
+
+            _runRoutesThroughAgent = throughAgent;
+            _runRoute?.Value = throughAgent;
+            if (throughAgent)
+                CloseLockingProcessesThroughAgent();
+            // Only a run the policy was asked about binds what its command selects (PowerShell's
+            // repository) to what the policy was asked about: one that runs here because the Agent
+            // is away, refuses this copy or has no policy runs as it would without the Agent.
+            _runHeldToPolicy?.Value = (_runsHereInsteadOfAgent && _policyCheckedRequest is not null)
+                || (KeepsLocalRoute && IsBrokerEligible(Package));
         }
+
+        /// <summary>
+        /// Asks the Agent, without running anything, whether it would take this operation.
+        /// Returns why not when it will refuse it before evaluating any rule or through its
+        /// default decision, or null when it takes it or decides otherwise (an explicit rule,
+        /// a request it would reject): the Agent path then reports the outcome.
+        /// </summary>
+        private async Task<(string Explanation, string LogReason)?> WhyTheAgentWillNotRunThisAsync()
+        {
+            (string, string) unavailable = (
+                CoreTools.Translate("Devolutions Agent is not available, so UniGetUI will run this operation itself and ask for administrator approval if it is needed."),
+                "the broker is unavailable");
+
+            lock (OverridesLock)
+            {
+                var ownBefore = Package.OverridenOptions;
+                Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
+                Package.Manager.OperationHelper.ApplyOperationOverrides(Package, Options, CommandRole);
+                NoteOwnOverrides(ownBefore);
+            }
+            // Asked of the command that would run here, which some managers make elevated only
+            // while building it; the Agent is then asked with its own request, and the policy
+            // about the local one as that command builds it.
+            (bool needsElevation, LocalPolicyRequest local) = ProbeLocalAttempt();
+            // Running it here takes approving the elevation prompt only when it needs elevation.
+            // Anyone can run the rest here, Agent or not, so the Agent is no boundary for them.
+            if (needsElevation && !CanRunLocallyInsteadOfBroker())
+                return null;
+
+            // The privileges it would have here: an elevated UniGetUI passes its token on.
+            bool elevatedHere = needsElevation || ProcessIsElevated();
+
+            AgentRequestSnapshot agent = SnapshotAgentRequest();
+            // A request the Agent could not take, or that cannot be built, runs here only once the
+            // policy was asked about it, never merely because the Agent is away.
+            bool agentCouldTakeIt = agent.Request is not null;
+            using var client = CreateBrokerClient(agent.Elevated);
+            // A refusal of the evaluation itself can be a policy decision, not a refused client.
+            bool evaluating = false;
+            // Once the policy must be asked about what would run here, an answer that does not
+            // come, for whatever reason, keeps the Agent's route.
+            bool localCheckRequired = false;
+            try
+            {
+                if (!await client.IsAvailable(CancellationToken))
+                    return agentCouldTakeIt ? unavailable : null;
+
+                await client.GetCapabilities(CancellationToken);
+
+                if (agent.Error is BrokerRequestValidationException rejected)
+                {
+                    // The Agent cannot take this request, whatever its policy says: run it here
+                    // as a request no rule covers would be, if the policy can be asked about it
+                    // and does not decide against running it as it would run here.
+                    if (BuildBareBrokerRequest() is null)
+                        return null;
+
+                    localCheckRequired = true;
+                    local = await WithSourcesAsync(local);
+                    if (local.Request is null)
+                        return null;
+
+                    evaluating = true;
+                    if (!LetsItRunHere(await EvaluateLocalAsync(local, elevatedHere)))
+                        return null;
+
+                    _policyCheckedRequest = LocalKey(local, elevatedHere);
+                    Logger.Info($"[AgentBroker] The broker cannot take {Package.Id} as configured: {string.Join(" ", rejected.Issues)}");
+                    return (CoreTools.Translate("Devolutions Agent cannot run this operation with its current options, so UniGetUI will run it itself and ask for administrator approval if it is needed."),
+                        "the broker cannot take the request as configured");
+                }
+                if (agent.Request is not { } request)
+                    return null;
+
+                evaluating = true;
+                BrokerEvaluationResponse evaluation = await client.Evaluate(request, CancellationToken);
+                _agentDecision = evaluation.Decision;
+                if (evaluation.Decision.Decision == BrokerDecision.Allow || !IsDefaultDecision(evaluation.Decision))
+                    return null;
+
+                // What runs here may differ from the Agent's request: its privileges, its version,
+                // which the manager picks when nothing pins it, and what the local command selects
+                // (PowerShell's scope, for one). No rule may refuse that. A local command the Agent
+                // could not check would fail its first attempt, after the pre-operations.
+                localCheckRequired = true;
+                local = await WithSourcesAsync(local);
+                if (local.Request is not { } localRequest)
+                    return null;
+                string localKey = LocalKey(local, elevatedHere);
+                if ((local.Sources is not null || local.OtherScopes is not null || local.OtherArchitectures is not null
+                        || PolicyRequestKey(localRequest, elevatedHere) != PolicyRequestKey(request, agent.Elevated))
+                    && !LetsItRunHere(await EvaluateLocalAsync(local, elevatedHere)))
+                    return null;
+
+                _policyCheckedRequest = localKey;
+                return (CoreTools.Translate("No rule of the Devolutions Agent policy covers this operation, so UniGetUI will run it itself and ask for administrator approval if it is needed."),
+                    "no policy rule covers the request");
+            }
+            // Nothing was submitted: a broker that does not answer in time is as away as one
+            // that cannot be reached.
+            catch (BrokerClientException ex) when (agentCouldTakeIt && !localCheckRequired && BrokerIsAway(ex))
+            {
+                return unavailable;
+            }
+            catch (BrokerClientException ex) when (agentCouldTakeIt && !evaluating && BrokerFailureDescriber.DescribeCapabilitiesAccessFailure(ex) is not null)
+            {
+                Logger.Warn($"[AgentBroker] The broker refused this client (HTTP {ex.StatusCode}, {ex.BrokerError?.Code}): {ex.Message}");
+                return (
+                    CoreTools.Translate("Devolutions Agent did not accept this copy of UniGetUI, so UniGetUI will run this operation itself and ask for administrator approval if it is needed."),
+                    "the broker refused this client");
+            }
+            catch (BrokerClientException ex) when (agentCouldTakeIt && !localCheckRequired && BrokerFailureDescriber.IsPausedWithoutPolicy(ex))
+            {
+                return (
+                    CoreTools.Translate("Devolutions Agent has no valid package policy, so UniGetUI will run this operation itself and ask for administrator approval if it is needed."),
+                    "the broker has no valid policy");
+            }
+            catch (BrokerClientException ex)
+            {
+                Logger.Warn($"[AgentBroker] Could not ask the broker whether it takes {Package.Id}: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// A request the policy can be asked about when the Agent refuses this one whatever its
+        /// policy says. Only what no rule can tell apart may change: the arm32 architecture, which
+        /// the Agent cannot name. Rules match on everything else the Agent refuses (pre/post
+        /// commands, custom arguments, a custom location, processes to close, uninstall-previous,
+        /// the privileges), so a request without it could miss a rule that refuses the operation:
+        /// null then, and the operation stays with the Agent.
+        /// </summary>
+        private PackageOperationRequest? BuildBareBrokerRequest()
+        {
+            if (!string.Equals(Options.Architecture, Architecture.arm32, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            InstallOptions bare = Options.Copy();
+            bare.Architecture = "";
+            try
+            {
+                return BrokerRequestBuilder.Build(Package, bare, CommandRole, GetBrokerEffectiveInstallLocation());
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The version the command run here installs, when it pins one: an install's saved
+        /// version, if the manager honors it, or an update's pinned or honored version. Null when
+        /// the manager picks it, which may be a newer release than the one listed.
+        /// </summary>
+        private string? LocalTargetVersion() => CommandRole switch
+        {
+            OperationType.Install when Options.Version.Length > 0
+                && Package.Manager.Capabilities.SupportsCustomVersions => Options.Version,
+            OperationType.Update => UpdateVersionPin.HonoredUpdateVersion(
+                Package,
+                UpdateVersionPin.Apply(Package, Options.WithoutSavedVersion(), OperationType.Update)),
+            _ => null,
+        };
+
+        private bool UseLocalCommand(PackageOperationRequest request, out LocalCommandShape? shape)
+        {
+            shape = Package.Manager.OperationHelper.DescribeLocalCommand(Package, Options, CommandRole);
+            bool changed = false;
+
+            // A request that names no version leaves it unknown already.
+            if (request.Package.Version is not null)
+            {
+                string? target = shape?.Version ?? LocalTargetVersion();
+                if (!string.Equals(target, request.Package.Version, StringComparison.Ordinal))
+                {
+                    request.Package.Version = target;
+                    changed = true;
+                }
+            }
+
+            // Programs a retry closes before running here, like the kill actions in the options.
+            List<string> closes = [.. _closeRunningAppProcessNames];
+            // A rule names a program by its executable: one closed by its process id because its
+            // executable is unknown cannot be asked about.
+            if (_lockingProcessesToClose.FirstOrDefault(process => process.ExecutableName.Length == 0) is { } unnamed)
+                throw new BrokerRequestValidationException([CoreTools.Translate(
+                    "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it.",
+                    unnamed.DisplayName)]);
+            closes.AddRange(_lockingProcessesToClose.Select(process => process.ExecutableName));
+            foreach (string close in closes)
+            {
+                request.Options.KillBeforeOperation ??= [];
+                if (request.Options.KillBeforeOperation.Contains(close, StringComparer.OrdinalIgnoreCase))
+                    continue;
+                request.Options.KillBeforeOperation = [.. request.Options.KillBeforeOperation, close];
+                changed = true;
+            }
+
+            if (shape is null)
+                return changed;
+
+            if (shape.PackageId is { } id && !string.Equals(id, request.Package.Id, StringComparison.Ordinal))
+            {
+                request.Package.Id = id;
+                changed = true;
+            }
+
+            if (shape.DropsArchitectureAndScope)
+            {
+                if (request.Package.Architecture is not null)
+                {
+                    request.Package.Architecture = null;
+                    changed = true;
+                }
+                if (request.Options.Scope is not null)
+                {
+                    request.Options.Scope = null;
+                    changed = true;
+                }
+            }
+            else if (shape.PassesNoScope)
+            {
+                if (request.Options.Scope is not null)
+                {
+                    request.Options.Scope = null;
+                    changed = true;
+                }
+            }
+            else if (shape.Scope is { } scope
+                && BrokerRequestBuilder.MapRequestScope(request.Manager, scope) is var mapped
+                && mapped != request.Options.Scope)
+            {
+                request.Options.Scope = mapped;
+                changed = true;
+            }
+
+            // A saved architecture the command does not pass (WinGet's neutral, Chocolatey's x64)
+            // selects nothing: the manager picks the installer, and is asked about as such.
+            if (shape.PassesNoArchitecture && request.Package.Architecture is not null)
+            {
+                request.Package.Architecture = null;
+                changed = true;
+            }
+
+            if (shape.AddedArguments.Count > 0)
+            {
+                // The Agent refuses arguments for these managers, whoever adds them: a retry that
+                // adds its own (-AllowClobber, --break-system-packages) cannot be checked.
+                if (!BrokerRequestValidator.AcceptsCustomParameters(request.Manager))
+                    throw new BrokerRequestValidationException([CoreTools.Translate(
+                        "UniGetUI retries this {0} operation with {1}, an argument Devolutions Agent does not accept, so its policy cannot be asked about the retry.",
+                        Package.Manager.DisplayName,
+                        string.Join(' ', shape.AddedArguments))]);
+                request.Options.CustomParameters = [.. request.Options.CustomParameters ?? [], .. shape.AddedArguments];
+                changed = true;
+            }
+
+            return changed;
+        }
+
+        private const int MaxPolicyChecksPerAttempt = 3;
+
+        /// <summary>
+        /// Whether the prepared command is the one the policy was last asked about, when this run
+        /// is held to it: it runs with the privileges asked about, and was built from the same
+        /// overrides (identifier, scope, architecture, arguments a retry adds). Another operation
+        /// on the package may change either while the policy is asked.
+        /// </summary>
+        private bool PreparedAsPolicyChecked() =>
+            _policyCheckedRequest is null
+            || ((_policyCheckedElevated is not { } checkedElevated
+                    // As the check counts it: elevation the command asks for, or the process has.
+                    || (_preparedRequestsElevation || ProcessIsElevated()) == checkedElevated)
+                && (_policyCheckedOverrides is null || _policyCheckedOverrides == _preparedOverrides));
+
+        /// <summary>
+        /// The package overrides that select what a command does, as text to compare. Elevation is
+        /// compared on its own, from the prepared command, and PowerShell_UpdateThroughInstall is
+        /// written by building the command from the options, so neither is part of it.
+        /// </summary>
+        internal static string PolicyRelevantOverrides(OverridenInstallationOptions overrides) =>
+            string.Join('|',
+                overrides.Scope ?? "",
+                overrides.PowerShell_DoNotSetScopeParameter,
+                overrides.PowerShell_AllowClobber,
+                overrides.WinGet_SpecifyVersion?.ToString() ?? "",
+                overrides.Pip_BreakSystemPackages,
+                overrides.Uv_PythonRequest ?? "",
+                overrides.Uv_ManagedPython?.ToString() ?? "",
+                overrides.Uv_NoPythonDownloads,
+                overrides.WinGet_DropArchAndScope,
+                overrides.WinGet_UseLocalIdentifier,
+                overrides.PinUpdateToNewVersion);
+
+        /// <summary>
+        /// Why an attempt that runs here instead of through the Agent must not run, or null to let
+        /// it: it needs elevation this account cannot approve, or the policy refuses it. Steps that
+        /// keep the local route (uninstall-previous) skip the Agent while it is enabled, so they are
+        /// held to the same rule. The local command is built only to see whether it needs elevation
+        /// and what the policy is asked about, and what that changed is given back.
+        /// </summary>
+        private async Task<BrokerFailureDescription?> LocalAttemptRefusalAsync()
+        {
+            bool insteadOfAgent = _runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package));
+            LocalPolicyRequest? probed = null;
+            bool needsElevation = false;
+            if (insteadOfAgent)
+            {
+                (needsElevation, LocalPolicyRequest request) = ProbeLocalAttempt();
+                probed = request;
+            }
+            if (needsElevation && !CanRunLocallyInsteadOfBroker())
+            {
+                Line(
+                    "This attempt needs administrator privileges, which this account cannot approve here.",
+                    LineType.Error);
+                return new BrokerFailureDescription(
+                    CoreTools.Translate("The operation needs administrator privileges"),
+                    CoreTools.Translate(
+                        "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account."));
+            }
+
+            if (await LocalAttemptPolicyRefusalAsync(needsElevation, probed) is { } refusal)
+                return refusal;
+            return await ReplacementInstallRefusalAsync();
+        }
+
+        /// <summary>
+        /// For an uninstall that an install runs first, when that install runs here instead of
+        /// through the Agent: why this attempt must not remove the package, or null. The install
+        /// inherits what this attempt learned (a Pip argument, elevation), so it is checked as it
+        /// would then run, before the package is removed rather than after.
+        /// </summary>
+        private async Task<BrokerFailureDescription?> ReplacementInstallRefusalAsync()
+        {
+            if (_replacementInstall is not { _runsHereInsteadOfAgent: true } install
+                || await install.LocalAttemptRefusalAsync() is not { } refusal)
+                return null;
+
+            Line($"The installation that would replace {Package.Id} cannot run here: {refusal.Message}", LineType.Error);
+            return new BrokerFailureDescription(
+                refusal.Title,
+                CoreTools.Translate(
+                    "{0} was not uninstalled: the installation that would replace it cannot run. {1}",
+                    Package.Name,
+                    refusal.Message));
+        }
+
+        /// <summary>Whether a policy decision lets an operation run here: it allows it, or no rule covers it.</summary>
+        private static bool LetsItRunHere(BrokerDecisionInfo decision) =>
+            decision.Decision == BrokerDecision.Allow || IsDefaultDecision(decision);
+
+        /// <summary>The policy's decision about <paramref name="request"/> at the given elevation.</summary>
+        private async Task<BrokerDecisionInfo> EvaluateAsync(PackageOperationRequest request, bool elevated)
+        {
+            using var client = CreateBrokerClient(elevated);
+            await client.GetCapabilities(CancellationToken);
+            return (await client.Evaluate(request, CancellationToken)).Decision;
+        }
+
+        /// <summary>
+        /// The request the policy is asked about for running this here: the Agent's own, or, when
+        /// the Agent refuses that whatever its policy says, <see cref="BuildBareBrokerRequest"/>.
+        /// Throws when neither can be built.
+        /// </summary>
+        private PackageOperationRequest BuildPolicyRequest()
+        {
+            try
+            {
+                return BrokerRequestBuilder.Build(
+                    Package, Options, CommandRole, GetBrokerEffectiveInstallLocation());
+            }
+            catch (BrokerRequestValidationException) when (BuildBareBrokerRequest() is { } bare)
+            {
+                return bare;
+            }
+        }
+
+        /// <summary>
+        /// Everything of <paramref name="request"/> a policy rule can match on, with the elevation
+        /// it is asked about at, so that a retry that changes any of it is told apart.
+        /// </summary>
+        private static string PolicyRequestKey(PackageOperationRequest request, bool elevated)
+        {
+            static string Join(IEnumerable<string>? values) => values is null ? "" : string.Join('\u001e', values);
+            return string.Join(
+                '\u001f',
+                elevated,
+                request.Operation,
+                request.Manager,
+                request.Source?.Name,
+                request.Source?.Url,
+                request.Package?.Id,
+                request.Package?.Version,
+                request.Package?.Architecture,
+                request.Options?.Scope,
+                request.Options?.Interactive,
+                request.Options?.SkipHashCheck,
+                request.Options?.PreRelease,
+                Join(request.Options?.CustomParameters),
+                request.Options?.CustomInstallLocation,
+                Join(request.Options?.KillBeforeOperation),
+                request.Options?.PreOperationCommand,
+                request.Options?.PostOperationCommand,
+                request.Options?.UninstallPrevious);
+        }
+
+        /// <summary>
+        /// Why a local attempt must not run, or null to let it. A run that went here after asking
+        /// the policy asks again when an attempt runs differently from what it asked about: a retry
+        /// that changes the privileges (Chocolatey after access was denied) or the scope (Pip).
+        /// A step that keeps the local route (uninstall-previous) never asks the Agent to run it,
+        /// so it asks the policy about its first attempt too. A broker that went away, timed out,
+        /// refuses this copy of UniGetUI or lost its policy lets the attempt run, as it would have
+        /// let the run go here.
+        /// </summary>
+        private async Task<BrokerFailureDescription?> LocalAttemptPolicyRefusalAsync(
+            bool needsElevation,
+            LocalPolicyRequest? prebuilt = null)
+        {
+            bool keepsLocalRoute = KeepsLocalRoute && IsBrokerEligible(Package);
+            if (!keepsLocalRoute && !(_runsHereInsteadOfAgent && _policyCheckedRequest is not null))
+                return null;
+
+            bool elevatedHere = needsElevation || ProcessIsElevated();
+            LocalPolicyRequest local;
+            string overridesAsked;
+            // Under the lock: a probe of another operation sets and gives back overrides under it.
+            lock (OverridesLock)
+            {
+                overridesAsked = PolicyRelevantOverrides(Package.OverridenOptions);
+                local = prebuilt ?? BuildLocalPolicyRequest();
+            }
+            local = await WithSourcesAsync(local);
+            if (local.Request is not { })
+            {
+                Exception ex = local.Error!;
+                string issues = ex is BrokerRequestValidationException rejected
+                    ? string.Join(" ", rejected.Issues)
+                    : ex.Message;
+                Line($"Devolutions Agent cannot check this attempt against its policy: {issues}", LineType.Error);
+                return new BrokerFailureDescription(
+                    CoreTools.Translate("The policy could not be checked"),
+                    CoreTools.Translate(
+                        "UniGetUI did not run this attempt because Devolutions Agent cannot check it against its policy: {0}",
+                        issues));
+            }
+
+            string key = LocalKey(local, elevatedHere);
+            if (key == _policyCheckedRequest)
+            {
+                _policyCheckedElevated = elevatedHere;
+                _policyCheckedOverrides = overridesAsked;
+                return null;
+            }
+
+            // An attempt that differs from what the policy already allowed (its privileges, scope
+            // or arguments) runs only once the policy allows it too: when the Agent cannot answer
+            // now, it does not run. Only a step never checked yet runs as the Agent's absence lets it.
+            bool changesWhatWasChecked = _policyCheckedRequest is not null;
+            BrokerFailureDescription Unchecked()
+            {
+                Line("Devolutions Agent could not be asked about this attempt, which differs from what its policy allowed.", LineType.Error);
+                return new BrokerFailureDescription(
+                    CoreTools.Translate("The policy could not be checked"),
+                    CoreTools.Translate(
+                        "UniGetUI did not run this attempt because it could not ask Devolutions Agent whether its policy allows it."));
+            }
+
+            BrokerDecisionInfo decision;
+            try
+            {
+                using var client = CreateBrokerClient(elevatedHere);
+                try
+                {
+                    await client.GetCapabilities(CancellationToken);
+                }
+                catch (BrokerClientException ex) when (BrokerFailureDescriber.DescribeCapabilitiesAccessFailure(ex) is not null)
+                {
+                    // Nothing was decided, so nothing is recorded as checked: a later attempt that
+                    // differs (its privileges) is not taken for a change to what the policy allowed.
+                    return changesWhatWasChecked ? Unchecked() : null;
+                }
+
+                decision = await EvaluateLocalAsync(client, local);
+            }
+            catch (BrokerClientException ex) when (BrokerIsAway(ex) || BrokerFailureDescriber.IsPausedWithoutPolicy(ex))
+            {
+                return changesWhatWasChecked ? Unchecked() : null;
+            }
+
+            catch (BrokerClientException ex)
+            {
+                Line($"Could not ask Devolutions Agent about this attempt: {ex.Message}", LineType.Error);
+                return new BrokerFailureDescription(
+                    CoreTools.Translate("The policy could not be checked"),
+                    CoreTools.Translate(
+                        "UniGetUI did not run this attempt because it could not ask Devolutions Agent whether its policy allows it."));
+            }
+
+            if (!LetsItRunHere(decision))
+            {
+                Line(
+                    $"Operation denied by policy: rule={decision.RuleId}, reason={decision.Reason}",
+                    LineType.Error);
+                return BrokerFailureDescriber.DescribeDenial(decision);
+            }
+
+            _policyCheckedRequest = key;
+            _policyCheckedElevated = elevatedHere;
+            _policyCheckedOverrides = overridesAsked;
+            return null;
+        }
+
+        /// <summary>
+        /// Why an install whose uninstall prerequisite removes the package first must not start,
+        /// or null to let it: the Agent will not run the installation that would replace the
+        /// package, which the uninstall would leave removed.
+        /// </summary>
+        private async Task<BrokerFailureDescription?> WhyTheAgentWillNotReinstallThisAsync()
+        {
+            BrokerDecisionInfo? decision = _agentDecision;
+            if (decision is null)
+            {
+                try
+                {
+                    AgentRequestSnapshot agent = SnapshotAgentRequest();
+                    if (agent.Error is not null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(agent.Error);
+                    decision = await EvaluateAsync(agent.Request!, agent.Elevated);
+                }
+                catch (BrokerRequestValidationException rejected)
+                {
+                    return new BrokerFailureDescription(
+                        CoreTools.Translate("Devolutions Agent cannot run this installation"),
+                        CoreTools.Translate(
+                            "{0} was not uninstalled: Devolutions Agent cannot run the installation that would replace it. {1}",
+                            Package.Name,
+                            string.Join(" ", rejected.Issues)));
+                }
+                catch (Exception ex) when (ex is BrokerClientException or InvalidOperationException)
+                {
+                    Logger.Warn($"[AgentBroker] Could not ask the broker about reinstalling {Package.Id}: {ex.Message}");
+                    return new BrokerFailureDescription(
+                        CoreTools.Translate("Devolutions Agent could not be asked"),
+                        CoreTools.Translate(
+                            "{0} was not uninstalled: UniGetUI could not confirm that Devolutions Agent will run the installation that would replace it.",
+                            Package.Name));
+                }
+            }
+
+            if (decision.Decision == BrokerDecision.Allow)
+                return null;
+
+            BrokerFailureDescription denial = BrokerFailureDescriber.DescribeDenial(decision);
+            return new BrokerFailureDescription(
+                denial.Title,
+                CoreTools.Translate(
+                    "{0} was not uninstalled: Devolutions Agent will not run the installation that would replace it. {1}",
+                    Package.Name,
+                    denial.Message));
+        }
+
+        /// <summary>Whether a broker failure means it could not be reached in time, before anything was submitted.</summary>
+        private static bool BrokerIsAway(BrokerClientException ex) =>
+            ex.Kind is BrokerClientErrorKind.BrokerUnavailable or BrokerClientErrorKind.Timeout;
 
         /// <summary>
         /// Whether a package operation is eligible for broker routing. The manager must be
@@ -610,6 +1729,8 @@ namespace UniGetUI.PackageEngine.Operations
         private async Task<OperationVeredict> PerformBrokerOperation()
         {
             _brokerStreamedOutput = null;
+            _unresolvedBrokerOperationId = null;
+            _brokerOperationMayBeRunning = false;
             Line("Routing operation through Devolutions Agent broker...", LineType.Information);
 
             if (BrokerRequestBuilder.IsUnsupportedAllowClobberRetry(Package, CommandRole))
@@ -626,15 +1747,23 @@ namespace UniGetUI.PackageEngine.Operations
             // machine-scope or elevation-requiring installers) before deciding the requested
             // elevation, mirroring the local execution path where this runs as part of
             // building the process parameters.
-            Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
-            Package.Manager.OperationHelper.ApplyOperationOverrides(Package, Options, CommandRole);
+            bool requestElevated;
+            lock (OverridesLock)
+            {
+                var ownBefore = Package.OverridenOptions;
+                Package.Manager.OperationHelper.ApplyElevationRequirements(Package, Options, CommandRole);
+                Package.Manager.OperationHelper.ApplyOperationOverrides(Package, Options, CommandRole);
+                NoteOwnOverrides(ownBefore);
+                // Under the lock: a probe of another operation sets and gives back overrides under it.
+                requestElevated = RequiresAdminRights();
+            }
 
-            bool requestElevated = RequiresAdminRights();
             _ranElevated = requestElevated ? 1 : 0;
             using var client = CreateBrokerClient(requestElevated);
 
-            // Check broker availability. Brokered operations must not fall back to local
-            // execution: policy evaluation and kill/pre/post actions are owned by the broker.
+            // Check broker availability. The route was chosen before anything ran, so a broker
+            // that went away since fails the operation instead of running it here without the
+            // local kill/pre/post actions; retrying the operation looks at the broker again.
             if (!await client.IsAvailable(CancellationToken))
             {
                 return await HandleBrokerUnavailable();
@@ -656,7 +1785,8 @@ namespace UniGetUI.PackageEngine.Operations
             PackageOperationRequest request;
             try
             {
-                request = BrokerRequestBuilder.Build(Package, Options, CommandRole, effectiveInstallLocation);
+                lock (OverridesLock)
+                    request = BrokerRequestBuilder.Build(Package, Options, CommandRole, effectiveInstallLocation);
             }
             catch (BrokerRequestValidationException ex)
             {
@@ -687,7 +1817,11 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 // Submit the operation explicitly (instead of ExecuteAndWait) so the
                 // operation id is available for broker-side cancellation.
+                _brokerOperationMayBeRunning = true;
                 var execution = await client.Execute(request, CancellationToken);
+                // Only a refusal says that no work started: an allowed request that names no
+                // operation may still be running, and keeps its manager busy for the bounded wait.
+                _brokerOperationMayBeRunning = execution.Decision.Decision == BrokerDecision.Allow;
 
                 if (execution.Decision.Decision != BrokerDecision.Allow)
                 {
@@ -706,7 +1840,10 @@ namespace UniGetUI.PackageEngine.Operations
                     return OperationVeredict.Failure;
                 }
 
+                RanThroughAgent = true;
                 string operationId = execution.Operation.OperationId;
+                _unresolvedBrokerOperationId = operationId;
+                _unresolvedBrokerOperationElevated = requestElevated;
                 Line($"Broker accepted operation: {operationId}", LineType.VerboseDetails);
 
                 // Bound the whole tracking phase (streaming or polling) so a broker that
@@ -761,15 +1898,38 @@ namespace UniGetUI.PackageEngine.Operations
                 // The broker can stop between the availability probe and the request itself;
                 // route this through the same unavailable handling as a failed probe.
                 Logger.Error($"[AgentBroker] Broker became unavailable during the operation: {ex}");
+                ForgetSubmissionThatStartedNoWork(ex);
                 return await HandleBrokerUnavailable();
             }
             catch (BrokerClientException ex)
             {
+                ForgetSubmissionThatStartedNoWork(ex);
                 Line($"Broker operation failed: {ex.Message}", LineType.Error);
                 Logger.Error($"[AgentBroker] Broker operation failed: {ex}");
                 return FailWith(BrokerFailureDescriber.Describe(ex));
             }
         }
+
+        /// <summary>
+        /// A request sent to the Agent is assumed to run until something shows otherwise: a
+        /// failure that proves the submission started no work clears that, as long as no
+        /// operation id was returned (with one, only its terminal status does).
+        /// </summary>
+        private void ForgetSubmissionThatStartedNoWork(BrokerClientException ex)
+        {
+            if (_unresolvedBrokerOperationId is null && SubmissionStartedNoWork(ex))
+                _brokerOperationMayBeRunning = false;
+        }
+
+        internal static bool SubmissionStartedNoWork(BrokerClientException ex) =>
+            ex.NoWorkStarted
+            // The broker answered with an error response: a rejection, which runs nothing.
+            || ex.BrokerError is not null
+            // Refused before any byte of the request was written.
+            || ex.Kind is BrokerClientErrorKind.InvalidRequest
+                or BrokerClientErrorKind.RequestTooLarge
+                or BrokerClientErrorKind.UnsupportedCapability
+                or BrokerClientErrorKind.ServerVerificationFailed;
 
         /// <summary>
         /// Fetches the broker capabilities before the request is built. Returns the failure
@@ -810,6 +1970,366 @@ namespace UniGetUI.PackageEngine.Operations
                 return FailWith(BrokerFailureDescriber.Describe(ex));
             }
         }
+
+        /// <summary>
+        /// The rule identifier the broker reports when no enabled rule matched the request and
+        /// the policy's default decision applied.
+        /// </summary>
+        internal const string BrokerDefaultDecisionRuleId = "<default>";
+
+        /// <summary>
+        /// Test seam: substitutes the check of whether the current user could approve an
+        /// elevation prompt. Always null in production.
+        /// </summary>
+        internal static Func<bool>? LocalElevationAvailability;
+
+        private static bool IsDefaultDecision(BrokerDecisionInfo decision) =>
+            string.Equals(decision.RuleId, BrokerDefaultDecisionRuleId, StringComparison.Ordinal);
+
+        /// <summary>
+        /// Whether an operation the broker will not run may run in this process instead. Only a
+        /// user who can approve the elevation prompt qualifies: such a user could run the package
+        /// manager as administrator anyway, so the broker is a convenience for them, not a
+        /// boundary. A standard user keeps the broker's verdict, as does anyone when elevation
+        /// is prohibited.
+        /// </summary>
+        private static bool CanRunLocallyInsteadOfBroker() =>
+            !Settings.Get(Settings.K.ProhibitElevation)
+            && (LocalElevationAvailability ?? CurrentUserCanApproveElevation)();
+
+        /// <summary>
+        /// Whether this attempt, run here, needs elevation. Builds the local command first, as
+        /// the local route sees it, since some managers only then add what needs elevation
+        /// (Scoop's global scope, WinGet's portable links).
+        /// </summary>
+        private bool LocalAttemptNeedsElevation()
+        {
+            // Under the lock throughout: a probe of another operation sets and gives back
+            // overrides under it.
+            lock (OverridesLock)
+            {
+                if (RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself)
+                    return true;
+
+                // In the calling flow, which may be another run's: an uninstall checks the install
+                // replacing it from its own run, whose route the helpers would otherwise read.
+                using (OperationRoute.Use(false))
+                {
+                    var ownBefore = Package.OverridenOptions;
+                    Package.Manager.OperationHelper.GetParameters(Package, Options, CommandRole);
+                    NoteOwnOverrides(ownBefore);
+                }
+                return RequiresAdminRights() || Package.Manager.Capabilities.ElevatesItself;
+            }
+        }
+
+        /// <summary>
+        /// Builds the local command only to see whether it needs elevation, and the request the
+        /// policy is asked about for it while what building it changed (elevation, for one) still
+        /// holds; then gives those changes back. The probe holds the package's overrides lock,
+        /// which every helper call of an operation on this package that can change them, and every
+        /// read of them that decides a run's privileges or baseline, also takes, so no one sees
+        /// what it sets for a moment and what it gives back is its own change.
+        /// </summary>
+        private (bool NeedsElevation, LocalPolicyRequest Request) ProbeLocalAttempt()
+        {
+            lock (OverridesLock)
+            {
+                var before = Package.OverridenOptions;
+                // Everything the probe changes is given back: none of it is this run's.
+                var ownBefore = _ownOverrides?.Copy();
+                // Helpers keep what an attempt they build commands for needs afterwards (WinGet's
+                // installer trust); this command never runs, and another operation's might.
+                using var probing = OperationRoute.BeginProbe();
+                // The local route, whatever run the calling flow belongs to (see LocalAttemptNeedsElevation).
+                using var local = OperationRoute.Use(false);
+                try
+                {
+                    bool needsElevation = LocalAttemptNeedsElevation();
+                    LocalPolicyRequest request = BuildLocalPolicyRequest();
+                    return (needsElevation, request);
+                }
+                finally
+                {
+                    // Also when building the command throws: no later attempt inherits the probe's state.
+                    Package.OverridenOptions = GiveBackChangedOverrides(Package.OverridenOptions, before);
+                    _ownOverrides = ownBefore;
+                }
+            }
+        }
+
+        /// <summary>The request the policy is asked about for running this attempt here, or why none can be built.</summary>
+        private readonly record struct LocalPolicyRequest(
+            PackageOperationRequest? Request,
+            Exception? Error,
+            IReadOnlyList<LocalCommandSource>? Sources = null,
+            Func<CancellationToken, IReadOnlyList<LocalCommandSource>>? ListSources = null,
+            IReadOnlyList<BrokerScope>? OtherScopes = null,
+            IReadOnlyList<BrokerArchitecture>? OtherArchitectures = null);
+
+        /// <summary>
+        /// Lists the sources a local request's command may use, which runs the package manager:
+        /// only once the policy is to be asked, off the calling thread and within
+        /// <see cref="SourceListingTimeout"/>. A list that cannot be read means the policy cannot
+        /// be asked about the request.
+        /// </summary>
+        private async Task<LocalPolicyRequest> WithSourcesAsync(LocalPolicyRequest local)
+        {
+            if (local.Request is null || local.ListSources is not { } list)
+                return local;
+            // Cancelled once the listing is no longer waited for, which stops the process it runs.
+            using var listing = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+            try
+            {
+                IReadOnlyList<LocalCommandSource> sources = await Task.Run(() => list(listing.Token), listing.Token)
+                    .WaitAsync(SourceListingTimeout, CancellationToken);
+                return local with { Sources = sources, ListSources = null };
+            }
+            catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                string reason = ex is TimeoutException
+                    ? $"listing the sources of {Package.Manager.DisplayName} took longer than {SourceListingTimeout.TotalSeconds:0} seconds"
+                    : ex.Message;
+                Logger.Warn($"[AgentBroker] Could not list the sources {Package.Id} may be taken from: {reason}");
+                return new LocalPolicyRequest(null, new InvalidOperationException(
+                    $"The sources {Package.Manager.DisplayName} may take the package from could not be listed: {reason}", ex));
+            }
+            finally
+            {
+                listing.Cancel();
+            }
+        }
+
+        /// <summary>The Agent's request for this operation and the elevation it is sent with, read together.</summary>
+        private readonly record struct AgentRequestSnapshot(PackageOperationRequest? Request, Exception? Error, bool Elevated);
+
+        /// <summary>
+        /// Builds the Agent's request and reads its elevation under the overrides lock, so that
+        /// neither sees what another operation's probe sets for a moment.
+        /// </summary>
+        private AgentRequestSnapshot SnapshotAgentRequest()
+        {
+            lock (OverridesLock)
+            {
+                bool elevated = RequiresAdminRights();
+                // A program this retry would close by its process id, its executable being
+                // unknown, is one the Agent cannot close: the request is not one it can take, so
+                // the retry does not run here merely because the Agent is away.
+                if (_lockingProcessesToClose.FirstOrDefault(process => process.ExecutableName.Length == 0) is { } unnamed)
+                    return new(null, new BrokerRequestValidationException([CoreTools.Translate(
+                        "UniGetUI would close {0}, whose executable it cannot tell, so the Devolutions Agent policy cannot be asked about closing it.",
+                        unnamed.DisplayName)]), elevated);
+                try
+                {
+                    return new(
+                        BrokerRequestBuilder.Build(Package, WithPendingAgentKillActions(), CommandRole, GetBrokerEffectiveInstallLocation()),
+                        null,
+                        elevated);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return new(null, ex, elevated);
+                }
+            }
+        }
+
+        /// <summary>
+        /// What the policy was asked about for a local request: the request, its elevation, and the
+        /// sources its command may use, so that a source added since is asked about before it runs.
+        /// </summary>
+        private static string LocalKey(LocalPolicyRequest local, bool elevated) =>
+            PolicyRequestKey(local.Request!, elevated)
+            + (local.Sources is { } sources
+                ? "\u001d" + string.Join('\u001e', sources.Select(source => source.Name + "\u001c" + source.Url))
+                : "")
+            + (local.OtherScopes is { } scopes ? "\u001b" + string.Join('\u001e', scopes) : "")
+            + (local.OtherArchitectures is { } architectures ? "\u001a" + string.Join('\u001e', architectures) : "");
+
+        private LocalPolicyRequest BuildLocalPolicyRequest()
+        {
+            try
+            {
+                PackageOperationRequest request = BuildPolicyRequest();
+                UseLocalCommand(request, out LocalCommandShape? shape);
+                return new LocalPolicyRequest(
+                    request,
+                    null,
+                    ListSources: shape?.AnySourceOf,
+                    OtherScopes: ScopesLeftToTheManager(request, shape),
+                    OtherArchitectures: ArchitecturesLeftToTheManager(request, shape));
+            }
+            catch (Exception ex) when (ex is BrokerRequestValidationException or InvalidOperationException)
+            {
+                return new LocalPolicyRequest(null, ex);
+            }
+        }
+
+        /// <summary>
+        /// The scopes the policy is also asked about when the local command passes none: the
+        /// package manager then picks one (Update-Module and Uninstall-Module act on whichever
+        /// copy they find), so a rule against either must be asked. Null when it passes one, or
+        /// when the request cannot name another (Pip's machine scope is sent as none).
+        /// </summary>
+        private static IReadOnlyList<BrokerScope>? ScopesLeftToTheManager(PackageOperationRequest request, LocalCommandShape? shape)
+        {
+            if (shape is not { PassesNoScope: true } and not { DropsArchitectureAndScope: true })
+                return null;
+            List<BrokerScope> scopes =
+            [
+                .. new[] { PackageScope.User, PackageScope.Machine }
+                    .Select(scope => BrokerRequestBuilder.MapRequestScope(request.Manager, scope))
+                    .OfType<BrokerScope>()
+                    .Distinct(),
+            ];
+            return scopes.Count > 0 ? scopes : null;
+        }
+
+        /// <summary>
+        /// The architectures the policy is also asked about when the local command of an install or
+        /// update passes none: the package manager then picks the installer (WinGet, after its
+        /// retry without architecture and scope, or when none is saved), so a rule against any it
+        /// may pick must be asked (<see cref="LocalCommandShape.ArchitecturesItMayPick"/>: WinGet's
+        /// neutral installers, Chocolatey's x86 and x64). Null when it passes one.
+        /// </summary>
+        private static IReadOnlyList<BrokerArchitecture>? ArchitecturesLeftToTheManager(
+            PackageOperationRequest request, LocalCommandShape? shape)
+        {
+            if (shape is not { PassesNoArchitecture: true } and not { DropsArchitectureAndScope: true }
+                || request.Operation is Devolutions.Now.Policy.Api.Operation.Uninstall
+                || request.Package.Architecture is not null)
+                return null;
+            if (shape.ArchitecturesItMayPick is not { } picks)
+                return [BrokerArchitecture.X86, BrokerArchitecture.X64, BrokerArchitecture.Arm64];
+            List<BrokerArchitecture> architectures =
+                [.. picks.Select(BrokerRequestBuilder.MapRequestArchitecture).OfType<BrokerArchitecture>().Distinct()];
+            return architectures.Count > 0 ? architectures : null;
+        }
+
+        /// <summary>
+        /// Asks the policy about a local request: as built, and, when its command may take the
+        /// package from any configured source or leaves the scope or the architecture to the
+        /// package manager, as if from each of those sources at each of those scopes and
+        /// architectures. Returns the first decision that does not let it run here, else the last one.
+        /// </summary>
+        private async Task<BrokerDecisionInfo> EvaluateLocalAsync(BrokerClient client, LocalPolicyRequest local)
+        {
+            PackageOperationRequest request = local.Request!;
+            BrokerDecisionInfo decision = (await client.Evaluate(request, CancellationToken)).Decision;
+            if ((local.Sources is null && local.OtherScopes is null && local.OtherArchitectures is null)
+                || !LetsItRunHere(decision))
+                return decision;
+
+            (string? Name, string? Url) named = (request.Source.Name, request.Source.Url);
+            BrokerScope? passed = request.Options.Scope;
+            bool sendsUrl = BrokerRequestValidator.ManagerAcceptsSourceUrl(request.Manager);
+            List<(string? Name, string? Url)> sources =
+                [named, .. (local.Sources ?? []).Select(source => ((string?)source.Name, sendsUrl ? source.Url : null))];
+            List<BrokerScope?> scopes = [passed, .. (local.OtherScopes ?? []).Select(scope => (BrokerScope?)scope)];
+            BrokerArchitecture? passedArchitecture = request.Package.Architecture;
+            List<BrokerArchitecture?> architectures =
+                [passedArchitecture, .. (local.OtherArchitectures ?? []).Select(architecture => (BrokerArchitecture?)architecture)];
+            try
+            {
+                foreach (BrokerArchitecture? architecture in architectures)
+                {
+                    foreach (BrokerScope? scope in scopes)
+                    {
+                        foreach ((string? name, string? url) in sources)
+                        {
+                            // Asked above.
+                            if (architecture == passedArchitecture && scope == passed
+                                && name == named.Name && url == named.Url)
+                                continue;
+                            request.Package.Architecture = architecture;
+                            request.Options.Scope = scope;
+                            request.Source.Name = name;
+                            request.Source.Url = url;
+                            decision = (await client.Evaluate(request, CancellationToken)).Decision;
+                            if (!LetsItRunHere(decision))
+                                return decision;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                (request.Source.Name, request.Source.Url) = named;
+                request.Options.Scope = passed;
+                request.Package.Architecture = passedArchitecture;
+            }
+            return decision;
+        }
+
+        private async Task<BrokerDecisionInfo> EvaluateLocalAsync(LocalPolicyRequest local, bool elevated)
+        {
+            using var client = CreateBrokerClient(elevated);
+            await client.GetCapabilities(CancellationToken);
+            return await EvaluateLocalAsync(client, local);
+        }
+
+        /// <summary><paramref name="current"/> with each field that differs from <paramref name="before"/> set back to it.</summary>
+        private static OverridenInstallationOptions GiveBackChangedOverrides(
+            OverridenInstallationOptions current,
+            OverridenInstallationOptions before) => GiveBack(current, before, null);
+
+        /// <summary>
+        /// <paramref name="current"/> with the fields an operation's run changed from
+        /// <paramref name="before"/> set back to it: only those that still hold what the run last
+        /// left in them (<paramref name="own"/>), since one another operation on the package changed
+        /// since is that one's, as is one the run never changed. A run that left nothing gives
+        /// nothing back.
+        /// </summary>
+        internal static OverridenInstallationOptions GiveBackOwnChanges(
+            OverridenInstallationOptions current,
+            OverridenInstallationOptions before,
+            OwnOverrides? own) =>
+            own is not null ? GiveBack(current, before, own) : current;
+
+        private static OverridenInstallationOptions GiveBack(
+            OverridenInstallationOptions current,
+            OverridenInstallationOptions before,
+            OwnOverrides? own)
+        {
+            bool GivesBack<T>(string field, T now, T was, T left) =>
+                !EqualityComparer<T>.Default.Equals(now, was)
+                && (own is null || own.StillHolds(field, now, left));
+            OverridenInstallationOptions mine = own?.Values ?? current;
+            if (GivesBack(nameof(OverridenInstallationOptions.Scope), current.Scope, before.Scope, mine.Scope))
+                current.Scope = before.Scope;
+            if (GivesBack(nameof(OverridenInstallationOptions.RunAsAdministrator), current.RunAsAdministrator, before.RunAsAdministrator, mine.RunAsAdministrator))
+                current.RunAsAdministrator = before.RunAsAdministrator;
+            if (GivesBack(nameof(OverridenInstallationOptions.PowerShell_DoNotSetScopeParameter), current.PowerShell_DoNotSetScopeParameter, before.PowerShell_DoNotSetScopeParameter, mine.PowerShell_DoNotSetScopeParameter))
+                current.PowerShell_DoNotSetScopeParameter = before.PowerShell_DoNotSetScopeParameter;
+            if (GivesBack(nameof(OverridenInstallationOptions.PowerShell_AllowClobber), current.PowerShell_AllowClobber, before.PowerShell_AllowClobber, mine.PowerShell_AllowClobber))
+                current.PowerShell_AllowClobber = before.PowerShell_AllowClobber;
+            if (GivesBack(nameof(OverridenInstallationOptions.PowerShell_UpdateThroughInstall), current.PowerShell_UpdateThroughInstall, before.PowerShell_UpdateThroughInstall, mine.PowerShell_UpdateThroughInstall))
+                current.PowerShell_UpdateThroughInstall = before.PowerShell_UpdateThroughInstall;
+            if (GivesBack(nameof(OverridenInstallationOptions.WinGet_SpecifyVersion), current.WinGet_SpecifyVersion, before.WinGet_SpecifyVersion, mine.WinGet_SpecifyVersion))
+                current.WinGet_SpecifyVersion = before.WinGet_SpecifyVersion;
+            if (GivesBack(nameof(OverridenInstallationOptions.Pip_BreakSystemPackages), current.Pip_BreakSystemPackages, before.Pip_BreakSystemPackages, mine.Pip_BreakSystemPackages))
+                current.Pip_BreakSystemPackages = before.Pip_BreakSystemPackages;
+            if (GivesBack(nameof(OverridenInstallationOptions.Uv_PythonRequest), current.Uv_PythonRequest, before.Uv_PythonRequest, mine.Uv_PythonRequest))
+                current.Uv_PythonRequest = before.Uv_PythonRequest;
+            if (GivesBack(nameof(OverridenInstallationOptions.Uv_ManagedPython), current.Uv_ManagedPython, before.Uv_ManagedPython, mine.Uv_ManagedPython))
+                current.Uv_ManagedPython = before.Uv_ManagedPython;
+            if (GivesBack(nameof(OverridenInstallationOptions.Uv_NoPythonDownloads), current.Uv_NoPythonDownloads, before.Uv_NoPythonDownloads, mine.Uv_NoPythonDownloads))
+                current.Uv_NoPythonDownloads = before.Uv_NoPythonDownloads;
+            if (GivesBack(nameof(OverridenInstallationOptions.WinGet_DropArchAndScope), current.WinGet_DropArchAndScope, before.WinGet_DropArchAndScope, mine.WinGet_DropArchAndScope))
+                current.WinGet_DropArchAndScope = before.WinGet_DropArchAndScope;
+            if (GivesBack(nameof(OverridenInstallationOptions.WinGet_UseLocalIdentifier), current.WinGet_UseLocalIdentifier, before.WinGet_UseLocalIdentifier, mine.WinGet_UseLocalIdentifier))
+                current.WinGet_UseLocalIdentifier = before.WinGet_UseLocalIdentifier;
+            if (GivesBack(nameof(OverridenInstallationOptions.PinUpdateToNewVersion), current.PinUpdateToNewVersion, before.PinUpdateToNewVersion, mine.PinUpdateToNewVersion))
+                current.PinUpdateToNewVersion = before.PinUpdateToNewVersion;
+            return current;
+        }
+
+        private static bool CurrentUserCanApproveElevation() =>
+            OperatingSystem.IsWindows()
+            && (CoreTools.IsAdministrator() || TokenElevation.CanElevateAsCurrentAccount());
 
         private OperationVeredict FailWith(BrokerFailureDescription description)
         {
@@ -1074,6 +2594,7 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 using var confirmTimeout = new CancellationTokenSource(BrokerCancelConfirmTimeout);
                 var status = await QueryBrokerTerminalStatus(client, operationId, confirmTimeout.Token);
+                _brokerOperationMayBeRunning = false;
 
                 if (status.Status is not BrokerOperationStatus.Canceled)
                 {
@@ -1098,6 +2619,7 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         private async Task<OperationVeredict> InterpretBrokerTerminalStatus(BrokerStatusResponse status)
         {
+            _brokerOperationMayBeRunning = false;
             Line($"Broker status: {status.Status}, exitCode={status.ExitCode}", LineType.Information);
             if (!string.IsNullOrWhiteSpace(status.Message))
             {
@@ -1309,13 +2831,34 @@ namespace UniGetUI.PackageEngine.Operations
                 return Task.FromResult(OperationVeredict.Failure);
             }
 
-            var veredict = Package.Manager.OperationHelper.GetResult(
-                Package,
-                CommandRole,
-                Output,
-                ReturnCode,
-                Options
-            );
+            OperationVeredict veredict;
+            lock (OverridesLock)
+            {
+                var ownBefore = Package.OverridenOptions;
+                bool? specifiedVersion = Package.OverridenOptions.WinGet_SpecifyVersion;
+                veredict = Package.Manager.OperationHelper.GetResult(
+                    Package,
+                    CommandRole,
+                    Output,
+                    ReturnCode,
+                    Options
+                );
+                // An uninstall-previous step names the superseded version: retried without it,
+                // it could select the copy the update just installed.
+                if (KeepsLocalRoute && CommandRole is OperationType.Uninstall
+                    && veredict is OperationVeredict.AutoRetry
+                    && specifiedVersion is not false && Package.OverridenOptions.WinGet_SpecifyVersion is false)
+                {
+                    var overrides = Package.OverridenOptions;
+                    overrides.WinGet_SpecifyVersion = specifiedVersion;
+                    Package.OverridenOptions = overrides;
+                    Line(
+                        $"Version {Package.VersionString} of {Package.Id} cannot be found to uninstall it, and UniGetUI does not uninstall it without naming its version.",
+                        LineType.Error);
+                    veredict = OperationVeredict.Failure;
+                }
+                NoteOwnOverrides(ownBefore);
+            }
 #if WINDOWS
             if (Package.Manager is WinGet winget && winget.ReportedWindowsInstallerBusy(Output, ReturnCode))
             {
@@ -1378,8 +2921,9 @@ namespace UniGetUI.PackageEngine.Operations
             return Task.FromResult(veredict);
         }
 
+        // The programs were found after a run here; one through the Agent closes nothing locally.
         public static bool CanRetryClosingLockingApps(PackageOperation operation)
-            => !IsBrokerEligible(operation.Package)
+            => !operation.RanThroughAgent
                && operation.LockingProcesses.Any(process => process.CanBeClosed);
 
         public static bool CanRetryClosingRunningApp(PackageOperation operation)
@@ -1399,8 +2943,13 @@ namespace UniGetUI.PackageEngine.Operations
             return names;
         }
 
+        /// <summary>Replaces the running-process lookup in tests, so none is closed.</summary>
+        internal static Func<IPackage, IReadOnlyList<string>>? RunningCloseProcessNamesForTests;
+
         internal static IReadOnlyList<string> GetRunningCloseProcessNames(IPackage package)
         {
+            if (RunningCloseProcessNamesForTests is { } forTests)
+                return forTests(package);
             var running = new List<string>();
             foreach (var name in GuessCloseProcessNames(package))
             {
@@ -1448,17 +2997,9 @@ namespace UniGetUI.PackageEngine.Operations
 
         private void QueueCloseRunningAppAttempt()
         {
-            var names = GetRunningCloseProcessNames(Package);
-            if (names.Count == 0)
-                return;
-
-            if (IsBrokerEligible(Package))
-            {
-                AddBrokerKillBeforeOperation(names);
-                return;
-            }
-
-            _closeRunningAppProcessNames = names;
+            // Where they are closed is known only once the retry's route is decided: by the Agent
+            // (CloseLockingProcessesThroughAgent), or here (GetAttemptPreOperations).
+            _closeRunningAppProcessNames = GetRunningCloseProcessNames(Package);
         }
 
         private void AddBrokerKillBeforeOperation(IReadOnlyList<string> names)
@@ -1477,6 +3018,51 @@ namespace UniGetUI.PackageEngine.Operations
             }
         }
 
+        /// <summary>
+        /// The options with the programs this retry closes through the Agent, which are added only
+        /// once the route is decided: the request is checked with them, so one the Agent refuses
+        /// (Cargo's kill actions) does not run here merely because the Agent is away.
+        /// </summary>
+        private InstallOptions WithPendingAgentKillActions()
+        {
+            string[] pending =
+            [
+                .. _lockingProcessesToClose
+                    .Select(process => process.ExecutableName)
+                    .Concat(_closeRunningAppProcessNames)
+                    .Where(name => name.Length > 0
+                        && !Options.KillBeforeOperation.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase),
+            ];
+            if (pending.Length == 0)
+                return Options;
+            InstallOptions options = Options.Copy();
+            options.KillBeforeOperation = [.. options.KillBeforeOperation, .. pending];
+            return options;
+        }
+
+        /// <summary>
+        /// Programs the user chose to close for a retry (found locking the package's files after a
+        /// run here, or running the app) are closed by the Agent, by executable name, when the
+        /// retry goes through it.
+        /// </summary>
+        private void CloseLockingProcessesThroughAgent()
+        {
+            AddBrokerKillBeforeOperation(_closeRunningAppProcessNames);
+            _closeRunningAppProcessNames = [];
+            if (_lockingProcessesToClose.Count == 0)
+                return;
+
+            AddBrokerKillBeforeOperation([
+                .. _lockingProcessesToClose
+                    .Select(process => process.ExecutableName)
+                    .Where(name => name.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase),
+            ]);
+            foreach (LockingProcess process in _lockingProcessesToClose.Where(process => process.ExecutableName.Length == 0))
+                Logger.Warn($"[AgentBroker] {process.DisplayName} locks files of {Package.Id} but has no executable name the Agent can close");
+        }
+
         private void ClearCloseRunningAppAttempt()
         {
             _closeRunningAppProcessNames = [];
@@ -1489,7 +3075,22 @@ namespace UniGetUI.PackageEngine.Operations
         protected override IReadOnlyList<InnerOperation> GetAttemptPreOperations()
         {
             var ops = new List<InnerOperation>(_closeRunningAppProcessNames.Count + 1);
-            if (_lockingProcessesToClose.Count > 0)
+            if (_builtForAgent && !RoutesThroughAgent)
+            {
+                // What the Agent would have run before the operation, in the same order.
+                ops.AddRange(_localOnlyPreOperations);
+                foreach (var processName in _brokerKillBeforeOperationAdded)
+                {
+                    ops.Add(
+                        new InnerOperation(
+                            new KillProcessOperation(processName, forceKill: true),
+                            mustSucceed: false
+                        )
+                    );
+                }
+            }
+            // Closed here only for a retry that runs here too.
+            if (_lockingProcessesToClose.Count > 0 && !RoutesThroughAgent)
             {
                 ops.Add(
                     new InnerOperation(
@@ -1512,12 +3113,20 @@ namespace UniGetUI.PackageEngine.Operations
                 bool uninstalled =
                     _uninstallBeforeReinstall.Status is OperationStatus.Succeeded
                     || IsKnownToBeUninstalled(Package);
-                _reinstallsThisAttempt = uninstalled || !IsBrokerEligible(Package);
+                _reinstallsThisAttempt = uninstalled || !RoutesThroughAgent;
                 if (_reinstallsThisAttempt && !uninstalled)
                     ops.Add(new InnerOperation(_uninstallBeforeReinstall, mustSucceed: true));
             }
             return ops;
         }
+
+        protected override IReadOnlyList<InnerOperation> GetRunPostOperations() =>
+            _builtForAgent && !RoutesThroughAgent ? _localOnlyPostOperations : [];
+
+        // An update built for the local route that ran through the Agent (turned on since) left
+        // uninstall-previous to the Agent, under its policy: its local copies do not run.
+        protected override bool RunsFixedPostOperation(InnerOperation postOperation) =>
+            !(RoutesThroughAgent && postOperation.Operation is PackageOperation { KeepsLocalRoute: true });
 
         private void ExplainApplicationCurrentlyRunning(List<string> output, int returnCode)
         {
@@ -1840,9 +3449,9 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         private static IReadOnlyList<InnerOperation> _getPreInstallOps(
-            IPackage package,
             InstallOptions opts,
             OperationType role,
+            bool brokered,
             AbstractOperation? preReq = null
         )
         {
@@ -1860,7 +3469,7 @@ namespace UniGetUI.PackageEngine.Operations
             // For brokered operations the kill/pre/post actions are owned by the broker:
             // they are carried in the broker request so that policy is evaluated before
             // anything runs, and must not also be executed locally.
-            if (IsBrokerEligible(package))
+            if (brokered)
                 return l;
 
             foreach (var process in opts.KillBeforeOperation)
@@ -1884,13 +3493,16 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         public static bool SupportsUninstallBeforeUpdate(IPackage package) =>
+            SupportsUninstallBeforeUpdate(package, IsBrokerEligible(package));
+
+        private static bool SupportsUninstallBeforeUpdate(IPackage package, bool brokered) =>
             package.Manager.Capabilities.CanUninstall
             && package.Manager.Capabilities.CanReinstallOnUpdate
             && (
                 !package.Manager.Capabilities.ReinstallsOnUpdateOnlyGlobalPackages
                 || package.OverridenOptions.Scope == PackageScope.Global
             )
-            && !IsBrokerEligible(package);
+            && !brokered;
 
         public static bool IsLeftOutOfBulkUpdates(IPackage package, InstallOptions options) =>
             package.RequiresReinstallToUpdate && !options.UninstallBeforeUpdate;
@@ -1919,14 +3531,61 @@ namespace UniGetUI.PackageEngine.Operations
 
         protected override async Task<string?> RefusalBeforeStartAsync()
         {
+            if (_uninstallPrerequisite is not null)
+            {
+                lock (OverridesLock)
+                    _overridesBeforePrerequisite = Package.OverridenOptions;
+            }
+
             if (RefusalBeforeStart() is { } refusal)
                 return refusal;
+
+            // Before the pre-operations, which depend on it.
+            await ResolveRouteAsync();
+
+            // The Agent closes programs by their executable: one chosen to close whose executable
+            // is unknown would stay open, keep its files locked and fail the retry the same way.
+            if (RoutesThroughAgent
+                && _lockingProcessesToClose.FirstOrDefault(process => process.ExecutableName.Length == 0) is { } unnamed)
+            {
+                Metadata.FailureTitle = CoreTools.Translate("Operation failed via broker");
+                Metadata.FailureMessage = CoreTools.Translate(
+                    "{0} keeps files of {1} open, and UniGetUI cannot tell its executable, which Devolutions Agent needs to close it. Close {0} yourself, then try again.",
+                    unnamed.DisplayName, Package.Name);
+                return Metadata.FailureMessage;
+            }
+
+            // A step that keeps the local route runs its kill actions and pre-command before its
+            // first attempt: a policy denial, or elevation this account cannot approve, stops it
+            // before them. Each attempt is checked again.
+            if (KeepsLocalRoute && !RoutesThroughAgent && IsBrokerEligible(Package)
+                && await LocalAttemptRefusalAsync() is { } localRefusal)
+            {
+                Metadata.FailureTitle = localRefusal.Title;
+                Metadata.FailureMessage = localRefusal.Message;
+                return localRefusal.Message;
+            }
 
             bool uninstallIsScheduled = Role is OperationType.Update
                 ? _uninstallBeforeReinstall is { Status: not OperationStatus.Succeeded }
                     && !IsKnownToBeUninstalled(Package)
                 : _uninstallPrerequisite is { Status: not OperationStatus.Succeeded };
-            if (!uninstallIsScheduled || IsBrokerEligible(Package))
+            // Uninstalling first would leave the package removed if the Agent then refuses the
+            // installation that replaces it.
+            if (Role is OperationType.Install
+                && _uninstallPrerequisite is { Status: not OperationStatus.Succeeded }
+                && RoutesThroughAgent
+                && await WhyTheAgentWillNotReinstallThisAsync() is { } agentRefusal)
+            {
+                Metadata.FailureTitle = agentRefusal.Title;
+                Metadata.FailureMessage = agentRefusal.Message;
+                return agentRefusal.Message;
+            }
+
+            // An install's uninstall prerequisite decides its own route and may run here, so the
+            // install target is checked before it whichever way the install goes. An update that
+            // reinstalls through the Agent leaves both steps to it.
+            if (!uninstallIsScheduled || (Role is OperationType.Update && RoutesThroughAgent))
                 return null;
 
             string? reinstallRefusal;
@@ -2047,12 +3706,13 @@ namespace UniGetUI.PackageEngine.Operations
         private static bool ReinstallsOnUpdate(
             IPackage package,
             InstallOptions opts,
-            OperationType role
+            OperationType role,
+            bool brokered
         ) =>
             role is OperationType.Update
             && (opts.UninstallBeforeUpdate || package.RequiresReinstallToUpdate)
             && package.IsUpgradable
-            && SupportsUninstallBeforeUpdate(package);
+            && SupportsUninstallBeforeUpdate(package, brokered);
 
         private static InstallOptions PinReinstallVersion(IPackage package, InstallOptions opts)
         {
@@ -2083,14 +3743,15 @@ namespace UniGetUI.PackageEngine.Operations
         private static IReadOnlyList<InnerOperation> _getPostInstallOps(
             IPackage package,
             InstallOptions opts,
-            OperationType role
+            OperationType role,
+            bool brokered
         )
         {
             List<InnerOperation> l = new();
 
             // See _getPreInstallOps: brokered operations delegate post actions (including
             // uninstall-previous) to the broker via the request options.
-            if (IsBrokerEligible(package))
+            if (brokered)
                 return l;
 
             if (role is OperationType.Install && opts.PostInstallCommand.Any())
@@ -2116,9 +3777,12 @@ namespace UniGetUI.PackageEngine.Operations
                         ? opts.InstallationScope
                         : package.OverridenOptions.Scope;
 
-                bool reinstalls = ReinstallsOnUpdate(package, opts, role);
+                bool reinstalls = ReinstallsOnUpdate(package, opts, role, brokered);
+                // A copy whose version is unknown cannot be told from the one the update installs,
+                // and an uninstall of it cannot name the version it removes.
                 var matches = InstalledPackagesLoader.Instance.Packages.Where(p =>
                     p.IsSamePackageAs(package)
+                    && p.VersionString != "Unknown"
                     && !(reinstalls && p.VersionString == package.VersionString)
                     && (
                         string.IsNullOrEmpty(p.OverridenOptions.Scope)
@@ -2132,7 +3796,7 @@ namespace UniGetUI.PackageEngine.Operations
                     Logger.Info(
                         $"Queuing {match} version {match.VersionString} for automatic uninstall after update..."
                     );
-                    l.Add(new(new UninstallPackageOperation(match, opts.Copy()), false));
+                    l.Add(new(new UninstallPackageOperation(match, opts.Copy()) { KeepsLocalRoute = true }, false));
                 }
             }
 

@@ -1,0 +1,819 @@
+using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
+using UniGetUI.PackageEngine.Managers.BunManager;
+using UniGetUI.PackageEngine.Managers.CargoManager;
+using UniGetUI.PackageEngine.Managers.DotNetManager;
+using UniGetUI.PackageEngine.Managers.NpmManager;
+using UniGetUI.PackageEngine.Managers.PipManager;
+#if WINDOWS
+using UniGetUI.PackageEngine.Managers.ChocolateyManager;
+using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
+using UniGetUI.PackageEngine.Managers.PowerShellManager;
+using UniGetUI.PackageEngine.Managers.ScoopManager;
+#endif
+using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
+using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
+
+namespace UniGetUI.PackageEngine.Tests;
+
+/// <summary>
+/// What a locally built command selects, which a policy check of an operation run here is asked
+/// about in place of the package as it stands.
+/// </summary>
+public sealed class LocalCommandShapeTests
+{
+    [Fact]
+    public void CargoPinsTheListedVersionWhenTheOptionsChooseNone()
+    {
+        var manager = new Cargo();
+        var package = new PackageBuilder().WithManager(manager).WithId("ripgrep")
+            .WithVersion("14.0.0").WithNewVersion("14.1.0").Build();
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update);
+
+        Assert.Equal("14.1.0", shape?.Version);
+    }
+
+    [Fact]
+    public void CargoDescribesEveryVerbAtUserScope()
+    {
+        // Default options carry no scope, but Cargo installs into the user's Cargo directory.
+        var manager = new Cargo();
+        var package = new PackageBuilder().WithManager(manager).WithId("ripgrep")
+            .WithVersion("14.0.0").WithNewVersion("14.1.0").Build();
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+            Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation)?.Scope);
+    }
+
+    [Fact]
+    public void ACargoRootOutsideTheUsersProfileIsAskedAboutAtEveryScope()
+    {
+        var manager = new Cargo();
+        var package = new PackageBuilder().WithManager(manager).WithId("ripgrep")
+            .WithVersion("14.0.0").WithNewVersion("14.1.0").Build();
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string shared = Path.Join(Path.GetPathRoot(profile), "UniGetUI-shared-tools");
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+        {
+            LocalCommandShape? outside = manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { CustomInstallLocation = shared }, operation);
+            Assert.True(outside?.PassesNoScope);
+            Assert.Null(outside?.Scope);
+            LocalCommandShape? inside = manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { CustomInstallLocation = Path.Join(profile, "tools") }, operation);
+            Assert.False(inside?.PassesNoScope);
+            Assert.Equal(PackageScope.User, inside?.Scope);
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(PackageScope.Global)]
+    [InlineData(PackageScope.Local)]
+    public void NpmsGlobalPrefixIsAskedAboutAtEveryScopeForEveryVerb(string scope)
+    {
+        // The global prefix comes from npm's configuration and may be every user's folder,
+        // elevated or not; without --global (no scope saved, or a local one) npm uses the project
+        // around the profile.
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("1.0.0").Build();
+        var options = new InstallOptions { InstallationScope = scope };
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        bool shared = scope == PackageScope.Global || !NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile);
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+        {
+            LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
+            Assert.Equal(shared, shape?.PassesNoScope);
+            Assert.Equal(shared ? null : PackageScope.User, shape?.Scope);
+        }
+    }
+
+    [Fact]
+    public void ALocalNpmProjectInAParentOfTheProfileIsNotTheUsers()
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-npm-project-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        Directory.CreateDirectory(profile);
+        try
+        {
+            File.WriteAllText(Path.Join(root, "package.json"), "{}");
+            Assert.False(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            // The nearest project wins: one in the profile itself is the user's.
+            Directory.CreateDirectory(Path.Join(profile, "node_modules"));
+            Assert.True(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ADotNetGlobalToolsFolderOutsideTheProfileIsAskedAboutAtEveryScope()
+    {
+        var manager = new DotNet();
+        var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").WithVersion("8.0.0").Build();
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string shared = Path.Join(Path.GetPathRoot(profile), "UniGetUI-shared-dotnet-home");
+        Func<string, string?> original = DotNetPkgOperationHelper.GetEnvironmentVariable;
+        try
+        {
+            foreach ((string? home, bool isShared) in new[] { ((string?)null, false), (shared, true), (Path.Join(profile, "dotnet-home"), false) })
+            {
+                DotNetPkgOperationHelper.GetEnvironmentVariable = name => name == "DOTNET_CLI_HOME" ? home : null;
+                LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install);
+                Assert.Equal(isShared, shape?.PassesNoScope);
+                Assert.Equal(isShared ? null : PackageScope.User, shape?.Scope);
+            }
+            // A local tool does not use the global tools folder, but its manifest.
+            DotNetPkgOperationHelper.GetEnvironmentVariable = name => name == "DOTNET_CLI_HOME" ? shared : null;
+            DotNetPkgOperationHelper.LocalManifestCheck = (_, _) => true;
+            var local = new InstallOptions { InstallationScope = PackageScope.Local };
+            Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(package, local, OperationType.Install)?.Scope);
+            DotNetPkgOperationHelper.LocalManifestCheck = (_, _) => false;
+            foreach (OperationType operation in new[] { OperationType.Install, OperationType.Uninstall })
+            {
+                LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, local, operation);
+                Assert.True(shape?.PassesNoScope);
+                Assert.Null(shape?.Scope);
+            }
+        }
+        finally
+        {
+            DotNetPkgOperationHelper.GetEnvironmentVariable = original;
+            DotNetPkgOperationHelper.LocalManifestCheck = DotNetPkgOperationHelper.LocalManifestIsTheUsers;
+        }
+    }
+
+    [Fact]
+    public void APathWithAParentComponentIsNotKnownToBeInside()
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Assert.True(LocalCommandShape.IsInFolder(Path.Join(profile, "link", "tools"), profile));
+        Assert.False(LocalCommandShape.IsInFolder(Path.Join(profile, "link", "..", "tools"), profile));
+        // Nor is a relative path, which the package manager resolves against its own folder.
+        Assert.False(LocalCommandShape.IsInFolder("tools", Environment.CurrentDirectory));
+        Assert.True(LocalCommandShape.IsInFolder(Path.Join(Environment.CurrentDirectory, "tools"), Environment.CurrentDirectory));
+    }
+
+    [Fact]
+    public void ADotNetToolManifestInAParentOfTheProfileIsNotTheUsers()
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-dotnet-manifest-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        Directory.CreateDirectory(profile);
+        try
+        {
+            Assert.True(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+            File.WriteAllText(Path.Join(root, "dotnet-tools.json"), "{}");
+            Assert.False(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+            // The nearest manifest wins: one in the profile's .config folder is the user's.
+            Directory.CreateDirectory(Path.Join(profile, ".config"));
+            File.WriteAllText(Path.Join(profile, ".config", "dotnet-tools.json"), "{}");
+            Assert.True(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BunsExecutableFolderAndActiveConfigFollowItsEnvironment()
+    {
+        string profile = Path.Join(Path.GetTempPath(), "home");
+        string xdg = Path.Join(Path.GetTempPath(), "xdg");
+        Assert.Equal(Path.Combine(profile, ".bun", "bin"), Bun.GetGlobalBinDirectory(profile, _ => null));
+        Assert.Equal(Path.Combine("bun-root", "bin"), Bun.GetGlobalBinDirectory(profile, name => name == "BUN_INSTALL" ? "bun-root" : null));
+        Assert.Equal("bin-dir", Bun.GetGlobalBinDirectory(profile, name => name is "BUN_INSTALL_BIN" ? "bin-dir" : name == "BUN_INSTALL" ? "bun-root" : null));
+
+        Assert.Equal(Path.Join(profile, ".bunfig.toml"), BunPkgOperationHelper.ActiveGlobalConfigFile(profile, _ => null));
+        Assert.Equal(Path.Join(xdg, ".bunfig.toml"), BunPkgOperationHelper.ActiveGlobalConfigFile(profile, name => name == "XDG_CONFIG_HOME" ? xdg : null));
+        // A global package or executable folder its environment moves out of the profile is not the user's.
+        string realProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string shared = Path.Join(Path.GetPathRoot(realProfile), "UniGetUI-shared-bun");
+        Assert.True(BunPkgOperationHelper.GlobalDirIsTheUsers(realProfile, [], _ => null));
+        Assert.False(BunPkgOperationHelper.GlobalDirIsTheUsers(realProfile, [], name => name == "BUN_INSTALL_BIN" ? shared : null));
+        Assert.False(BunPkgOperationHelper.GlobalDirIsTheUsers(realProfile, [], name => name == "BUN_INSTALL_GLOBAL_DIR" ? shared : null));
+        // A relative XDG_CONFIG_HOME is ignored.
+        Assert.Equal(Path.Join(profile, ".bunfig.toml"), BunPkgOperationHelper.ActiveGlobalConfigFile(profile, name => name == "XDG_CONFIG_HOME" ? "relative" : null));
+    }
+
+    [Fact]
+    public void ABunGlobalDirSetInBunfigIsReadBeforeTakingItForTheUsers()
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!LocalCommandShape.IsInUserProfile(Bun.GetGlobalPackagesDirectory(profile))
+            || !LocalCommandShape.IsInUserProfile(Bun.GetGlobalBinDirectory(profile)))
+            return; // This machine's environment already moves them out of the profile.
+
+        string folder = Path.Join(Path.GetTempPath(), "UniGetUI-bunfig-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        string config = Path.Join(folder, ".bunfig.toml");
+        string inProfile = Path.Join(profile, "bun-global").Replace(Path.DirectorySeparatorChar, '/');
+        string shared = Path.Join(Path.GetPathRoot(profile), "shared", "bun").Replace(Path.DirectorySeparatorChar, '/');
+        try
+        {
+            bool IsTheUsers(string content)
+            {
+                File.WriteAllText(config, content);
+                return BunPkgOperationHelper.GlobalDirIsTheUsers(profile, [Path.Join(folder, "missing.toml"), config]);
+            }
+
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + "cache = true"));
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile}\""));
+            Assert.True(IsTheUsers("install.globalDir = '~/bun-global'"));
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{shared}\""));
+            Assert.False(IsTheUsers($"install = {{ globalDir = '{shared}' }}"));
+            // A value that is not a full path, or not a string, is not known to be the user's.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + "globalDir = \"bun-global\""));
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + "globalDir = 3"));
+            // A quoted key, and the executable folder, count too.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"globalDir\" = '{shared}'"));
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"'globalDir' = '{inProfile}'"));
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalBinDir = '{shared}'"));
+            // A mention this does not read leaves the folder unknown.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"global\\u0044ir\" = '{shared}' # globalDir"));
+            // A key spelled with a Unicode escape, mentioned nowhere else.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"global\\u0044ir\" = '{shared}'"));
+            // A parent folder spelled with Unicode escapes in a value.
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile}/\\u002e\\u002e/\\u002e\\u002e/shared\""));
+            // Other escapes are decoded: an escaped backslash is a separator, an unknown escape unreadable.
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile.Replace("/", "\\\\")}\""));
+            Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile}\\q\""));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void UnicodeEscapesAreFoundInBasicStringsOnly()
+    {
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"\\u0041\""));
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("\"\\U00000041\" = 1"));
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"\"\"\nline \\u0041\n\"\"\""));
+        // A string left open cannot be read past.
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"open"));
+        // Literal strings and comments hold no escapes, and an escaped backslash is not one.
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = 'C:\\Users\\me'"));
+        // Nor does a quote in a comment.
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("# don't" + "\n" + "key = 1"));
+        // A double quote in a literal string opens nothing.
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = '\"\\u0041\"'"));
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = 'open"));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = '''C:\\Users'''"));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("# \\u0041" + "\n" + "key = 1"));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = \"C:\\\\Users\""));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("key = \"a\\\"b\" # \\u0041"));
+
+        Assert.Equal("C:\\Users\tme\"", BunPkgOperationHelper.DecodeBasicString("C:\\\\Users\\tme\\\""));
+        Assert.Null(BunPkgOperationHelper.DecodeBasicString("trailing\\"));
+    }
+
+    [Fact]
+    public void ALocalBunPackageIsTheUsers()
+    {
+        var manager = new Bun();
+        var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("1.0.0").Build();
+        var options = new InstallOptions { InstallationScope = PackageScope.Local };
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+        {
+            LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
+            Assert.Equal(PackageScope.User, shape?.Scope);
+            Assert.False(shape?.PassesNoScope);
+        }
+    }
+
+    [Fact]
+    public void AFolderReachedThroughALinkIsNotKnownToBeInside()
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-link-test-" + Guid.NewGuid().ToString("N"));
+        string inside = Path.Join(root, "profile");
+        string shared = Path.Join(root, "shared");
+        string link = Path.Join(inside, "linked");
+        Directory.CreateDirectory(inside);
+        Directory.CreateDirectory(shared);
+        try
+        {
+            if (!TryCreateDirectoryLink(link, shared))
+                return;
+
+            Assert.True(LocalCommandShape.IsInFolder(Path.Join(inside, "tools", "bin"), inside));
+            Assert.False(LocalCommandShape.IsInFolder(link, inside));
+            Assert.False(LocalCommandShape.IsInFolder(Path.Join(link, "bin"), inside));
+            // The folder itself may be the link.
+            Assert.False(LocalCommandShape.IsInFolder(Path.Join(link, "bin"), link));
+        }
+        finally
+        {
+            if (Directory.Exists(link) || File.Exists(link))
+                Directory.Delete(link);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    // A symbolic link needs a privilege on Windows that a junction does not.
+    private static bool TryCreateDirectoryLink(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!OperatingSystem.IsWindows())
+                return false;
+        }
+
+        var startInfo = new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+        };
+        foreach (string argument in new[] { "/c", "mklink", "/J", link, target })
+            startInfo.ArgumentList.Add(argument);
+        using var process = System.Diagnostics.Process.Start(startInfo)!;
+        process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return process.ExitCode == 0;
+    }
+
+#if WINDOWS
+    [Theory]
+    [InlineData(OperationType.Install)]
+    [InlineData(OperationType.Update)]
+    [InlineData(OperationType.Uninstall)]
+    public void ChocolateyIsAskedAboutAtMachineScopeForEveryVerb(OperationType operation)
+    {
+        // Saved options carry no scope, and choco installs for every user.
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).WithId("git").WithVersion("2.0.0").WithNewVersion("2.1.0").Build();
+
+        Assert.Equal(PackageScope.Machine, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation)?.Scope);
+    }
+#endif
+
+    [Fact]
+    public void OnlyAFolderInTheUsersProfileIsTheirs()
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        Assert.True(LocalCommandShape.IsInUserProfile(profile));
+        Assert.True(LocalCommandShape.IsInUserProfile(Path.Join(profile, "tools", "bin")));
+        Assert.False(LocalCommandShape.IsInUserProfile(profile + "-other"));
+        Assert.False(LocalCommandShape.IsInUserProfile(Path.Join(Path.GetPathRoot(profile), "shared")));
+        Assert.False(LocalCommandShape.IsInUserProfile(""));
+    }
+
+    [Fact]
+    public void NpmAndBunPinTheListedVersions()
+    {
+        foreach (var manager in new UniGetUI.PackageEngine.ManagerClasses.Manager.PackageManager[] { new Npm(), new Bun() })
+        {
+            var package = new PackageBuilder().WithManager(manager).WithId("left-pad")
+                .WithVersion("1.0.0").WithNewVersion("1.3.0").Build();
+
+            Assert.Equal("1.3.0", manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.Version);
+            Assert.Equal("1.0.0", manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.Version);
+            Assert.Equal("1.2.0", manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { Version = "1.2.0" }, OperationType.Install)?.Version);
+        }
+    }
+
+    [Fact]
+    public void AnNpmAliasUninstallSelectsItsLocalName()
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("eslint-v9:eslint@9.0.0").Build();
+
+        Assert.Equal("eslint-v9",
+            manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.PackageId);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(PackageScope.Global)]
+    [InlineData(PackageScope.Local)]
+    public void BunDescribesEveryVerbAtUserScope(string scope)
+    {
+        // With or without --global it installs for the current user: a Deny rule on user scope
+        // is asked about, whatever is saved. (npm's global prefix is asked about at every scope.)
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (scope == PackageScope.Global && !BunPkgOperationHelper.GlobalDirIsTheUsers(
+                profile, [BunPkgOperationHelper.ActiveGlobalConfigFile(profile, Environment.GetEnvironmentVariable)]))
+            return; // This machine's Bun configuration already moves its folders out of the profile.
+        var manager = new Bun();
+        var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("").Build();
+        var options = new InstallOptions { InstallationScope = scope };
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+            Assert.Equal(PackageScope.User, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.Scope);
+    }
+
+    [Fact]
+    public void DotNetToolInstallsMayUseEveryConfiguredFeed()
+    {
+        var manager = new DotNet();
+        var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
+        LocalCommandSource[] feeds = [new("internal", "https://feeds.example.test/v3/index.json")];
+        var original = DotNetPkgOperationHelper.ListSources;
+        DotNetPkgOperationHelper.ListSources = (_, _) => feeds;
+        try
+        {
+            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf?.Invoke(CancellationToken.None));
+            Assert.Equal(feeds, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke(CancellationToken.None));
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.AnySourceOf);
+        }
+        finally
+        {
+            DotNetPkgOperationHelper.ListSources = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("", "", true)]
+    [InlineData(PackageScope.Local, "", false)]
+    [InlineData("", "C:\\tools", false)]
+    public void DotNetToolDescribesTheScopeItsCommandPassesForEveryVerb(string scope, string toolPath, bool global)
+    {
+        // A tool path outside the user's profile may be every user's: it is asked about at every
+        // scope. --global installs into the user's profile, as a local tool does: every verb is
+        // asked about at user scope, not left with none.
+        bool shared = toolPath.Length > 0 && !LocalCommandShape.IsInUserProfile(toolPath);
+        string? described = shared ? null : PackageScope.User;
+        var manager = new DotNet();
+        var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
+        var options = new InstallOptions { InstallationScope = scope, CustomInstallLocation = toolPath };
+        var original = DotNetPkgOperationHelper.ListSources;
+        DotNetPkgOperationHelper.ListSources = (_, _) => [];
+        try
+        {
+            foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update, OperationType.Uninstall })
+            {
+                Assert.Equal(global, manager.OperationHelper.GetParameters(package, options, operation).Contains("--global"));
+                LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
+                Assert.Equal(described, shape?.Scope);
+                Assert.Equal(shared, shape?.PassesNoScope);
+            }
+        }
+        finally
+        {
+            DotNetPkgOperationHelper.ListSources = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("x64", false)]
+    [InlineData("arm32", false)]
+    public void DotNetToolLeavesTheArchitectureToDotnetWhenItPassesNoArch(string architecture, bool passesNone)
+    {
+        var manager = new DotNet();
+        var package = new PackageBuilder().WithManager(manager).WithId("dotnet-ef").Build();
+        var options = new InstallOptions { Architecture = architecture };
+
+        Assert.Equal(passesNone, manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Update)!.PassesNoArchitecture);
+        Assert.Equal(passesNone, !manager.OperationHelper.GetParameters(package, options, OperationType.Update).Contains("--arch"));
+    }
+
+#if WINDOWS
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("x64", true)]
+    [InlineData("x86", false)]
+    public void ChocolateyLeavesTheInstallerToChocoWithoutForceX86(string architecture, bool passesNone)
+    {
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).WithId("git").Build();
+        var options = new InstallOptions { Architecture = architecture };
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install)!;
+
+        Assert.Equal(passesNone, shape.PassesNoArchitecture);
+        Assert.Equal(["x86", "x64"], shape.ArchitecturesItMayPick!);
+    }
+#endif
+
+    [Fact]
+    public void DotNetFeedsThatCannotBeReadAreNotReplacedByNuGetOrg()
+    {
+        // No dotnet executable: the configuration falls back to nuget.org alone, which the
+        // policy must not be asked about as if it were every feed.
+        var manager = new DotNet();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            Assert.IsType<DotNetSourceHelper>(manager.SourcesHelper).ListConfiguredSources());
+    }
+
+    [Fact]
+    public void DotNetFeedsAreAskedAboutUnderTheirConfiguredKeyAndTheShownName()
+    {
+        var manager = new DotNet();
+        IManagerSource nugetOrg = manager.Properties.DefaultSource;
+
+        var sources = DotNetSourceHelper.PolicySources(
+            [new NuGetConfiguredSource("nuget", nugetOrg.Url)],
+            [nugetOrg]);
+
+        Assert.Contains(sources, source => source.Name == "nuget");
+        Assert.Contains(sources, source => source.Name == nugetOrg.Name);
+    }
+
+    [Fact]
+    public void PipAddsBreakSystemPackagesAfterItsRetry()
+    {
+        var manager = new Pip();
+        var package = new PackageBuilder().WithManager(manager).WithId("black").Build();
+        var user = new InstallOptions { InstallationScope = PackageScope.User };
+        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, user, OperationType.Install));
+
+        package.OverridenOptions.Pip_BreakSystemPackages = true;
+
+        Assert.Contains("--break-system-packages",
+            manager.OperationHelper.DescribeLocalCommand(package, user, OperationType.Install)!.AddedArguments);
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(PackageScope.Machine, true)]
+    [InlineData(PackageScope.User, false)]
+    public void PipInstallsWithoutUserLeaveTheScopeToPip(string scope, bool passesNoScope)
+    {
+        // Without --user, pip falls back to the user site when the system one is not writable.
+        var manager = new Pip();
+        var package = new PackageBuilder().WithManager(manager).WithId("black").Build();
+        var options = new InstallOptions { InstallationScope = scope };
+
+        foreach (OperationType operation in new[] { OperationType.Install, OperationType.Update })
+            Assert.Equal(passesNoScope, manager.OperationHelper.DescribeLocalCommand(package, options, operation)?.PassesNoScope ?? false);
+    }
+
+    [Fact]
+    public void PipUninstallPassesNoScope()
+    {
+        // pip uninstall takes no --user, whatever scope the package was saved with.
+        var manager = new Pip();
+        var package = new PackageBuilder().WithManager(manager).WithId("black")
+            .WithOptions(new OverridenInstallationOptions(scope: PackageScope.User)).Build();
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall);
+        Assert.True(shape?.PassesNoScope);
+        Assert.Empty(shape!.AddedArguments);
+
+        package.OverridenOptions.Pip_BreakSystemPackages = true;
+        Assert.Contains("--break-system-packages",
+            manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)!.AddedArguments);
+    }
+
+#if WINDOWS
+    [Theory]
+    [InlineData("", "", true, true)]
+    [InlineData(PackageScope.Machine, "", false, true)]
+    [InlineData("", "x64", true, false)]
+    [InlineData(PackageScope.User, "arm64", false, false)]
+    public void WinGetLeavesWhatItIsNotGivenToTheInstallerItPicks(string scope, string architecture, bool noScope, bool noArchitecture)
+    {
+        var manager = new UniGetUI.PackageEngine.Managers.WingetManager.WinGet();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.App").Build();
+        var options = new InstallOptions { InstallationScope = scope, Architecture = architecture };
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install);
+
+        Assert.Equal(noScope, shape?.PassesNoScope ?? false);
+        Assert.Equal(noArchitecture, shape?.PassesNoArchitecture ?? false);
+        if (noArchitecture)
+            Assert.Contains("neutral", shape!.ArchitecturesItMayPick!);
+        // An uninstall passes no architecture whatever is saved: none applies to it.
+        Assert.False(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall)?.PassesNoArchitecture ?? false);
+    }
+
+#if WINDOWS
+    [Theory]
+    [InlineData("", OperationType.Install, true)]
+    [InlineData("x64", OperationType.Install, false)]
+    [InlineData("", OperationType.Update, true)]
+    [InlineData("x64", OperationType.Update, true)]
+    [InlineData("x64", OperationType.Uninstall, false)]
+    public void ScoopLeavesTheArchitectureToScoopWhenItPassesNoArch(string architecture, OperationType operation, bool passesNone)
+    {
+        // Without --arch Scoop installs the build it picks for the machine, which an x64 Deny
+        // rule must be asked about; updates pass no architecture whatever is saved.
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+        var options = new InstallOptions { Architecture = architecture };
+
+        LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, operation);
+
+        Assert.Equal(passesNone, shape!.PassesNoArchitecture);
+        Assert.Equal(architecture.Length > 0 && operation is OperationType.Install,
+            manager.OperationHelper.GetParameters(package, options, operation).Contains("--arch"));
+    }
+
+    [Theory]
+    [InlineData("", PackageScope.User)]
+    [InlineData(PackageScope.Global, PackageScope.Machine)]
+    public void ScoopDescribesTheScopeItsCommandPasses(string scope, string described)
+    {
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+        var options = new InstallOptions { InstallationScope = scope };
+
+        Assert.Equal(described, manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install)?.Scope);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AScoopUninstallRemovingDataAddsPurge(bool removeData)
+    {
+        // --purge is added by the helper, not carried by the options the Agent request has.
+        var manager = new Scoop();
+        var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+        var options = new InstallOptions { RemoveDataOnUninstall = removeData };
+
+        LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall);
+
+        Assert.Equal(removeData ? ["--purge"] : [], shape!.AddedArguments);
+        Assert.Equal(removeData, manager.OperationHelper.GetParameters(package, options, OperationType.Uninstall).Contains("--purge"));
+        Assert.Empty(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Update)!.AddedArguments);
+    }
+
+    [Theory]
+    [InlineData("-AllVersions")]
+    [InlineData("-RequiredVersion:1.0.0")]
+    [InlineData("-requiredversion")]
+    public void PowerShellUninstallKeepsAVersionSelectorTheUserGave(string selector)
+    {
+        // Uninstall-Module refuses -RequiredVersion beside -AllVersions or a second one.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion("1.2.0").Build();
+        var options = new InstallOptions { CustomParameters_Uninstall = [selector] };
+
+        var parameters = manager.OperationHelper.GetParameters(package, options, OperationType.Uninstall).ToList();
+
+        Assert.DoesNotContain("1.2.0", parameters);
+        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall)?.Version);
+    }
+#endif
+
+    [Fact]
+    public void PowerShellUninstallNamesTheListedVersion()
+    {
+        // Without it, Uninstall-Module removes the newest copy: after an update that keeps the old
+        // copy side by side, the version just installed.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion("1.2.0").Build();
+
+        var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Uninstall).ToList();
+
+        int index = parameters.IndexOf("-RequiredVersion");
+        Assert.True(index >= 0);
+        Assert.Equal("1.2.0", parameters[index + 1]);
+        Assert.Equal("1.2.0", manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.Version);
+    }
+
+    [Theory]
+    [InlineData("3.0.0-beta10", true)]
+    [InlineData("3.0.0", false)]
+    public void PowerShellUninstallOfAPreReleaseAllowsIt(string version, bool allowsPrerelease)
+    {
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion(version).Build();
+
+        var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Uninstall);
+
+        Assert.Equal(allowsPrerelease, parameters.Contains("-AllowPrerelease"));
+    }
+
+    [Fact]
+    public void ChocolateyInstallsMayUseEveryConfiguredSource()
+    {
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+        LocalCommandSource[] sources = [new("internal repo", "https://packages.example.test/api/v2/")];
+        var original = ChocolateyPkgOperationHelper.ListSources;
+        ChocolateyPkgOperationHelper.ListSources = (_, _) => sources;
+        try
+        {
+            Assert.Equal(sources, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke(CancellationToken.None));
+            // choco uninstall takes nothing from a source.
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.AnySourceOf);
+        }
+        finally
+        {
+            ChocolateyPkgOperationHelper.ListSources = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("internal - repo - https://packages.example.test/api/v2/ | Priority 0|Bypass Proxy - false|Self-Service - false|Admin Only - false")]
+    [InlineData("internal - C:\\feeds - archive | Priority 0|Bypass Proxy - false|Self-Service - false|Admin Only - false")]
+    public void ChocolateySourcesWhoseNameCannotBeToldApartAreNotGuessed(string line)
+    {
+        // Asked about as "internal", a source named "internal - repo" could escape a rule.
+        Assert.Throws<InvalidOperationException>(() => ChocolateySourceHelper.ParseConfiguredSources([line]));
+    }
+
+    [Fact]
+    public void ChocolateySourcesAreAskedAboutUnderTheirConfiguredName()
+    {
+        var sources = ChocolateySourceHelper.ParseConfiguredSources(
+            [
+                "Chocolatey v2.4.3",
+                "chocolatey - https://community.chocolatey.org/api/v2/ | Priority 0|Bypass Proxy - false|Self-Service - false|Admin Only - false",
+                "internal repo - https://packages.example.test/api/v2/ (Authenticated)| Priority 10|Bypass Proxy - false|Self-Service - false|Admin Only - false",
+                "invalid source line",
+            ]);
+
+        Assert.Equal(
+            [
+                new LocalCommandSource("chocolatey", "https://community.chocolatey.org/api/v2/"),
+                new LocalCommandSource("community", "https://community.chocolatey.org/api/v2/"),
+                new LocalCommandSource("internal repo", "https://packages.example.test/api/v2/"),
+            ],
+            sources);
+    }
+
+    [Fact]
+    public void PowerShellUpdateAndUninstallPassNoScope()
+    {
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module")
+            .WithOptions(new OverridenInstallationOptions(scope: PackageScope.Machine)).Build();
+
+        foreach (var operation in new[] { OperationType.Update, OperationType.Uninstall })
+            Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation)?.PassesNoScope);
+    }
+
+    [Fact]
+    public void PowerShellUpdateModuleMayUseEveryRegisteredRepository()
+    {
+        // Update-Module updates each copy from the repository it came from, which may not be the
+        // one listed: every registered repository is asked about.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").Build();
+        LocalCommandSource[] repositories = [new("PSGallery", "https://www.powershellgallery.com/api/v2"), new("Internal", "\\\\server\\modules")];
+        var original = PowerShellPkgOperationHelper.ListSources;
+        PowerShellPkgOperationHelper.ListSources = (_, _) => repositories;
+        try
+        {
+            Assert.Equal(repositories, manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update)?.AnySourceOf?.Invoke(CancellationToken.None));
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.AnySourceOf);
+            Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install)?.AnySourceOf);
+        }
+        finally
+        {
+            PowerShellPkgOperationHelper.ListSources = original;
+        }
+    }
+
+    [Fact]
+    public void PowerShellWithoutItsScopeParameterPassesNoScope()
+    {
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module")
+            .WithOptions(new OverridenInstallationOptions(scope: PackageScope.Machine)).Build();
+        package.OverridenOptions.PowerShell_DoNotSetScopeParameter = true;
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install);
+
+        Assert.True(shape!.PassesNoScope);
+        Assert.Null(shape.Scope);
+    }
+
+    [Fact]
+    public void PowerShell7PassesTheSavedScopeRatherThanTheDetectedOne()
+    {
+        var manager = new PowerShell7();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module")
+            .WithOptions(new OverridenInstallationOptions(scope: PackageScope.Machine)).Build();
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(
+            package, new InstallOptions { InstallationScope = PackageScope.User }, OperationType.Update);
+
+        Assert.Equal(PackageScope.User, shape?.Scope);
+    }
+
+    [Fact]
+    public void PowerShellAddsAllowClobberAfterItsRetry()
+    {
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").Build();
+        package.OverridenOptions.PowerShell_AllowClobber = true;
+
+        var shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install);
+
+        Assert.Contains("-AllowClobber", shape!.AddedArguments);
+        Assert.Equal(PackageScope.User, shape.Scope);
+    }
+#endif
+}

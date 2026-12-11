@@ -207,4 +207,10 @@ public abstract class BasePkgOperationHelper : IPackageOperationHelper
     /// SupportsCustomPythonInterpreters is set override this to return what they installed with.
     /// </summary>
     public virtual PythonInterpreterOptions? GetLastUsedPythonOptions(IPackage package) => null;
+
+    public virtual LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation
+    ) => null;
 }

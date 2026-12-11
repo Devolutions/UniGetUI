@@ -2,12 +2,80 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Managers.NpmManager;
 
 internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
 {
+    // An install pins the requested or listed version, an update the listed new one. npm runs
+    // for the current user: user scope, the only one the Agent runs npm at, when the folder it
+    // installs into is known to be the user's. Its global prefix (--global) comes from npm's
+    // configuration, which may name a folder every user shares, writable or not; with
+    // --no-global, passed so that npm's own global setting cannot turn it on, it uses the
+    // project around its working folder, the profile, which may be one in a parent folder.
+    // Either is then asked about at every scope.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        bool shared = IsGlobal(package, options) is true
+            || !LocalProjectIsTheUsers(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+        // An alias uninstall selects the alias's local name, not the aliased id.
+        if (operation is OperationType.Uninstall)
+        {
+            string localName = ResolveLocalName(package.Id);
+            return new LocalCommandShape
+            {
+                PackageId = localName != package.Id ? localName : null,
+                Scope = shared ? null : PackageScope.User,
+                PassesNoScope = shared,
+            };
+        }
+
+        string version = operation switch
+        {
+            OperationType.Install => ResolveRequestedVersion(package, options),
+            OperationType.Update => package.NewVersionString,
+            _ => "",
+        };
+        return new LocalCommandShape
+        {
+            Version = version.Length > 0 ? version : null,
+            Scope = shared ? null : PackageScope.User,
+            PassesNoScope = shared,
+        };
+    }
+
+    /// <summary>
+    /// Whether the project npm uses without --global, run from <paramref name="workingFolder"/>,
+    /// is known to be the user's: npm takes the nearest folder up from there that holds a
+    /// package.json or node_modules, else the working folder itself, and it must be inside
+    /// <paramref name="profile"/>, reached through no link.
+    /// </summary>
+    internal static bool LocalProjectIsTheUsers(string workingFolder, string profile)
+    {
+        try
+        {
+            for (string? folder = Path.GetFullPath(workingFolder); folder is not null; folder = Path.GetDirectoryName(folder))
+            {
+                if (File.Exists(Path.Join(folder, "package.json")) || Directory.Exists(Path.Join(folder, "node_modules")))
+                    return LocalCommandShape.IsInFolder(folder, profile);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+            or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        return LocalCommandShape.IsInFolder(workingFolder, profile);
+    }
+
     public NpmPkgOperationHelper(Npm manager)
         : base(manager) { }
 
@@ -33,8 +101,9 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             _ => throw new InvalidDataException("Invalid package operation"),
         };
 
-        if (IsGlobal(package, options) is true)
-            parameters.Add("--global");
+        // npm's configuration (npm_config_global, an npmrc) can turn global mode on: a local
+        // operation says so, so that it runs where it was checked.
+        parameters.Add(IsGlobal(package, options) is true ? "--global" : "--no-global");
 
         if (options.PreRelease)
             parameters.AddRange(["--include", "dev"]);

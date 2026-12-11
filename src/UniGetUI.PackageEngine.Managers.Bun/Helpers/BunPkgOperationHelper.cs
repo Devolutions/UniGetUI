@@ -3,12 +3,209 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Managers.BunManager;
 
 internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
 {
+    // An install pins the requested or listed version, an update the listed new one. Bun runs
+    // for the current user whether or not it passes --global: user scope, the only one the Agent
+    // runs Bun at. A global package or executable folder outside the user's profile
+    // (BUN_INSTALL_GLOBAL_DIR, BUN_INSTALL_BIN, BUN_INSTALL, or the global bunfig.toml's globalDir
+    // and globalBinDir), reached through a link, or named in a bunfig.toml that cannot be read,
+    // may be shared with every user: it is asked about at every scope.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        string version = operation switch
+        {
+            OperationType.Install => ResolveRequestedVersion(package, options),
+            OperationType.Update => package.NewVersionString,
+            _ => "",
+        };
+        bool global = (package.OverridenOptions.Scope ?? options.InstallationScope) is not PackageScope.Local;
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        bool shared = global && !GlobalDirIsTheUsers(profile, [ActiveGlobalConfigFile(profile, Environment.GetEnvironmentVariable)]);
+        return new LocalCommandShape
+        {
+            Version = version.Length > 0 ? version : null,
+            Scope = shared ? null : PackageScope.User,
+            PassesNoScope = shared,
+        };
+    }
+
+    /// <summary>
+    /// The global bunfig.toml Bun reads globalDir and globalBinDir from: the one in
+    /// XDG_CONFIG_HOME when that is a full path, instead of the one in the profile. A project's
+    /// bunfig.toml does not set them.
+    /// </summary>
+    internal static string ActiveGlobalConfigFile(string profile, Func<string, string?> getEnvironmentVariable) =>
+        getEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg && Path.IsPathFullyQualified(xdg)
+            ? Path.Join(xdg, ".bunfig.toml")
+            : Path.Join(profile, ".bunfig.toml");
+
+    /// <summary>
+    /// Whether every global folder Bun may use is known to be the user's: the package and the
+    /// executable folders its environment names, and each globalDir and globalBinDir its
+    /// configuration files set. A setting whose value cannot be read (not a quoted string, or
+    /// written in a way this does not read), which is not a full path, or a file that cannot be
+    /// read, is not.
+    /// </summary>
+    internal static bool GlobalDirIsTheUsers(
+        string profile,
+        IEnumerable<string> configFiles,
+        Func<string, string?>? getEnvironmentVariable = null)
+    {
+        getEnvironmentVariable ??= Environment.GetEnvironmentVariable;
+        if (!LocalCommandShape.IsInUserProfile(Bun.GetGlobalPackagesDirectory(profile, getEnvironmentVariable))
+            || !LocalCommandShape.IsInUserProfile(Bun.GetGlobalBinDirectory(profile, getEnvironmentVariable)))
+            return false;
+
+        foreach (string file in configFiles)
+        {
+            string text;
+            try
+            {
+                if (!File.Exists(file))
+                    continue;
+                text = File.ReadAllText(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+
+            // A Unicode escape can spell either key, or a parent folder in a value, where the
+            // patterns below do not see it: a file that holds one is not read.
+            if (HasUnicodeEscape(text))
+                return false;
+
+            // Every mention of either key must be one read with its value: anything else (a
+            // multi-line string) leaves the folder unknown.
+            var read = new HashSet<int>();
+            foreach (Match setting in GlobalDirSetting().Matches(text))
+            {
+                read.Add(setting.Groups["key"].Index);
+                string? value = setting.Groups["basic"].Success
+                    ? DecodeBasicString(setting.Groups["basic"].Value)
+                    : setting.Groups["literal"].Success ? setting.Groups["literal"].Value : null;
+                if (value is { Length: > 1 } && value[0] == '~' && value[1] is '/' or '\\')
+                    value = Path.Join(profile, value[2..]);
+                if (value is null || !Path.IsPathFullyQualified(value) || !LocalCommandShape.IsInUserProfile(value))
+                    return false;
+            }
+            foreach (Match mention in GlobalDirMention().Matches(text))
+            {
+                if (!read.Contains(mention.Index))
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a TOML document holds a Unicode escape (backslash, then u or U) in a basic string,
+    /// single-line or multi-line, quoted keys included. Literal strings and comments hold no
+    /// escapes. A string left open counts as one, since what follows it cannot be read.
+    /// </summary>
+    internal static bool HasUnicodeEscape(string text)
+    {
+        int i = 0;
+        while (i < text.Length)
+        {
+            char c = text[i];
+            if (c == '#')
+            {
+                int end = text.IndexOf('\n', i);
+                i = end < 0 ? text.Length : end + 1;
+            }
+            else if (c == '\'')
+            {
+                string delimiter = string.CompareOrdinal(text, i, "'''", 0, 3) == 0 ? "'''" : "'";
+                int end = text.IndexOf(delimiter, i + delimiter.Length, StringComparison.Ordinal);
+                if (end < 0)
+                    return true;
+                i = end + delimiter.Length;
+            }
+            else if (c == '"')
+            {
+                bool multiLine = string.CompareOrdinal(text, i, "\"\"\"", 0, 3) == 0;
+                i += multiLine ? 3 : 1;
+                while (true)
+                {
+                    if (i >= text.Length || (!multiLine && text[i] == '\n'))
+                        return true;
+                    if (text[i] == '\\')
+                    {
+                        if (i + 1 < text.Length && text[i + 1] is 'u' or 'U')
+                            return true;
+                        i += 2;
+                    }
+                    else if (multiLine ? string.CompareOrdinal(text, i, "\"\"\"", 0, 3) == 0 : text[i] == '"')
+                    {
+                        i += multiLine ? 3 : 1;
+                        break;
+                    }
+                    else
+                    {
+                        i++;
+                    }
+                }
+            }
+            else
+            {
+                i++;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The value of a single-line TOML basic string, its escapes decoded, or null for an escape
+    /// this does not read (Unicode escapes are refused before).
+    /// </summary>
+    internal static string? DecodeBasicString(string escaped)
+    {
+        var decoded = new System.Text.StringBuilder(escaped.Length);
+        for (int i = 0; i < escaped.Length; i++)
+        {
+            if (escaped[i] != '\\')
+            {
+                decoded.Append(escaped[i]);
+                continue;
+            }
+            if (++i >= escaped.Length)
+                return null;
+            char? unescaped = escaped[i] switch
+            {
+                '\\' => '\\',
+                '"' => '"',
+                'b' => '\b',
+                't' => '\t',
+                'n' => '\n',
+                'f' => '\f',
+                'r' => '\r',
+                _ => null,
+            };
+            if (unescaped is null)
+                return null;
+            decoded.Append(unescaped.Value);
+        }
+        return decoded.ToString();
+    }
+
+    // install.globalDir and install.globalBinDir, bare or quoted, as a key under [install], a
+    // dotted key or an inline table. A value that is not a quoted string leaves both groups empty.
+    [GeneratedRegex("""(?<quote>["']?)(?<key>globalDir|globalBinDir)\k<quote>\s*=\s*(?:"(?<basic>(?:[^"\\]|\\.)*)"|'(?<literal>[^']*)')?""")]
+    private static partial Regex GlobalDirSetting();
+
+    [GeneratedRegex("globalDir|globalBinDir")]
+    private static partial Regex GlobalDirMention();
+
     public BunPkgOperationHelper(Bun manager) : base(manager) { }
 
     protected override IReadOnlyList<string> _getOperationParameters(IPackage package,

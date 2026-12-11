@@ -206,6 +206,24 @@ public sealed class ChocolateyManagerTests : IDisposable
     }
 
     [Fact]
+    public void UpFrontElevationFollowsTheRunRouteRatherThanTheSetting()
+    {
+        // An operation the Agent would not take runs here with delegation still on.
+        UseChocolateyRoot(CreateChocolateyRoot(withLib: true), _ => false);
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).Build();
+
+        Task.Run(() =>
+        {
+            OperationRoute.Begin().Value = false;
+            manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Update);
+        }).GetAwaiter().GetResult();
+
+        Assert.True(package.OverridenOptions.RunAsAdministrator);
+    }
+
+    [Fact]
     public void AnExplicitNoElevationOverrideIsKept()
     {
         bool probed = false;

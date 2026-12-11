@@ -255,6 +255,12 @@ public static class BrokerRequestBuilder
             ? null
             : MapScope(manager, package.OverridenOptions.Scope ?? options.InstallationScope);
 
+    /// <summary>The architecture a request carries for a UniGetUI architecture value, as <see cref="Build"/> maps it.</summary>
+    public static BrokerArchitecture? MapRequestArchitecture(string? architecture) => MapArchitecture(architecture);
+
+    /// <summary>The scope a request carries for a UniGetUI scope value, as <see cref="Build"/> maps it.</summary>
+    public static Scope? MapRequestScope(ManagerName manager, string? scope) => MapScope(manager, scope);
+
     private static Scope? MapScope(ManagerName manager, string? scope)
     {
         if (string.IsNullOrEmpty(scope))

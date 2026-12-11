@@ -6,6 +6,7 @@ using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
+using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Structs;
@@ -143,7 +144,7 @@ internal static class OperationHistoryActionService
                         return;
 
                     Launch(new UninstallPackageOperation(
-                        new Package(name, record.PackageId, InstalledVersion(record), source, manager),
+                        new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
                         LoadOptions(record)));
                     break;
                 }
@@ -168,13 +169,14 @@ internal static class OperationHistoryActionService
                         return;
 
                     var uninstallOp = new UninstallPackageOperation(
-                        new Package(name, record.PackageId, InstalledVersion(record), source, manager),
+                        new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
                         LoadOptions(record));
 
                     var installOptions = LoadOptions(record);
                     if (record.VersionBefore.Length > 0) installOptions.Version = record.VersionBefore;
+                    // At the scope the uninstall removed it from, which the saved options may not name.
                     var installOp = new InstallPackageOperation(
-                        new Package(name, record.PackageId, record.VersionBefore, source, manager),
+                        new Package(name, record.PackageId, record.VersionBefore, source, manager, RecordedScope(record)),
                         installOptions, req: uninstallOp);
 
                     AvaloniaOperationRegistry.Add(uninstallOp);
@@ -248,7 +250,17 @@ internal static class OperationHistoryActionService
     private static string DisplayName(OperationHistoryRecord record)
         => string.IsNullOrEmpty(record.PackageName) ? record.PackageId : record.PackageName;
 
-    // The version currently installed at record time (install/uninstall store it in VersionAfter/Before).
+    /// <summary>
+    /// The scope the recorded copy was installed at, so that a revert removes that copy and a
+    /// downgrade reinstalls it there.
+    /// </summary>
+    internal static OverridenInstallationOptions? RecordedScope(OperationHistoryRecord record) =>
+        string.IsNullOrEmpty(record.PackageScope) ? null : new(record.PackageScope);
+
+    // The version a revert removes is the recorded one, never another copy found installed now: a
+    // copy is not known to be the one the operation installed (an update made outside UniGetUI
+    // records nothing), so a revert that does not find the recorded version fails to match
+    // rather than removing it. (Install/uninstall store it in VersionAfter/Before.)
     private static string InstalledVersion(OperationHistoryRecord record)
         => record.VersionAfter.Length > 0 ? record.VersionAfter : record.VersionBefore;
 }

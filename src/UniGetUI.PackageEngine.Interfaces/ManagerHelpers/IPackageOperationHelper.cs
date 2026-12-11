@@ -100,5 +100,130 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// without touching the Python section keeps the interpreter the tool runs on.
         /// </summary>
         public PythonInterpreterOptions? GetLastUsedPythonOptions(IPackage package) => null;
+
+        /// <summary>
+        /// What the command this helper builds would select that differs from the package and
+        /// options as they stand: the identifier, version and scope it passes, and arguments it
+        /// adds on its own. A policy check of an operation that runs here is asked about this
+        /// command rather than about the package. Null when the command selects nothing else.
+        /// </summary>
+        public LocalCommandShape? DescribeLocalCommand(
+            IPackage package,
+            InstallOptions options,
+            OperationType operation
+        ) => null;
     }
+
+    /// <summary>What a locally built command selects; see <see cref="IPackageOperationHelper.DescribeLocalCommand"/>.</summary>
+    public sealed record LocalCommandShape
+    {
+        /// <summary>The identifier the command selects, when it is not the package's.</summary>
+        public string? PackageId { get; init; }
+
+        /// <summary>The version the command pins, when the helper picks one itself.</summary>
+        public string? Version { get; init; }
+
+        /// <summary>The scope the command passes (a <see cref="PackageScope"/> value), when it passes one.</summary>
+        public string? Scope { get; init; }
+
+        /// <summary>Whether the command passes neither a scope nor an architecture.</summary>
+        public bool DropsArchitectureAndScope { get; init; }
+
+        /// <summary>Whether the command passes no scope, leaving the package manager to choose one.</summary>
+        public bool PassesNoScope { get; init; }
+
+        /// <summary>Whether the command passes no architecture, leaving the package manager to choose one.</summary>
+        public bool PassesNoArchitecture { get; init; }
+
+        /// <summary>
+        /// The architectures the package manager may pick when the command passes none, as
+        /// <see cref="Architecture"/> values or "neutral". Null for x86, x64 and arm64.
+        /// </summary>
+        public IReadOnlyList<string>? ArchitecturesItMayPick { get; init; }
+
+        /// <summary>
+        /// The sources the command may take the package from, when it may take it from any
+        /// configured one rather than the one the package names: the policy is then asked about
+        /// each of them. Lists them from the package manager's own configuration, which can take
+        /// a while, so it is called only when the policy is asked, off the UI thread, and again
+        /// for every attempt, so that a source added since is asked about too. It throws when
+        /// that configuration cannot be read, rather than leaving a source out, and stops, with
+        /// any process it started, once the token is cancelled (the listing took too long).
+        /// </summary>
+        public Func<CancellationToken, IReadOnlyList<LocalCommandSource>>? AnySourceOf { get; init; }
+
+        /// <summary>Arguments the command adds on its own, beyond the custom ones in the options.</summary>
+        public IReadOnlyList<string> AddedArguments { get; init; } = [];
+
+        /// <summary>
+        /// Whether <paramref name="path"/> is known to be in the current user's profile folder:
+        /// inside it, and reached through no link (symbolic link or junction), the profile folder
+        /// itself included, since a link can lead to a folder every user shares.
+        /// </summary>
+        public static bool IsInUserProfile(string path) =>
+            IsInFolder(path, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+        /// <summary>
+        /// Whether <paramref name="path"/> is inside <paramref name="folder"/> and reached through
+        /// no link from <paramref name="folder"/> down. Components that do not exist yet hold no link.
+        /// A path with a parent-directory component is not known to be: normalizing it would drop
+        /// the link before it (<c>profile/link/..</c>), which the program given the path follows.
+        /// Nor is a relative one: the package manager resolves it against its own working folder,
+        /// not this process's.
+        /// </summary>
+        public static bool IsInFolder(string path, string folder)
+        {
+            if (folder.Length == 0 || path.Length == 0 || HasParentComponent(path) || !Path.IsPathFullyQualified(path))
+                return false;
+            try
+            {
+                string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+                StringComparison comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                    ? StringComparison.OrdinalIgnoreCase
+                    : StringComparison.Ordinal;
+                if (!full.Equals(root, comparison)
+                    && !full.StartsWith(root + Path.DirectorySeparatorChar, comparison)
+                    && !full.StartsWith(root + Path.AltDirectorySeparatorChar, comparison))
+                    return false;
+
+                for (string? current = full;
+                     current is not null && current.Length >= root.Length;
+                     current = Path.GetDirectoryName(current))
+                {
+                    if (IsLink(current))
+                        return false;
+                }
+                return true;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException
+                or PathTooLongException or IOException or UnauthorizedAccessException)
+            {
+                // A path that cannot be read is not known to be the user's.
+                return false;
+            }
+        }
+
+        private static bool HasParentComponent(string path) =>
+            path.Split(['/', '\\']).Any(component => component == "..");
+
+        private static bool IsLink(string path)
+        {
+            FileAttributes attributes;
+            try
+            {
+                attributes = File.GetAttributes(path);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return false;
+            }
+            // Cloud placeholders (OneDrive) are reparse points too, but no link.
+            return (attributes & FileAttributes.ReparsePoint) != 0
+                && new DirectoryInfo(path).LinkTarget is not null;
+        }
+    }
+
+    /// <summary>A source a package manager's command may take a package from, as its configuration names it.</summary>
+    public readonly record struct LocalCommandSource(string Name, string? Url);
 }

@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using UniGetUI.Core.Logging;
 using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Manager.Providers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 
 namespace UniGetUI.PackageEngine.Managers.PowerShellManager
@@ -13,8 +15,11 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
         public PowerShellSourceHelper(PowerShell manager)
             : base(manager) { }
 
+        // Redirected output otherwise uses the OEM code page, which garbles non-ASCII repository
+        // names, and the policy would be asked about a name the repository does not have.
         internal const string SourceListingCommand =
-            "$null = Get-Command Get-PSRepository -ErrorAction Stop; $Error.Clear();"
+            "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {};"
+            + " $null = Get-Command Get-PSRepository -ErrorAction Stop; $Error.Clear();"
             + " Get-PSRepository | Format-Table -Property Name,@{N='SourceLocation';E={If ($_.Uri) {$_.Uri.AbsoluteUri} Else {$_.SourceLocation}}}"
             + ManagerTable.UntruncatedTableTail
             + "; if ($Error.Count -gt 0) { [Console]::Error.WriteLine(($Error | Out-String)); exit 1 }";
@@ -59,7 +64,16 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             return ReturnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure;
         }
 
-        protected override IReadOnlyList<IManagerSource> GetSources_UnSafe()
+        protected override IReadOnlyList<IManagerSource> GetSources_UnSafe() => ReadSources(CancellationToken.None);
+
+        /// <summary>
+        /// The registered repositories, for the Agent's policy to be asked about each: read anew,
+        /// and stopped (with the process it runs) when <paramref name="cancellationToken"/> fires.
+        /// </summary>
+        internal IReadOnlyList<LocalCommandSource> ListConfiguredSources(CancellationToken cancellationToken) =>
+            [.. ReadSources(cancellationToken).Select(source => new LocalCommandSource(source.Name, source.Url?.OriginalString))];
+
+        private IReadOnlyList<IManagerSource> ReadSources(CancellationToken cancellationToken)
         {
             using Process p = new()
             {
@@ -85,6 +99,18 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
 
             Manager.PrepareProcessEnvironment(p.StartInfo.Environment);
             p.Start();
+            using CancellationTokenRegistration stop = cancellationToken.Register(() =>
+            {
+                try
+                {
+                    p.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or AggregateException)
+                {
+                    // It already exited, or cannot be stopped: the listing still fails as cancelled.
+                    Logger.Debug($"Could not stop the repository listing of {Manager.DisplayName}: {ex.Message}");
+                }
+            });
             Task<string> stderr = p.StandardError.ReadToEndAsync();
 
             string? line;
@@ -99,6 +125,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             logger.AddToStdErr(error);
             p.WaitForExit();
             logger.Close(p.ExitCode);
+            cancellationToken.ThrowIfCancellationRequested();
 
             if (p.ExitCode != 0)
                 throw new InvalidOperationException(

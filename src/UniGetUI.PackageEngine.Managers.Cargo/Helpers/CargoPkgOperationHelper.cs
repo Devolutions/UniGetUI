@@ -10,6 +10,41 @@ namespace UniGetUI.PackageEngine.Managers.CargoManager;
 internal sealed class CargoPkgOperationHelper(Cargo cargo)
     : BasePkgOperationHelper(cargo), IManagedPackageOperationHelper
 {
+    // Cargo pins the listed version when the options choose none. Every verb runs for the current
+    // user: user scope, the only one the Agent runs Cargo at. A root outside the user's profile
+    // (chosen, or configured through CARGO_INSTALL_ROOT or install.root), reached through a link,
+    // or that cannot be read, may be shared with every user: it is asked about at every scope.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        // Read once: the configuration may change between two reads.
+        bool usersRoot = RootIsTheUsers(options);
+        return new()
+        {
+            Version = operation is not OperationType.Uninstall && RequestedVersion(package, options, operation) is { Length: > 0 } version
+                ? version
+                : null,
+            Scope = usersRoot ? PackageScope.User : null,
+            PassesNoScope = !usersRoot,
+        };
+    }
+
+    private static bool RootIsTheUsers(InstallOptions options)
+    {
+        try
+        {
+            return LocalCommandShape.IsInUserProfile(CargoConfiguration.GetRoot(
+                options.CustomInstallLocation.Length > 0 ? options.CustomInstallLocation : null));
+        }
+        catch (Exception)
+        {
+            // A configuration that cannot be read names no root known to be the user's.
+            return false;
+        }
+    }
+
     internal static string RequestedVersion(IPackage package, InstallOptions options, OperationType operation) =>
         options.Version.Length > 0 ? options.Version
         : operation == OperationType.Update && package.IsUpgradable ? package.NewVersionString

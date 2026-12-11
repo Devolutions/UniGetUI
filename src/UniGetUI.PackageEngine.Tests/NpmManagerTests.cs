@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Managers.NpmManager;
@@ -620,6 +621,28 @@ public sealed class NpmManagerTests
     [InlineData(1, "{\"error\":{\"code\":\"ENOENT\",\"summary\":\"no such file or directory\"}}", true)]
     public void OnlyNpmsOwnNonzeroResultsAreSuccessfulListings(int exitCode, string output, bool failed)
     {
-        Assert.Equal(failed, Npm.IsListingFailure(exitCode, output));
+        Assert.Equal(failed, Npm.IsListingFailure(exitCode, output, PackageScope.Local));
+    }
+
+    // What `npm list --json --global` and `npm outdated --json --global` print, exiting 1, when
+    // the global prefix folder (%APPDATA%\npm on Windows) does not exist. A missing path inside
+    // its node_modules folder is still a failed listing.
+    [Theory]
+    [InlineData(@"C:\Users\user\AppData\Roaming\npm", PackageScope.Global, false)]
+    [InlineData(@"C:\Users\user\AppData\Roaming\npm", PackageScope.Local, true)]
+    [InlineData(@"C:\Users\user\AppData\Roaming\npm\node_modules\typescript", PackageScope.Global, true)]
+    public void MissingGlobalPrefixFolderIsAnEmptyGlobalListing(string path, string scope, bool failed)
+    {
+        string output = new JsonObject
+        {
+            ["error"] = new JsonObject
+            {
+                ["code"] = "ENOENT",
+                ["summary"] = $"ENOENT: no such file or directory, lstat '{path}'",
+                ["detail"] = "This is related to npm not being able to find a file.",
+            },
+        }.ToJsonString();
+
+        Assert.Equal(failed, Npm.IsListingFailure(1, output, scope));
     }
 }

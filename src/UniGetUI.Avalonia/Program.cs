@@ -23,6 +23,15 @@ sealed class Program
     [STAThread]
     public static void Main(string[] args)
     {
+#if WINDOWS
+        if (args.Length > 0 && args[0] == ElevatorTokenSwitchFallback.LauncherCommand)
+        {
+            Environment.ExitCode = ElevatorTokenSwitchFallback.RunEnvironmentLauncher(args[1..]);
+            return;
+        }
+
+        ElevatorTokenSwitchFallback.LauncherPath = CoreData.UniGetUIExecutableFile;
+#endif
 #if !WINDOWS
         // The root helper runs first, before anything that could log to a folder other users share.
         if (PkgHelperCommand.IsCommand(args))

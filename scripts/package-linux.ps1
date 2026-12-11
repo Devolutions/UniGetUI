@@ -224,6 +224,7 @@ try {
             "Maintainer: $Maintainer",
             "Installed-Size: $InstalledSizeKb",
             "Depends: libc6 (>= $GlibcVersion)",
+            "Recommends: zenity",
             "Homepage: $Url",
             "Description: $Description",
             "Priority: optional",
@@ -278,6 +279,7 @@ Release:    $Iteration
 Summary:    $Description
 License:    GPL-3.0-or-later
 URL:        $Url
+Recommends: zenity
 
 # The self-contained .NET runtime links against liblttng-ust.so.0, which was
 # renamed to .so.1 in newer distros (Fedora 38+). Exclude it so the package

@@ -1,6 +1,7 @@
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 
 namespace UniGetUI.PackageEngine.Tests.Infrastructure.Fakes;
@@ -61,6 +62,11 @@ public sealed class TestPackageOperationHelper(TestPackageManager manager)
         int returnCode,
         InstallOptions? options = null
     ) => FailureChangedPackageFactory(package, operation, processOutput, returnCode);
+
+    public Func<IPackage, OperationType, OperationStallPolicy?> StallPolicyFactory { get; set; } = (_, _) => null;
+
+    public override OperationStallPolicy? GetStallPolicy(IPackage package, OperationType operation) =>
+        StallPolicyFactory(package, operation);
 
     public Func<IPackage, InstallOptions, string?> ReinstallRefusalFactory { get; set; } =
         static (_, _) => null;

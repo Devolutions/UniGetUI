@@ -6,6 +6,7 @@ using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 
 namespace UniGetUI.PackageOperations;
 
@@ -16,6 +17,12 @@ public abstract class AbstractProcessOperation : AbstractOperation
 
     /// <summary>Exit code of the most recent process run, or null if it never completed a run.</summary>
     public int? LastReturnCode { get; private set; }
+
+    protected OperationStallPolicy? StalledOn { get; private set; }
+
+    private readonly Lock _stallLock = new();
+    private string? _lastOutputLine;
+    private long _lastOutputChange;
 
     protected AbstractProcessOperation(
         bool queue_enabled,
@@ -32,6 +39,12 @@ public abstract class AbstractProcessOperation : AbstractOperation
             DisposeProcess();
             ProcessKilled = false;
             LastReturnCode = null;
+            StalledOn = null;
+            lock (_stallLock)
+            {
+                _lastOutputLine = null;
+                _lastOutputChange = Environment.TickCount64;
+            }
             process = new();
             process.StartInfo.UseShellExecute = false;
             process.StartInfo.RedirectStandardOutput = true;
@@ -56,6 +69,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 if (line.Length < 6 || line.Contains("Waiting for another install..."))
                     lineType = LineType.ProgressIndicator;
 
+                NoteOutput(line);
                 Line(line, lineType);
             };
             PrepareProcessStartInfo();
@@ -133,6 +147,9 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (process.StartInfo.Arguments == "lol" && process.StartInfo.ArgumentList.Count is 0)
             throw new InvalidOperationException("StartInfo.Arguments has not been set");
 
+        PrepareProcessEnvironment();
+        PipedElevation? piped = ElevatorTokenSwitchFallback.ApplyPipedMode(process.StartInfo);
+
         Line("Executing process with StartInfo:", LineType.VerboseDetails);
         Line($" - FileName: \"{process.StartInfo.FileName.Trim()}\"", LineType.VerboseDetails);
         Line(
@@ -173,7 +190,6 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (process.StartInfo.FileName == CoreData.ElevatorPath)
             CoreTools.PrepareForegroundForElevation();
 
-        PrepareProcessEnvironment();
         _processOutput.Clear();
         Interlocked.Exchange(ref _recordedSudoLines, 0);
         process.Start();
@@ -184,12 +200,34 @@ public abstract class AbstractProcessOperation : AbstractOperation
             return OperationVeredict.Canceled;
         }
 
-        if (!Settings.Get(Settings.K.DisableNewProcessLineHandler))
+        using CancellationTokenSource stallWatch = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        Task stallWatcher = GetStallPolicy() is { } stallPolicy
+            ? WatchForStallAsync(process, stallPolicy, stallWatch.Token)
+            : Task.CompletedTask;
+
+        async Task StopWatchingForStallAsync()
         {
-            await process.StandardInput.WriteLineAsync("\r\n\r\n\r\n\r\n".AsMemory(), CancellationToken);
+            stallWatch.Cancel();
+            await stallWatcher.ConfigureAwait(false);
         }
 
-        process.StandardInput.Close();
+        try
+        {
+            if (piped is not null)
+                await piped.WriteHeaderAsync(process.StandardInput);
+
+            if (!Settings.Get(Settings.K.DisableNewProcessLineHandler))
+            {
+                await process.StandardInput.WriteLineAsync("\r\n\r\n\r\n\r\n".AsMemory(), CancellationToken);
+            }
+
+            process.StandardInput.Close();
+        }
+        catch (IOException ex)
+        {
+            Logger.Warn($"The process stopped reading its input early: {ex.Message}");
+            CloseInputAfterBrokenPipe();
+        }
         try
         {
             process.BeginErrorReadLine();
@@ -221,6 +259,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
 
                     string line = currentLine.ToString();
                     RecordProcessLine(line);
+                    NoteOutput(line);
                     Line(line, LineType.Information);
                     currentLine.Clear();
                 }
@@ -230,6 +269,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                         continue;
                     lastStringBeforeLF = currentLine.ToString();
                     RecordProcessLine(lastStringBeforeLF);
+                    NoteOutput(lastStringBeforeLF);
                     Line(lastStringBeforeLF, LineType.ProgressIndicator);
                     currentLine.Clear();
                 }
@@ -251,6 +291,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
             await WaitForProcessExitAsync().ConfigureAwait(false);
+            await StopWatchingForStallAsync().ConfigureAwait(false);
             return OperationVeredict.Canceled;
         }
 
@@ -261,9 +302,11 @@ public abstract class AbstractProcessOperation : AbstractOperation
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
             await WaitForProcessExitAsync().ConfigureAwait(false);
+            await StopWatchingForStallAsync().ConfigureAwait(false);
             return OperationVeredict.Canceled;
         }
 
+        await StopWatchingForStallAsync().ConfigureAwait(false);
         LastReturnCode = process.ExitCode;
         Line($"End Time: \"{DateTime.Now}\"", LineType.VerboseDetails);
         Line(
@@ -283,6 +326,20 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 output.Add(line.Item1);
         }
 
+        if (
+            piped is null
+            && ElevatorTokenSwitchFallback.RunsWindowsElevator(process.StartInfo)
+            && ElevatorTokenSwitchFallback.IsDenial(process.ExitCode, output)
+        )
+        {
+            ElevatorTokenSwitchFallback.RecordDenial();
+            Line(
+                CoreTools.Translate("The elevator could not switch the process token, retrying in piped mode"),
+                LineType.Information
+            );
+            return OperationVeredict.AutoRetry;
+        }
+
         return await GetProcessVeredict(process.ExitCode, output);
     }
 
@@ -292,6 +349,15 @@ public abstract class AbstractProcessOperation : AbstractOperation
         // attempt's exit code must not describe it.
         LastReturnCode = null;
         base.OnRunStarting();
+    }
+
+    private void CloseInputAfterBrokenPipe()
+    {
+        try
+        {
+            process.StandardInput.Close();
+        }
+        catch (IOException) { }
     }
 
     protected override void OnRunCompleted()
@@ -420,6 +486,55 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 ProcessKilled = true;
             }
         }
+        catch (InvalidOperationException) { }
+    }
+
+    protected virtual OperationStallPolicy? GetStallPolicy() => null;
+
+    private void NoteOutput(string line)
+    {
+        lock (_stallLock)
+        {
+            if (line == _lastOutputLine)
+                return;
+            _lastOutputLine = line;
+            _lastOutputChange = Environment.TickCount64;
+        }
+    }
+
+    private async Task WatchForStallAsync(Process target, OperationStallPolicy policy, CancellationToken token)
+    {
+        TimeSpan interval = TimeSpan.FromTicks(
+            Math.Clamp(policy.Timeout.Ticks / 10, TimeSpan.FromMilliseconds(50).Ticks, TimeSpan.FromSeconds(5).Ticks)
+        );
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(interval, token).ConfigureAwait(false);
+                if (target.HasExited)
+                    return;
+
+                string? waitingLine;
+                lock (_stallLock)
+                {
+                    waitingLine = _lastOutputLine;
+                    if (
+                        waitingLine is null
+                        || Environment.TickCount64 - _lastOutputChange < policy.Timeout.TotalMilliseconds
+                        || !policy.IsWaitingLine(waitingLine)
+                    )
+                        continue;
+                    StalledOn = policy;
+                }
+
+                Logger.Warn($"The process printed \"{waitingLine}\" for {policy.Timeout} without any other output, so it is being stopped");
+                Line($"No progress for {policy.Timeout} while waiting at \"{waitingLine}\": stopping the process", LineType.VerboseDetails);
+                KillProcessTree(target);
+                return;
+            }
+        }
+        catch (OperationCanceledException) { }
         catch (InvalidOperationException) { }
     }
 

@@ -189,6 +189,8 @@ public abstract class BasePkgOperationHelper : IPackageOperationHelper
         InstallOptions? options = null
     ) => false;
 
+    public virtual OperationStallPolicy? GetStallPolicy(IPackage package, OperationType operation) => null;
+
     public virtual string? GetReinstallRefusal(IPackage package, InstallOptions options) => null;
 
     public virtual bool UpdateWasRefusedByPublisher(IReadOnlyList<string> processOutput, int returnCode) =>

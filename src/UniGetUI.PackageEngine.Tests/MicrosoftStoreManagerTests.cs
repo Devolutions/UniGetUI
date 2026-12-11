@@ -345,10 +345,10 @@ public sealed class MicrosoftStoreManagerTests
         {
             OperationStallPolicy? policy = manager.OperationHelper.GetStallPolicy(pkg, operation);
             Assert.NotNull(policy);
-            Assert.Equal(TimeSpan.FromMinutes(5), policy.Timeout);
+            Assert.Equal(TimeSpan.FromMinutes(2), policy.Timeout);
             Assert.True(policy.IsWaitingLine("Ready to Download: 0%"));
             Assert.Contains("VP9 Video Extensions", policy.Explanation);
-            Assert.Contains("5 minutes", policy.Explanation);
+            Assert.Contains("2 minutes", policy.Explanation);
         }
 
         Assert.Null(manager.OperationHelper.GetStallPolicy(pkg, OperationType.Uninstall));

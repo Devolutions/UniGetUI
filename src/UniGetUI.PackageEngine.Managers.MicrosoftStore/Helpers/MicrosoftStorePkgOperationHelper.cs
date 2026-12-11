@@ -125,7 +125,7 @@ internal sealed class MicrosoftStorePkgOperationHelper : BasePkgOperationHelper,
         return null;
     }
 
-    internal static TimeSpan StallTimeout = TimeSpan.FromMinutes(5);
+    internal static TimeSpan StallTimeout = TimeSpan.FromMinutes(2);
 
     public override OperationStallPolicy? GetStallPolicy(IPackage package, OperationType operation) =>
         operation is OperationType.Uninstall

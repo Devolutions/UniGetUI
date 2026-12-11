@@ -3039,6 +3039,29 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task AnMsixPackageInUseTellsTheUserToCloseTheProgramUsingIt()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var manager = CreateFailingEchoManager("Installation", "error:", "modifies", "are", "in", "use.", "(0x80073D02)");
+        InitializeLoaders();
+        using var operation = new UpdatePackageOperation(
+            new PackageBuilder().WithManager(manager).WithId("Microsoft.WindowsNotepad_8wekyb3d8bbwe").WithName("Windows Notepad").Build(),
+            new InstallOptions(),
+            IgnoreParallelInstalls: true
+        );
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(OperationStatus.Failed, operation.Status);
+        Assert.Equal(
+            "A file of Windows Notepad is in use by another program. Close any program that may be using it, then try again",
+            operation.Metadata.FailureMessage
+        );
+    }
+
+    [Fact]
     public async Task AFailureWithoutAFileInUseKeepsTheGenericFailureMessage()
     {
         if (!OperatingSystem.IsWindows())

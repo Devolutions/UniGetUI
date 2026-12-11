@@ -441,7 +441,8 @@ internal static partial class MicrosoftStoreOutput
                 continue;
 
             if (
-                line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
+                IsErrorLine(line)
+                || line.StartsWith("Product not found", StringComparison.OrdinalIgnoreCase)
                 || line.StartsWith("Unknown parameter", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("No product found", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("No matches found", StringComparison.OrdinalIgnoreCase)
@@ -452,7 +453,6 @@ internal static partial class MicrosoftStoreOutput
                 || line.Contains("Access is denied", StringComparison.OrdinalIgnoreCase)
                 || line.Contains("Access denied", StringComparison.OrdinalIgnoreCase)
                 || IsPurchaseRequiredLine(line)
-                || line.Contains('\u274C') // ❌
             )
             {
                 return OperationVeredict.Failure;
@@ -460,6 +460,34 @@ internal static partial class MicrosoftStoreOutput
         }
 
         return OperationVeredict.Success;
+    }
+
+    internal static bool IsErrorLine(string line) =>
+        line.StartsWith("Error:", StringComparison.OrdinalIgnoreCase)
+        || line.StartsWith("Error executing command", StringComparison.OrdinalIgnoreCase)
+        || line.StartsWith("Installation error:", StringComparison.OrdinalIgnoreCase)
+        || line.Contains('❌');
+
+    internal static string? FindErrorMessage(IEnumerable<string> lines)
+    {
+        string? message = null;
+        foreach (string rawLine in lines)
+        {
+            string line = StripAnsi(rawLine).Trim();
+            if (message is null)
+            {
+                if (IsErrorLine(line))
+                    message = line;
+                continue;
+            }
+
+            if (line.Length == 0 || IsErrorLine(line))
+                break;
+
+            message += " " + line;
+        }
+
+        return message;
     }
 
     internal static bool MentionsPurchaseRequired(IReadOnlyList<string> processOutput) =>

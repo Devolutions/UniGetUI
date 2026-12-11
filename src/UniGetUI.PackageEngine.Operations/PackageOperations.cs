@@ -1286,19 +1286,14 @@ namespace UniGetUI.PackageEngine.Operations
             return $"{Environment.UserDomainName}\\{Environment.UserName}";
         }
 
+        protected sealed override OperationStallPolicy? GetStallPolicy() =>
+            Package.Manager.OperationHelper.GetStallPolicy(Package, CommandRole);
+
         protected sealed override Task<OperationVeredict> GetProcessVeredict(
             int ReturnCode,
             List<string> Output
         )
         {
-            var veredict = Package.Manager.OperationHelper.GetResult(
-                Package,
-                CommandRole,
-                Output,
-                ReturnCode,
-                Options
-            );
-
             FailedBecauseApplicationRunning = false;
             LockingProcesses = [];
             _failedBecauseFileInUse = false;
@@ -1306,6 +1301,21 @@ namespace UniGetUI.PackageEngine.Operations
             FailureChangedPackage = false;
             WaitsForWindowsInstallerBeforeNextAttempt = false;
             FailedBecauseWindowsInstallerBusy = false;
+
+            if (StalledOn is { } stall)
+            {
+                Metadata.FailureTitle = _genericFailureTitle;
+                Metadata.FailureMessage = stall.Explanation;
+                return Task.FromResult(OperationVeredict.Failure);
+            }
+
+            var veredict = Package.Manager.OperationHelper.GetResult(
+                Package,
+                CommandRole,
+                Output,
+                ReturnCode,
+                Options
+            );
 #if WINDOWS
             if (Package.Manager is WinGet winget && winget.ReportedWindowsInstallerBusy(Output, ReturnCode))
             {

@@ -5,6 +5,7 @@ using UniGetUI.Core.Logging;
 using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 
 namespace UniGetUI.PackageOperations;
 
@@ -15,6 +16,12 @@ public abstract class AbstractProcessOperation : AbstractOperation
 
     /// <summary>Exit code of the most recent process run, or null if it never completed a run.</summary>
     public int? LastReturnCode { get; private set; }
+
+    protected OperationStallPolicy? StalledOn { get; private set; }
+
+    private readonly Lock _stallLock = new();
+    private string? _lastOutputLine;
+    private long _lastOutputChange;
 
     protected AbstractProcessOperation(
         bool queue_enabled,
@@ -31,6 +38,12 @@ public abstract class AbstractProcessOperation : AbstractOperation
             DisposeProcess();
             ProcessKilled = false;
             LastReturnCode = null;
+            StalledOn = null;
+            lock (_stallLock)
+            {
+                _lastOutputLine = null;
+                _lastOutputChange = Environment.TickCount64;
+            }
             process = new();
             process.StartInfo.UseShellExecute = false;
             process.StartInfo.RedirectStandardOutput = true;
@@ -54,6 +67,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 if (line.Length < 6 || line.Contains("Waiting for another install..."))
                     lineType = LineType.ProgressIndicator;
 
+                NoteOutput(line);
                 Line(line, lineType);
             };
             PrepareProcessStartInfo();
@@ -169,6 +183,10 @@ public abstract class AbstractProcessOperation : AbstractOperation
             return OperationVeredict.Canceled;
         }
 
+        using CancellationTokenSource stallWatch = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        if (GetStallPolicy() is { } stallPolicy)
+            _ = WatchForStallAsync(process, stallPolicy, stallWatch.Token);
+
         try
         {
             if (piped is not null)
@@ -216,6 +234,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     }
 
                     string line = currentLine.ToString();
+                    NoteOutput(line);
                     Line(line, LineType.Information);
                     currentLine.Clear();
                 }
@@ -224,6 +243,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     if (currentLine.Length == 0)
                         continue;
                     lastStringBeforeLF = currentLine.ToString();
+                    NoteOutput(lastStringBeforeLF);
                     Line(lastStringBeforeLF, LineType.ProgressIndicator);
                     currentLine.Clear();
                 }
@@ -249,6 +269,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
             return OperationVeredict.Canceled;
         }
 
+        stallWatch.Cancel();
         LastReturnCode = process.ExitCode;
         Line($"End Time: \"{DateTime.Now}\"", LineType.VerboseDetails);
         Line(
@@ -352,6 +373,53 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 ProcessKilled = true;
             }
         }
+        catch (InvalidOperationException) { }
+    }
+
+    protected virtual OperationStallPolicy? GetStallPolicy() => null;
+
+    private void NoteOutput(string line)
+    {
+        lock (_stallLock)
+        {
+            if (line == _lastOutputLine)
+                return;
+            _lastOutputLine = line;
+            _lastOutputChange = Environment.TickCount64;
+        }
+    }
+
+    private async Task WatchForStallAsync(Process target, OperationStallPolicy policy, CancellationToken token)
+    {
+        TimeSpan interval = TimeSpan.FromTicks(
+            Math.Clamp(policy.Timeout.Ticks / 10, TimeSpan.FromMilliseconds(50).Ticks, TimeSpan.FromSeconds(5).Ticks)
+        );
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(interval, token).ConfigureAwait(false);
+                if (target.HasExited)
+                    return;
+
+                string? waitingLine;
+                long idle;
+                lock (_stallLock)
+                {
+                    waitingLine = _lastOutputLine;
+                    idle = Environment.TickCount64 - _lastOutputChange;
+                }
+                if (waitingLine is null || idle < policy.Timeout.TotalMilliseconds || !policy.IsWaitingLine(waitingLine))
+                    continue;
+
+                StalledOn = policy;
+                Logger.Warn($"The process printed \"{waitingLine}\" for {policy.Timeout} without any other output, so it is being stopped");
+                Line($"No progress for {policy.Timeout} while waiting at \"{waitingLine}\": stopping the process", LineType.VerboseDetails);
+                KillProcessTree(target);
+                return;
+            }
+        }
+        catch (OperationCanceledException) { }
         catch (InvalidOperationException) { }
     }
 

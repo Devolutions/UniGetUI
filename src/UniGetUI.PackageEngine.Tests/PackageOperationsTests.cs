@@ -2908,6 +2908,113 @@ public sealed class PackageOperationsTests
             .Build();
     }
 
+    private static TestPackageManager CreatePowerShellManager(
+        string script,
+        Func<string, bool> isWaitingLine,
+        TimeSpan stallTimeout,
+        Action onResult
+    )
+    {
+        return new PackageManagerBuilder()
+            .WithName($"StallingManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+                manager.ExecutableArguments = "-NoProfile -NonInteractive -Command";
+            })
+            .ConfigureOperation(helper =>
+            {
+                helper.ParametersFactory = (_, _, _) => [script];
+                helper.ResultFactory = (_, _, _, _) =>
+                {
+                    onResult();
+                    return OperationVeredict.Success;
+                };
+                helper.StallPolicyFactory = (package, _) =>
+                    new OperationStallPolicy(stallTimeout, isWaitingLine, $"{package.Name} is waiting for you");
+            })
+            .Build();
+    }
+
+    [Fact]
+    public async Task AProcessStuckOnAWaitingLineIsStoppedAndExplained()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        int results = 0;
+        var manager = CreatePowerShellManager(
+            "while ($true) { 'Ready to Download: 0%'; Start-Sleep -Milliseconds 100 }",
+            line => line.StartsWith("Ready to Download", StringComparison.Ordinal),
+            TimeSpan.FromSeconds(1),
+            () => results++
+        );
+        InitializeLoaders();
+        using var operation = new UpdatePackageOperation(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Stuck").WithName("Contoso Stuck").Build(),
+            new InstallOptions(),
+            IgnoreParallelInstalls: true
+        );
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Failed, operation.Status);
+        Assert.Equal("Contoso Stuck is waiting for you", operation.Metadata.FailureMessage);
+        Assert.Equal(0, results);
+    }
+
+    [Fact]
+    public async Task AProcessWhoseOutputKeepsChangingIsNotStopped()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        int results = 0;
+        var manager = CreatePowerShellManager(
+            "foreach ($i in 1..25) { 'Downloading: ' + $i + '%'; Start-Sleep -Milliseconds 100 }",
+            _ => true,
+            TimeSpan.FromMilliseconds(800),
+            () => results++
+        );
+        InitializeLoaders();
+        using var operation = new UpdatePackageOperation(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Busy").WithName("Contoso Busy").Build(),
+            new InstallOptions(),
+            IgnoreParallelInstalls: true
+        );
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Succeeded, operation.Status);
+        Assert.Equal(1, results);
+    }
+
+    [Fact]
+    public async Task AProcessQuietAfterALineThatIsNotWaitingIsNotStopped()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        int results = 0;
+        var manager = CreatePowerShellManager(
+            "'Installing: 50%'; Start-Sleep -Seconds 2",
+            line => line.StartsWith("Ready to Download", StringComparison.Ordinal),
+            TimeSpan.FromMilliseconds(500),
+            () => results++
+        );
+        InitializeLoaders();
+        using var operation = new UpdatePackageOperation(
+            new PackageBuilder().WithManager(manager).WithId("Contoso.Quiet").WithName("Contoso Quiet").Build(),
+            new InstallOptions(),
+            IgnoreParallelInstalls: true
+        );
+
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.Equal(OperationStatus.Succeeded, operation.Status);
+        Assert.Equal(1, results);
+    }
+
     [Fact]
     public async Task AFailureCausedByAFileInUseTellsTheUserToCloseTheProgramUsingIt()
     {

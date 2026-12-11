@@ -168,8 +168,10 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             var (_found, _path) = GetExecutableFile();
             found = _found;
             path = _path;
-            callArguments = " -NoProfile -Command";
+            callArguments = CallArguments;
         }
+
+        internal const string CallArguments = " -NoProfile -ExecutionPolicy Bypass -Command";
 
         public override void PrepareProcessEnvironment(IDictionary<string, string?> environment)
         {

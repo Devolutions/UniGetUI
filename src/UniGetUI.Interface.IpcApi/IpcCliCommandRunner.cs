@@ -443,9 +443,13 @@ public static class IpcCliCommandRunner
                 "get-updates" => await WriteWrappedJsonAsync(
                     output,
                     "updates",
-                    await client.ListUpgradablePackagesAsync(
-                        GetOptionalArgument(args, "--manager")
-                    )
+                    GetFlagArgument(args, "--refresh")
+                        ? await client.RefreshUpgradablePackagesAsync(
+                            GetOptionalArgument(args, "--manager")
+                        )
+                        : await client.ListUpgradablePackagesAsync(
+                            GetOptionalArgument(args, "--manager")
+                        )
                 ),
                 "list-installed" => await WriteWrappedJsonAsync(
                     output,
@@ -857,6 +861,30 @@ public static class IpcCliCommandRunner
         }
 
         return arguments[index + 1].Trim('"').Trim('\'');
+    }
+
+    internal static bool GetFlagArgument(IReadOnlyList<string> arguments, string argumentName)
+    {
+        int index = arguments.ToList().IndexOf(argumentName);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        if (index + 1 >= arguments.Count || arguments[index + 1].StartsWith("--", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        string value = arguments[index + 1].Trim('"').Trim('\'');
+        if (bool.TryParse(value, out bool result))
+        {
+            return result;
+        }
+
+        throw new InvalidOperationException(
+            $"The value supplied to {argumentName} must be true or false."
+        );
     }
 
     private static int? GetOptionalIntArgument(

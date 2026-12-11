@@ -1040,6 +1040,23 @@ public sealed class IpcClient : IDisposable
         ) ?? [];
     }
 
+    public async Task<IReadOnlyList<IpcPackageInfo>> RefreshUpgradablePackagesAsync(
+        string? managerName = null
+    )
+    {
+        Dictionary<string, string>? parameters = null;
+        if (!string.IsNullOrWhiteSpace(managerName))
+        {
+            parameters = new Dictionary<string, string> { ["manager"] = managerName };
+        }
+
+        return await ReadAuthenticatedJsonAsync<IReadOnlyList<IpcPackageInfo>>(
+            HttpMethod.Post,
+            IpcHttpRoutes.Path("/packages/updates/refresh"),
+            parameters
+        ) ?? [];
+    }
+
     public async Task<IpcPackageDetailsInfo?> GetPackageDetailsAsync(
         IpcPackageActionRequest request
     )
@@ -1581,6 +1598,11 @@ public sealed class IpcClient : IDisposable
         if (IpcHttpRoutes.Matches(relativePath, "/status"))
         {
             return TimeSpan.FromSeconds(5);
+        }
+
+        if (IpcHttpRoutes.Matches(relativePath, "/packages/updates/refresh"))
+        {
+            return TimeSpan.FromMinutes(30);
         }
 
         if (IpcHttpRoutes.StartsWith(relativePath, "/packages/"))

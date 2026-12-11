@@ -179,6 +179,7 @@ Core commands:
   backup github logout
   bundle get|reset|import|export|add|remove|install
   package search|details|versions|installed|updates|install|download|reinstall|repair|update|uninstall|show
+  package updates [--manager <id>] [--refresh]
   package ignored list|add|remove
   package update-all [--manager <id>] [--wait true|false] [--timeout <seconds>]
   package update-manager --manager <id> [--wait true|false] [--timeout <seconds>]

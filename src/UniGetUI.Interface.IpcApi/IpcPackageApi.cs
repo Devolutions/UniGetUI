@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine;
@@ -192,15 +193,34 @@ public static class IpcPackageApi
             .ToArray();
     }
 
-    public static IReadOnlyList<IpcPackageInfo> ListUpgradablePackages(string? managerName = null)
+    public static IReadOnlyList<IpcPackageInfo> ListUpgradablePackages(string? managerName = null) =>
+        ListUpgradablePackages(managerName, listingOnly: false);
+
+    private static IReadOnlyList<IpcPackageInfo> ListUpgradablePackages(
+        string? managerName,
+        bool listingOnly
+    )
     {
         var pendingRestartKeys = PendingRebootStore.GetPendingKeys();
-        return GetUpgradablePackagesSnapshot(managerName)
+        return GetUpgradablePackagesSnapshot(managerName, listingOnly)
             .DistinctBy(GetPackageIdentity)
             .Select(package => ToIpcPackageInfo(package, pendingRestartKeys))
             .OrderBy(package => package.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(package => package.Id, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+    }
+
+    public static async Task<IReadOnlyList<IpcPackageInfo>> RefreshUpgradablePackagesAsync(
+        string? managerName = null
+    )
+    {
+        if (UpgradablePackagesLoader.Instance is { } loader)
+        {
+            await loader.WaitForCurrentLoadAsync();
+            await loader.ReloadPackagesListingOnly();
+        }
+
+        return ListUpgradablePackages(managerName, listingOnly: true);
     }
 
     public static Task<IpcPackageOperationResult> InstallPackageAsync(
@@ -1076,19 +1096,86 @@ public static class IpcPackageApi
         await loader.ReloadPackages();
     }
 
-    private static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(string? managerName)
-    {
-        var loaderPackages = GetLoaderPackages(
+    private static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(
+        string? managerName,
+        bool listingOnly = false
+    ) =>
+        GetUpgradablePackagesSnapshot(
             UpgradablePackagesLoader.Instance,
             managerName,
-            loader => loader.ReloadPackages()
+            GetManagers,
+            listingOnly
         );
+
+    internal static IReadOnlyList<IPackage> GetUpgradablePackagesSnapshot(
+        AbstractPackageLoader? loader,
+        string? managerName,
+        Func<string?, IReadOnlyList<IPackageManager>> getManagers,
+        bool listingOnly = false
+    )
+    {
+        Func<AbstractPackageLoader, Task> reload = listingOnly
+            ? loader => loader.ReloadPackagesListingOnly()
+            : loader => loader.ReloadPackages();
+        long generation = loader?.LoadGeneration ?? 0;
+        var loaderPackages = GetLoaderPackages(loader, managerName, reload);
+        for (
+            int attempt = 0;
+            attempt < 3
+                && loaderPackages.Count == 0
+                && loader is not null
+                && (loader.IsLoading || loader.LoadGeneration != generation);
+            attempt++
+        )
+        {
+            generation = loader.LoadGeneration;
+            loaderPackages = GetLoaderPackages(loader, managerName, reload);
+        }
+
         if (loaderPackages.Count > 0)
         {
             return loaderPackages;
         }
 
-        return GetManagers(managerName).SelectMany(manager => manager.GetAvailableUpdates()).ToArray();
+        var missing = ManagersMissingFromLastScan(loader?.LastCompletedScan, getManagers(managerName));
+        using (listingOnly ? PackageListingScope.EnterListingOnly() : null)
+        {
+            return missing.SelectMany(manager => manager.GetAvailableUpdates()).ToArray();
+        }
+    }
+
+    internal static IReadOnlyList<IPackageManager> ManagersMissingFromLastScan(
+        CompletedPackageScan? scan,
+        IReadOnlyList<IPackageManager> managers
+    )
+    {
+        if (scan is null)
+        {
+            return managers;
+        }
+
+        return managers
+            .Where(manager =>
+                (
+                    !scan.SucceededManagers.Contains(manager)
+                    && scan.FailedManagers?.ContainsKey(manager) != true
+                )
+                || (
+                    ReinitializedAtLoadGeneration.TryGetValue(manager, out long reinitialized)
+                    && scan.StartGeneration <= reinitialized
+                )
+            )
+            .ToArray();
+    }
+
+    private static readonly ConcurrentDictionary<IPackageManager, long> ReinitializedAtLoadGeneration = new();
+
+    internal static void ForgetLastScanOf(IPackageManager manager)
+    {
+        if (UpgradablePackagesLoader.Instance is { } loader)
+        {
+            ReinitializedAtLoadGeneration[manager] = loader.LoadGeneration;
+        }
     }
 
     private static IReadOnlyList<IPackage> GetLoaderPackages(

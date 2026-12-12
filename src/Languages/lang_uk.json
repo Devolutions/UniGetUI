@@ -584,7 +584,7 @@
   "Warn me when the installer URL host changes between the installed version and the new version (WinGet only)": "Попереджати мене, коли хост URL-адреси інсталятора змінюється між встановленою версією та новою версією (лише WinGet)",
   "Change how UniGetUI handles install, update and uninstall operations.": "Змінити як UniGetUI керує операціями встановлення, оновлення й видалення.",
   "Navigation": "Навігація",
-  "Check for UniGetUI updates": "Перевіряти наявність оновлень UniGetUI",
+  "Check for UniGetUI updates": "Перевірити наявність оновлень UniGetUI",
   "Quit UniGetUI": "Вийти з UniGetUI",
   "Filters": "Фільтри",
   "Sources": "Джерела",

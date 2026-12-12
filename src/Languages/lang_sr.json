@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Поново покушај након следећег поновног покретања",
   "Don't retry after the restart": "Немој поново покушавати након поновног покретања",
   "Alternatively, you can install {0} manually:": "Алтернативно, можете ручно да инсталирате {0}:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Преузмите PackageManagement {0} и PowerShellGet {1} из PowerShell Gallery и распакујте их у {2}, као што је описано овде:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Преузмите PackageManagement {0} и PowerShellGet {1} из PowerShell Gallery и распакујте их у {2}, као што је описано овде:",
+  "The elevator could not switch the process token, retrying in piped mode": "UniGetUI Elevator није могао да промени токен процеса; поново покушава у режиму комуникације преко цеви",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store није остварио напредак са пакетом {package} већ {minutes} минута и можда чека на тебе. Отвори апликацију Microsoft Store и доврши поступак на страници „Библиотека“"
 }

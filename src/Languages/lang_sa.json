@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "अग्रिमपुनरारम्भानन्तरं पुनः प्रयतताम्",
   "Don't retry after the restart": "पुनरारम्भानन्तरं पुनः मा प्रयतताम्",
   "Alternatively, you can install {0} manually:": "अथवा, भवान् {0} स्वहस्तेन स्थापयितुं शक्नोति:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery तः PackageManagement {0} तथा PowerShellGet {1} अवतारयतु, अत्र वर्णितरीत्या तानि {2} मध्ये उद्धरतु:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery तः PackageManagement {0} तथा PowerShellGet {1} अवतारयतु, अत्र वर्णितरीत्या तानि {2} मध्ये उद्धरतु:",
+  "The elevator could not switch the process token, retrying in piped mode": "elevator इत्ययं process token परिवर्तयितुं न अशक्नोत्; piped mode मध्ये पुनः प्रयतते",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store इत्यनेन {package} इत्यस्य विषये {minutes} निमेषेभ्यः प्रगतिः न कृता, तथा च भवतः प्रतीक्षां कुर्वन् स्यात्। Microsoft Store app उद्घाट्य तस्य Library पृष्ठे कार्यं समापयतु।"
 }

@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Reîncearcă după următoarea repornire",
   "Don't retry after the restart": "Nu reîncerca după repornire",
   "Alternatively, you can install {0} manually:": "Alternativ, poți instala {0} manual:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Descarcă PackageManagement {0} și PowerShellGet {1} din PowerShell Gallery și extrage-le în {2}, după cum este descris aici:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Descarcă PackageManagement {0} și PowerShellGet {1} din PowerShell Gallery și extrage-le în {2}, după cum este descris aici:",
+  "The elevator could not switch the process token, retrying in piped mode": "Elevatorul nu a putut schimba tokenul procesului; se reîncearcă în modul piped",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store nu a înregistrat niciun progres pentru {package} timp de {minutes} minute și este posibil să aștepte o acțiune din partea ta. Deschide aplicația Microsoft Store și finalizează operațiunea din pagina Bibliotecă."
 }

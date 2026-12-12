@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "ಮುಂದಿನ ಮರುಪ್ರಾರಂಭದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ",
   "Don't retry after the restart": "ಮರುಪ್ರಾರಂಭದ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಬೇಡಿ",
   "Alternatively, you can install {0} manually:": "ಪರ್ಯಾಯವಾಗಿ, ನೀವು {0} ಅನ್ನು ಕೈಯಾರೆ ಸ್ಥಾಪಿಸಬಹುದು:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery ನಿಂದ PackageManagement {0} ಮತ್ತು PowerShellGet {1} ಅನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ, ಇಲ್ಲಿ ವಿವರಿಸಿದಂತೆ ಅವುಗಳನ್ನು {2} ಗೆ ಹೊರತೆಗೆಯಿರಿ:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery ನಿಂದ PackageManagement {0} ಮತ್ತು PowerShellGet {1} ಅನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ, ಇಲ್ಲಿ ವಿವರಿಸಿದಂತೆ ಅವುಗಳನ್ನು {2} ಗೆ ಹೊರತೆಗೆಯಿರಿ:",
+  "The elevator could not switch the process token, retrying in piped mode": "Elevator ಗೆ process token ಬದಲಾಯಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ; piped mode ನಲ್ಲಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಲಾಗುತ್ತಿದೆ",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "{minutes} ನಿಮಿಷಗಳಿಂದ Microsoft Store ನಲ್ಲಿ {package} ಕುರಿತು ಯಾವುದೇ ಪ್ರಗತಿ ಆಗಿಲ್ಲ ಮತ್ತು ಅದು ನಿಮ್ಮನ್ನು ಕಾಯುತ್ತಿರಬಹುದು. Microsoft Store app ತೆರೆಯಿರಿ ಮತ್ತು ಅದರ Library ಪುಟದಿಂದ ಪ್ರಕ್ರಿಯೆಯನ್ನು ಪೂರ್ಣಗೊಳಿಸಿ"
 }

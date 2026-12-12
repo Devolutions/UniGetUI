@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "נסה שוב לאחר ההפעלה מחדש הבאה",
   "Don't retry after the restart": "אל תנסה שוב לאחר ההפעלה מחדש",
   "Alternatively, you can install {0} manually:": "לחלופין, ניתן להתקין את {0} באופן ידני:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "הורד את PackageManagement {0} ואת PowerShellGet {1} מ-PowerShell Gallery וחלץ אותם אל {2}, כפי שמתואר כאן:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "הורד את PackageManagement {0} ואת PowerShellGet {1} מ-PowerShell Gallery וחלץ אותם אל {2}, כפי שמתואר כאן:",
+  "The elevator could not switch the process token, retrying in piped mode": "כלי ההרשאות המוגברות לא הצליח להחליף את אסימון התהליך, מנסה שוב במצב צינור",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store לא התקדמה עם {package} במשך {minutes} דקות, וייתכן שהיא ממתינה לפעולתך. פתח את אפליקציית Microsoft Store והשלם את הפעולה בדף הספרייה שלה"
 }

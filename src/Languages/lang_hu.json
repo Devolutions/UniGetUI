@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Újrapróbálás a következő újraindítás után",
   "Don't retry after the restart": "Ne próbálja újra az újraindítás után",
   "Alternatively, you can install {0} manually:": "Másik lehetőségként manuálisan is telepítheti a(z) {0} csomagot:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Töltse le a PackageManagement {0} és a PowerShellGet {1} csomagokat a PowerShell Gallery webhelyéről, majd az itt leírtak szerint csomagolja ki őket a következő helyre: {2}:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Töltse le a PackageManagement {0} és a PowerShellGet {1} csomagokat a PowerShell Gallery webhelyéről, majd az itt leírtak szerint csomagolja ki őket a következő helyre: {2}:",
+  "The elevator could not switch the process token, retrying in piped mode": "Az emelési segédprogram nem tudta átváltani a folyamat tokenjét; újrapróbálkozás csővezetékes módban",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "A Microsoft Store {minutes} perce nem halad a(z) {package} csomaggal, és lehet, hogy Önre vár. Nyissa meg a Microsoft Store alkalmazást, és fejezze be a műveletet a Könyvtár oldalon."
 }

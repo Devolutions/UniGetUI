@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "ลองอีกครั้งหลังรีสตาร์ทครั้งถัดไป",
   "Don't retry after the restart": "ไม่ต้องลองอีกครั้งหลังรีสตาร์ท",
   "Alternatively, you can install {0} manually:": "หรืออีกทางหนึ่ง คุณสามารถติดตั้ง {0} ด้วยตนเอง:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "ดาวน์โหลด PackageManagement {0} และ PowerShellGet {1} จาก PowerShell Gallery แล้วแตกไฟล์ไปยัง {2} ตามที่อธิบายไว้ที่นี่:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "ดาวน์โหลด PackageManagement {0} และ PowerShellGet {1} จาก PowerShell Gallery แล้วแตกไฟล์ไปยัง {2} ตามที่อธิบายไว้ที่นี่:",
+  "The elevator could not switch the process token, retrying in piped mode": "ตัวช่วยยกระดับสิทธิ์ไม่สามารถสลับโทเค็นของกระบวนการได้ กำลังลองอีกครั้งในโหมด piped",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store ไม่ได้ดำเนินการกับ {package} ต่อเป็นเวลา {minutes} นาที และอาจกำลังรอคุณอยู่ เปิดแอป Microsoft Store แล้วดำเนินการให้เสร็จจากหน้าไลบรารี"
 }

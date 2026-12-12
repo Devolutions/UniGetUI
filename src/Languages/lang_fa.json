@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "پس از راه‌اندازی مجدد بعدی دوباره تلاش کنید",
   "Don't retry after the restart": "پس از راه‌اندازی مجدد دوباره تلاش نکنید",
   "Alternatively, you can install {0} manually:": "همچنین می‌توانید {0} را به‌صورت دستی نصب کنید:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PackageManagement {0} و PowerShellGet {1} را از PowerShell Gallery دانلود کنید و طبق توضیحات اینجا، آن‌ها را در {2} استخراج کنید:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PackageManagement {0} و PowerShellGet {1} را از PowerShell Gallery دانلود کنید و طبق توضیحات اینجا، آن‌ها را در {2} استخراج کنید:",
+  "The elevator could not switch the process token, retrying in piped mode": "مؤلفهٔ ارتقای دسترسی نتوانست توکن فرایند را تغییر دهد؛ تلاش مجدد در حالت pipe",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store به‌مدت {minutes} دقیقه هیچ پیشرفتی در مورد {package} نداشته و ممکن است منتظر اقدام شما باشد. برنامهٔ Microsoft Store را باز کنید و کار را از صفحهٔ کتابخانهٔ آن تکمیل کنید."
 }

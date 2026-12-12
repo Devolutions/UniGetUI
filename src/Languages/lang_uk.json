@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Повторити після наступного перезавантаження",
   "Don't retry after the restart": "Не повторювати після перезавантаження",
   "Alternatively, you can install {0} manually:": "Або ви можете встановити {0} вручну:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Завантажте PackageManagement {0} і PowerShellGet {1} з PowerShell Gallery та розпакуйте їх у {2}, як описано тут:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Завантажте PackageManagement {0} і PowerShellGet {1} з PowerShell Gallery та розпакуйте їх у {2}, як описано тут:",
+  "The elevator could not switch the process token, retrying in piped mode": "Модуль підвищення прав не зміг змінити токен процесу; повторна спроба в режимі передавання через канал",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store не виконував жодних дій із {package} протягом {minutes} хвилин і, можливо, очікує на вас. Відкрийте програму Microsoft Store та завершіть операцію на сторінці «Бібліотека»"
 }

@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "إعادة المحاولة بعد إعادة التشغيل التالية",
   "Don't retry after the restart": "عدم إعادة المحاولة بعد إعادة التشغيل",
   "Alternatively, you can install {0} manually:": "بدلاً من ذلك، يمكنك تثبيت {0} يدويًا:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "نزّل PackageManagement {0} وPowerShellGet {1} من PowerShell Gallery واستخرجهما إلى {2}، كما هو موضح هنا:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "نزّل PackageManagement {0} وPowerShellGet {1} من PowerShell Gallery واستخرجهما إلى {2}، كما هو موضح هنا:",
+  "The elevator could not switch the process token, retrying in piped mode": "تعذّر على مكوّن رفع الصلاحيات تبديل رمز العملية، جارٍ إعادة المحاولة في الوضع المُمرّر عبر الأنابيب",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "لم يحرز Microsoft Store أي تقدم في معالجة {package} لمدة {minutes} دقيقة، وقد يكون بانتظارك. افتح تطبيق Microsoft Store وأكمل العملية من صفحة المكتبة"
 }

@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Thử lại sau lần khởi động lại tiếp theo",
   "Don't retry after the restart": "Không thử lại sau khi khởi động lại",
   "Alternatively, you can install {0} manually:": "Ngoài ra, bạn có thể cài đặt {0} theo cách thủ công:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Tải PackageManagement {0} và PowerShellGet {1} từ PowerShell Gallery rồi giải nén chúng vào {2}, như được mô tả tại đây:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Tải PackageManagement {0} và PowerShellGet {1} từ PowerShell Gallery rồi giải nén chúng vào {2}, như được mô tả tại đây:",
+  "The elevator could not switch the process token, retrying in piped mode": "Elevator không thể chuyển đổi token của tiến trình, đang thử lại ở chế độ pipe",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store không có tiến triển nào khi xử lý {package} trong {minutes} phút và có thể đang chờ bạn. Hãy mở ứng dụng Microsoft Store và hoàn tất thao tác đó trên trang Thư viện."
 }

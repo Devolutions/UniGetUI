@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Sonraki yeniden başlatmanın ardından yeniden dene",
   "Don't retry after the restart": "Yeniden başlatmanın ardından yeniden deneme",
   "Alternatively, you can install {0} manually:": "Alternatif olarak, {0} paketini elle yükleyebilirsiniz:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PackageManagement {0} ve PowerShellGet {1} paketlerini PowerShell Gallery'den indirin ve burada açıklandığı şekilde {2} konumuna çıkarın:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PackageManagement {0} ve PowerShellGet {1} paketlerini PowerShell Gallery'den indirin ve burada açıklandığı şekilde {2} konumuna çıkarın:",
+  "The elevator could not switch the process token, retrying in piped mode": "Yükseltme aracı işlem belirtecini değiştiremedi; pipe modunda yeniden deneniyor",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store, {package} paketiyle {minutes} dakikadır ilerleme kaydetmedi ve sizden yanıt bekliyor olabilir. Microsoft Store uygulamasını açın ve Kitaplık sayfasından işlemi tamamlayın"
 }

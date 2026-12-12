@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Опитайте отново след следващото рестартиране",
   "Don't retry after the restart": "Не опитвайте отново след рестартирането",
   "Alternatively, you can install {0} manually:": "Като алтернатива можете да инсталирате {0} ръчно:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Изтеглете PackageManagement {0} и PowerShellGet {1} от PowerShell Gallery и ги извлечете в {2}, както е описано тук:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Изтеглете PackageManagement {0} и PowerShellGet {1} от PowerShell Gallery и ги извлечете в {2}, както е описано тук:",
+  "The elevator could not switch the process token, retrying in piped mode": "Компонентът за повишаване на привилегиите не можа да смени токена на процеса; ще опита отново в режим с пренасочен вход и изход",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store не отчита напредък за {package} от {minutes} минути и може да чака ваше действие. Отворете приложението Microsoft Store и завършете процеса от страницата „Библиотека“."
 }

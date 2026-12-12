@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Επανάληψη μετά την επόμενη επανεκκίνηση",
   "Don't retry after the restart": "Να μην επαναληφθεί μετά την επανεκκίνηση",
   "Alternatively, you can install {0} manually:": "Εναλλακτικά, μπορείτε να εγκαταστήσετε το {0} με μη αυτόματο τρόπο:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Κατεβάστε τα PackageManagement {0} και PowerShellGet {1} από το PowerShell Gallery και αποσυμπιέστε τα στο {2}, όπως περιγράφεται εδώ:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Κατεβάστε τα PackageManagement {0} και PowerShellGet {1} από το PowerShell Gallery και αποσυμπιέστε τα στο {2}, όπως περιγράφεται εδώ:",
+  "The elevator could not switch the process token, retrying in piped mode": "Το εργαλείο ανύψωσης δικαιωμάτων δεν μπόρεσε να αλλάξει το διακριτικό ασφαλείας της διεργασίας· γίνεται νέα προσπάθεια σε λειτουργία μέσω pipe",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Το Microsoft Store δεν παρουσίασε πρόοδο για το {package} εδώ και {minutes} λεπτά και ενδέχεται να περιμένει κάποια ενέργειά σας. Ανοίξτε την εφαρμογή Microsoft Store και ολοκληρώστε τη διαδικασία από τη σελίδα «Βιβλιοθήκη»."
 }

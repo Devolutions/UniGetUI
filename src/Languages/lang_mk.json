@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Обидете се повторно по следното рестартирање",
   "Don't retry after the restart": "Не обидувајте се повторно по рестартирањето",
   "Alternatively, you can install {0} manually:": "Алтернативно, можете рачно да го инсталирате {0}:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Преземете ги PackageManagement {0} и PowerShellGet {1} од PowerShell Gallery и извлечете ги во {2}, како што е опишано тука:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Преземете ги PackageManagement {0} и PowerShellGet {1} од PowerShell Gallery и извлечете ги во {2}, како што е опишано тука:",
+  "The elevator could not switch the process token, retrying in piped mode": "Помошната алатка за ескалација не можеше да го смени токенот на процесот, се обидува повторно во режим со канали",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store не постигна напредок со {package} во текот на {minutes} минути и можеби чека на вас. Отворете ја апликацијата Microsoft Store и довршете го процесот од страницата Библиотека"
 }

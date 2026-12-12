@@ -3191,5 +3191,7 @@
     "Retry after the next restart": "Keyingi qayta ishga tushirishdan so‘ng qayta urinilsin",
     "Don't retry after the restart": "Qayta ishga tushirilgach qayta urinilmasin",
     "Alternatively, you can install {0} manually:": "Shuningdek, {0} ni qo‘lda o‘rnatishingiz mumkin:",
-    "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Bu yerda ta’riflanganidek, PowerShell Gallery’dan PackageManagement {0} va PowerShellGet {1} ni yuklab olib, {2} ichiga chiqarib oling:"
+    "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Bu yerda ta’riflanganidek, PowerShell Gallery’dan PackageManagement {0} va PowerShellGet {1} ni yuklab olib, {2} ichiga chiqarib oling:",
+    "The elevator could not switch the process token, retrying in piped mode": "Elevator jarayon tokenini almashtira olmadi, quvur rejimida qayta urinmoqda",
+    "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store {package} bo‘yicha {minutes} daqiqa davomida oldinga siljimadi va sizning aralashuvingizni kutayotgan bo‘lishi mumkin. Microsoft Store ilovasini oching va uni Kutubxona sahifasidan yakunlang"
 }

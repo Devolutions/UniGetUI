@@ -135,19 +135,12 @@ namespace UniGetUI.PackageEngine.Managers.DotNetManager
             {
                 using Process p = new()
                 {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = Status.ExecutablePath,
-                        Arguments =
-                            Status.ExecutableCallArgs
+                    StartInfo = CreateDotNetStartInfo(
+                        Status.ExecutablePath,
+                        Status.ExecutableCallArgs
                             + " list"
-                            + (options.Scope == PackageScope.Global ? " --global" : ""),
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        StandardOutputEncoding = System.Text.Encoding.UTF8,
-                    },
+                            + (options.Scope == PackageScope.Global ? " --global" : "")
+                    ),
                 };
 
                 IProcessTaskLogger logger = TaskLogger.CreateNew(
@@ -156,6 +149,7 @@ namespace UniGetUI.PackageEngine.Managers.DotNetManager
                 );
                 p.Start();
 
+                Task<string> stdErr = p.StandardError.ReadToEndAsync();
                 List<string> outputLines = [];
                 string? line;
                 while ((line = p.StandardOutput.ReadLine()) is not null)
@@ -163,7 +157,7 @@ namespace UniGetUI.PackageEngine.Managers.DotNetManager
                     logger.AddToStdOut(line);
                     outputLines.Add(line);
                 }
-                string error = p.StandardError.ReadToEnd();
+                string error = stdErr.GetAwaiter().GetResult();
                 logger.AddToStdErr(error);
                 p.WaitForExit();
                 logger.Close(p.ExitCode);
@@ -180,6 +174,20 @@ namespace UniGetUI.PackageEngine.Managers.DotNetManager
             }
             return Packages;
         }
+
+        internal static ProcessStartInfo CreateDotNetStartInfo(string fileName, string arguments) =>
+            new()
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                StandardErrorEncoding = System.Text.Encoding.UTF8,
+            };
 
         public override IReadOnlyList<string> FindCandidateExecutableFiles() =>
             CoreTools.WhichMultiple(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
@@ -198,42 +206,31 @@ namespace UniGetUI.PackageEngine.Managers.DotNetManager
             // Ensure .NET SDK is installed
             if (!found)
                 return;
-            var process = new Process()
+            using Process process = new()
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = path,
-                    Arguments = callArguments + "-h",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8,
-                },
+                StartInfo = CreateDotNetStartInfo(path, callArguments + "-h"),
             };
             process.Start();
+            Task<string> stdOut = process.StandardOutput.ReadToEndAsync();
+            Task<string> stdErr = process.StandardError.ReadToEndAsync();
             process.WaitForExit();
+            _ = stdOut.GetAwaiter().GetResult();
+            _ = stdErr.GetAwaiter().GetResult();
             found = process.ExitCode is 0;
         }
 
         protected override void _loadManagerVersion(out string version)
         {
-            var process = new Process()
+            using Process process = new()
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = Status.ExecutablePath,
-                    Arguments = "--version",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8,
-                },
+                StartInfo = CreateDotNetStartInfo(Status.ExecutablePath, "--version"),
             };
 
             process.Start();
+            Task<string> stdErr = process.StandardError.ReadToEndAsync();
             version = process.StandardOutput.ReadToEnd().Trim();
+            _ = stdErr.GetAwaiter().GetResult();
+            process.WaitForExit();
         }
 
         internal static IReadOnlyList<Package> ParseInstalledPackages(

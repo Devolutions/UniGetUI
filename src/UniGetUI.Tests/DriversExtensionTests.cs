@@ -53,7 +53,7 @@ public sealed class DriversExtensionTests : IDisposable
         public void RespondRaw(string output) => Responses.Enqueue((_, _) => new ScriptOutput(1, output, ""));
     }
 
-    private DriverScanCache NewCache() => new(Path.Combine(_testRoot, "cache", "drivers.json"), "1.0.0");
+    private DriverScanCache NewCache() => new(Path.Combine(_testRoot, "cache", "drivers.json"));
 
     private static string Update(string id, string title, int rebootBehavior = 0) =>
         $$"""{"id":"{{id}}","revision":1,"title":"{{title}}","description":"","driverClass":"Display","manufacturer":"Contoso","model":"Contoso GPU","provider":"Contoso","hardwareId":"PCI\\VEN_1234","driverDate":"2025-01-02","size":2048,"rebootBehavior":{{rebootBehavior}},"supportUrl":"","eulaAccepted":true,"deviceName":"Contoso Graphics","installedVersion":"1.0.0.0","installedDate":"2023-05-06"}""";
@@ -247,64 +247,55 @@ public sealed class DriversExtensionTests : IDisposable
         return true;
     }, CancellationToken.None);
 
+    private sealed class PendingRunner : IDriverScriptRunner
+    {
+        public TaskCompletionSource<ScriptOutput> Result { get; } = new();
+        public int Calls { get; private set; }
+
+        public Task<ScriptOutput> RunAsync(string script, bool elevated, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Result.Task;
+        }
+    }
+
     [WindowsFact]
-    public Task AFreshCachedScanIsShownWithoutAskingWindowsUpdate() => _session.Dispatch<bool>(async () =>
+    public Task AFreshCachedScanIsShownAndCheckedAgainAtStart() => _session.Dispatch<bool>(async () =>
     {
         var now = new DateTimeOffset(2026, 11, 13, 9, 0, 0, TimeSpan.Zero);
-        var seed = new FakeRunner();
-        seed.Respond(Scan(Update(FirstId, "First")));
-        await new DriversViewModel(new DriverUpdateService(seed), NewCache(), () => now).CheckForUpdatesAsync();
-
-        var runner = new FakeRunner();
+        NewCache().Save(new DriverScanSnapshot([new DriverUpdate { Id = FirstId, Title = "First" }], now));
+        var runner = new PendingRunner();
         var vm = new DriversViewModel(new DriverUpdateService(runner), NewCache(), () => now.AddHours(1));
-        await vm.CheckForUpdatesAsync();
 
-        Assert.Empty(runner.Calls);
+        Task check = vm.CheckForUpdatesAsync();
+        Assert.Equal(1, runner.Calls);
         Assert.True(vm.HasScanned);
-        Assert.Equal(1, vm.UpdateCount);
         Assert.Equal(FirstId, Assert.Single(vm.Updates).Id);
-        return true;
-    }, CancellationToken.None);
 
-    [WindowsFact]
-    public Task AFreshScanSavedByAnotherVersionIsCheckedAgain() => _session.Dispatch<bool>(async () =>
-    {
-        var now = new DateTimeOffset(2026, 11, 13, 9, 0, 0, TimeSpan.Zero);
-        new DriverScanCache(NewCache().Path, "0.9.0").Save(new DriverScanSnapshot([new DriverUpdate { Id = FirstId, Title = "First" }], now));
-        var runner = new FakeRunner();
-        runner.Respond(Scan(Update(SecondId, "Second")));
-        var vm = new DriversViewModel(new DriverUpdateService(runner), NewCache(), () => now.AddHours(1));
+        runner.Result.SetResult(new ScriptOutput(0, "UNIGETUI-DRIVERS:" + Scan(Update(SecondId, "Second")), ""));
+        await check;
+        Assert.Equal(SecondId, Assert.Single(vm.Updates).Id);
 
         await vm.CheckForUpdatesAsync();
-
-        Assert.Single(runner.Calls);
-        Assert.Equal(SecondId, Assert.Single(vm.Updates).Id);
-        DriverScanSnapshot? saved = NewCache().Load();
-        Assert.NotNull(saved);
-        Assert.False(saved.IsOutdated);
+        Assert.Equal(1, runner.Calls);
         return true;
     }, CancellationToken.None);
 
     [WindowsFact]
-    public Task AScanSavedByAnotherVersionStaysVisibleWhenTheRecheckFails() => _session.Dispatch<bool>(async () =>
+    public Task ACachedScanStaysVisibleWhenTheCheckAtStartFails() => _session.Dispatch<bool>(async () =>
     {
         var now = new DateTimeOffset(2026, 11, 13, 9, 0, 0, TimeSpan.Zero);
-        new DriverScanCache(NewCache().Path, "0.9.0").Save(new DriverScanSnapshot([new DriverUpdate { Id = FirstId, Title = "First" }], now));
+        NewCache().Save(new DriverScanSnapshot([new DriverUpdate { Id = FirstId, Title = "First" }], now));
         var runner = new FakeRunner();
         runner.Fail(new DriversException(DriversErrorKind.Offline, "offline", unchecked((int)0x8024402C)));
-        runner.Respond($$"""{"results":[{"id":"{{FirstId}}","resultCode":2,"hResult":0,"rebootRequired":false}],"rebootRequired":false}""");
         var vm = new DriversViewModel(new DriverUpdateService(runner), NewCache(), () => now.AddHours(1));
 
         await vm.CheckForUpdatesAsync();
+        await vm.CheckForUpdatesAsync();
+
+        Assert.Single(runner.Calls);
         Assert.True(vm.HasError);
         Assert.Equal(FirstId, Assert.Single(vm.Updates).Id);
-
-        await vm.CheckForUpdatesAsync();
-        Assert.Single(runner.Calls);
-
-        await vm.InstallOneCommand.ExecuteAsync(vm.Updates[0]);
-        Assert.Equal(2, runner.Calls.Count);
-        Assert.True(NewCache().Load()!.IsOutdated);
         return true;
     }, CancellationToken.None);
 

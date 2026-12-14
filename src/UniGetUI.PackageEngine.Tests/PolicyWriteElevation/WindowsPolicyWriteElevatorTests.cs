@@ -732,8 +732,11 @@ public class WindowsPolicyWriteElevatorTests
             launcher,
             timeouts: new PolicyElevationTimeouts(
                 TimeSpan.FromSeconds(20),
-                TimeSpan.FromSeconds(2),
-                TimeSpan.FromSeconds(2)));
+                TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(2))
+            {
+                ResponseWrite = TimeSpan.FromMilliseconds(250),
+            });
 
         PolicyElevationResult result = await elevator.ReplacePolicyAsync(BuildRequest(), CancellationToken.None);
         release.TrySetResult(true);

@@ -231,6 +231,7 @@ public class BrokerPolicyTransportTests
             {
                 PipeName = pipeName,
                 VerifyServer = false,
+                ConnectTimeout = TimeSpan.FromMilliseconds(500),
             });
         using var client = new BrokerClient(new BrokerClientOptions
         {

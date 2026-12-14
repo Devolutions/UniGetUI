@@ -124,7 +124,7 @@ public sealed class ShimStandardInputTests : IDisposable
         try
         {
             Assert.False(
-                process.WaitForExit(5000),
+                process.WaitForExit(2000),
                 "The shim completed with its standard input left open, so the helper is no longer "
                     + "what keeps the npm and Scoop launch paths alive."
             );

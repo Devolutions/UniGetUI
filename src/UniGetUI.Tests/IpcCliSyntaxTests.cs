@@ -64,6 +64,18 @@ public sealed class IpcCliSyntaxTests
     }
 
     [Fact]
+    public void ParseKeepsRefreshFlagOnPackageUpdates()
+    {
+        IpcCliParseResult result = IpcCliSyntax.Parse(
+            ["package", "updates", "--manager", "winget", "--refresh"]
+        );
+
+        Assert.Equal(IpcCliParseStatus.Success, result.Status);
+        Assert.Equal("get-updates", GetCommand(result));
+        Assert.Equal(["--manager", "winget", "--refresh"], GetEffectiveArgs(result));
+    }
+
+    [Fact]
     public void ParseMapsNestedBackupCommands()
     {
         IpcCliParseResult result = IpcCliSyntax.Parse(

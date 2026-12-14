@@ -83,7 +83,7 @@ if ($Build) {
 
 $failed = @()
 foreach ($run in $runs) {
-    $arguments = @('test', $run.Project, '--no-build', '--no-restore', '--verbosity', 'q', '--nologo', "/p:Platform=$Platform", '/m:1')
+    $arguments = @('test', $run.Project, '--no-build', '--no-restore', '--verbosity', 'q', '--nologo', "/p:Platform=$Platform", '/m:1', '--logger', 'console;verbosity=minimal')
     if ($run.Framework) { $arguments += @('--framework', $run.Framework) }
     if ($ResultsDirectory) { $arguments += @('--logger', 'trx', '--results-directory', $ResultsDirectory) }
     & dotnet @arguments

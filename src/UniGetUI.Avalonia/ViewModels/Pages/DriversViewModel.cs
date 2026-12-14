@@ -200,6 +200,7 @@ public partial class DriversViewModel : ViewModelBase
     private readonly CancellationTokenSource _lifetime = new();
     private DateTimeOffset? _lastScan;
     private DateTimeOffset? _lastFailure;
+    private bool _checkedSinceStart;
     private bool _stopped;
 
     public DriversViewModel()
@@ -316,7 +317,9 @@ public partial class DriversViewModel : ViewModelBase
             HasScanned = true;
         }
         bool lastCheckFailed = _lastFailure is { } failure && (_lastScan is not { } success || failure > success);
-        if (lastCheckFailed ? IsRecent(_lastFailure, FailedCheckRetryInterval) : IsRecent(_lastScan, BackgroundCheckInterval)) return;
+        bool firstCheck = !_checkedSinceStart;
+        _checkedSinceStart = true;
+        if (!firstCheck && (lastCheckFailed ? IsRecent(_lastFailure, FailedCheckRetryInterval) : IsRecent(_lastScan, BackgroundCheckInterval))) return;
         await ScanAsync();
     }
 

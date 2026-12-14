@@ -3192,5 +3192,7 @@
   "Retry after the next restart": "다음에 다시 시작한 후 재시도",
   "Don't retry after the restart": "다시 시작한 후 재시도하지 않음",
   "Alternatively, you can install {0} manually:": "또는 {0}을(를) 수동으로 설치할 수 있습니다:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery에서 PackageManagement {0} 및 PowerShellGet {1}을 다운로드한 다음, 여기에 설명된 대로 {2}에 압축을 푸세요:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery에서 PackageManagement {0} 및 PowerShellGet {1}을 다운로드한 다음, 여기에 설명된 대로 {2}에 압축을 푸세요:",
+  "The elevator could not switch the process token, retrying in piped mode": "권한 상승 도구가 프로세스 토큰을 전환하지 못해 파이프 모드로 다시 시도합니다",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store에서 {package}에 대해 {minutes}분 동안 진행이 없어 사용자의 조치가 필요한 것 같습니다. Microsoft Store 앱을 열고 라이브러리 페이지에서 완료하세요"
 }

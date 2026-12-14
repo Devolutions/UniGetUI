@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Coba lagi setelah mulai ulang berikutnya",
   "Don't retry after the restart": "Jangan coba lagi setelah mulai ulang",
   "Alternatively, you can install {0} manually:": "Atau, Anda dapat memasang {0} secara manual:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Unduh PackageManagement {0} dan PowerShellGet {1} dari PowerShell Gallery, lalu ekstrak ke {2}, seperti yang dijelaskan di sini:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Unduh PackageManagement {0} dan PowerShellGet {1} dari PowerShell Gallery, lalu ekstrak ke {2}, seperti yang dijelaskan di sini:",
+  "The elevator could not switch the process token, retrying in piped mode": "Komponen elevasi tidak dapat mengganti token proses, mencoba kembali dalam mode piped",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store tidak menunjukkan kemajuan untuk {package} selama {minutes} menit dan mungkin sedang menunggu tindakan Anda. Buka aplikasi Microsoft Store dan selesaikan dari halaman Pustaka"
 }

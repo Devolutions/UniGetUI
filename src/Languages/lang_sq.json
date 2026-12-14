@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Provo përsëri pas rinisjes së ardhshme",
   "Don't retry after the restart": "Mos e provo përsëri pas rinisjes",
   "Alternatively, you can install {0} manually:": "Përndryshe, mund ta instalosh {0} manualisht:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Shkarko PackageManagement {0} dhe PowerShellGet {1} nga PowerShell Gallery dhe shpaketoji në {2}, siç përshkruhet këtu:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Shkarko PackageManagement {0} dhe PowerShellGet {1} nga PowerShell Gallery dhe shpaketoji në {2}, siç përshkruhet këtu:",
+  "The elevator could not switch the process token, retrying in piped mode": "Komponenti i ngritjes së privilegjeve nuk mundi të ndryshonte tokenin e procesit; po provohet përsëri në mënyrën me pipe",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store nuk ka bërë përparim me {package} për {minutes} minuta dhe mund të jetë duke pritur ndërhyrjen tënde. Hape aplikacionin Microsoft Store dhe përfundoje nga faqja Biblioteka."
 }

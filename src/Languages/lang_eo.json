@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Reprovi post la venonta restartigo",
   "Don't retry after the restart": "Ne reprovi post la restartigo",
   "Alternatively, you can install {0} manually:": "Alternative, vi povas instali {0} permane:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Elŝutu PackageManagement {0} kaj PowerShellGet {1} el la PowerShell Gallery kaj ĉerpu ilin en {2}, kiel priskribite ĉi tie:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Elŝutu PackageManagement {0} kaj PowerShellGet {1} el la PowerShell Gallery kaj ĉerpu ilin en {2}, kiel priskribite ĉi tie:",
+  "The elevator could not switch the process token, retrying in piped mode": "La programo por altigi privilegiojn ne povis ŝanĝi la procezan ĵetonon; reprovas en tubreĝimo",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store ne progresis pri {package} dum {minutes} minutoj kaj eble atendas vin. Malfermu la aplikaĵon Microsoft Store kaj kompletigu la operacion sur ĝia paĝo Biblioteko"
 }

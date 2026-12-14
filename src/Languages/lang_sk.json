@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Zopakovať po ďalšom reštarte",
   "Don't retry after the restart": "Neopakovať po reštarte",
   "Alternatively, you can install {0} manually:": "Prípadne môžete {0} nainštalovať manuálne:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Stiahnite si PackageManagement {0} a PowerShellGet {1} z PowerShell Gallery a rozbaľte ich do {2}, ako je opísané tu:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Stiahnite si PackageManagement {0} a PowerShellGet {1} z PowerShell Gallery a rozbaľte ich do {2}, ako je opísané tu:",
+  "The elevator could not switch the process token, retrying in piped mode": "Pomocný proces na zvýšenie oprávnení nedokázal zmeniť token procesu, skúša to znova v režime piped.",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store už {minutes} minút nevykázal žiadny pokrok pri práci s balíkom {package} a môže čakať na váš zásah. Otvorte aplikáciu Microsoft Store a dokončite operáciu na jej stránke Knižnica."
 }

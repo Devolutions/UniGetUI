@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Yritä uudelleen seuraavan uudelleenkäynnistyksen jälkeen",
   "Don't retry after the restart": "Älä yritä uudelleen uudelleenkäynnistyksen jälkeen",
   "Alternatively, you can install {0} manually:": "Vaihtoehtoisesti voit asentaa {0} manuaalisesti:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Lataa PackageManagement {0} ja PowerShellGet {1} PowerShell Gallerysta ja pura ne kohteeseen {2} tässä kuvatulla tavalla:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Lataa PackageManagement {0} ja PowerShellGet {1} PowerShell Gallerysta ja pura ne kohteeseen {2} tässä kuvatulla tavalla:",
+  "The elevator could not switch the process token, retrying in piped mode": "Elevator ei voinut vaihtaa prosessin käyttöoikeustunnusta, yritetään uudelleen putkitilassa",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Storessa ei ole tapahtunut edistystä paketin {package} käsittelyssä {minutes} minuuttiin, ja se saattaa odottaa sinua. Avaa Microsoft Store -sovellus ja viimeistele toiminto sen Kirjasto-sivulla"
 }

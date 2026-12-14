@@ -70,6 +70,18 @@ internal sealed record InstallPayload
 
 internal sealed record CachePayload
 {
+    public List<CacheEntry>? Entries { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? CheckedAt { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<DriverUpdate>? Updates { get; init; }
+}
+
+internal sealed record CacheEntry
+{
+    public string? Key { get; init; }
     public DateTimeOffset CheckedAt { get; init; }
     public List<DriverUpdate>? Updates { get; init; }
 }

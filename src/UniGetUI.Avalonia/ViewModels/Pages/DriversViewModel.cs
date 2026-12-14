@@ -200,12 +200,13 @@ public partial class DriversViewModel : ViewModelBase
     private readonly CancellationTokenSource _lifetime = new();
     private DateTimeOffset? _lastScan;
     private DateTimeOffset? _lastFailure;
+    private bool _showingOutdatedScan;
     private bool _stopped;
 
     public DriversViewModel()
         : this(
             new DriverUpdateService(new PowerShellDriverScriptRunner(CurrentElevation)),
-            new DriverScanCache(Path.Combine(CoreData.UniGetUICacheDirectory_Data, "drivers.json")))
+            new DriverScanCache(Path.Combine(CoreData.UniGetUICacheDirectory_Data, "drivers.json"), CoreData.VersionName))
     {
     }
 
@@ -314,9 +315,12 @@ public partial class DriversViewModel : ViewModelBase
         {
             ApplyScan(snapshot.Updates, snapshot.CheckedAt);
             HasScanned = true;
+            _showingOutdatedScan = snapshot.IsOutdated;
         }
         bool lastCheckFailed = _lastFailure is { } failure && (_lastScan is not { } success || failure > success);
-        if (lastCheckFailed ? IsRecent(_lastFailure, FailedCheckRetryInterval) : IsRecent(_lastScan, BackgroundCheckInterval)) return;
+        if (lastCheckFailed
+            ? IsRecent(_lastFailure, FailedCheckRetryInterval)
+            : !_showingOutdatedScan && IsRecent(_lastScan, BackgroundCheckInterval)) return;
         await ScanAsync();
     }
 
@@ -349,6 +353,7 @@ public partial class DriversViewModel : ViewModelBase
             DateTimeOffset checkedAt = _now();
             ApplyScan(updates, checkedAt);
             _lastFailure = null;
+            _showingOutdatedScan = false;
             _cache?.Save(new DriverScanSnapshot(updates, checkedAt));
             Logger.Info($"Windows Update offers {updates.Count} driver update(s)");
         }
@@ -521,7 +526,7 @@ public partial class DriversViewModel : ViewModelBase
 
     private void SaveCache()
     {
-        if (_cache is null || _lastScan is not { } checkedAt) return;
+        if (_cache is null || _showingOutdatedScan || _lastScan is not { } checkedAt) return;
         _cache.Save(new DriverScanSnapshot([.. Updates.Where(item => !item.IsDone).Select(item => item.Update)], checkedAt));
     }
 

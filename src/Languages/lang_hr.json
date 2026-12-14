@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Pokušati ponovno nakon sljedećeg ponovnog pokretanja",
   "Don't retry after the restart": "Ne pokušavati ponovno nakon ponovnog pokretanja",
   "Alternatively, you can install {0} manually:": "Druga mogućnost je da ručno instalirate {0}:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Preuzmite PackageManagement {0} i PowerShellGet {1} iz PowerShell Gallery i raspakirajte ih u {2}, kao što je opisano ovdje:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Preuzmite PackageManagement {0} i PowerShellGet {1} iz PowerShell Gallery i raspakirajte ih u {2}, kao što je opisano ovdje:",
+  "The elevator could not switch the process token, retrying in piped mode": "Komponenta za povišene ovlasti nije mogla promijeniti token procesa; ponovni pokušaj u načinu rada putem cijevi",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "U Microsoft Storeu nije bilo napretka s paketom {package} tijekom {minutes} minuta i možda čeka vašu reakciju. Otvorite aplikaciju Microsoft Store i dovršite postupak na stranici Biblioteka"
 }

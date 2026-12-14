@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Torneu-ho a intentar després del proper reinici",
   "Don't retry after the restart": "No ho torneu a intentar després del reinici",
   "Alternatively, you can install {0} manually:": "Alternativament, podeu instal·lar {0} manualment:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Baixeu PackageManagement {0} i PowerShellGet {1} des de PowerShell Gallery i extraieu-los a {2}, tal com es descriu aquí:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Baixeu PackageManagement {0} i PowerShellGet {1} des de PowerShell Gallery i extraieu-los a {2}, tal com es descriu aquí:",
+  "The elevator could not switch the process token, retrying in piped mode": "L'elevador no ha pogut canviar el testimoni del procés; es tornarà a provar en mode canalitzat",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store no ha avançat amb {package} durant {minutes} minuts i pot estar esperant-vos. Obriu l'aplicació Microsoft Store i completeu l'operació des de la pàgina Biblioteca"
 }

@@ -22,8 +22,8 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
     {
         /// <summary>
         /// Applies to V2 sources and to local folder feeds. When true, V2 searches use
-        /// Packages()?$filter=substringof(query,Id) which searches by package name only but
-        /// returns reliable results (e.g. PSGallery's Search() endpoint silently omits some
+        /// Packages()?$filter=substringof(query,tolower(Id)) which searches by package name only
+        /// but returns reliable results (e.g. PSGallery's Search() endpoint silently omits some
         /// packages), and a local feed matches the package id alone instead of also matching
         /// title, tags, summary, description, and authors. When false, the standard Search()
         /// endpoint is used which supports full-text search across name, description, and
@@ -159,6 +159,9 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                         ? "IsAbsoluteLatestVersion"
                         : "IsLatestVersion";
                     string odataQuery = HttpUtility.UrlEncode(query.Replace("'", "''"));
+                    string odataLowerQuery = HttpUtility.UrlEncode(
+                        query.ToLowerInvariant().Replace("'", "''")
+                    );
                     Uri searchEndpointUrl = new(
                         $"{baseUrl}/Search()"
                             + $"?$filter={versionFilter}"
@@ -174,7 +177,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     Uri? SearchUrl = useSubstringSearch
                         ? new Uri(
                             $"{baseUrl}/Packages()"
-                                + $"?$filter=substringof('{odataQuery}',Id) and {versionFilter}"
+                                + $"?$filter=substringof('{odataLowerQuery}',tolower(Id)) and {versionFilter}"
                                 + $"&$orderby=DownloadCount desc"
                                 + $"&$skip=0"
                                 + $"&$top=50"

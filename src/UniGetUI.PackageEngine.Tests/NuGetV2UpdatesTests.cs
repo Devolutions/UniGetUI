@@ -798,6 +798,24 @@ public sealed class NuGetV2UpdatesTests
     }
 
     [Theory]
+    [InlineData("contoso")]
+    [InlineData("CONTOSO")]
+    [InlineData("Contoso.Tool")]
+    public void SubstringSearchUsesCaseInsensitiveToLowerFilter(string query)
+    {
+        using var feed = new V2UpdatesFeed { EnforceCaseSensitiveSubstringFilter = true };
+        var manager = feed.CreateManager([], useSubstringSearch: true);
+
+        var packages = manager.FindPackages(query);
+
+        Assert.Equal("Contoso.Tool", Assert.Single(packages).Id);
+        Assert.Contains(
+            feed.Server.RequestPaths,
+            path => path.Contains("tolower(Id)", StringComparison.Ordinal)
+        );
+    }
+
+    [Theory]
     [InlineData(400)]
     [InlineData(404)]
     [InlineData(405)]
@@ -955,6 +973,8 @@ public sealed class NuGetV2UpdatesTests
 
         public bool RejectEqTrueInPackagesFilter { get; init; }
 
+        public bool EnforceCaseSensitiveSubstringFilter { get; init; }
+
         public int MaxUrlLength { get; init; } = FeedMaxUrlLength;
 
         public bool FailingAllVersions { get; init; }
@@ -1065,6 +1085,23 @@ public sealed class NuGetV2UpdatesTests
                     && filter.Contains("eq true", StringComparison.OrdinalIgnoreCase)
                 )
                     return (400, string.Empty, "application/xml");
+
+                if (EnforceCaseSensitiveSubstringFilter)
+                {
+                    var match = System.Text.RegularExpressions.Regex.Match(
+                        filter,
+                        @"substringof\('([^']*)',(tolower\(Id\)|Id)\)"
+                    );
+                    if (!match.Success)
+                        return (400, string.Empty, "application/xml");
+
+                    string needle = match.Groups[1].Value;
+                    string haystack = match.Groups[2].Value == "tolower(Id)"
+                        ? "contoso.tool"
+                        : "Contoso.Tool";
+                    if (!haystack.Contains(needle, StringComparison.Ordinal))
+                        return (200, $"{FeedOpen}</feed>", "application/atom+xml");
+                }
 
                 return (200, $"{FeedOpen}{Entry("Contoso.Tool", "1.0.0")}{Entry("Contoso.Tool", "1.2.0")}</feed>", "application/atom+xml");
             }

@@ -106,9 +106,11 @@ remembered. When every `GetUpdates()` batch comes back empty with HTTP 200, one
 server ignores the request", which leads to the same lookup by id.
 
 For V2 substring search (`UseSubstringSearch`, used by Windows PowerShell), `Packages()` filters
-with `IsLatestVersion` / `IsAbsoluteLatestVersion` (without `eq true`, which Azure Artifacts V2
-rejects with HTTP 400); if a feed still rejects the first `Packages()` request with 400, 404,
-405, or 501, search falls back to `Search()` and remembers that source for an hour on success.
+with `substringof('<lower>',tolower(Id))` (for case-insensitive matching on case-sensitive OData
+feeds such as Azure Artifacts V2) and `IsLatestVersion` / `IsAbsoluteLatestVersion` (without
+`eq true`, which Azure Artifacts V2 rejects with HTTP 400); if a feed still rejects the first
+`Packages()` request with 400, 404, 405, or 501, search falls back to `Search()` and remembers
+that source for an hour on success.
 
 That lookup runs for several packages at once (`NuGetV3Client.MaxConcurrentRequests`); a failure
 looking up one package is logged against that package alone, and once the feed cannot be reached

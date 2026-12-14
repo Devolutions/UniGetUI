@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Probeer weer ná die volgende herbegin",
   "Don't retry after the restart": "Moenie ná die herbegin weer probeer nie",
   "Alternatively, you can install {0} manually:": "Alternatiewelik kan jy {0} handmatig installeer:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Laai PackageManagement {0} en PowerShellGet {1} van die PowerShell Gallery af en pak dit uit na {2}, soos hier beskryf:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Laai PackageManagement {0} en PowerShellGet {1} van die PowerShell Gallery af en pak dit uit na {2}, soos hier beskryf:",
+  "The elevator could not switch the process token, retrying in piped mode": "Die verhogingshulpmiddel kon nie die proses se toegangsteken verander nie; probeer weer in pypmodus",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store het vir {minutes} minute lank geen vordering gemaak met {package} nie en wag moontlik vir jou. Maak die Microsoft Store-toepassing oop en voltooi dit vanaf die Biblioteek-bladsy"
 }

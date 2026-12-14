@@ -3189,5 +3189,7 @@
   "Retry after the next restart": "次回の再起動後に再試行",
   "Don't retry after the restart": "再起動後に再試行しない",
   "Alternatively, you can install {0} manually:": "または、{0}を手動でインストールできます：",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell GalleryからPackageManagement {0}とPowerShellGet {1}をダウンロードし、こちらの説明に従って{2}に展開してください："
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell GalleryからPackageManagement {0}とPowerShellGet {1}をダウンロードし、こちらの説明に従って{2}に展開してください：",
+  "The elevator could not switch the process token, retrying in piped mode": "昇格ヘルパーでプロセストークンを切り替えられなかったため、パイプモードで再試行しています",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "{package}の処理は{minutes}分間進展がなく、ユーザーの操作を待っている可能性があります。Microsoft Storeアプリを開き、ライブラリページで処理を完了してください"
 }

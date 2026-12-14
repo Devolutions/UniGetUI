@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Proovi pärast järgmist taaskäivitamist uuesti",
   "Don't retry after the restart": "Ära proovi pärast taaskäivitamist uuesti",
   "Alternatively, you can install {0} manually:": "Teise võimalusena saate {0} käsitsi paigaldada:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Laadige PowerShell Gallery'st alla PackageManagement {0} ja PowerShellGet {1} ning pakkige need lahti kausta {2}, nagu siin kirjeldatud:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Laadige PowerShell Gallery'st alla PackageManagement {0} ja PowerShellGet {1} ning pakkige need lahti kausta {2}, nagu siin kirjeldatud:",
+  "The elevator could not switch the process token, retrying in piped mode": "Õiguste tõstmise komponent ei saanud protsessi turbemärki vahetada; proovitakse uuesti torurežiimis",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store ei ole paketiga {package} {minutes} minuti jooksul edasi liikunud ja võib oodata teie sekkumist. Avage Microsoft Store'i rakendus ning viige toiming lõpule selle teegi lehel"
 }

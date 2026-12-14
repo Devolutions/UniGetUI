@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "دوای پێکردنەوەی داهاتوو دووبارە هەوڵ بدەوە",
   "Don't retry after the restart": "دوای پێکردنەوە دووبارە هەوڵ مەدەوە",
   "Alternatively, you can install {0} manually:": "یان دەتوانیت {0}یش بە دەستی دابمەزرێنیت:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PackageManagement {0} و PowerShellGet {1} لە PowerShell Gallery دابگرە و لە {2}دا دەریانبهێنە، وەک لێرەدا باس کراوە:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PackageManagement {0} و PowerShellGet {1} لە PowerShell Gallery دابگرە و لە {2}دا دەریانبهێنە، وەک لێرەدا باس کراوە:",
+  "The elevator could not switch the process token, retrying in piped mode": "ئامرازی بەرزکردنەوەی ئیمتیاز نەیتوانی تۆکنی پرۆسەکە بگۆڕێت، لە دۆخی piped دووبارە هەوڵ دەدات",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store بۆ ماوەی {minutes} خولەک هیچ پێشکەوتنێکی لەسەر {package} نەبووە و لەوانەیە چاوەڕێی تۆ بێت. ئەپی Microsoft Store بکەرەوە و لە پەڕەی کتێبخانەکەی تەواوی بکە."
 }

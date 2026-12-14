@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "அடுத்த மறுதொடக்கத்திற்குப் பிறகு மீண்டும் முயற்சிக்கவும்",
   "Don't retry after the restart": "மறுதொடக்கத்திற்குப் பிறகு மீண்டும் முயற்சிக்க வேண்டாம்",
   "Alternatively, you can install {0} manually:": "மாற்றாக, {0}-ஐ கைமுறையாக நிறுவலாம்:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery இலிருந்து PackageManagement {0} மற்றும் PowerShellGet {1} ஆகியவற்றைப் பதிவிறக்கி, இங்கே விவரித்துள்ளபடி {2} இல் அவற்றைப் பிரித்தெடுக்கவும்:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "PowerShell Gallery இலிருந்து PackageManagement {0} மற்றும் PowerShellGet {1} ஆகியவற்றைப் பதிவிறக்கி, இங்கே விவரித்துள்ளபடி {2} இல் அவற்றைப் பிரித்தெடுக்கவும்:",
+  "The elevator could not switch the process token, retrying in piped mode": "உயர்வுரிமை உதவிச் செயலியால் செயல்முறை டோக்கனை மாற்ற முடியவில்லை; பைப் பயன்முறையில் மீண்டும் முயற்சிக்கிறது",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store, {package} தொகுப்பில் {minutes} நிமிடங்களாக எந்த முன்னேற்றமும் காட்டவில்லை; அது உங்கள் நடவடிக்கைக்காகக் காத்திருக்கலாம். Microsoft Store செயலியைத் திறந்து, அதன் நூலகப் பக்கத்தில் இதை முடிக்கவும்."
 }

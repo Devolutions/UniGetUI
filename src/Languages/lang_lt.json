@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Bandyti dar kartą kitą kartą paleidus iš naujo",
   "Don't retry after the restart": "Nebandyti dar kartą po paleidimo iš naujo",
   "Alternatively, you can install {0} manually:": "Arba galite įdiegti {0} rankiniu būdu:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Atsisiųskite PackageManagement {0} ir PowerShellGet {1} iš PowerShell Gallery ir išskleiskite juos į {2}, kaip aprašyta čia:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Atsisiųskite PackageManagement {0} ir PowerShellGet {1} iš PowerShell Gallery ir išskleiskite juos į {2}, kaip aprašyta čia:",
+  "The elevator could not switch the process token, retrying in piped mode": "„UniGetUI Elevator“ nepavyko pakeisti proceso prieigos žetono; bandoma dar kartą perduodant duomenis per vamzdį.",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store {minutes} min. neatliko jokios pažangos tvarkydama {package} ir gali laukti jūsų. Atidarykite „Microsoft Store“ programėlę ir užbaikite tai jos bibliotekos puslapyje."
 }

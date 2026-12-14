@@ -3227,5 +3227,7 @@
   "Retry after the next restart": "在下次重启后重试",
   "Don't retry after the restart": "重启后不再重试",
   "Alternatively, you can install {0} manually:": "或者，您也可以手动安装 {0}：",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "从 PowerShell Gallery 下载 PackageManagement {0} 和 PowerShellGet {1}，并将它们解压到 {2}，如这里所述："
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "从 PowerShell Gallery 下载 PackageManagement {0} 和 PowerShellGet {1}，并将它们解压到 {2}，如这里所述：",
+  "The elevator could not switch the process token, retrying in piped mode": "提权辅助进程无法切换进程令牌，正在改用管道模式重试",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store 已有 {minutes} 分钟未能处理 {package}，可能正在等待您的操作。请打开 Microsoft Store 应用，并在“库”页面完成操作"
 }

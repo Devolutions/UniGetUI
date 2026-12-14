@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Subukan muli pagkatapos ng susunod na pag-restart",
   "Don't retry after the restart": "Huwag subukang muli pagkatapos mag-restart",
   "Alternatively, you can install {0} manually:": "Bilang alternatibo, maaari mong i-install nang manu-mano ang {0}:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "I-download ang PackageManagement {0} at PowerShellGet {1} mula sa PowerShell Gallery at i-extract ang mga ito sa {2}, gaya ng inilalarawan dito:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "I-download ang PackageManagement {0} at PowerShellGet {1} mula sa PowerShell Gallery at i-extract ang mga ito sa {2}, gaya ng inilalarawan dito:",
+  "The elevator could not switch the process token, retrying in piped mode": "Hindi mapalitan ng elevator ang process token, sinusubukan muli sa piped mode",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Walang naging progreso ang Microsoft Store sa {package} sa loob ng {minutes} minuto at maaaring naghihintay ito sa iyo. Buksan ang Microsoft Store app at tapusin ito sa pahina ng Library nito"
 }

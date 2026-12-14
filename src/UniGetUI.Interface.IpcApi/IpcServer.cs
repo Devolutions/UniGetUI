@@ -281,6 +281,10 @@ namespace UniGetUI.Interface
                 IpcHttpRoutes.Path("/packages/updates"),
                 V3_ListUpgradablePackages
             );
+            endpoints.MapPost(
+                IpcHttpRoutes.Path("/packages/updates/refresh"),
+                V3_RefreshUpgradablePackages
+            );
             endpoints.MapGet(
                 IpcHttpRoutes.Path("/packages/details"),
                 V3_GetPackageDetails
@@ -1606,6 +1610,30 @@ namespace UniGetUI.Interface
             {
                 await context.Response.WriteAsJsonAsync(
                     IpcPackageApi.ListUpgradablePackages(context.Request.Query["manager"]),
+                    IpcJson.Options
+                );
+            }
+            catch (InvalidOperationException ex)
+            {
+                context.Response.StatusCode = 400;
+                await context.Response.WriteAsync(ex.Message);
+            }
+        }
+
+        private async Task V3_RefreshUpgradablePackages(HttpContext context)
+        {
+            if (!AuthenticateToken(context.Request.Query["token"]))
+            {
+                context.Response.StatusCode = 401;
+                return;
+            }
+
+            try
+            {
+                await context.Response.WriteAsJsonAsync(
+                    await IpcPackageApi.RefreshUpgradablePackagesAsync(
+                        context.Request.Query["manager"]
+                    ),
                     IpcJson.Options
                 );
             }

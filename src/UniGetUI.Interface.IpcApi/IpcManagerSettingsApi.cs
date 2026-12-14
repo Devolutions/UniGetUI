@@ -270,7 +270,15 @@ public static class IpcManagerSettingsApi
         ArgumentNullException.ThrowIfNull(request);
         var manager = ResolveManager(request.ManagerName);
         Settings.SetDictionaryItem(Settings.K.DisabledManagers, manager.Name, !request.Enabled);
-        await Task.Run(manager.Initialize);
+        try
+        {
+            await Task.Run(manager.Initialize);
+        }
+        finally
+        {
+            IpcPackageApi.ForgetLastScanOf(manager);
+        }
+
         return ToManagerInfo(manager);
     }
 

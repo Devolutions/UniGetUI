@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Znova poskusi po naslednjem ponovnem zagonu",
   "Don't retry after the restart": "Ne poskusi znova po ponovnem zagonu",
   "Alternatively, you can install {0} manually:": "Lahko pa {0} namestite ročno:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Prenesite PackageManagement {0} in PowerShellGet {1} iz PowerShell Gallery ter ju razširite v {2}, kot je opisano tukaj:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Prenesite PackageManagement {0} in PowerShellGet {1} iz PowerShell Gallery ter ju razširite v {2}, kot je opisano tukaj:",
+  "The elevator could not switch the process token, retrying in piped mode": "Pomožni proces za povišanje pravic ni mogel preklopiti žetona procesa, poskušam znova v načinu s cevmi",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store pri paketu {package} že {minutes} minut ne kaže napredka in morda čaka na vaše dejanje. Odprite aplikacijo Microsoft Store in dokončajte postopek na strani Knjižnica"
 }

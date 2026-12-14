@@ -3196,5 +3196,7 @@
   "Retry after the next restart": "Nach dem nächsten Neustart erneut versuchen",
   "Don't retry after the restart": "Nach dem Neustart nicht erneut versuchen",
   "Alternatively, you can install {0} manually:": "Alternativ können Sie {0} manuell installieren:",
-  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Laden Sie PackageManagement {0} und PowerShellGet {1} aus der PowerShell Gallery herunter und entpacken Sie sie in {2}, wie hier beschrieben:"
+  "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Laden Sie PackageManagement {0} und PowerShellGet {1} aus der PowerShell Gallery herunter und entpacken Sie sie in {2}, wie hier beschrieben:",
+  "The elevator could not switch the process token, retrying in piped mode": "Der Prozesstoken konnte nicht gewechselt werden; erneuter Versuch im Pipe-Modus",
+  "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store hat bei {package} seit {minutes} Minuten keine Fortschritte gemacht und wartet möglicherweise auf Ihre Eingabe. Öffnen Sie die Microsoft Store-App und schließen Sie den Vorgang auf der Bibliotheksseite ab."
 }

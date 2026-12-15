@@ -276,11 +276,25 @@ public class BrokerPolicyTransportTests
                     await server.WriteAsync(Encoding.UTF8.GetBytes(wireResponse), timeout.Token);
                     await server.FlushAsync(timeout.Token);
                     if (OperatingSystem.IsWindows())
-                        server.WaitForPipeDrain();
+                    {
+                        try
+                        {
+                            server.WaitForPipeDrain();
+                        }
+                        catch (IOException)
+                        {
+                        }
+                    }
                 }
             }
 
-            server.Disconnect();
+            try
+            {
+                server.Disconnect();
+            }
+            catch (IOException)
+            {
+            }
         }
     }
 

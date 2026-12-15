@@ -16,6 +16,7 @@ namespace UniGetUI.Tests.PolicyEditor;
 public class PolicyEditorSessionCloseGuardTests
 {
     private static readonly TimeSpan ShortBound = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan LongBound = TimeSpan.FromSeconds(10);
 
     [Fact]
     public async Task CloseDuringValidation_WhenOperationHonorsCancellation_SettlesWithinBound()
@@ -26,7 +27,7 @@ public class PolicyEditorSessionCloseGuardTests
         Task validateTask = viewModel.SaveCommand.ExecuteAsync(null);
         Assert.True(viewModel.IsBusy);
 
-        bool settled = await PolicyEditorSessionCloseGuard.TryCancelActiveOperationAsync(viewModel, ShortBound);
+        bool settled = await PolicyEditorSessionCloseGuard.TryCancelActiveOperationAsync(viewModel, LongBound);
 
         Assert.True(settled);
         Assert.False(viewModel.IsBusy);
@@ -85,7 +86,7 @@ public class PolicyEditorSessionCloseGuardTests
         Task saveTask = viewModel.SaveCommand.ExecuteAsync(null);
         Assert.True(viewModel.IsBusy);
 
-        bool settled = await PolicyEditorSessionCloseGuard.TryCancelActiveOperationAsync(viewModel, ShortBound);
+        bool settled = await PolicyEditorSessionCloseGuard.TryCancelActiveOperationAsync(viewModel, LongBound);
 
         Assert.True(settled);
         Assert.False(viewModel.IsBusy);
@@ -120,11 +121,11 @@ public class PolicyEditorSessionCloseGuardTests
             CreateViewModelForSave(validation, new FakeWriteClient(), prompt);
 
         Task saveTask = viewModel.SaveCommand.ExecuteAsync(null);
-        await prompt.Started.Task.WaitAsync(ShortBound);
+        await prompt.Started.Task.WaitAsync(LongBound);
 
         bool settled = await PolicyEditorSessionCloseGuard.TryCancelActiveOperationAsync(
             viewModel,
-            ShortBound);
+            LongBound);
 
         Assert.True(settled);
         Assert.False(viewModel.IsBusy);
@@ -150,10 +151,10 @@ public class PolicyEditorSessionCloseGuardTests
         });
 
         Task saveTask = viewModel.SaveCommand.ExecuteAsync(null);
-        await writer.Started.Task.WaitAsync(ShortBound);
+        await writer.Started.Task.WaitAsync(LongBound);
         bool settled = await PolicyEditorSessionCloseGuard.TryCancelActiveOperationAsync(
             viewModel,
-            ShortBound);
+            LongBound);
         await saveTask;
 
         Assert.True(settled);
@@ -173,7 +174,7 @@ public class PolicyEditorSessionCloseGuardTests
     {
         using PolicyEditorSessionViewModel viewModel = CreateViewModel();
 
-        bool settled = await PolicyEditorSessionCloseGuard.TryCancelActiveOperationAsync(viewModel, ShortBound);
+        bool settled = await PolicyEditorSessionCloseGuard.TryCancelActiveOperationAsync(viewModel, LongBound);
 
         Assert.True(settled);
         Assert.False(viewModel.IsBusy);

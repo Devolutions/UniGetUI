@@ -57,7 +57,7 @@ internal static class FakeStateStore
                     using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     return JsonSerializer.Deserialize(stream, _typeInfo) ?? CreateSeed();
                 }
-                catch (IOException) when (attempt < 40)
+                catch (IOException) when (attempt < 200)
                 {
                     Thread.Sleep(25);
                 }

@@ -461,7 +461,7 @@ public sealed class PackageLoaderPipelineTests
             [manager],
             loadPackages: _ =>
             {
-                release.Wait();
+                release.Wait(TimeSpan.FromSeconds(30));
                 return [];
             }
         );
@@ -475,13 +475,20 @@ public sealed class PackageLoaderPipelineTests
         };
         loader.FinishedLoading += (_, _) => throw new InvalidOperationException("the subscriber blew up");
 
-        await loader.ReloadPackages();
+        try
+        {
+            await loader.ReloadPackages();
 
-        Assert.NotNull(queued);
-        Assert.True(loader.IsLoading);
-        Assert.False(loader.LastLoadReportedFailures);
+            Assert.NotNull(queued);
+            Assert.True(loader.IsLoading);
+            Assert.False(loader.LastLoadReportedFailures);
 
-        release.Set();
-        await queued;
+            release.Set();
+            await queued;
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 }

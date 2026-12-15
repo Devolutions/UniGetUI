@@ -7,6 +7,15 @@ using UniGetUI.PackageEngine.Tests.Infrastructure.Fakes;
 
 namespace UniGetUI.PackageEngine.Tests;
 
+internal sealed class DisabledInternetWait : IDisposable
+{
+    private readonly bool _previous = Settings.Get(Settings.K.DisableWaitForInternetConnection);
+
+    public DisabledInternetWait() => Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+
+    public void Dispose() => Settings.Set(Settings.K.DisableWaitForInternetConnection, _previous);
+}
+
 public sealed class PackageLoaderWaitTests
 {
     private static readonly TimeSpan WaitBudget = TimeSpan.FromSeconds(10);
@@ -48,7 +57,7 @@ public sealed class PackageLoaderWaitTests
     [InlineData(true)]
     public async Task ConcurrentReloadsCannotStartWhileAnotherLoadIsPublishingItsState(bool silent)
     {
-        Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+        using var internetWait = new DisabledInternetWait();
         using var releaseListing = new ManualResetEventSlim(false);
         using var secondCalled = new ManualResetEventSlim(false);
         int listings = 0;
@@ -120,7 +129,7 @@ public sealed class PackageLoaderWaitTests
     [Fact]
     public async Task ReloadPackages_DuringASilentReloadAfterAListingOnlyLoadReturnsInsteadOfRecursing()
     {
-        Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+        using var internetWait = new DisabledInternetWait();
         int listings = 0;
         using var gate = new ManualResetEventSlim(true);
         var manager = new PackageManagerBuilder()
@@ -159,7 +168,7 @@ public sealed class PackageLoaderWaitTests
     [Fact]
     public async Task NormalReloadKeepsPartialRowsButDoesNotPublishThemAsACompleteScan()
     {
-        Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+        using var internetWait = new DisabledInternetWait();
         int calls = 0;
         var manager = new PackageManagerBuilder()
             .WithName($"PartialListing-{Guid.NewGuid():N}")
@@ -194,7 +203,7 @@ public sealed class PackageLoaderWaitTests
     [Fact]
     public async Task ListingThatFailsIsNotCompleteWhenAnotherListingClearsTheSharedFlag()
     {
-        Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+        using var internetWait = new DisabledInternetWait();
         int failingCalls = 0;
         TestPackageManager? failing = null;
         failing = new PackageManagerBuilder()
@@ -252,22 +261,29 @@ public sealed class PackageLoaderWaitTests
             [manager],
             loadPackages: _ =>
             {
-                release.Wait();
+                release.Wait(TimeSpan.FromSeconds(30));
                 return [];
             }
         );
 
-        Task load = loader.ReloadPackages();
-        Assert.True(loader.IsLoading);
+        try
+        {
+            Task load = loader.ReloadPackages();
+            Assert.True(loader.IsLoading);
 
-        Task wait = loader.WaitForCurrentLoadAsync();
-        await loader.ReloadPackages();
+            Task wait = loader.WaitForCurrentLoadAsync();
+            await loader.ReloadPackages();
 
-        Assert.False(wait.IsCompleted);
+            Assert.False(wait.IsCompleted);
 
-        release.Set();
-        await load;
-        await AssertCompletesAsync(wait);
+            release.Set();
+            await load;
+            await AssertCompletesAsync(wait);
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     [Fact]
@@ -279,7 +295,7 @@ public sealed class PackageLoaderWaitTests
             [manager],
             loadPackages: _ =>
             {
-                release.Wait();
+                release.Wait(TimeSpan.FromSeconds(30));
                 return [];
             }
         );
@@ -292,14 +308,21 @@ public sealed class PackageLoaderWaitTests
             queued = loader.ReloadPackages();
         };
 
-        await loader.ReloadPackages();
+        try
+        {
+            await loader.ReloadPackages();
 
-        Assert.NotNull(queued);
-        Assert.False(queued.IsCompleted);
-        Assert.False(loader.WaitForCurrentLoadAsync().IsCompleted);
+            Assert.NotNull(queued);
+            Assert.False(queued.IsCompleted);
+            Assert.False(loader.WaitForCurrentLoadAsync().IsCompleted);
 
-        release.Set();
-        await queued;
+            release.Set();
+            await queued;
+        }
+        finally
+        {
+            release.Set();
+        }
     }
 
     private sealed class BlockedThreadContext : SynchronizationContext

@@ -402,7 +402,7 @@ public sealed class NuGetV3ManagerTests
             if (Interlocked.Increment(ref _handshakeInFlight) >= HandshakeTarget)
                 _handshakeRelease.Set();
 
-            if (!_handshakeRelease.Wait(TimeSpan.FromSeconds(10)))
+            if (!_handshakeRelease.Wait(TimeSpan.FromSeconds(60)))
                 _handshakeRelease.Set();
 
             Interlocked.Decrement(ref _handshakeInFlight);

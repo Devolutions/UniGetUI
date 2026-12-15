@@ -138,6 +138,7 @@ public class TuiCommandLineTests
 public class FakePackageManagerProcessTests : IDisposable
 {
     private readonly string _state = Path.Join(Path.GetTempPath(), $"tui-fake-state-{Guid.NewGuid():N}.json");
+    private readonly string? _previousStepDelay = Environment.GetEnvironmentVariable(FakePackageManagerProcess.StepDelayVariable);
 
     public FakePackageManagerProcessTests()
     {
@@ -147,6 +148,7 @@ public class FakePackageManagerProcessTests : IDisposable
 
     public void Dispose()
     {
+        Environment.SetEnvironmentVariable(FakePackageManagerProcess.StepDelayVariable, _previousStepDelay);
         if (File.Exists(_state)) File.Delete(_state);
     }
 

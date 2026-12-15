@@ -29,6 +29,8 @@ internal static class FakePackageManagerProcess
     /// <summary>Per-step delay in milliseconds (default 120). Tests set it low to run fast.</summary>
     public const string StepDelayVariable = "UNIGETUI_TUI_FAKE_STEP_MS";
 
+    public const string SlowHoldFileName = "hold-slow-operations";
+
     public static bool TryRun(string[] args, out int exitCode)
     {
         exitCode = 0;
@@ -154,6 +156,7 @@ internal static class FakePackageManagerProcess
         }
 
         Thread.Sleep(delay * 2);
+        if (slow) WaitWhileSlowOperationsAreHeld(statePath);
 
         if (id.Contains("Failing", StringComparison.OrdinalIgnoreCase))
         {
@@ -188,6 +191,17 @@ internal static class FakePackageManagerProcess
             _ => "Successfully uninstalled",
         });
         return 0;
+    }
+
+    public static string SlowHoldPath(string statePath)
+        => Path.Join(Path.GetDirectoryName(Path.GetFullPath(statePath))!, SlowHoldFileName);
+
+    private static void WaitWhileSlowOperationsAreHeld(string statePath)
+    {
+        string hold = SlowHoldPath(statePath);
+        DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+        while (File.Exists(hold) && DateTime.UtcNow < deadline)
+            Thread.Sleep(50);
     }
 
     /// <summary>The Managers page's Scoop install / uninstall / cleanup: prints what the real commands would do.</summary>

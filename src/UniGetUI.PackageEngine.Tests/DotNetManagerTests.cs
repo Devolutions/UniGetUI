@@ -573,7 +573,7 @@ public sealed class DotNetManagerTests
     }
 
     [Fact]
-    public void PasswordsEncryptedByTheDotNetCliAreDecrypted()
+    public async Task PasswordsEncryptedByTheDotNetCliAreDecrypted()
     {
         if (!OperatingSystem.IsWindows())
             return;
@@ -614,8 +614,13 @@ public sealed class DotNetManagerTests
             startInfo.Environment.Remove(variable);
 
         using var process = System.Diagnostics.Process.Start(startInfo)!;
-        string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
-        process.WaitForExit();
+        Task<string> standardOutput = process.StandardOutput.ReadToEndAsync();
+        Task<string> standardError = process.StandardError.ReadToEndAsync();
+        bool exited = process.WaitForExit(60_000);
+        if (!exited)
+            process.Kill(entireProcessTree: true);
+        string output = await standardOutput + await standardError;
+        Assert.True(exited, output);
         Assert.True(process.ExitCode is 0, output);
         Assert.DoesNotContain("s3cr", File.ReadAllText(config));
 

@@ -190,7 +190,7 @@ public sealed class LockingProcessesTests : IDisposable
     }
 
     [Fact]
-    public void RetryingToCloseThemClosesOnlyTheClosablePrograms()
+    public async Task RetryingToCloseThemClosesOnlyTheClosablePrograms()
     {
         UseLockingProcesses(
             Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window),
@@ -209,7 +209,7 @@ public sealed class LockingProcessesTests : IDisposable
         var closeStep = Assert.IsType<CloseLockingProcessesOperation>(
             Assert.Single(operation.AttemptPreOperationsForTests()).Operation
         );
-        closeStep.MainThread().GetAwaiter().GetResult();
+        await closeStep.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.Equal(OperationStatus.Succeeded, closeStep.Status);
         Assert.Equal([101], closed!.Select(process => process.ProcessId));
@@ -229,7 +229,7 @@ public sealed class LockingProcessesTests : IDisposable
     }
 
     [Fact]
-    public void AProgramThatRefusesToCloseFailsTheCloseStepWithoutBlockingTheRetry()
+    public async Task AProgramThatRefusesToCloseFailsTheCloseStepWithoutBlockingTheRetry()
     {
         var code = Locking(101, "Visual Studio Code", "Code.exe", LockingProcessKind.Window);
         UseLockingProcesses(code);
@@ -239,7 +239,7 @@ public sealed class LockingProcessesTests : IDisposable
 
         operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseLockingApps);
         var step = Assert.Single(operation.AttemptPreOperationsForTests());
-        step.Operation.MainThread().GetAwaiter().GetResult();
+        await step.Operation.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
 
         Assert.False(step.MustSucceed);
         Assert.Equal(OperationStatus.Failed, step.Operation.Status);

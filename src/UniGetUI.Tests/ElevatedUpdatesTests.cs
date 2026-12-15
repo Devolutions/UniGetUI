@@ -810,6 +810,32 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public void ExactDenyVersionsNoNewerThanTheUpdateAreLeftOut()
+    {
+        // After an update to 3.0.0, a future update installs a newer version: an exact Deny for
+        // 1.0.0 or 3.0.0 denies none of them. A version the manager cannot compare, and a range's
+        // bounds, are still asked about.
+        PolicyEditorDraftDocument policy = Draft();
+        PolicyEditorDraftRule exact = ElevatedUpdatesRule.Create();
+        exact.Id = "exact";
+        exact.Decision = Decision.Deny;
+        exact.Match = new PolicyEditorDraftMatch { VersionMode = PackageVersionMode.Exact, ExactVersions = ["1.0.0", "3.0.0", "4.0.0", "nightly"] };
+        PolicyEditorDraftRule range = ElevatedUpdatesRule.Create();
+        range.Id = "range";
+        range.Decision = Decision.Deny;
+        range.Match = new PolicyEditorDraftMatch { VersionMode = PackageVersionMode.Range, VersionRange = new() { MinVersion = "1.0.0" } };
+        policy.Rules.Add(exact);
+        policy.Rules.Add(range);
+        static int? Compare(string a, string b) =>
+            System.Version.TryParse(a, out var x) && System.Version.TryParse(b, out var y) ? x.CompareTo(y) : null;
+
+        Assert.Equal(["4.0.0", "nightly", "1.0.0"],
+            ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "3.0.0", compareVersions: Compare));
+        Assert.Equal(["1.0.0", "3.0.0", "4.0.0", "nightly"],
+            ElevatedUpdatesRule.VersionsDenyRulesName(policy, compareVersions: Compare));
+    }
+
+    [Fact]
     public async Task ChangingTheSwitchAnnouncesWhereItEndedUp()
     {
         var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
@@ -1041,6 +1067,55 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
         Assert.True(harness.Delegation);
         Assert.Equal(1, harness.Write.CallCount);
+    }
+
+    [Fact]
+    public async Task AWriteWhoseResultIsUnknownIsTakenBackOnceElevationIsProhibited()
+    {
+        // The write may have committed: the rule found when the policy is read again is this
+        // change's own, and is taken back once elevation was prohibited meanwhile.
+        PolicyDocument written = PolicyEditorMapper.ToDocument(
+            ElevatedUpdatesRule.WithRule(ElevatedUpdatesRule.CreatePolicy()),
+            revision: 2,
+            publishedAt: DateTimeOffset.Parse("2026-08-02T00:00:00Z"));
+        var harness = new Harness(
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildActiveManagement(written));
+        var gate = new TaskCompletionSource();
+        harness.Write.Gate = gate.Task;
+        harness.Write.OutcomeForCall = call => call == 1
+            ? PolicyWriteOutcome.Failure(PolicyWriteFailureKind.WriteResultUnknown)
+            : null;
+
+        Task<ElevatedUpdatesChangeOutcome> turningOn = harness.Setting.TurnOnAsync(CancellationToken.None);
+        harness.ElevationProhibited = true;
+        gate.SetResult();
+        ElevatedUpdatesChangeOutcome outcome = await turningOn;
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Equal(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
+        Assert.Equal(2, harness.Write.CallCount);
+        Assert.False((await harness.Setting.ReadAsync(CancellationToken.None)).AllowedByPolicy);
+    }
+
+    [Fact]
+    public async Task AWriteWhoseResultIsUnknownIsNotReportedAsSomeoneElsesChange()
+    {
+        // The policy read again does not have the rule yet, but the write may still commit: the
+        // user is told to check the policy, not that someone else changed it.
+        var harness = new Harness(
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildMissingManagement());
+        harness.Write.NextOutcome = PolicyWriteOutcome.Failure(PolicyWriteFailureKind.WriteResultUnknown);
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Contains("could not confirm", outcome.Message, StringComparison.Ordinal);
+        Assert.Equal(1, harness.Write.CallCount);
+        Assert.False(harness.Delegation);
     }
 
     [Fact]

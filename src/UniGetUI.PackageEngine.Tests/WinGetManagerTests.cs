@@ -2177,6 +2177,7 @@ public sealed class WinGetManagerTests : IDisposable
                 bool found = NativeWinGetHelper.FindWithFallbacks(
                     catalogs,
                     static _ => false,
+                    static catalog => catalog,
                     selected =>
                     {
                         attempts.Add(selected.Count == 0 ? "(installed)" : string.Join("+", selected));
@@ -2342,6 +2343,7 @@ public sealed class WinGetManagerTests : IDisposable
         string result = NativeWinGetHelper.FindWithFallbacks(
             catalogs,
             static catalog => catalog == "msstore",
+            static catalog => catalog,
             selected =>
             {
                 string attempt = selected.Count == 0 ? "(installed)" : string.Join("+", selected);
@@ -2356,6 +2358,12 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal(attempts[^1], result);
         Assert.Equal(attempts.Count - 1, retries.Count);
         Assert.Equal(retries.Count, failures.Count);
+        if (failures.Count > 0 && catalogs.Contains("msstore"))
+        {
+            var omitted = Assert.IsType<ListingSourceUnavailableException>(failures[0]);
+            Assert.Equal("msstore", omitted.SourceName);
+        }
+        Assert.All(failures.Skip(catalogs.Contains("msstore") ? 1 : 0), Assert.IsNotType<ListingSourceUnavailableException>);
     }
 
     [Theory]
@@ -2367,6 +2375,43 @@ public sealed class WinGetManagerTests : IDisposable
     public void NativeWinGetHelperTreatsOnlyRestCatalogsAsOnlineOnly(string? type, bool onlineOnly)
     {
         Assert.Equal(onlineOnly, NativeWinGetHelper.IsOnlineOnlyCatalogType(type));
+    }
+
+    [Fact]
+    public void NativeWinGetHelperReportsEveryCatalogItLeavesOutEvenIfItsTypeCannotBeReadAgain()
+    {
+        List<Exception> failures = [];
+        List<string> attempts = [];
+        int typeReads = 0;
+
+        using var tracking = PackageListingScope.TrackFailures(failures.Add);
+        bool found = NativeWinGetHelper.FindWithFallbacks(
+            ["msstore", "winget"],
+            catalog => catalog == "msstore" && ++typeReads == 1,
+            static catalog => catalog,
+            selected =>
+            {
+                attempts.Add(string.Join("+", selected));
+                return !selected.Contains("msstore");
+            },
+            static result => result
+        );
+
+        Assert.True(found);
+        Assert.Equal(["msstore+winget", "winget"], attempts);
+        var omitted = Assert.IsType<ListingSourceUnavailableException>(Assert.Single(failures));
+        Assert.Equal("msstore", omitted.SourceName);
+    }
+
+    [Fact]
+    public void NativeWinGetHelperDescribesACatalogWhoseNameCannotBeRead()
+    {
+        Assert.Equal("msstore", NativeWinGetHelper.DescribeCatalog(() => "msstore"));
+        Assert.Equal("<unknown catalog>", NativeWinGetHelper.DescribeCatalog(() => null));
+        Assert.Equal(
+            "<unknown catalog>",
+            NativeWinGetHelper.DescribeCatalog(() => throw new System.Runtime.InteropServices.COMException("disconnected", unchecked((int)0x80010108)))
+        );
     }
 
     [Fact]

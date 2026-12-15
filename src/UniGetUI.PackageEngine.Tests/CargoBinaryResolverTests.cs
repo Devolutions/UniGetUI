@@ -83,6 +83,55 @@ public sealed class CargoBinaryResolverTests
     }
 
     [Fact]
+    public async Task BinstallVersionGateKeepsExactTargetFormatAndDefaultSignature()
+    {
+        const string assetUrl = "https://github.com/publisher/tool/releases/download/v1.2.3/fixture-tool-aarch64-apple-darwin.zip";
+        using var fixture = new CargoTestHttpFixture();
+        var manifest = Source(fixture, $$"""
+            [package.metadata.binstall]
+            pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.{ archive-format }"
+            pkg-fmt = "tgz"
+            bin-dir = "{ bin }{ binary-ext }"
+            [package.metadata.binstall.overrides.aarch64-apple-darwin]
+            pkg-fmt = "zip"
+            [package.metadata.binstall.overrides.'cfg(binstall_version_at_least = "1.30")'.signing]
+            algorithm = "minisign"
+            pubkey = "different key"
+            file = "{ url }.minisig2"
+            [package.metadata.binstall.signing]
+            algorithm = "minisign"
+            pubkey = "{{CargoTestData.MinisignPublicKey()}}"
+            """);
+        byte[] binary = [10, 20, 30];
+        fixture.Text(assetUrl + ".sig", CargoTestData.MinisignSignature(binary, "gh=publisher/tool"));
+        using var http = new CargoHttp();
+        var plan = Assert.IsType<CargoBinaryPlan>(await Resolve(http, manifest, target: "aarch64-apple-darwin"));
+        Assert.Equal(assetUrl, plan.Url.AbsoluteUri);
+        Assert.Equal("zip", plan.Format);
+        Assert.Equal("{ bin }{ binary-ext }", plan.BinaryPath);
+        Assert.Equal([CargoTestData.SourceUrl, assetUrl + ".sig"], fixture.Requests.Select(u => u.AbsoluteUri));
+        CargoBinaryResolver.VerifyDownload(binary, plan);
+    }
+
+    [Theory]
+    [InlineData("""cfg(target_os = "windows")""")]
+    [InlineData("""cfg(not(binstall_version_at_least = "1.30"))""")]
+    [InlineData("""cfg(any(windows, binstall_version_at_least = "1.30"))""")]
+    public async Task UnsupportedConditionsStillSelectSourceFallback(string condition)
+    {
+        using var fixture = new CargoTestHttpFixture();
+        var manifest = Source(fixture, $"""
+            [package.metadata.binstall.overrides.'{condition}']
+            pkg-fmt = "zip"
+            """);
+        using var http = new CargoHttp();
+        List<string> log = [];
+        Assert.Null(await Resolve(http, manifest, log));
+        Assert.Contains("unsupported cfg target overrides", Assert.Single(log));
+        Assert.Equal(CargoTestData.SourceUrl, Assert.Single(fixture.Requests).AbsoluteUri);
+    }
+
+    [Fact]
     public async Task GitHubReleaseDigestPinsExactAssetWithoutThirdPartyRequests()
     {
         using var fixture = new CargoTestHttpFixture();

@@ -2378,6 +2378,32 @@ public sealed class WinGetManagerTests : IDisposable
     }
 
     [Fact]
+    public void NativeWinGetHelperReportsEveryCatalogItLeavesOutEvenIfItsTypeCannotBeReadAgain()
+    {
+        List<Exception> failures = [];
+        List<string> attempts = [];
+        int typeReads = 0;
+
+        using var tracking = PackageListingScope.TrackFailures(failures.Add);
+        bool found = NativeWinGetHelper.FindWithFallbacks(
+            ["msstore", "winget"],
+            catalog => catalog == "msstore" && ++typeReads == 1,
+            static catalog => catalog,
+            selected =>
+            {
+                attempts.Add(string.Join("+", selected));
+                return !selected.Contains("msstore");
+            },
+            static result => result
+        );
+
+        Assert.True(found);
+        Assert.Equal(["msstore+winget", "winget"], attempts);
+        var omitted = Assert.IsType<ListingSourceUnavailableException>(Assert.Single(failures));
+        Assert.Equal("msstore", omitted.SourceName);
+    }
+
+    [Fact]
     public void NativeWinGetHelperDescribesACatalogWhoseNameCannotBeRead()
     {
         Assert.Equal("msstore", NativeWinGetHelper.DescribeCatalog(() => "msstore"));

@@ -1345,16 +1345,20 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
         if (succeeded(result))
             return result;
 
-        TCatalog[] offlineCatalogs = [.. catalogs.Where(catalog => !isOnlineOnly(catalog))];
-        if (offlineCatalogs.Length < catalogs.Count)
+        List<TCatalog> onlineCatalogs = [];
+        List<TCatalog> offlineCatalogs = [];
+        foreach (TCatalog catalog in catalogs)
+            (isOnlineOnly(catalog) ? onlineCatalogs : offlineCatalogs).Add(catalog);
+
+        if (onlineCatalogs.Count > 0)
         {
             onRetry?.Invoke(
                 result,
-                offlineCatalogs.Length > 0
+                offlineCatalogs.Count > 0
                     ? "without its online-only catalogs"
                     : "from the installed-packages catalog alone"
             );
-            foreach (TCatalog catalog in catalogs.Where(isOnlineOnly))
+            foreach (TCatalog catalog in onlineCatalogs)
             {
                 string catalogName = describeCatalog(catalog);
                 PackageListingScope.ReportSourceUnavailable(
@@ -1367,7 +1371,7 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
                 return result;
         }
 
-        if (offlineCatalogs.Length > 0)
+        if (offlineCatalogs.Count > 0)
         {
             onRetry?.Invoke(result, "from the installed-packages catalog alone");
             PackageListingScope.ReportIncomplete(new InvalidOperationException(

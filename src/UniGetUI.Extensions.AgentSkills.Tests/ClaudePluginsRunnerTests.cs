@@ -13,16 +13,19 @@ public sealed class ClaudePluginsRunnerTests
     public async Task MissingExecutable_ExplainsBothCliAndDesktopHosts()
     {
         var runner = new AgentPluginProcessRunner(() => null, TimeSpan.FromSeconds(30));
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => runner.RunAsync([], CancellationToken.None));
+        Assert.False(runner.IsAvailable);
+        var error = await Assert.ThrowsAsync<AgentPluginToolNotFoundException>(() => runner.RunAsync([], CancellationToken.None));
         Assert.Contains("Claude Code was not found", error.Message);
         Assert.Contains("Claude Code CLI or Claude Desktop", error.Message);
 
         var codex = new AgentPluginProcessRunner(() => null, TimeSpan.FromSeconds(30), "Codex");
-        error = await Assert.ThrowsAsync<InvalidOperationException>(() => codex.RunAsync([], CancellationToken.None));
+        Assert.False(codex.IsAvailable);
+        error = await Assert.ThrowsAsync<AgentPluginToolNotFoundException>(() => codex.RunAsync([], CancellationToken.None));
         Assert.Contains("Codex CLI or the Codex app", error.Message);
 
         var git = new AgentPluginProcessRunner(() => null, TimeSpan.FromSeconds(30), "Git");
-        error = await Assert.ThrowsAsync<InvalidOperationException>(() => git.RunAsync([], CancellationToken.None));
+        Assert.False(git.IsAvailable);
+        error = await Assert.ThrowsAsync<AgentPluginToolNotFoundException>(() => git.RunAsync([], CancellationToken.None));
         Assert.Contains("Git was not found", error.Message);
     }
 

@@ -31,14 +31,15 @@ public sealed class CargoDetailsProvenanceTests : IDisposable
           "versions": [
             {
               "num": "2.1.0", "checksum": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-              "dl_path": "/api/v1/crates/collision-tool/2.1.0/download", "yanked": false
+              "dl_path": "/api/v1/crates/collision-tool/2.1.0/download",
+              "created_at": "2026-12-14T08:00:00Z", "updated_at": "2026-12-15T09:00:00Z", "yanked": false
             },
             {
               "num": "1.2.3",
               "checksum": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
               "dl_path": "/api/v1/crates/collision-tool/1.2.3/download",
               "crate_size": 4096, "license": "MIT", "published_by": {"name": "Fixture Publisher"},
-              "updated_at": "2026-10-20T12:00:00Z", "yanked": false
+              "created_at": "2026-09-01T12:00:00Z", "updated_at": "2026-10-20T12:00:00Z", "yanked": false
             },
             {
               "num": "1.0.0", "checksum": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -126,9 +127,23 @@ public sealed class CargoDetailsProvenanceTests : IDisposable
         Assert.Equal("Fixture Publisher", details.Publisher);
         Assert.Equal("MIT", details.License);
         Assert.Equal("https://publisher.test/collision-tool", details.HomepageUrl?.AbsoluteUri);
-        Assert.Equal("2026-10-20T12:00:00Z", details.UpdateDate);
+        Assert.Equal("2026-09-01T12:00:00Z", details.UpdateDate);
         Assert.Equal(["cli", "rust", "Command-line utilities"], details.Tags);
         Assert.Equal([ManifestPath], _server.RequestPaths);
+    }
+
+    [Fact]
+    public void UpdateRowsAreDatedByTheOfferedVersion()
+    {
+        var update = new PackageBuilder().WithManager(_manager).WithId(Id).WithVersion("1.2.3")
+            .WithNewVersion("2.1.0").WithSource(_manager.DefaultSource).Build();
+        Assert.True(update.IsUpgradable);
+
+        var details = new PackageDetails(update);
+        _manager.DetailsHelper.GetDetails(details);
+
+        Assert.Equal("1.2.3", details.Version);
+        Assert.Equal("2026-12-14T08:00:00Z", details.UpdateDate);
     }
 
     [Fact]

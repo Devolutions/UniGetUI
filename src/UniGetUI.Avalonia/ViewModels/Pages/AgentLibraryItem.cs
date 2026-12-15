@@ -23,12 +23,14 @@ public sealed record AgentLibraryItem(
     bool CanUpdate,
     SkillItem? Skill,
     AgentPluginItem? Plugin,
-    IAgentPluginService? PluginProvider)
+    IAgentPluginService? PluginProvider,
+    string InstalledDetails = "")
 {
     public string TypeLabel => CoreTools.Translate(Type == AgentLibraryItemType.Skill ? "Skill" : "Plugin");
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasStatus => !string.IsNullOrWhiteSpace(Status);
     public bool HasPositiveStatus => IsInstalled && (Plugin is null || IsEnabled);
+    public string InstalledSummaryDetails => string.IsNullOrWhiteSpace(InstalledDetails) ? InstalledFor : InstalledDetails;
     public string SourceSummary => string.IsNullOrWhiteSpace(InstalledFor)
         || string.Equals(Source, InstalledFor, StringComparison.OrdinalIgnoreCase)
         ? Source : $"{Source} \u00b7 {InstalledFor}";

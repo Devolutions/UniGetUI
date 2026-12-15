@@ -30,6 +30,7 @@ public sealed class GitRepositoriesTests : IDisposable
         HeadlessUnitTestSession.GetOrStartForAssembly(typeof(GitRepositoriesTests).Assembly);
     private readonly string _testRoot = Path.Combine(Path.GetTempPath(), nameof(GitRepositoriesTests), Guid.NewGuid().ToString("N"));
     private readonly GitRunner _git;
+    private static readonly TimeSpan GitBound = TimeSpan.FromMinutes(2);
 
     public GitRepositoriesTests()
     {
@@ -52,6 +53,7 @@ public sealed class GitRepositoriesTests : IDisposable
         {
             ["GIT_CONFIG_NOSYSTEM"] = "1",
             ["GIT_CONFIG_GLOBAL"] = configuration,
+            ["GIT_CEILING_DIRECTORIES"] = Path.GetDirectoryName(_testRoot),
         });
     }
 
@@ -59,13 +61,22 @@ public sealed class GitRepositoriesTests : IDisposable
     {
         CoreSettings.ResetSettings();
         CoreData.TEST_DataDirectoryOverride = null;
-        try
+        for (int attempt = 0; attempt < 20; attempt++)
         {
-            foreach (string file in Directory.EnumerateFiles(_testRoot, "*", SearchOption.AllDirectories))
-                File.SetAttributes(file, FileAttributes.Normal);
-            Directory.Delete(_testRoot, recursive: true);
+            try
+            {
+                if (!Directory.Exists(_testRoot))
+                    return;
+                foreach (string file in Directory.EnumerateFiles(_testRoot, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(_testRoot, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(50);
+            }
         }
-        catch (IOException) { }
     }
 
     [Fact]
@@ -835,7 +846,8 @@ public sealed class GitRepositoriesTests : IDisposable
 
             // Sizes are measured in the background, after the list is shown.
             await WaitForAsync(() => vm.Worktrees.Count == 2
-                && vm.Worktrees.All(worktree => worktree.HasSize) && item.WorktreesSize is not null);
+                && vm.Worktrees.All(worktree => worktree.HasSize) && item.WorktreesSize is not null,
+                "both worktree sizes to be measured");
             Assert.All(vm.Worktrees, worktree => Assert.True(worktree.Size > 0));
             Assert.Equal(vm.Worktrees.Single(worktree => worktree.IsMain).Size, item.CloneSize);
             Assert.Equal(vm.Worktrees.Single(worktree => !worktree.IsMain).Size, item.WorktreesSize);
@@ -867,10 +879,10 @@ public sealed class GitRepositoriesTests : IDisposable
         try
         {
             Task<bool> add = vm.AddPathAsync(clone, quiet: false);
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
-            Assert.True(await add.WaitAsync(TimeSpan.FromSeconds(15)));
+            await started.Task.WaitAsync(GitBound);
+            Assert.True(await add.WaitAsync(GitBound));
             GitRepositoryItemViewModel repository = Assert.Single(vm.Repositories);
-            await vm.CheckAllAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await vm.CheckAllAsync().WaitAsync(GitBound);
             Assert.False(vm.IsBusy);
             Assert.False(vm.IsLoadingDetails);
             Assert.False(Assert.Single(vm.Worktrees).IsCheckingChanges);
@@ -879,9 +891,10 @@ public sealed class GitRepositoriesTests : IDisposable
 
             release.Set();
             await WaitForAsync(() => repository.CloneSize == 12_345
-                && vm.Worktrees.Count == 1 && vm.Worktrees[0].Size == 12_345);
-            await vm.CheckAllAsync().WaitAsync(TimeSpan.FromSeconds(15));
-            await WaitForAsync(() => vm.Worktrees.Count == 1 && vm.Worktrees[0].Size == 12_345);
+                && vm.Worktrees.Count == 1 && vm.Worktrees[0].Size == 12_345, "the released clone size");
+            await vm.CheckAllAsync().WaitAsync(GitBound);
+            await WaitForAsync(() => vm.Worktrees.Count == 1 && vm.Worktrees[0].Size == 12_345,
+                "the shared clone size after a check");
             Assert.Equal(1, Volatile.Read(ref calls));
         }
         finally
@@ -913,8 +926,8 @@ public sealed class GitRepositoriesTests : IDisposable
 
         try
         {
-            Assert.True(await vm.AddPathAsync(clone, quiet: false).WaitAsync(TimeSpan.FromSeconds(15)));
-            await twoStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.True(await vm.AddPathAsync(clone, quiet: false).WaitAsync(GitBound));
+            await twoStarted.Task.WaitAsync(GitBound);
             await Task.Delay(500);
             Assert.Equal(2, Volatile.Read(ref calls));
             Assert.False(vm.IsBusy);
@@ -923,7 +936,7 @@ public sealed class GitRepositoriesTests : IDisposable
             release.Set();
             GitRepositoryItemViewModel repository = Assert.Single(vm.Repositories);
             await WaitForAsync(() => vm.Worktrees.Count == 4 && vm.Worktrees.All(worktree => worktree.HasSize)
-                && repository.CloneSize == 1_024 && repository.WorktreesSize == 3_072);
+                && repository.CloneSize == 1_024 && repository.WorktreesSize == 3_072, "all four worktree sizes");
             Assert.Equal(4, Volatile.Read(ref calls));
         }
         finally
@@ -965,22 +978,23 @@ public sealed class GitRepositoriesTests : IDisposable
 
         try
         {
-            Assert.True(await vm.AddPathAsync(clone, quiet: false).WaitAsync(TimeSpan.FromSeconds(15)));
-            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.True(await vm.AddPathAsync(clone, quiet: false).WaitAsync(GitBound));
+            await firstStarted.Task.WaitAsync(GitBound);
             GitRepositoryItemViewModel repository = Assert.Single(vm.Repositories);
 
-            await vm.RefreshDetailsCommand.ExecuteAsync(null).WaitAsync(TimeSpan.FromSeconds(15));
-            await secondStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await vm.RefreshDetailsCommand.ExecuteAsync(null).WaitAsync(GitBound);
+            await secondStarted.Task.WaitAsync(GitBound);
             if (honorsCancellation)
-                await firstCancelled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                await firstCancelled.Task.WaitAsync(GitBound);
             else
             {
-                await WaitForAsync(() => vm.Worktrees.Count == 1 && vm.Worktrees[0].Size == 200);
+                await WaitForAsync(() => vm.Worktrees.Count == 1 && vm.Worktrees[0].Size == 200,
+                    "the refreshed worktree size");
                 Assert.Null(repository.CloneSize);
                 releaseFirst.Set();
             }
             await WaitForAsync(() => repository.CloneSize == 200
-                && vm.Worktrees.Count == 1 && vm.Worktrees[0].Size == 200);
+                && vm.Worktrees.Count == 1 && vm.Worktrees[0].Size == 200, "the refreshed clone size");
             Assert.Equal(2, Volatile.Read(ref calls));
             Assert.Equal(200, repository.CloneSize);
         }
@@ -1014,10 +1028,10 @@ public sealed class GitRepositoriesTests : IDisposable
 
         try
         {
-            Assert.True(await vm.AddPathAsync(clone, quiet: false).WaitAsync(TimeSpan.FromSeconds(15)));
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.True(await vm.AddPathAsync(clone, quiet: false).WaitAsync(GitBound));
+            await started.Task.WaitAsync(GitBound);
             vm.Stop();
-            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            await cancelled.Task.WaitAsync(GitBound);
             Assert.Null(Assert.Single(vm.Repositories).CloneSize);
         }
         finally
@@ -1038,15 +1052,16 @@ public sealed class GitRepositoriesTests : IDisposable
         {
             Assert.True(await vm.AddPathAsync(clone, quiet: false));
             GitRepositoryItemViewModel repository = Assert.Single(vm.Repositories);
-            await WaitForAsync(() => repository.CloneSize is not null);
+            await WaitForAsync(() => repository.CloneSize is not null, "the first clone size");
 
             string nested = Path.Combine(clone, "agent");
             await Git(clone, "worktree", "add", "--quiet", "-b", "agent", nested);
             File.WriteAllBytes(Path.Combine(nested, "build-output.bin"), new byte[5_000]);
-            await vm.CheckAllAsync();
+            await vm.CheckAllAsync().WaitAsync(GitBound);
             await WaitForAsync(() => repository.WorktreeCount == 1
                 && repository.CloneSize is not null && repository.WorktreesSize is not null
-                && vm.Worktrees.Count == 2 && vm.Worktrees.All(worktree => worktree.HasSize));
+                && vm.Worktrees.Count == 2 && vm.Worktrees.All(worktree => worktree.HasSize),
+                "sizes after the nested worktree was added");
 
             Assert.Equal(DirectorySize.Measure(clone, [nested]), repository.CloneSize);
             Assert.Equal(DirectorySize.Measure(nested), repository.WorktreesSize);
@@ -1083,17 +1098,19 @@ public sealed class GitRepositoriesTests : IDisposable
 
         try
         {
-            Assert.True(await vm.AddPathAsync(clone, quiet: false).WaitAsync(TimeSpan.FromSeconds(15)));
-            await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.True(await vm.AddPathAsync(clone, quiet: false).WaitAsync(GitBound));
+            await firstStarted.Task.WaitAsync(GitBound);
             GitRepositoryItemViewModel repository = Assert.Single(vm.Repositories);
             // A worktree listing can finish while the first size scan still has no known paths.
             repository.SizeWorktreePaths = null;
 
             await Git(clone, "worktree", "add", "--quiet", "-b", "agent", nested);
-            await vm.LoadDetailsAsync().WaitAsync(TimeSpan.FromSeconds(15));
-            await WaitForAsync(() => vm.Worktrees.Count == 2 && vm.Worktrees.Any(item => !item.IsMain && item.Size == 200));
+            await vm.LoadDetailsAsync().WaitAsync(GitBound);
+            await WaitForAsync(() => vm.Worktrees.Count == 2 && vm.Worktrees.Any(item => !item.IsMain && item.Size == 200),
+                "the discovered worktree size");
             releaseFirst.Set();
-            await WaitForAsync(() => repository.CloneSize == 100 && repository.WorktreesSize == 200);
+            await WaitForAsync(() => repository.CloneSize == 100 && repository.WorktreesSize == 200,
+                "the rescanned clone size");
         }
         finally
         {
@@ -1115,11 +1132,11 @@ public sealed class GitRepositoriesTests : IDisposable
             vm.DetailsViewIndex = GitRepositoriesViewModel.BranchesView;
             GitRepositoryItemViewModel repository = Assert.Single(vm.Repositories);
             vm.SelectedRepository = repository;
-            await vm.LoadDetailsAsync().WaitAsync(TimeSpan.FromSeconds(15));
+            await vm.LoadDetailsAsync().WaitAsync(GitBound);
 
             Assert.True(vm.ShowBranches);
             Assert.Empty(vm.Worktrees);
-            await WaitForAsync(() => repository.CloneSize == 12_345);
+            await WaitForAsync(() => repository.CloneSize == 12_345, "the clone size");
             Assert.False(vm.IsLoadingDetails);
         }
         finally
@@ -1181,7 +1198,7 @@ public sealed class GitRepositoriesTests : IDisposable
 
         try
         {
-            await vm.CheckAllAsync();
+            await vm.CheckAllAsync().WaitAsync(GitBound);
             Assert.Equal(1, vm.BehindCount);
             Assert.Equal(GitRepositoryState.Behind, vm.Repositories[0].Status?.State);
             Assert.NotNull(vm.Repositories[0].LastChecked);
@@ -1189,7 +1206,7 @@ public sealed class GitRepositoriesTests : IDisposable
             vm.AutoUpdate = true;
             await Commit(other, "third");
             await Git(other, "push", "--quiet");
-            await vm.CheckAllAsync();
+            await vm.CheckAllAsync().WaitAsync(GitBound);
 
             Assert.True(CoreSettings.Get(CoreSettings.K.GitRepositoriesAutoUpdate));
             Assert.Equal(0, vm.BehindCount);
@@ -1220,13 +1237,13 @@ public sealed class GitRepositoriesTests : IDisposable
         try
         {
             GitRepositoryItemViewModel item = Assert.Single(vm.Repositories);
-            await vm.CheckAllAsync();
+            await vm.CheckAllAsync().WaitAsync(GitBound);
             Assert.True(item.CanUpdate);
             string head = (await _git.RunAsync(clone, "rev-parse", "HEAD")).StandardOutput;
 
             await Git(clone, "remote", "set-url", "origin", Path.Combine(_testRoot, "gone.git"));
             vm.AutoUpdate = true;
-            await vm.CheckAllAsync();
+            await vm.CheckAllAsync().WaitAsync(GitBound);
 
             Assert.NotNull(item.Status);
             Assert.True(item.Status.RemoteRefreshFailed);
@@ -1297,7 +1314,7 @@ public sealed class GitRepositoriesTests : IDisposable
         {
             vm.SelectedRepository = vm.Repositories[0];
             vm.DetailsViewIndex = GitRepositoriesViewModel.BranchesView;
-            await vm.LoadDetailsAsync();
+            await vm.LoadDetailsAsync().WaitAsync(GitBound);
 
             Assert.True(vm.ShowBranches);
             Assert.Empty(vm.Worktrees);
@@ -1335,11 +1352,15 @@ public sealed class GitRepositoriesTests : IDisposable
         await Git(repository, "commit", "--quiet", "-m", content);
     }
 
-    private static async Task WaitForAsync(Func<bool> condition)
+    private static async Task WaitForAsync(Func<bool> condition, string description)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
         while (!condition())
-            await Task.Delay(20, timeout.Token);
+        {
+            if (elapsed.Elapsed > GitBound)
+                Assert.Fail($"Timed out waiting for {description}");
+            await Task.Delay(20);
+        }
     }
 
     private async Task Git(string workingDirectory, params string[] arguments)

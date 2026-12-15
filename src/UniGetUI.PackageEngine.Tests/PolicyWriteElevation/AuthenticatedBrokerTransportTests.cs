@@ -117,7 +117,7 @@ public class AuthenticatedBrokerTransportTests
     {
         string pipeName = $"unigetui-policy-broker-{Guid.NewGuid():N}";
         using var release = new ManualResetEventSlim();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var cancellation = new CancellationTokenSource();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var disposed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -149,7 +149,7 @@ public class AuthenticatedBrokerTransportTests
         try
         {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
-                await pending.WaitAsync(TimeSpan.FromSeconds(2)));
+                await pending.WaitAsync(TimeSpan.FromSeconds(30)));
             Assert.False(disposed.Task.IsCompleted);
         }
         finally

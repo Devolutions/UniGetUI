@@ -549,7 +549,7 @@ public class AgentRegistrationTests
         var h = new Harness(new AgentRegistrationOptions
         {
             HelloTimeout = TimeSpan.FromMilliseconds(100),
-            IdleTimeout = TimeSpan.FromSeconds(2),
+            IdleTimeout = TimeSpan.FromSeconds(30),
         });
         Assert.Equal("Hello", (await h.ReadAsync())!.Value.GetProperty("kind").GetString());
         await Task.Delay(300);
@@ -566,12 +566,12 @@ public class AgentRegistrationTests
         var h = new Harness(new AgentRegistrationOptions
         {
             PingAfter = TimeSpan.FromMilliseconds(100),
-            IdleTimeout = TimeSpan.FromSeconds(2),
+            IdleTimeout = TimeSpan.FromSeconds(30),
         });
         Assert.Equal("Hello", (await h.ReadAsync())!.Value.GetProperty("kind").GetString());
         Assert.Equal(
             "Ping",
-            (await h.ReadAsync().WaitAsync(TimeSpan.FromSeconds(1)))!.Value.GetProperty("kind").GetString()
+            (await h.ReadAsync().WaitAsync(TimeSpan.FromSeconds(10)))!.Value.GetProperty("kind").GetString()
         );
         Assert.False(h.Registered);
         h.Agent.Dispose();

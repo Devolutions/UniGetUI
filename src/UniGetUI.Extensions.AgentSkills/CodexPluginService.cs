@@ -24,6 +24,7 @@ public sealed class CodexPluginService : IAgentPluginService
     public bool SupportsUpdate => false;
     public bool SupportsToggle => true;
     public bool SupportsScopedBrowse => true;
+    public bool IsAvailable => _runner.IsAvailable;
 
     public CodexPluginService() : this(new AgentPluginProcessRunner(
         () => AgentPluginProcessRunner.FindNativeExecutable("codex"), TimeSpan.FromMinutes(3), "Codex"),

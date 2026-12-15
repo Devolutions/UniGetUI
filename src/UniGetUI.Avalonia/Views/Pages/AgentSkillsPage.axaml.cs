@@ -168,10 +168,14 @@ public partial class AgentSkillsPage : UserControl
 
     private async void UninstallClicked(object? sender, RoutedEventArgs e)
     {
-        var skill = _viewModel.SelectedItem?.Skill;
+        var item = _viewModel.SelectedItem;
+        var skill = item?.Skill;
         if (!_viewModel.CanRemove || skill is null) return;
+        string installedLocations = string.IsNullOrWhiteSpace(item?.InstalledSummaryDetails)
+            ? skill.AgentNames
+            : item.InstalledSummaryDetails;
         if (await ConfirmationDialog.ShowAsync(CoreTools.Translate("Uninstall {0} from its installed agents?", skill.Name)
-            + Environment.NewLine + skill.AgentNames)
+            + Environment.NewLine + installedLocations)
             && ReferenceEquals(skill, _viewModel.SelectedSkill) && _viewModel.CanRemove)
             await _viewModel.RemoveCommand.ExecuteAsync(null);
     }

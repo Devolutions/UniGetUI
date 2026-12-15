@@ -660,14 +660,19 @@ Only local builds, test fixtures and dry runs pass `/DUnsignedInstaller`. Before
 `scripts/verify-inno-signatures.ps1` verifies both images against the signed app host for
 that architecture; signing only the outer file breaks installs under Smart App Control.
 
-The `.NET Tests` workflow runs the Windows build/tests, the full-trim NativeAOT publish and,
-on Ubuntu, the Linux and macOS self-update tests (`test-linux-self-update`, which the Windows
-job reports as skipped) in parallel jobs. `test-codebase` is the aggregate gate and requires
-all three to succeed. That Ubuntu job also runs `LinuxDesktopEntryTests` from `UniGetUI.Tests`,
+The `.NET Tests` workflow runs the two format gates (`format`), the Windows build/tests, the
+full-trim NativeAOT publish and, on Ubuntu, the Linux and macOS self-update tests
+(`test-linux-self-update`, which the Windows job reports as skipped) in parallel jobs.
+`test-codebase` is the aggregate gate and requires all four to succeed. That Ubuntu job also runs `LinuxDesktopEntryTests` from `UniGetUI.Tests`,
 which builds for the portable framework off Windows; a test there that needs a Windows-only
 manager goes under `#if WINDOWS`.
-The test job builds once with two MSBuild nodes and runs the complete suite with
-`--no-build /m:1`; keep test hosts serial because suites share on-disk state. NativeAOT
+The Windows tests are split into three shards on separate runners, listed in
+`scripts/run-test-shard.ps1`: `engine-windows` and `engine-portable` each take one framework of
+`UniGetUI.PackageEngine.Tests` plus a few named projects, and `app` builds the whole solution and
+runs every other test project, so a new test project runs there without being listed. Rebalance
+the table when a shard grows much slower than the others. Inside a shard test hosts stay serial
+(`/m:1`) because suites share on-disk state; run a shard locally with
+`pwsh scripts/run-test-shard.ps1 -Shard app -Build`. NativeAOT
 already checks full trimming, so do not add a second warning-only full-trim publish.
 
 Do not copy and rename system executables to create process-test fixtures: endpoint

@@ -611,8 +611,6 @@ internal sealed partial class MicrosoftStoreCatalog
                 if (excess <= 0)
                     return;
 
-                // A snapshot: sorting the dictionary itself copies it through ICollection.CopyTo,
-                // which throws when a concurrent fetch stores an entry during the copy.
                 foreach (var pair in _entries.ToArray().OrderBy(p => p.Value.ExpiresAt).Take(excess))
                     _entries.TryRemove(pair);
             }

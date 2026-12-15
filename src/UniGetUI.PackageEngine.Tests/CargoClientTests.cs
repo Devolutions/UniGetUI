@@ -170,4 +170,23 @@ public sealed class CargoClientTests : IDisposable
         }
         Assert.Equal(["/api/v1/crates/tool", "/api/v1/crates/tool"], server.RequestPaths);
     }
+
+    [Fact]
+    public async Task ApiRequestsArePacedByTheApiInterval()
+    {
+        TimeSpan previous = CargoHttp.ApiInterval;
+        CargoHttp.ApiInterval = TimeSpan.FromMilliseconds(300);
+        try
+        {
+            await CargoHttp.PaceApiAsync(default);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            await CargoHttp.PaceApiAsync(default);
+            await CargoHttp.PaceApiAsync(default);
+            Assert.True(watch.Elapsed >= TimeSpan.FromMilliseconds(550), $"Two paced requests took {watch.Elapsed}.");
+        }
+        finally
+        {
+            CargoHttp.ApiInterval = previous;
+        }
+    }
 }

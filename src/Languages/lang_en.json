@@ -3068,6 +3068,8 @@
   "Installed: {0} ({1})": "Installed: {0} ({1})",
   "Installed: {0}": "Installed: {0}",
   "Installed version unknown": "Installed version unknown",
+  "New driver: {0} ({1})": "New driver: {0} ({1})",
+  "New driver: {0}": "New driver: {0}",
   "New driver dated {0}": "New driver dated {0}",
   "New driver": "New driver",
   "Its license must be accepted in Windows Update": "Its license must be accepted in Windows Update",

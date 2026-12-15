@@ -13,6 +13,7 @@ on:
       - '**.slnx'
       - 'src/.editorconfig'
       - '.github/workflows/dotnet-test.yml'
+      - 'scripts/run-test-shard.ps1'
 
   pull_request:
     branches: [ "main" ]
@@ -27,6 +28,7 @@ on:
       - '**.slnx'
       - 'src/.editorconfig'
       - '.github/workflows/dotnet-test.yml'
+      - 'scripts/run-test-shard.ps1'
 
   workflow_dispatch:
 

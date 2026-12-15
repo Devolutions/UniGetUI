@@ -2489,7 +2489,7 @@ public sealed class PackageOperationsTests
             {
                 helper.ParametersFactory = (package, _, _) =>
                     heldFirst is not null && package.Id == "first"
-                        ? [heldFirst.ScriptPath]
+                        ? [$"\"{heldFirst.ScriptPath}\""]
                         : ["ping", "-n", "3", "127.0.0.1"];
                 helper.ResultFactory = (_, _, _, _) => OperationVeredict.Success;
             })
@@ -2723,7 +2723,7 @@ public sealed class PackageOperationsTests
                 {
                     helper.ParametersFactory = (package, _, _) =>
                         package.Id == "first"
-                            ? [script]
+                            ? [$"\"{script}\""]
                             : ["echo", $"value=%{name}%"];
                     helper.ResultFactory = (_, _, _, _) => OperationVeredict.Success;
                 })

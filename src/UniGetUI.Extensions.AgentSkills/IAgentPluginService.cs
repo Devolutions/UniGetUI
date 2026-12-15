@@ -38,6 +38,7 @@ public interface IAgentPluginService
     bool SupportsUpdate { get; }
     bool SupportsToggle { get; }
     bool SupportsScopedBrowse => false;
+    bool IsAvailable => true;
     string CacheIdentity => Name;
     Task<AgentPluginCatalog> GetCatalogAsync(CancellationToken token = default);
     Task<AgentPluginCatalog> GetInstalledCatalogAsync(CancellationToken token = default) => GetCatalogAsync(token);

@@ -20,21 +20,95 @@
                     <TextBlock Text="{t:Translate Skills are instructions for your coding agent. Review the source and selected files before installing.}"
                                TextWrapping="Wrap"/>
                 </Border>
-                <StackPanel Spacing="6">
-                    <TextBlock Text="{t:Translate Install for these agents}" FontWeight="SemiBold"/>
-                    <ScrollViewer MaxHeight="260" HorizontalScrollBarVisibility="Disabled">
-                        <ItemsControl ItemsSource="{Binding Targets}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="{t:Translate Install destinations}" FontWeight="SemiBold"/>
+                    <StackPanel Spacing="6" IsVisible="{Binding HasSharedTarget}">
+                        <CheckBox IsChecked="{Binding SharedTarget.IsSelected, Mode=TwoWay}"
+                                  ToolTip.Tip="{Binding SharedTarget.DetectionLabel}">
+                            <StackPanel Spacing="2">
+                                <WrapPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding SharedTarget.DisplayName}" FontWeight="Medium" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{Binding SharedTarget.PathLabel}"
+                                               IsVisible="{Binding SharedTarget.HasPathLabel}"
+                                               FontFamily="Consolas, Menlo, Monaco, monospace"
+                                               FontSize="12"
+                                               Opacity="0.7"
+                                               VerticalAlignment="Center"/>
+                                </WrapPanel>
+                                <TextBlock Text="{Binding SharedTarget.Subtitle}"
+                                           IsVisible="{Binding SharedTarget.HasSubtitle}"
+                                           FontSize="12"
+                                           Opacity="0.7"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </CheckBox>
+                    </StackPanel>
+                    <StackPanel Spacing="6" IsVisible="{Binding HasDetectedTargets}">
+                        <TextBlock Text="{t:Translate Tool-specific paths}" FontSize="12" FontWeight="SemiBold" Opacity="0.8"/>
+                        <ItemsControl ItemsSource="{Binding DetectedTargets}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="dialogs:SkillInstallTarget">
-                                    <CheckBox Content="{Binding DisplayName}"
-                                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                              ToolTip.Tip="{Binding DetectionLabel}"/>
+                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                              ToolTip.Tip="{Binding DetectionLabel}"
+                                              Margin="0,0,0,4">
+                                        <StackPanel Spacing="2">
+                                            <WrapPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding DisplayName}" Margin="0,0,8,0"/>
+                                                <TextBlock Text="{Binding PathLabel}"
+                                                           IsVisible="{Binding HasPathLabel}"
+                                                           FontFamily="Consolas, Menlo, Monaco, monospace"
+                                                           FontSize="12"
+                                                           Opacity="0.7"
+                                                           VerticalAlignment="Center"/>
+                                            </WrapPanel>
+                                            <TextBlock Text="{Binding Subtitle}"
+                                                       IsVisible="{Binding HasSubtitle}"
+                                                       FontSize="12"
+                                                       Opacity="0.7"
+                                                       TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </CheckBox>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                    </ScrollViewer>
+                    </StackPanel>
+                    <Expander x:Name="OtherTargetsExpander"
+                              Header="{Binding OtherTargetsHeader}"
+                              IsVisible="{Binding HasOtherTargets}"
+                              IsExpanded="{Binding ShowOtherTargets, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch"
+                              Padding="8,6">
+                        <ScrollViewer MaxHeight="200" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding OtherTargets}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="dialogs:SkillInstallTarget">
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  ToolTip.Tip="{Binding DetectionLabel}"
+                                                  Margin="0,0,0,4">
+                                            <StackPanel Spacing="2">
+                                                <WrapPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{Binding DisplayName}" Margin="0,0,8,0"/>
+                                                    <TextBlock Text="{Binding PathLabel}"
+                                                               IsVisible="{Binding HasPathLabel}"
+                                                               FontFamily="Consolas, Menlo, Monaco, monospace"
+                                                               FontSize="12"
+                                                               Opacity="0.7"
+                                                               VerticalAlignment="Center"/>
+                                                </WrapPanel>
+                                                <TextBlock Text="{Binding Subtitle}"
+                                                           IsVisible="{Binding HasSubtitle}"
+                                                           FontSize="12"
+                                                           Opacity="0.7"
+                                                           TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Expander>
                     <TextBlock x:Name="TargetValidationText"
-                               Text="{t:Translate Select at least one agent to install the skill.}"
+                               Text="{t:Translate Select at least one destination to install the skill.}"
                                IsVisible="False"
                                Foreground="{DynamicResource SystemFillColorCriticalBrush}"
                                automation:AutomationProperties.LiveSetting="Assertive"/>

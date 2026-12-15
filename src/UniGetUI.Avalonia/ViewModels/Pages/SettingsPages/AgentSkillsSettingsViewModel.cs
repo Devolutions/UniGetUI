@@ -42,12 +42,26 @@ internal sealed class AgentSkillsSettingsService(SkillsService manager) : IAgent
     public void RefreshNotionSources() => manager.RefreshNotionSources();
 }
 
-public partial class SkillTargetViewModel(string id, string name, bool detected, bool selected) : ObservableObject
+public partial class SkillTargetViewModel(
+    string id,
+    string name,
+    bool detected,
+    bool selected,
+    IReadOnlyList<string>? agentIds = null,
+    string pathLabel = "",
+    string subtitle = "",
+    bool isShared = false) : ObservableObject
 {
     public string Id { get; } = id;
+    public IReadOnlyList<string> AgentIds { get; } = agentIds is { Count: > 0 } ? agentIds : [id];
     public string Name { get; } = name;
-    public string DetectionLabel { get; } = detected ? "" : CoreTools.Translate("Not detected");
-    public bool IsNotDetected => !detected;
+    public string PathLabel { get; } = pathLabel;
+    public bool HasPathLabel => PathLabel.Length > 0;
+    public string Subtitle { get; } = subtitle;
+    public bool HasSubtitle => Subtitle.Length > 0;
+    public bool IsShared { get; } = isShared;
+    public string DetectionLabel { get; } = isShared || detected ? "" : CoreTools.Translate("Not detected");
+    public bool IsNotDetected => !isShared && !detected;
     [ObservableProperty] private bool _isSelected = selected;
 }
 
@@ -80,7 +94,7 @@ public partial class AgentSkillsSettingsViewModel : ViewModelBase
     public IReadOnlyList<string> VersionPolicies { get; } =
         [CoreTools.Translate("Latest available"), CoreTools.Translate("Specific version")];
     public bool ChooseAgents => TargetMode == 1;
-    public bool NoDetectedAgents => Agents.All(agent => agent.IsNotDetected);
+    public bool NoDetectedAgents => !Agents.Any(agent => !agent.IsShared && !agent.IsNotDetected);
     public bool HasTargetError => TargetError.Length > 0;
     public bool SpecificVersion => VersionPolicy == 1;
     public bool HasVersionError => VersionError.Length > 0;
@@ -97,10 +111,23 @@ public partial class AgentSkillsSettingsViewModel : ViewModelBase
     {
         _service = service;
         var selected = service.TargetAgents;
+        var selectedSet = selected.ToHashSet(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (var agent in service.GetAgents().Where(agent => agent.IsDetected || selected.Contains(agent.Id)))
-                AddAgent(new(agent.Id, agent.DisplayName, agent.IsDetected, selected.Count == 0 || selected.Contains(agent.Id)));
+            foreach (AgentSkillTargetGroup group in AgentSkillTargetGrouping.BuildGroups(service.GetAgents())
+                         .Where(group => group.IsShared || group.IsDetected || group.MatchedAgentIds.Any(selectedSet.Contains)))
+            {
+                bool isSelected = selected.Count == 0 || group.MatchedAgentIds.Any(selectedSet.Contains);
+                AddAgent(new(
+                    group.Id,
+                    group.DisplayName,
+                    group.IsDetected,
+                    isSelected,
+                    group.AgentIds,
+                    group.PathLabel,
+                    group.Subtitle,
+                    group.IsShared));
+            }
         }
         catch (Exception ex)
         {
@@ -108,7 +135,7 @@ public partial class AgentSkillsSettingsViewModel : ViewModelBase
             Logger.Error(ex);
             TargetError = CoreTools.Translate("Could not load coding agents: {0}", ex.Message);
         }
-        foreach (string id in selected.Where(id => Agents.All(agent => agent.Id != id)))
+        foreach (string id in selected.Where(id => Agents.All(agent => !agent.AgentIds.Contains(id, StringComparer.OrdinalIgnoreCase))))
             AddAgent(new(id, id, false, true));
         TargetModes = Agents.Count > 0
             ? [CoreTools.Translate("Automatic (recommended)"), CoreTools.Translate("Choose agents")]
@@ -151,7 +178,11 @@ public partial class AgentSkillsSettingsViewModel : ViewModelBase
 
     private void SaveTargets()
     {
-        string[] selected = Agents.Where(agent => agent.IsSelected).Select(agent => agent.Id).ToArray();
+        string[] selected = Agents
+            .Where(agent => agent.IsSelected)
+            .SelectMany(agent => agent.AgentIds)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         TargetError = selected.Length == 0 ? CoreTools.Translate("Select at least one coding agent, or choose Automatic.") : "";
         if (selected.Length > 0)
             _service.TargetAgents = selected;

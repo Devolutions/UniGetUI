@@ -18,6 +18,7 @@ public sealed class CopilotPluginService : IAgentPluginService
     public bool SupportsUpdate => true;
     public bool SupportsToggle => true;
     public bool SupportsScopedBrowse => true;
+    public bool IsAvailable => _runner.IsAvailable;
 
     public CopilotPluginService() : this(new AgentPluginProcessRunner(
         () => AgentPluginProcessRunner.FindNativeExecutable("copilot"), TimeSpan.FromMinutes(3), "GitHub Copilot CLI"))

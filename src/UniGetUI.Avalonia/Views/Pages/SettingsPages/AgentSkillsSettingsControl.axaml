@@ -94,8 +94,18 @@
                                     <StackPanel Spacing="2" Margin="0,0,0,4">
                                         <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
                                                   automation:AutomationProperties.Name="{Binding Name}">
-                                            <TextBlock Text="{Binding Name}" TextWrapping="Wrap"/>
+                                            <WrapPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Name}" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                                <TextBlock Text="{Binding PathLabel}"
+                                                           IsVisible="{Binding HasPathLabel}"
+                                                           FontFamily="Consolas, Menlo, Monaco, monospace"
+                                                           FontSize="12"
+                                                           Opacity="0.7"
+                                                           VerticalAlignment="Center"/>
+                                            </WrapPanel>
                                         </CheckBox>
+                                        <TextBlock Classes="help" Text="{Binding Subtitle}" IsVisible="{Binding HasSubtitle}"
+                                                   Margin="28,0,0,2"/>
                                         <TextBlock Classes="help" Text="{Binding DetectionLabel}" IsVisible="{Binding IsNotDetected}"
                                                    Margin="28,0,0,4"/>
                                     </StackPanel>

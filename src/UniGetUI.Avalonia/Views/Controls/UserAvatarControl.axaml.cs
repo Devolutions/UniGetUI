@@ -13,12 +13,16 @@ public partial class UserAvatarControl : UserControl
         _viewModel = new UserAvatarViewModel();
         DataContext = _viewModel;
         InitializeComponent();
+        _viewModel.FlyoutCloseRequested += OnFlyoutCloseRequested;
     }
+
+    private void OnFlyoutCloseRequested(object? sender, EventArgs e) => AccountButton.Flyout?.Hide();
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         // This control belongs to a SidebarView data template, which Avalonia can recreate as
         // the navigation layout changes. Its visual lifetime—not page navigation—is the owner.
+        _viewModel.FlyoutCloseRequested -= OnFlyoutCloseRequested;
         _viewModel.Dispose();
         base.OnDetachedFromVisualTree(e);
     }

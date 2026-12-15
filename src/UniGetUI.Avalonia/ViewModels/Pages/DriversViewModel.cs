@@ -45,9 +45,38 @@ public partial class DriverUpdateItemViewModel : ObservableObject
             : CoreTools.Translate("Installed: {0}", version)
         : CoreTools.Translate("Installed version unknown");
 
-    public string AvailableText => Update.DriverDate is { Length: > 0 } date
-        ? CoreTools.Translate("New driver dated {0}", date)
-        : CoreTools.Translate("New driver");
+    public string? AvailableVersion => VersionFromTitle(Update.Title);
+
+    public string AvailableText => AvailableVersion is { } version
+        ? Update.DriverDate is { Length: > 0 } date
+            ? CoreTools.Translate("New driver: {0} ({1})", version, date)
+            : CoreTools.Translate("New driver: {0}", version)
+        : Update.DriverDate is { Length: > 0 } dateOnly
+            ? CoreTools.Translate("New driver dated {0}", dateOnly)
+            : CoreTools.Translate("New driver");
+
+    internal static string? VersionFromTitle(string title)
+    {
+        string trimmed = title.Trim();
+        string candidate;
+        if (trimmed.EndsWith(')') && trimmed.LastIndexOf('(') is int open and >= 0)
+        {
+            candidate = trimmed[(open + 1)..^1].Trim();
+        }
+        else if (trimmed.LastIndexOf(" - ", StringComparison.Ordinal) is int separator and >= 0)
+        {
+            candidate = trimmed[(separator + 3)..].Trim();
+        }
+        else
+        {
+            return null;
+        }
+
+        string[] parts = candidate.Split('.');
+        return parts.Length is >= 2 and <= 4 && parts.All(part => part.Length is > 0 and <= 10 && part.All(char.IsAsciiDigit))
+            ? candidate
+            : null;
+    }
 
     public string SizeText => Update.Size > 0 ? CoreTools.FormatAsSize(Update.Size) : "";
 
@@ -117,9 +146,11 @@ public partial class DriverUpdateItemViewModel : ObservableObject
         Add(CoreTools.Translate("Installed driver"), Update.InstalledVersion is { Length: > 0 } version
             ? Update.InstalledDate is { Length: > 0 } date ? $"{version} ({date})" : version
             : CoreTools.Translate("Unknown"));
-        Add(CoreTools.Translate("New driver"), Update.DriverDate is { Length: > 0 } newDate
-            ? CoreTools.Translate("Dated {0}", newDate)
-            : CoreTools.Translate("Unknown date"));
+        Add(CoreTools.Translate("New driver"), AvailableVersion is { } newVersion
+            ? Update.DriverDate is { Length: > 0 } versionDate ? $"{newVersion} ({versionDate})" : newVersion
+            : Update.DriverDate is { Length: > 0 } newDate
+                ? CoreTools.Translate("Dated {0}", newDate)
+                : CoreTools.Translate("Unknown date"));
         Add(CoreTools.Translate("Download size"), SizeText);
         Add(CoreTools.Translate("Restart"), RestartText);
         Add(CoreTools.Translate("Hardware ID"), Update.HardwareId, Update.HardwareId);
@@ -200,6 +231,7 @@ public partial class DriversViewModel : ViewModelBase
     private readonly CancellationTokenSource _lifetime = new();
     private DateTimeOffset? _lastScan;
     private DateTimeOffset? _lastFailure;
+    private bool _checkedSinceStart;
     private bool _stopped;
 
     public DriversViewModel()
@@ -316,7 +348,9 @@ public partial class DriversViewModel : ViewModelBase
             HasScanned = true;
         }
         bool lastCheckFailed = _lastFailure is { } failure && (_lastScan is not { } success || failure > success);
-        if (lastCheckFailed ? IsRecent(_lastFailure, FailedCheckRetryInterval) : IsRecent(_lastScan, BackgroundCheckInterval)) return;
+        bool firstCheck = !_checkedSinceStart;
+        _checkedSinceStart = true;
+        if (!firstCheck && (lastCheckFailed ? IsRecent(_lastFailure, FailedCheckRetryInterval) : IsRecent(_lastScan, BackgroundCheckInterval))) return;
         await ScanAsync();
     }
 

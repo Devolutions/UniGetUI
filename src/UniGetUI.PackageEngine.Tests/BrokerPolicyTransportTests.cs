@@ -135,10 +135,10 @@ public class BrokerPolicyTransportTests
         BrokerClientException exception = await WithPipeAsync(wireResponse, (client, token) =>
             Assert.ThrowsAsync<BrokerClientException>(() => client.GetPolicyManagement(token)));
 
-        // A GET closed before any response byte is retried by the SDK; this one-shot test pipe is
-        // gone by then, so it ends unreachable or timed out. A started response is incomplete.
+        // A GET closed before any response byte is retried by the SDK; the test pipe closes every
+        // retry the same way, so it ends unreachable. A started response is incomplete.
         if (wireResponse.Length == 0)
-            Assert.Contains(exception.Kind, new[] { BrokerClientErrorKind.BrokerUnavailable, BrokerClientErrorKind.Timeout });
+            Assert.Equal(BrokerClientErrorKind.BrokerUnavailable, exception.Kind);
         else
             Assert.Equal(BrokerClientErrorKind.InvalidResponse, exception.Kind);
         Assert.Null(exception.StatusCode);
@@ -241,14 +241,37 @@ public class BrokerPolicyTransportTests
             ClientVersion = "tests",
         });
 
-        Task serve = ServeAsync();
+        using var stopServing = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        Task<int> serve = ServeAsync();
         Task<T> result = action(client, timeout.Token);
-        await Task.WhenAll(serve, result);
+        await Task.WhenAny(serve, result);
+        if (result.IsCompleted)
+            stopServing.Cancel();
+        int connections = await serve;
+        Assert.True(connections > 0, "The client finished without ever connecting to the test pipe.");
         return await result;
 
-        async Task ServeAsync()
+        async Task<int> ServeAsync()
         {
-            await server.WaitForConnectionAsync(timeout.Token);
+            int served = 0;
+            while (true)
+            {
+                try
+                {
+                    await server.WaitForConnectionAsync(stopServing.Token);
+                }
+                catch (OperationCanceledException) when (!timeout.IsCancellationRequested)
+                {
+                    return served;
+                }
+
+                served++;
+                await ExchangeAsync();
+            }
+        }
+
+        async Task ExchangeAsync()
+        {
             if (wireResponse is not null)
             {
                 // Drain the ASCII test request so closing the pipe models response EOF, not a write failure.
@@ -275,11 +298,25 @@ public class BrokerPolicyTransportTests
                     await server.WriteAsync(Encoding.UTF8.GetBytes(wireResponse), timeout.Token);
                     await server.FlushAsync(timeout.Token);
                     if (OperatingSystem.IsWindows())
-                        server.WaitForPipeDrain();
+                    {
+                        try
+                        {
+                            server.WaitForPipeDrain();
+                        }
+                        catch (IOException)
+                        {
+                        }
+                    }
                 }
             }
 
-            server.Disconnect();
+            try
+            {
+                server.Disconnect();
+            }
+            catch (IOException)
+            {
+            }
         }
     }
 

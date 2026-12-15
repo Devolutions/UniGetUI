@@ -564,7 +564,7 @@ public sealed class UpgradablePackagesLoaderTests : IDisposable
     [Fact]
     public async Task ReloadPackages_ChecksEachManagersUpdatesOnlyAfterItsInstalledListing()
     {
-        Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+        using var internetWait = new DisabledInternetWait();
         var calls = new ConcurrentQueue<string>();
         using var slowGate = new ManualResetEventSlim(false);
         var slow = new PackageManagerBuilder()
@@ -623,7 +623,7 @@ public sealed class UpgradablePackagesLoaderTests : IDisposable
     [Fact]
     public async Task ReloadPackages_ChecksUpdatesAnywayWhenTheInstalledListingOutlastsTheWaitLimit()
     {
-        Settings.Set(Settings.K.DisableWaitForInternetConnection, true);
+        using var internetWait = new DisabledInternetWait();
         int updateChecks = 0;
         using var installedGate = new ManualResetEventSlim(false);
         var manager = new PackageManagerBuilder()

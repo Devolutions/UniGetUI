@@ -47,12 +47,14 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await FilterPackagesAsync("Northwind Terminal");
         await WaitForTextAsync("1 of 15 shown");
 
+        long before = OperationsStarted;
         await Type("u");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
 
         NAssert.That(InstalledVersion("Winget", "Northwind.Terminal"), Is.EqualTo("1.20.1"));
         await WaitUntilAsync(() => UpgradablePackagesLoader.Instance.Packages.All(p => p.Id != "Northwind.Terminal"), "update to leave the Updates list");
         await WaitForTextAsync("of 14 shown");
+        await WaitUntilAsync(() => OperationHistoryStore.GetAll().Any(r => r.PackageId == "Northwind.Terminal"), "the history record");
         var record = OperationHistoryStore.GetAll().Single(r => r.PackageId == "Northwind.Terminal");
         NAssert.That(record.Status, Is.EqualTo(OperationHistoryRecord.StatusSucceeded));
         NAssert.That(record.Kind, Is.EqualTo("update-package"));
@@ -67,8 +69,9 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await Key(K.Enter);
         await WaitForTextAsync("Contoso Photo Studio", "2025.1");
         await Key(K.Down);
+        long before = OperationsStarted;
         await Type("i");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
 
         NAssert.That(InstalledVersion("Winget", "Contoso.PhotoStudio"), Is.EqualTo("2025.1"));
         await WaitUntilAsync(() => InstalledPackagesLoader.Instance.Packages.Any(p => p.Id == "Contoso.PhotoStudio"), "the package to appear as installed");
@@ -108,8 +111,9 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
 
         await Type("x");
         await WaitForDialogAsync("Uninstall");
+        long before = OperationsStarted;
         await Key(K.Enter);
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(InstalledVersion("Winget", "Woodgrove.Vault"), Is.Null);
         await WaitForTextAsync("of 17 shown");
     }
@@ -120,12 +124,14 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await ResetAsync(TuiPageIds.Updates);
         await EnterPage();
         await FilterPackagesAsync("Failing");
+        long before = OperationsStarted;
         await Type("u");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
 
         NAssert.That(InstalledVersion("Winget", "Fabrikam.FailingUpdater"), Is.EqualTo("1.0.0"));
         await OnUi(() => Window.NavigateTo(TuiPageIds.Operations));
         await WaitForTextAsync("Fabrikam Failing Updater", "Failed", "Fatal error during update");
+        await WaitUntilAsync(() => OperationHistoryStore.GetAll().Count >= 1, "the history record");
         NAssert.That(OperationHistoryStore.GetAll().Single().Status, Is.EqualTo(OperationHistoryRecord.StatusFailed));
     }
 
@@ -145,8 +151,9 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await Key(K.Down);
         await Key(K.Space);
         await WaitForTextAsync("·  2 selected");
+        long before = OperationsStarted;
         await Key(K.Enter, RawModifiers.Control);
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before, 2);
 
         NAssert.That(InstalledVersion("Scoop", "fabrikam-grep"), Is.EqualTo("14.1.0"));
         NAssert.That(InstalledVersion("Pip", "fabrikam-numbers"), Is.EqualTo("2.1.0"));
@@ -227,14 +234,15 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
 
     private async Task UpdateOnceAndWaitAsync(string packageId)
     {
+        long before = OperationsStarted;
         await ChooseAsync("Update once");
         UpdatePackageOperation? operation = null;
         await WaitUntilAsync(
             () => (operation = TuiOperationRegistry.Snapshot().OfType<UpdatePackageOperation>()
                 .FirstOrDefault(o => o.Package.Id == packageId)) is not null,
             "the update to start");
-        await WaitForOperationsToFinishAsync();
-        await operation!.SuccessHandled;
+        await WaitForOperationsToFinishAsync(before);
+        await operation!.SuccessHandled.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     [Test]
@@ -270,9 +278,10 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
                 Settings.Set(Settings.K.AutomaticallyUpdatePackages, true);
             });
 
+            long before = OperationsStarted;
             await UpgradablePackagesLoader.Instance.ReloadPackages();
             await WaitUntilAsync(() => InstalledVersion("Winget", "Contoso.Editor") == "4.3.1", "the scheduled install", TimeSpan.FromSeconds(40));
-            await WaitForOperationsToFinishAsync();
+            await WaitForOperationsToFinishAsync(before);
             NAssert.That(InstalledVersion("Winget", "Northwind.Terminal"), Is.EqualTo("Unknown"));
 
             await EnterPage();
@@ -305,9 +314,10 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
             await WaitUntilAsync(() => UpgradablePackagesLoader.Instance.Packages.Any(p => p.Id == "Northwind.Terminal"), "the unknown-version update to be listed");
 
             TuiStartup.Current = TuiCommandLine.Parse(["--fake-data", "--updateapps"]);
+            long before = OperationsStarted;
             await OnUi(() => TuiUpdatesPolicy.OnUpdatesLoadedAsync(firstLoad: true));
             await WaitUntilAsync(() => InstalledVersion("Winget", "Contoso.Editor") == "4.3.1", "the --updateapps install", TimeSpan.FromSeconds(40));
-            await WaitForOperationsToFinishAsync();
+            await WaitForOperationsToFinishAsync(before);
             NAssert.That(InstalledVersion("Winget", "Northwind.Terminal"), Is.EqualTo("Unknown"));
         }
         finally
@@ -338,8 +348,9 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await PressButtonAsync("Save and close");
         await WaitForNoDialogAsync();
 
+        long before = OperationsStarted;
         await Type("i");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(InstalledVersion("Winget", "Litware.MediaPlayer"), Is.EqualTo("3.0.20"));
     }
 
@@ -366,8 +377,9 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await PressButtonAsync("Save and close");
         await WaitForNoDialogAsync();
 
+        long before = OperationsStarted;
         await Type("i");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(InstalledVersion("Scoop", "tailspin-jq"), Is.EqualTo("1.6"));
     }
 
@@ -411,9 +423,11 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await EnterPage();
         await FilterPackagesAsync("Contoso Notes");
         await Type("m");
+        long before = OperationsStarted;
         await ChooseAsync("Uninstall package, then reinstall it");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before, 2);
         NAssert.That(InstalledVersion("Winget", "Contoso.Notes"), Is.EqualTo("2.0.0"));
+        await WaitUntilAsync(() => OperationHistoryStore.GetAll().Count >= 2, "the history records");
         var kinds = OperationHistoryStore.GetAll().Select(r => r.Kind).ToList();
         NAssert.That(kinds, Is.EquivalentTo(new[] { "uninstall-package", "install-package" }));
     }
@@ -424,8 +438,9 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await ResetAsync(TuiPageIds.Installed);
         await EnterPage();
         await FilterPackagesAsync("contoso-7zip");
+        long before = OperationsStarted;
         await Type("u");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(InstalledVersion("Scoop", "contoso-7zip"), Is.EqualTo("24.08"));
     }
 
@@ -456,8 +471,9 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await WaitForDialogAsync("Download installer");
         string folder = Path.Join(FakeDataSetUp.Sandbox, "downloads-test");
         await ReplaceTextAsync(folder);
+        long before = OperationsStarted;
         await Key(K.Enter);
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         string[] files = Directory.GetFiles(folder);
         NAssert.That(files, Has.Length.EqualTo(1));
         NAssert.That(File.ReadAllText(files[0]), Does.Contain("fake-data placeholder installer"));
@@ -477,16 +493,18 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await WaitForDialogAsync("Download installer");
         string folder = Path.Join(FakeDataSetUp.Sandbox, "downloads-mismatch-test");
         await ReplaceTextAsync(folder);
+        long before = OperationsStarted;
         await Key(K.Enter);
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(Directory.GetFiles(folder).Where(f => !Path.GetFileName(f).Contains(".partial")), Is.Empty);
 
         await OnUi(() => Window.NavigateTo(TuiPageIds.Operations));
         await WaitForTextAsync("Failed");
         await EnterPage();
         await Type("m");
+        before = OperationsStarted;
         await ChooseAsync("Retry skipping integrity checks");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
 
         string[] files = Directory.GetFiles(folder);
         NAssert.That(files, Has.Length.EqualTo(1));
@@ -562,8 +580,9 @@ internal sealed class PackagePagesE2ETests : TuiE2ETestBase
         await Key(K.Enter);
         await WaitForDialogAsync("Package details");
         await WaitForTextAsync("A lightweight and flexible command-line JSON processor.", "Scoop");
+        long before = OperationsStarted;
         await PressButtonAsync("Install");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(InstalledVersion("Scoop", "tailspin-jq"), Is.EqualTo("1.7.1"));
     }
 }

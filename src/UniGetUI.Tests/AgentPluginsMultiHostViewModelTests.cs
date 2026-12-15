@@ -1214,6 +1214,71 @@ public sealed class AgentPluginsMultiHostViewModelTests
             return true;
         }, CancellationToken.None);
 
+    [Fact]
+    public Task AllProvidersLoad_SkipsUnavailableToolsQuietlyAndExplicitLoadReportsNotFound() =>
+        _session.Dispatch<bool>(async () =>
+        {
+            var claude = new ProviderStub("Claude Code", true, true)
+            {
+                Catalog = new([new("claude@market", "Claude plugin", "1", true, true)], []),
+            };
+            var codex = new ProviderStub("Codex", false, true)
+            {
+                IsAvailable = false,
+                CatalogRead = _ => Task.FromException<AgentPluginCatalog>(
+                    new AgentPluginToolNotFoundException("Codex was not found.")),
+            };
+            var copilot = new ProviderStub("GitHub Copilot", true, true)
+            {
+                CatalogRead = _ => Task.FromException<AgentPluginCatalog>(
+                    new AgentPluginToolNotFoundException("GitHub Copilot CLI was not found.")),
+            };
+            var vm = new AgentPluginsViewModel([claude, codex, copilot], _ => Task.FromResult(true));
+
+            await vm.LoadInstalledForAllProvidersAsync();
+
+            Assert.False(vm.HasError, vm.Status);
+            Assert.Equal("Loaded installed plugin inventories.", vm.Status);
+            Assert.Equal(1, claude.CatalogReads);
+            Assert.Equal(0, codex.CatalogReads);
+            Assert.Equal(1, copilot.CatalogReads);
+            Assert.Equal("claude@market", Assert.Single(vm.GetKnownPlugins()).Plugin.Id);
+
+            vm.SelectedProvider = codex;
+            await vm.LoadInstalledCatalogAsync();
+
+            Assert.True(vm.HasError);
+            Assert.Contains("Codex was not found.", vm.Status);
+            Assert.Equal(1, codex.CatalogReads);
+            vm.Stop();
+            return true;
+        }, CancellationToken.None);
+
+    [Fact]
+    public Task AllProvidersLoad_RealFailureStillAllowsActionsOnHealthyProviders() =>
+        _session.Dispatch<bool>(async () =>
+        {
+            var claude = new ProviderStub("Claude Code", true, true)
+            {
+                Catalog = new([new("claude@market", "Claude plugin", "1", true, true)], []),
+            };
+            var broken = new ProviderStub("Codex", false, true)
+            {
+                CatalogRead = _ => Task.FromException<AgentPluginCatalog>(
+                    new InvalidOperationException("corrupted plugin state")),
+            };
+            var vm = new AgentPluginsViewModel([claude, broken], _ => Task.FromResult(true));
+
+            await vm.LoadInstalledForAllProvidersAsync();
+
+            Assert.True(vm.HasError);
+            Assert.Contains("corrupted plugin state", vm.Status);
+            Assert.True(vm.CanChangeProvider(claude));
+            Assert.False(vm.CanChangeProvider(broken));
+            vm.Stop();
+            return true;
+        }, CancellationToken.None);
+
     private sealed class ProviderStub(string name, bool supportsUpdate, bool supportsToggle) : IAgentPluginService
     {
         public string Name { get; } = name;
@@ -1223,6 +1288,7 @@ public sealed class AgentPluginsMultiHostViewModelTests
         public bool SupportsUpdate { get; } = supportsUpdate;
         public bool SupportsToggle { get; } = supportsToggle;
         public bool SupportsScopedBrowse { get; init; }
+        public bool IsAvailable { get; set; } = true;
         public AgentPluginCatalog Catalog { get; set; } = new([], []);
         public AgentPluginCatalog InstalledCatalog { get; set; } = new([], []);
         public Dictionary<string, AgentPluginCatalog> MarketplaceCatalogs { get; init; } = [];

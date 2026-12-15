@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Tomlyn.Model;
 using UniGetUI.Core.Tools;
 
@@ -23,8 +24,13 @@ internal sealed record CargoReleaseAsset
     public string? digest { get; init; }
 }
 
-internal sealed class CargoBinaryResolver(CargoHttp http)
+internal sealed partial class CargoBinaryResolver(CargoHttp http)
 {
+    // UniGetUI is not cargo-binstall. Standalone positive version gates opt newer
+    // cargo-binstall clients into metadata that other clients should not use.
+    [GeneratedRegex("""\Acfg\([ \t]*binstall_version_at_least[ \t]*=[ \t]*"[0-9]+\.[0-9]+(?:\.[0-9]+)?"[ \t]*\)\z""")]
+    private static partial Regex BinstallVersionGate();
+
     internal static bool IsSupportedTarget(string target) =>
         (target.StartsWith("x86_64-", StringComparison.Ordinal)
             || target.StartsWith("aarch64-", StringComparison.Ordinal))
@@ -70,7 +76,8 @@ internal sealed class CargoBinaryResolver(CargoHttp http)
                 return Fallback("The publisher disabled release-binary installation.", log);
             if (CargoConfiguration.Table(binstall, "overrides") is { } overrides)
             {
-                if (overrides.Keys.Any(key => key.StartsWith("cfg(", StringComparison.Ordinal)))
+                if (overrides.Keys.Any(key => key.StartsWith("cfg(", StringComparison.Ordinal)
+                    && !BinstallVersionGate().IsMatch(key)))
                     return Fallback("The publisher uses unsupported cfg target overrides.", log);
                 if (CargoConfiguration.Table(overrides, target) is { } targetOptions)
                 {

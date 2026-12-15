@@ -9,7 +9,8 @@
              mc:Ignorable="d"
              x:DataType="vm:UserAvatarViewModel">
 
-    <Button Width="32" Height="32"
+    <Button x:Name="AccountButton"
+            Width="32" Height="32"
             Padding="0"
             CornerRadius="100"
             Background="Transparent"

@@ -148,22 +148,22 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
         {
             var run = Task.Run(op.MainThread);
             _ownedTasks.Add(run);
-            var attempt = await op.NextRun();
+            var attempt = await op.NextRun().WaitAsync(DefaultTimeout);
             attempt.Result.SetResult(terminal switch
             {
                 OperationStatus.Succeeded => OperationVeredict.Success,
                 OperationStatus.Canceled => OperationVeredict.Canceled,
                 _ => OperationVeredict.Failure,
             });
-            await finished.Task;
-            await attempt.CompletionEntered.Task;
+            await finished.Task.WaitAsync(DefaultTimeout);
+            await attempt.CompletionEntered.Task.WaitAsync(DefaultTimeout);
             NAssert.That(run.IsCompleted, Is.False);
             NAssert.That(OperationHistoryStore.GetAll(), Is.Empty, "No early output/status snapshot");
             op.Status = OperationStatus.InQueue; // Status mutation, not a claim of an actual retry.
             op.Append("terminal-after-finished-5447");
             attempt.ReleaseCompletion.SetResult();
-            await run;
-            await recorded.Task;
+            await run.WaitAsync(DefaultTimeout);
+            await recorded.Task.WaitAsync(DefaultTimeout);
             var record = OperationHistoryStore.GetAll().Single();
             NAssert.That(record.Status, Is.EqualTo(expected));
             NAssert.That(record.Output.Select(line => line.Text), Does.Contain("terminal-after-finished-5447"));
@@ -185,23 +185,23 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
         var op = NewOperation("retry-history");
         var first = Task.Run(op.MainThread);
         _ownedTasks.Add(first);
-        (await op.NextRun()).Result.SetResult(OperationVeredict.Failure);
-        await first;
+        (await op.NextRun().WaitAsync(DefaultTimeout)).Result.SetResult(OperationVeredict.Failure);
+        await first.WaitAsync(DefaultTimeout);
         var recordGate = Signal();
         _recordingGates.Add(recordGate);
         var firstHistory = TuiOperationRegistry.RecordHistoryAfterCompletionAsync(op, recordGate.Task, OperationStatus.Failed);
         _ownedTasks.Add(firstHistory);
         op.Retry(AbstractOperation.RetryMode.Retry);
-        var secondAttempt = await op.NextRun();
+        var secondAttempt = await op.NextRun().WaitAsync(DefaultTimeout);
         var second = op.MainThread();
         _ownedTasks.Add(second);
         NAssert.That(op.Status, Is.EqualTo(OperationStatus.Running));
         NAssert.That(OperationHistoryStore.GetAll(), Is.Empty);
         recordGate.SetResult();
-        await firstHistory;
+        await firstHistory.WaitAsync(DefaultTimeout);
         NAssert.That(OperationHistoryStore.GetAll().Single().Status, Is.EqualTo("failed"));
         secondAttempt.Result.SetResult(OperationVeredict.Success);
-        await second;
+        await second.WaitAsync(DefaultTimeout);
         await TuiOperationRegistry.RecordHistoryAfterCompletionAsync(op, second, OperationStatus.Succeeded);
         var records = OperationHistoryStore.GetAll();
         NAssert.That(records.Select(record => record.Status), Is.EqualTo(new[] { "succeeded", "failed" }));
@@ -243,8 +243,8 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
         await Track(op);
         var first = Task.Run(op.MainThread);
         _ownedTasks.Add(first);
-        (await op.NextRun()).Result.SetResult(OperationVeredict.Failure);
-        await first;
+        (await op.NextRun().WaitAsync(DefaultTimeout)).Result.SetResult(OperationVeredict.Failure);
+        await first.WaitAsync(DefaultTimeout);
         await Fence();
         await Quiet();
         AssertSummary(0, 1);
@@ -253,13 +253,13 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
         _summaries.Clear();
         _batches = 0;
         op.Retry(AbstractOperation.RetryMode.Retry);
-        var attempt = await op.NextRun();
+        var attempt = await op.NextRun().WaitAsync(DefaultTimeout);
         var second = op.MainThread();
         _ownedTasks.Add(second);
         await Fence();
         NAssert.That(await OnUi(() => TuiOperationRegistry.ActiveCount), Is.EqualTo(1));
         attempt.Result.SetResult(OperationVeredict.Success);
-        await second;
+        await second.WaitAsync(DefaultTimeout);
         await Fence();
         await Quiet();
         AssertSummary(1, 0);
@@ -277,7 +277,7 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
         try
         {
             Changed(null, EventArgs.Empty);
-            await recorded.Task;
+            await recorded.Task.WaitAsync(DefaultTimeout);
         }
         finally { OperationHistoryStore.Changed -= Changed; }
     }
@@ -299,8 +299,8 @@ internal sealed class TuiOperationRegistryTests : TuiE2ETestBase
         {
             var run = Task.Run(op.MainThread);
             _ownedTasks.Add(run);
-            (await op.NextRun()).Result.SetResult(OperationVeredict.Success);
-            await run;
+            (await op.NextRun().WaitAsync(DefaultTimeout)).Result.SetResult(OperationVeredict.Success);
+            await run.WaitAsync(DefaultTimeout);
             await Fence();
             var firstTimer = await _clock.NextTimerAsync().WaitAsync(DefaultTimeout);
             var secondTimer = await _clock.NextTimerAsync().WaitAsync(DefaultTimeout);

@@ -63,8 +63,9 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
 
         await EnterPage();
         await WaitUntilAsync(() => Window.GetPage<PackageListPage>(TuiPageIds.Bundles).VisibleRows.Count == 1, "the loaded row");
+        long before = OperationsStarted;
         await Type("i");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(InstalledVersion("Winget", "Proseware.Archiver"), Is.EqualTo("24.08"));
     }
 
@@ -100,13 +101,14 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
             await (await OnUi(() => TuiBundleService.AddPackagesAsync([imported])));
             await WaitForTextAsync("Proseware Archiver");
             await EnterPage();
+            long before = OperationsStarted;
             await Type("i");
             await WaitUntilAsync(
                 () => TuiOperationRegistry.Snapshot().OfType<InstallPackageOperation>()
                     .Any(op => op.Package.Id == imported.Id),
                 "the bundle install to start"
             );
-            await WaitForOperationsToFinishAsync();
+            await WaitForOperationsToFinishAsync(before);
             var operation = await OnUi(() => TuiOperationRegistry.Snapshot()
                 .OfType<InstallPackageOperation>().Single(op => op.Package.Id == imported.Id));
             NAssert.That(operation.Options.InstallationScope, Is.EqualTo(PackageScope.Machine));
@@ -206,39 +208,49 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
     public async Task Operations_CancelASlowOperation_ThenRetryIt()
     {
         await ResetAsync(TuiPageIds.Updates);
-        await EnterPage();
-        await FilterPackagesAsync("Tailspin");
-        await Type("u");
-        await WaitUntilAsync(() => TuiOperationRegistry.ActiveCount == 1, "the slow update to start");
-
-        await OnUi(() => Window.NavigateTo(TuiPageIds.Operations));
-        await WaitForTextAsync("Tailspin Slow Sync");
-        await EnterPage();
-        int canceledNotifications = 0;
-        void CountCanceled(TuiNotification n) { if (n.Title == "Operation canceled") Interlocked.Increment(ref canceledNotifications); }
-        TuiNotifications.NotificationRaised += CountCanceled;
+        HoldSlowOperations();
         try
         {
-            await Type("c");
-            await WaitForDialogAsync("Cancel");
-            await Key(K.Enter);
-            await WaitForOperationsToFinishAsync();
-            await WaitForTextAsync("Canceled");
-            NAssert.That(InstalledVersion("Winget", "Tailspin.SlowSync"), Is.EqualTo("3.2.0"));
+            await EnterPage();
+            await FilterPackagesAsync("Tailspin");
+            await Type("u");
+            await WaitUntilAsync(() => TuiOperationRegistry.ActiveCount == 1, "the slow update to start");
 
-            // Cancel() reports Canceled, then the run reports it again when it winds down: still one notification.
-            await Task.Delay(500);
-            await OnUi(() => { });
-            NAssert.That(canceledNotifications, Is.EqualTo(1), "one \"Operation canceled\" notification per run");
+            await OnUi(() => Window.NavigateTo(TuiPageIds.Operations));
+            await WaitForTextAsync("Tailspin Slow Sync");
+            await EnterPage();
+            int canceledNotifications = 0;
+            void CountCanceled(TuiNotification n) { if (n.Title == "Operation canceled") Interlocked.Increment(ref canceledNotifications); }
+            TuiNotifications.NotificationRaised += CountCanceled;
+            try
+            {
+                await Type("c");
+                await WaitForDialogAsync("Cancel");
+                await Key(K.Enter);
+                await WaitForNoActiveOperationsAsync();
+                await WaitForTextAsync("Canceled");
+                NAssert.That(InstalledVersion("Winget", "Tailspin.SlowSync"), Is.EqualTo("3.2.0"));
+
+                // Cancel() reports Canceled, then the run reports it again when it winds down: still one notification.
+                await Task.Delay(500);
+                await OnUi(() => { });
+                NAssert.That(canceledNotifications, Is.EqualTo(1), "one \"Operation canceled\" notification per run");
+            }
+            finally
+            {
+                TuiNotifications.NotificationRaised -= CountCanceled;
+            }
+
+            ReleaseSlowOperations();
+            long before = OperationsStarted;
+            await Type("r");
+            await WaitForOperationsToFinishAsync(before);
+            await WaitUntilAsync(() => InstalledVersion("Winget", "Tailspin.SlowSync") == "3.3.0", "the retried update", TimeSpan.FromSeconds(40));
         }
         finally
         {
-            TuiNotifications.NotificationRaised -= CountCanceled;
+            ReleaseSlowOperations();
         }
-
-        await Type("r");
-        await WaitForOperationsToFinishAsync();
-        await WaitUntilAsync(() => InstalledVersion("Winget", "Tailspin.SlowSync") == "3.3.0", "the retried update", TimeSpan.FromSeconds(40));
     }
 
     [Test]
@@ -250,8 +262,9 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
             await ResetAsync(TuiPageIds.Updates);
             await EnterPage();
             await FilterPackagesAsync("fabrikam-grep");
+            long before = OperationsStarted;
             await Type("u");
-            await WaitForOperationsToFinishAsync();
+            await WaitForOperationsToFinishAsync(before);
 
             await OnUi(() => Window.NavigateTo(TuiPageIds.Operations));
             await WaitForTextAsync("Succeeded", "Successfully updated");
@@ -283,9 +296,10 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
             await EnterPage();
             await FilterPackagesAsync("Northwind");
             await WaitForTextAsync("3 of 15 shown");
+            long before = OperationsStarted;
             await Key(K.Enter, RawModifiers.Control);
             await WaitUntilAsync(() => TuiOperationRegistry.Snapshot().Any(o => o.Status is OperationStatus.InQueue), "a queued operation");
-            await WaitForOperationsToFinishAsync();
+            await WaitForOperationsToFinishAsync(before, 3);
             NAssert.That(InstalledVersion("Winget", "Northwind.Terminal"), Is.EqualTo("1.20.1"));
             NAssert.That(InstalledVersion("Npm", "northwind-lint"), Is.EqualTo("9.14.0"));
             NAssert.That(InstalledVersion("Uv", "northwind-watch"), Is.EqualTo("1.5.2"));
@@ -393,16 +407,18 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
         await Key(K.Enter);
         await WaitForDialogAsync("Add source");
         await ReplaceTextAsync("https://fake.unigetui.invalid/private");
+        long before = OperationsStarted;
         await Key(K.Enter);
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         await WaitUntilAsync(() => State.Sources.Any(s => s.Name == "contoso-private"), "the new source");
         await WaitForTextAsync("Remove  contoso-private");
 
         await FocusFieldAsync("Remove  contoso-private", K.Up);
         await Key(K.Enter);
         await WaitForDialogAsync("Remove");
+        before = OperationsStarted;
         await Key(K.Enter);
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         await WaitUntilAsync(() => State.Sources.All(s => s.Name != "contoso-private"), "the source to be removed");
         await Key(K.Escape);
     }
@@ -425,8 +441,9 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
         await WaitForDialogAsync("Add source");
         await WaitForTextAsync("Source URL or folder");
         await ReplaceTextAsync(@"C:\feeds\nuget");
+        long before = OperationsStarted;
         await Key(K.Enter);
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         await WaitUntilAsync(() => State.Sources.Any(s => s.Manager == "Chocolatey" && s.Name == "local-feed"), "the folder source");
         await Key(K.Escape);
     }
@@ -456,8 +473,9 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
         await Key(K.Enter);
         await WaitUntilAsync(() => Window.GetPage<PackageListPage>(TuiPageIds.Discover).VisibleRows.Count == 1, "the search result");
         await Key(K.Down);
+        long before = OperationsStarted;
         await Type("i");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(State.Installed.Single(p => p.Id == "litware-fzf").Scope, Is.EqualTo("user"));
         await UniGetUI.PackageEngine.PackageClasses.InstallOptionsFactory.SaveForManagerAsync(new UniGetUI.PackageEngine.Serializable.InstallOptions(), TuiEngine.FindManager("Scoop")!);
     }
@@ -628,8 +646,9 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
         await ResetAsync(TuiPageIds.Updates);
         await EnterPage();
         await FilterPackagesAsync("Contoso Editor");
+        long before = OperationsStarted;
         await Type("u");
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         NAssert.That(InstalledVersion("Winget", "Contoso.Editor"), Is.EqualTo("4.3.1"));
         await WaitUntilAsync(() => OperationHistoryStore.GetAll().Count == 1, "the history record");
 
@@ -645,8 +664,9 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
         await Type("z");
         await WaitForDialogAsync("Revert");
         await WaitForTextAsync("downgrade");
+        before = OperationsStarted;
         await Key(K.Enter);
-        await WaitForOperationsToFinishAsync();
+        await WaitForOperationsToFinishAsync(before);
         await WaitUntilAsync(() => InstalledVersion("Winget", "Contoso.Editor") == "4.1.0", "the downgrade");
     }
 

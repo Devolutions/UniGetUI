@@ -554,11 +554,17 @@ reported an exit code, or the manager's own installer code ran it (`CompletedInP
 succeeded, or started its installer, even one that then failed), reporting through
 `ManagedRunElevation` whether it started anything elevated (an MSI through
 `runas`, or an Inno or Burn installer whose per-machine entry it changed, wrote again or registered
-in the other registry view, which `ArpEntry.LastWritten` and the entry's hive and view tell). A canceled record with exit code 999 is a dismissed prompt, even one written before
+in the other registry view, which `ArpEntry.LastWritten` and the entry's hive and view tell; on
+macOS, a root command behind the administrator prompt that wrote `PkgInstaller.RootCommandStarted`
+before failing, or a root helper's result saying `installerStarted`). A canceled record with exit code 999 is a dismissed prompt, even one written before
 `ElevationPromptDismissed` existed. Source operations record the same: whether they ran through the
-elevator, and whether its prompt was dismissed or refused. The badge's probe of the local command
+elevator, and whether its prompt was dismissed or refused. pkexec passes a command's own exit code
+through, so its 126 or 127 counts as a refusal only with pkexec's own error, which it prints in
+English whatever the language. The badge's probe of the local command
 works on a copy of the package's overrides that only its flow sees (`IsolatedOverrides`), so a
-build that waits for a WinGet catalog holds no lock, and the badge never waits for that lock. Both front-ends take the history record when the run ends
+build that waits for a WinGet catalog holds no lock, and the badge never waits for that lock: when
+another operation holds it, the badge shows what it last read under it, and before any such read
+keeps what it shows. Both front-ends take the history record when the run ends
 (`RunEnded`), before a retry can change the operation, and write it on a worker;
 `OperationHistoryStore.Add` keeps the records in timestamp order and drops the oldest, since a run
 may be saved after one taken later.

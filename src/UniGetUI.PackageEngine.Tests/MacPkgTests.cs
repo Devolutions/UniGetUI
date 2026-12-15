@@ -907,6 +907,83 @@ public sealed class MacPkgTests : IDisposable
     }
 
     [Fact]
+    public async Task OnlyARootCommandThatStartedCountsAsElevated()
+    {
+        string source = WritePackage("feed/App.pkg", ProductArchive("com.example.app.pkg", "1.0"));
+        var item = new PkgFeedItem("com.example.app.pkg", "App", "1.0", new Uri(source), null, 0, [], null);
+        var (previousRun, previousRoot) = (PkgInstaller.RunProcess, PkgInstaller.IsRoot);
+        (int, string) answer = default;
+        string? script = null;
+        PkgInstaller.IsRoot = () => false;
+        PkgInstaller.RunProcess = (file, args, _) =>
+        {
+            if (file == PkgInstaller.SpctlPath)
+                return Task.FromResult((0, "accepted"));
+            script = args[^1];
+            return Task.FromResult(answer);
+        };
+        try
+        {
+            // An authorization that failed without the user canceling it started nothing.
+            answer = (1, "0:100: execution error: The administrator user name or password was incorrect. (-60007)");
+            var refused = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+            Assert.Equal(Enums.OperationVeredict.Failure,
+                await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));
+            Assert.False(refused.Started);
+            Assert.Contains($"/bin/echo {PkgInstaller.RootCommandStarted} >&2; ", script, StringComparison.Ordinal);
+
+            // The root shell wrote its marker before the installer failed: it ran, as root.
+            answer = (1, $"0:200: execution error: {PkgInstaller.RootCommandStarted}\rinstaller: Error (1)");
+            var log = new List<string>();
+            var failed = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+            Assert.Equal(Enums.OperationVeredict.Failure,
+                await PkgInstaller.InstallAsync(item, "App", log.Add, _ => { }, CancellationToken.None));
+            Assert.True(failed.Elevated);
+            Assert.DoesNotContain(log, line => line.Contains(PkgInstaller.RootCommandStarted, StringComparison.Ordinal));
+
+            answer = (0, "installer: The install was successful.");
+            var succeeded = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+            Assert.Equal(Enums.OperationVeredict.Success,
+                await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));
+            Assert.True(succeeded.Elevated);
+        }
+        finally { (PkgInstaller.RunProcess, PkgInstaller.IsRoot) = (previousRun, previousRoot); }
+    }
+
+    [Fact]
+    public async Task TheHelperSaysWhetherItStartedTheInstaller()
+    {
+        string source = WritePackage("feed/App.pkg", ProductArchive("com.example.app.pkg", "1.0"));
+        var item = new PkgFeedItem("com.example.app.pkg", "App", "1.0", new Uri(source), null, 0, [], null);
+        var previous = PkgInstaller.RunProcess;
+        string spctl = "accepted";
+        PkgInstaller.RunProcess = (file, _, _) => Task.FromResult(file == PkgInstaller.SpctlPath
+            ? (spctl == "accepted" ? 0 : 3, spctl)
+            : (1, "installer: Error - the package could not be installed."));
+        try
+        {
+            PkgHelperMessage failed = await PkgHelperCommand.InstallItemAsync(item, allowUnsigned: false, _ => { });
+            Assert.Equal(PkgHelperMessage.Failure, failed.Result);
+            Assert.True(failed.InstallerStarted);
+
+            spctl = "rejected";
+            PkgHelperMessage refused = await PkgHelperCommand.InstallItemAsync(item, allowUnsigned: false, _ => { });
+            Assert.Equal(PkgHelperMessage.Failure, refused.Result);
+            Assert.False(refused.InstallerStarted);
+        }
+        finally { PkgInstaller.RunProcess = previous; }
+
+        // What the client makes of it.
+        var started = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+        Assert.Equal(PkgHelperMessage.Failure,
+            PkgHelperClient.Interpret("{\"result\":\"failure\",\"installerStarted\":true}", _ => { }));
+        Assert.True(started.Elevated);
+        var notStarted = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+        Assert.Equal(PkgHelperMessage.Failure, PkgHelperClient.Interpret("{\"result\":\"failure\"}", _ => { }));
+        Assert.False(notStarted.Started);
+    }
+
+    [Fact]
     public async Task AnOperationCanceledBeforeTheInstallStartsInstallsNothing()
     {
         var item = new PkgFeedItem("com.example.app.pkg", "App", "1.0", new Uri("https://example.com/App.pkg"), null, 0, [], null);
@@ -952,12 +1029,18 @@ public sealed class MacPkgTests : IDisposable
             Assert.Equal((item.Id, item.Version, item.Location, item.Sha256, item.Size, true),
                 (back.Id, back.Version, back.Location, back.Sha256, back.Size, order.AllowUnsigned));
 
-            // An accepted prompt ran UniGetUI as root, even when the install it ran then failed.
+            // A package refused by the checks run as root installed nothing; an installer started
+            // as root ran elevated, even when it then failed.
             answer = "{\"result\":\"failure\",\"message\":\"Gatekeeper rejects it.\"}";
             var refused = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
             Assert.Equal(Enums.OperationVeredict.Failure,
                 await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));
-            Assert.True(refused.Elevated);
+            Assert.False(refused.Started);
+            answer = "{\"result\":\"failure\",\"message\":\"The installer exited with code 1.\",\"installerStarted\":true}";
+            var failed = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+            Assert.Equal(Enums.OperationVeredict.Failure,
+                await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));
+            Assert.True(failed.Elevated);
             answer = "Unhandled exception.";
             Assert.Equal(Enums.OperationVeredict.Failure,
                 await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));

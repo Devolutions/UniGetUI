@@ -742,24 +742,42 @@ namespace UniGetUI.PackageEngine.Operations
         /// building that command (Scoop's global scope), or this process's own. Until then (queued),
         /// only the elevation the manager's helpers requested.
         /// </summary>
+        // What the badges last read under the overrides lock: whether the command requests
+        // elevation, and the scope the package's overrides name.
+        private (bool RequiresAdminRights, string? Scope)? _badgeOverrides;
+
+        internal void ApplyRouteCapabilitiesForTests() => ApplyRouteCapabilities();
+
         private void ApplyRouteCapabilities()
         {
             // Read under the lock when it is free: another operation's probe may set elevation or
             // a scope on the package for a moment, which this run's badges must not show. This may
             // run on the UI thread, and a command another operation builds under the lock can wait
             // for a WinGet catalog: the badge then reads without it rather than waiting.
+            // When the lock is busy, the badge shows what it last read under it; before any such
+            // read it keeps what it shows, which the run updates when it prepares its command.
             bool requiresAdminRights;
             string? overriddenScope;
-            bool locked = OverridesLock.TryEnter(TimeSpan.Zero);
-            try
+            if (OverridesLock.TryEnter(TimeSpan.Zero))
             {
-                requiresAdminRights = RequiresAdminRights();
-                overriddenScope = Package.OverridenOptions.Scope;
-            }
-            finally
-            {
-                if (locked)
+                try
+                {
+                    requiresAdminRights = RequiresAdminRights();
+                    overriddenScope = Package.OverridenOptions.Scope;
+                    _badgeOverrides = (requiresAdminRights, overriddenScope);
+                }
+                finally
+                {
                     OverridesLock.Exit();
+                }
+            }
+            else if (_badgeOverrides is { } last)
+            {
+                (requiresAdminRights, overriddenScope) = last;
+            }
+            else
+            {
+                return;
             }
             ApplyCapabilities(
                 _runRoutesThroughAgent is false

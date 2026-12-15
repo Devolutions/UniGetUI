@@ -1032,15 +1032,65 @@ public sealed class PackageOperationsTests
     // The command's own failure is not a refusal, whatever happened before.
     [InlineData("sudo", 1, "E: Paket contoso kann nicht gefunden werden.", true, false)]
     [InlineData("sudo", 100, "sudo: a password is required", true, false)]
-    // pkexec: 126 for a dismissed dialog, 127 for refused authentication, in any language.
-    [InlineData("pkexec", 126, "Fehler beim Ausführen des Befehls als anderer Benutzer: Anfrage abgelehnt", false, true)]
+    // pkexec: 126 for a dismissed dialog, 127 for refused authentication, in English whatever
+    // the language; a command it ran passes its own 126 or 127 through, however little it printed.
+    [InlineData("pkexec", 126, "Error executing command as another user: Request dismissed", false, true)]
     [InlineData("pkexec", 127, "Error executing command as another user: Not authorized", false, true)]
+    [InlineData("pkexec", 127, "Error checking for authorization org.freedesktop.policykit.exec: GDBus.Error", false, true)]
+    [InlineData("pkexec", 127, "E: Sub-process /usr/bin/dpkg returned an error code (1)", false, false)]
+    [InlineData("pkexec", 126, "/usr/bin/contoso: Permission denied", false, false)]
     [InlineData("pkexec", 1, "E: Unable to locate package contoso", false, false)]
     [InlineData("Elevator.exe", 126, "", false, false)]
     public void AnElevatorRefusingItsPromptIsRecognisedInAnyLanguage(
         string elevator, int exitCode, string line, bool refusedBeforeStart, bool refused)
     {
         Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal(elevator, exitCode, [line], refusedBeforeStart));
+    }
+
+    [Fact]
+    public async Task ABadgeReadWhileAnotherOperationHoldsTheOverridesShowsWhatItLastReadUnderTheLock()
+    {
+        var package = new PackageBuilder().WithId("Contoso.Badge").Build();
+        using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+        AbstractOperation.BadgeCollection? badges = null;
+        operation.BadgesChanged += (_, updated) => badges = updated;
+        Lock overridesLock = PackageOperation.OverridesLockForTests(package);
+
+        // Another operation's probe sets elevation on the package for a moment, under the lock.
+        async Task WhileAProbeHoldsTheLock(Action check)
+        {
+            using var held = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            Task probe = Task.Run(() =>
+            {
+                lock (overridesLock)
+                {
+                    var before = package.OverridenOptions;
+                    var probing = before;
+                    probing.RunAsAdministrator = true;
+                    package.OverridenOptions = probing;
+                    held.Set();
+                    release.Wait(TimeSpan.FromSeconds(20));
+                    package.OverridenOptions = before;
+                }
+            });
+            Assert.True(held.Wait(TimeSpan.FromSeconds(20)));
+            try { check(); }
+            finally { release.Set(); }
+            await probe.WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        // Before anything was read under the lock, the badges are left as they are.
+        await WhileAProbeHoldsTheLock(operation.ApplyRouteCapabilitiesForTests);
+        Assert.Null(badges);
+
+        operation.ApplyRouteCapabilitiesForTests();
+        Assert.False(badges!.AsAdministrator);
+
+        badges = null;
+        await WhileAProbeHoldsTheLock(operation.ApplyRouteCapabilitiesForTests);
+        Assert.NotNull(badges);
+        Assert.False(badges!.AsAdministrator);
     }
 
     [Fact]

@@ -49,7 +49,9 @@ internal static class PkgInstaller
             progress(OperationProgress.ForStage(OperationProgressStage.Installing));
             if (await PkgHelperClient.TryInstallAsync(feedId, item, log) is { } verdict)
             {
-                // The helper is a root LaunchDaemon: what it installed, it installed as root.
+                // The helper is a root LaunchDaemon: what it installed, it installed as root. It
+                // says itself when it started an installer that then failed; a helper from before
+                // it said so reports its successes only.
                 if (verdict == OperationVeredict.Success)
                     ManagedRunElevation.ReportElevated();
                 return verdict;
@@ -67,7 +69,10 @@ internal static class PkgInstaller
             // a half-installed app, and the staged file and mounted image must outlive it.
             cancellationToken.ThrowIfCancellationRequested();
             log(prepared.Description);
-            result = await RunAsRootAsync(prepared.Command, displayName, CancellationToken.None);
+            bool ran;
+            (result.code, result.output, ran) = await RunAsRootAsync(prepared.Command, displayName, CancellationToken.None);
+            if (ran)
+                ManagedRunElevation.ReportElevated();
         }
         var (code, output) = result;
         foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -94,7 +99,8 @@ internal static class PkgInstaller
             PkgHelperJsonContext.Default.PkgElevatedInstall);
         string command = $"{CoreTools.QuoteForPosixShell(executable)} {PkgHelperCommand.Command} "
             + $"{PkgHelperCommand.InstallItemVerb} {CoreTools.QuoteForPosixShell(order)} 2>&1";
-        var (code, output) = await RunAsRootAsync(command, displayName, CancellationToken.None);
+        // Whether the root process started the installer is what its messages say (Interpret).
+        var (code, output, _) = await RunAsRootAsync(command, displayName, CancellationToken.None);
         // do shell script ends its lines with \r.
         string[] lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (PromptDismissed(code, output))
@@ -106,7 +112,10 @@ internal static class PkgInstaller
         foreach (string line in lines)
             result = PkgHelperClient.Interpret(line, log) ?? result;
         if (result == PkgHelperMessage.Success)
+        {
+            ManagedRunElevation.ReportElevated();
             return OperationVeredict.Success;
+        }
         if (result is null)
             log($"UniGetUI did not finish installing as root (exit code {code}).");
         return OperationVeredict.Failure;
@@ -309,20 +318,24 @@ internal static class PkgInstaller
             + $"else /bin/rm -rf {staging}; [ -e {previous} ] && /bin/mv {previous} {destination}; exit 1; fi";
     }
 
-    // Elevation is reported once the command ran: a dismissed prompt started nothing as root, and
-    // the history must not say it ran with administrator privileges.
-    private static async Task<(int, string)> RunAsRootAsync(string command, string displayName, CancellationToken cancellationToken)
+    /// <summary>Written by the root shell before its command, so that a failure is known to have run it.</summary>
+    internal const string RootCommandStarted = "UNIGETUI-ROOT-COMMAND-STARTED";
+
+    // Ran says whether the command started as root: a prompt dismissed, or an authorization that
+    // failed otherwise, started nothing, and the history must not say it ran with administrator
+    // privileges. do shell script makes the shell's error output the error it reports, so the
+    // marker, written there first, shows in a failure; a success ran the command.
+    private static async Task<(int Code, string Output, bool Ran)> RunAsRootAsync(string command, string displayName, CancellationToken cancellationToken)
     {
         if (IsRoot())
         {
-            var asRoot = await RunProcess("/bin/sh", ["-c", command], cancellationToken);
-            ManagedRunElevation.ReportElevated();
-            return asRoot;
+            var (rootCode, rootOutput) = await RunProcess("/bin/sh", ["-c", command], cancellationToken);
+            return (rootCode, rootOutput, true);
         }
-        var result = await RunProcess(OsaScriptPath, ["-e", ElevatedScript(command, displayName)], cancellationToken);
-        if (!PromptDismissed(result.ExitCode, result.Output))
-            ManagedRunElevation.ReportElevated();
-        return result;
+        string marked = $"/bin/echo {RootCommandStarted} >&2; {command}";
+        var (code, output) = await RunProcess(OsaScriptPath, ["-e", ElevatedScript(marked, displayName)], cancellationToken);
+        bool ran = code == 0 || output.Contains(RootCommandStarted, StringComparison.Ordinal);
+        return (code, output.Replace(RootCommandStarted, "", StringComparison.Ordinal), ran);
     }
 
     private static bool PromptDismissed(int code, string output) =>

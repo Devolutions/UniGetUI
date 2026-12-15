@@ -112,6 +112,14 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
             InstallOptions options,
             OperationType operation
         ) => null;
+
+        /// <summary>
+        /// The scope of the copy the operation's command acted on, which the operation history
+        /// records so that a revert acts on that copy. The package's own scope unless the command
+        /// passes another one.
+        /// </summary>
+        public string? OperatedScope(IPackage package, InstallOptions options, OperationType operation) =>
+            package.OverridenOptions.Scope;
     }
 
     /// <summary>What a locally built command selects; see <see cref="IPackageOperationHelper.DescribeLocalCommand"/>.</summary>

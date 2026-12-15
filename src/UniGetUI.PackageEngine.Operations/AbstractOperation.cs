@@ -610,7 +610,7 @@ public abstract partial class AbstractOperation : IDisposable
             return OperationVeredict.Failure;
         }
 
-        var preOps = new List<InnerOperation>(PreOperations);
+        var preOps = PreOperations.Where(RunsFixedPreOperation).ToList();
         preOps.AddRange(GetAttemptPreOperations());
         int i = 0,
             count = preOps.Count;
@@ -1029,6 +1029,9 @@ public abstract partial class AbstractOperation : IDisposable
 
     /// <summary>Post-operations that depend on how this run went, after the fixed ones.</summary>
     protected virtual IReadOnlyList<InnerOperation> GetRunPostOperations() => [];
+
+    /// <summary>Whether this run runs one of the pre-operations planned when it was built.</summary>
+    protected virtual bool RunsFixedPreOperation(InnerOperation preOperation) => true;
 
     /// <summary>Whether this run runs one of the post-operations planned when it was built.</summary>
     protected virtual bool RunsFixedPostOperation(InnerOperation postOperation) => true;

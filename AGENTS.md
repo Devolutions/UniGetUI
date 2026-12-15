@@ -389,7 +389,8 @@ helper says its command selects (`IPackageOperationHelper.DescribeLocalCommand`)
 local-identifier retry, which names the installed entry without scope or architecture, and the
 scope and architecture it leaves to WinGet when none is saved; PowerShell's scope, where the saved one wins over the detected one the request carries, no scope
 for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
-`Uninstall-Module` names (none when the uninstall's custom arguments select one), and its
+`Uninstall-Module` names (none when the listed version is not a module version, or the
+uninstall's custom arguments select one, abbreviations such as `-AllV` included), and its
 `-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
 and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
 for the current user with or without `--global`, except that one installing into a folder not known to be
@@ -397,8 +398,8 @@ the user's (a tool path, .NET's global tools folder, Cargo root, or Bun's global
 environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link,
 the profile's own included, named with a `..` component, relative, or that cannot be read; a bunfig.toml holding a Unicode
 escape is not read) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
-chooses, a local npm project found in a parent of the profile (a local npm command passes `--no-global`, so that npm's
-own global setting cannot turn it global), and a local .NET tool manifest found there; Chocolatey's
+chooses, a local npm project found in a parent of the profile (a local npm command, and the local listings, pass `--no-global`, so that
+npm's own global setting cannot turn them global), and a local .NET tool manifest found there; Chocolatey's
 machine scope, for every verb; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
@@ -434,7 +435,8 @@ local command. A run held to the policy this
 way, and only one the policy was asked about, is marked
 (`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
 from the repository the policy was asked about, and so does Windows PowerShell's `Install-Module`. A managed installer that falls back to its process
-command is checked again, since it may have changed it (Cargo's preserved build arguments). An
+command is checked again, since it may have changed it (Cargo's preserved build arguments), and
+that command is prepared as an attempt's is, below. An
 explicit rule against any of it keeps the Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
 differently, such as a retry that changes the privileges (Chocolatey), the scope (Pip) or the
 arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
@@ -443,7 +445,9 @@ command is prepared after the policy answered, and another operation on the pack
 changed its privileges or the overrides that select what it does (WinGet's local identifier, a
 scope) meanwhile: an attempt whose prepared command does not have the privileges asked about, or
 was built from other overrides (`PolicyRelevantOverrides`), is asked about again
-(`PreparedAsPolicyChecked`), at most three times. Only a
+(`PreparedAsPolicyChecked`), at most three times. The overrides a request was asked about are
+read under the same lock as the probe that built it (`LocalPolicyRequest.Overrides`), not when
+the policy answers. Only a
 step not checked before runs when the Agent is away; one that differs from what the policy
 allowed does not. Only an answer of the policy is remembered: an attempt run while the Agent was
 away, refused this copy or had no policy allowed nothing, so a retry after it is not taken for a
@@ -511,8 +515,9 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   operation's asynchronous `TryPerformAsync` is not covered.
 - Only an operation built for the Agent asks it. One built for the local route that finds the
   setting turned on since keeps the previous behaviour (Agent route, and a reinstall step refuses),
-  and leaves uninstall-previous to the Agent: its local uninstall-previous steps do not run
-  (`RunsFixedPostOperation`).
+  and leaves its kill actions, pre/post commands and uninstall-previous to the Agent, whose request
+  carries them: their local copies do not run (`RunsFixedPreOperation`, `RunsFixedPostOperation`),
+  while a prerequisite operation still does.
 - Once the route is the Agent, its verdict is final: a broker that goes away, or a policy that
   disappears, between the decision and the request fails the operation, and a request whose
   connection drops after it was sent never runs here, since the broker may already be running it.
@@ -528,6 +533,11 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
   waits the whole of it.
 - A refusal of the evaluation request itself is left to the Agent path to report: unlike a refused
   capabilities request, it can be a policy decision.
+
+The history records the scope of the copy an operation's command acted on
+(`IPackageOperationHelper.OperatedScope`: the package's own, except where PowerShell's
+`Install-Module` or PowerShell 7 pass the saved scope instead), and a revert that reinstalls names
+it in the install options too, since PowerShell installs at the scope they name before the package's.
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went.
 

@@ -141,6 +141,7 @@ namespace UniGetUI.PackageEngine.Operations
         /// owns its kill/pre/post actions and never reinstalls on update.
         /// </summary>
         private readonly bool _builtForAgent;
+        private readonly AbstractOperation? _fixedPrerequisite;
 
         /// <summary>The kill/pre actions to run here when an Agent-built run goes local.</summary>
         private readonly IReadOnlyList<InnerOperation> _localOnlyPreOperations = [];
@@ -341,6 +342,7 @@ namespace UniGetUI.PackageEngine.Operations
             Package = package;
             Role = role;
             _builtForAgent = builtForAgent;
+            _fixedPrerequisite = req;
             if (_builtForAgent)
             {
                 _localOnlyPreOperations = _getPreInstallOps(options, role, brokered: false);
@@ -776,6 +778,17 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         private async Task<OperationVeredict> CheckThenPerformLocalAttemptAsync()
         {
+            if (await CheckAndPrepareLocalAttemptAsync() is { } refusal)
+                return FailWith(refusal);
+            return await PerformLocalOperation();
+        }
+
+        /// <summary>
+        /// Checks an attempt that runs here and prepares the command that runs, or says why it
+        /// must not run.
+        /// </summary>
+        private async Task<BrokerFailureDescription?> CheckAndPrepareLocalAttemptAsync()
+        {
             // What an attempt needs is known only once it is prepared: an attempt retried
             // after access was denied, for one, now asks for elevation.
             // Steps that keep the local route (uninstall-previous) skip the Agent while it is
@@ -786,7 +799,7 @@ namespace UniGetUI.PackageEngine.Operations
             for (int check = 1; ; check++)
             {
                 if (await LocalAttemptRefusalAsync() is { } attemptRefusal)
-                    return FailWith(attemptRefusal);
+                    return attemptRefusal;
 
                 // The parameters were prepared before the route was known, and only to show
                 // them. The command that runs is built once it is known to be the one checked,
@@ -806,17 +819,16 @@ namespace UniGetUI.PackageEngine.Operations
                     }
                 }
                 if (asChecked)
-                    break;
+                    return null;
                 if (check == MaxPolicyChecksPerAttempt)
                 {
                     Line("The privileges of this attempt kept changing while Devolutions Agent was asked about it.", LineType.Error);
-                    return FailWith(new BrokerFailureDescription(
+                    return new BrokerFailureDescription(
                         CoreTools.Translate("The policy could not be checked"),
                         CoreTools.Translate(
-                            "UniGetUI did not run this attempt because its privileges kept changing while Devolutions Agent was asked whether its policy allows it.")));
+                            "UniGetUI did not run this attempt because its privileges kept changing while Devolutions Agent was asked whether its policy allows it."));
                 }
             }
-            return await PerformLocalOperation();
         }
 
         /// <summary>
@@ -1066,10 +1078,11 @@ namespace UniGetUI.PackageEngine.Operations
                     // the command that runs keeps anything.
                     _attemptCleared = false;
                     PrepareProcessStartInfo();
-                    if (await LocalAttemptRefusalAsync() is { } fallbackRefusal)
+                    // Prepared as the attempt's own check prepares it: what runs is what the
+                    // policy was asked about, even when another operation changed the overrides
+                    // while it was asked.
+                    if (await CheckAndPrepareLocalAttemptAsync() is { } fallbackRefusal)
                         return FailWith(fallbackRefusal);
-                    _attemptCleared = true;
-                    PrepareProcessStartInfo();
                 }
                 catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
                 {
@@ -1565,10 +1578,12 @@ namespace UniGetUI.PackageEngine.Operations
             LocalPolicyRequest local;
             string overridesAsked;
             // Under the lock: a probe of another operation sets and gives back overrides under it.
+            // A probe's request comes with the overrides it was built from: read now, they may
+            // be another operation's since, which the request was not built from.
             lock (OverridesLock)
             {
-                overridesAsked = PolicyRelevantOverrides(Package.OverridenOptions);
                 local = prebuilt ?? BuildLocalPolicyRequest();
+                overridesAsked = local.Overrides ?? PolicyRelevantOverrides(Package.OverridenOptions);
             }
             local = await WithSourcesAsync(local);
             if (local.Request is not { })
@@ -2046,7 +2061,9 @@ namespace UniGetUI.PackageEngine.Operations
                 try
                 {
                     bool needsElevation = LocalAttemptNeedsElevation();
-                    LocalPolicyRequest request = BuildLocalPolicyRequest();
+                    // With the overrides it was built from, read under the same lock: what the
+                    // prepared command is compared against once the policy answered.
+                    LocalPolicyRequest request = BuildLocalPolicyRequest() with { Overrides = PolicyRelevantOverrides(before) };
                     return (needsElevation, request);
                 }
                 finally
@@ -2065,7 +2082,8 @@ namespace UniGetUI.PackageEngine.Operations
             IReadOnlyList<LocalCommandSource>? Sources = null,
             Func<CancellationToken, IReadOnlyList<LocalCommandSource>>? ListSources = null,
             IReadOnlyList<BrokerScope>? OtherScopes = null,
-            IReadOnlyList<BrokerArchitecture>? OtherArchitectures = null);
+            IReadOnlyList<BrokerArchitecture>? OtherArchitectures = null,
+            string? Overrides = null);
 
         /// <summary>
         /// Lists the sources a local request's command may use, which runs the package manager:
@@ -3123,10 +3141,20 @@ namespace UniGetUI.PackageEngine.Operations
         protected override IReadOnlyList<InnerOperation> GetRunPostOperations() =>
             _builtForAgent && !RoutesThroughAgent ? _localOnlyPostOperations : [];
 
-        // An update built for the local route that ran through the Agent (turned on since) left
-        // uninstall-previous to the Agent, under its policy: its local copies do not run.
+        // An operation built for the local route that runs through the Agent (turned on since)
+        // leaves its kill actions, pre/post commands and uninstall-previous to the Agent, whose
+        // request carries them so that its policy is asked before any of them runs: their local
+        // copies do not run, here or a second time. Prerequisites still do.
+        private bool LeavesFixedActionsToAgent => !_builtForAgent && RoutesThroughAgent;
+
+        protected override bool RunsFixedPreOperation(InnerOperation preOperation) =>
+            !(LeavesFixedActionsToAgent
+                && !ReferenceEquals(preOperation.Operation, _fixedPrerequisite)
+                && preOperation.Operation is KillProcessOperation or PrePostOperation);
+
         protected override bool RunsFixedPostOperation(InnerOperation postOperation) =>
-            !(RoutesThroughAgent && postOperation.Operation is PackageOperation { KeepsLocalRoute: true });
+            !(RoutesThroughAgent && postOperation.Operation is PackageOperation { KeepsLocalRoute: true })
+            && !(LeavesFixedActionsToAgent && postOperation.Operation is PrePostOperation);
 
         private void ExplainApplicationCurrentlyRunning(List<string> output, int returnCode)
         {

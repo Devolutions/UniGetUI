@@ -439,6 +439,24 @@ public sealed class OperationHistoryTests : IDisposable
         Assert.Equal("", OperationHistoryRecord.DeriveFailureSummary(output, OperationHistoryRecord.StatusSucceeded));
     }
 
+#if WINDOWS
+    [Fact]
+    public void FromOperation_RecordsTheScopeTheCommandActedOn()
+    {
+        // PowerShell 7 updates at the scope the options name, not at the one the copy was found in.
+        var manager = new UniGetUI.PackageEngine.Managers.PowerShell7Manager.PowerShell7();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion("1.0.0").WithNewVersion("2.0.0").Build();
+        package.OverridenOptions.Scope = PackageScope.User;
+
+        using var update = new UpdatePackageOperation(package, new InstallOptions { InstallationScope = PackageScope.Global }, IgnoreParallelInstalls: true);
+        Assert.Equal(PackageScope.Global, OperationHistoryRecord.FromOperation(update, OperationHistoryRecord.StatusSucceeded).PackageScope);
+
+        // Uninstall-PSResource removes the copy where it was found.
+        using var uninstall = new UninstallPackageOperation(package, new InstallOptions { InstallationScope = PackageScope.Global }, IgnoreParallelInstalls: true);
+        Assert.Equal(PackageScope.User, OperationHistoryRecord.FromOperation(uninstall, OperationHistoryRecord.StatusSucceeded).PackageScope);
+    }
+#endif
+
     [Fact]
     public void FromOperation_Install_CapturesKindRoleAndVersion()
     {

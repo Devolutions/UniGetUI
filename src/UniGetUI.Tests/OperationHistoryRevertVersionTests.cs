@@ -19,4 +19,22 @@ public sealed class OperationHistoryRevertVersionTests
 
         Assert.Equal(expected, OperationHistoryActionService.RecordedScope(record)?.Scope);
     }
+
+    [Theory]
+    [InlineData(PackageScope.User, PackageScope.User)]
+    [InlineData(null, PackageScope.Global)]
+    public void AReinstallNamesTheRecordedScopeInItsOptions(string? recorded, string expected)
+    {
+        // PowerShell installs at the scope the options name before the package's: saved options
+        // for all users would otherwise reinstall a per-user copy for every user.
+        var options = new UniGetUI.PackageEngine.Serializable.InstallOptions { InstallationScope = PackageScope.Global };
+        var record = new OperationHistoryRecord
+        {
+            PackageId = "Contoso.Module",
+            PackageScope = recorded,
+            OptionsJson = options.AsJsonString(),
+        };
+
+        Assert.Equal(expected, OperationHistoryActionService.InstallOptionsAtRecordedScope(record).InstallationScope);
+    }
 }

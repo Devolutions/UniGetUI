@@ -90,6 +90,11 @@ internal sealed partial class PowerShell7PkgOperationHelper : BasePkgOperationHe
         OperationType operation) =>
         new() { Scope = TargetsAllUsers(package, options, operation) ? PackageScope.Machine : PackageScope.User };
 
+    // Every command passes a scope, which for installs and updates the options choose before the
+    // detected one.
+    public override string? OperatedScope(IPackage package, InstallOptions options, OperationType operation) =>
+        DescribeLocalCommand(package, options, operation)?.Scope;
+
     // Uninstall targets the scope the copy was detected in; otherwise the scope chosen in the
     // options dialog wins, falling back to the auto-detected install scope
     private static string? ResolveScope(IPackage package, InstallOptions options, OperationType operation) =>

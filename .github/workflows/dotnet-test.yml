@@ -13,6 +13,7 @@ on:
       - '**.slnx'
       - 'src/.editorconfig'
       - '.github/workflows/dotnet-test.yml'
+      - 'scripts/run-test-shard.ps1'
 
   pull_request:
     branches: [ "main" ]
@@ -27,6 +28,7 @@ on:
       - '**.slnx'
       - 'src/.editorconfig'
       - '.github/workflows/dotnet-test.yml'
+      - 'scripts/run-test-shard.ps1'
 
   workflow_dispatch:
 
@@ -41,7 +43,7 @@ env:
   NUGET_HTTP_CACHE_PATH: ${{ github.workspace }}\.nuget\http-cache
 
 jobs:
-  test-windows:
+  format:
     runs-on: windows-latest
     steps:
     - name: Checkout the repository
@@ -71,16 +73,39 @@ jobs:
       working-directory: src
       run: dotnet format style UniGetUI.Windows.slnx --no-restore --verify-no-changes --verbosity minimal
 
-    - name: Build Avalonia Windows solution
-      working-directory: src
-      run: dotnet build UniGetUI.Windows.slnx --no-restore --verbosity minimal /p:Platform=x64 /m:2
+  test-windows:
+    name: test-windows (${{ matrix.shard }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [engine-windows, engine-portable, app]
+    steps:
+    - name: Checkout the repository
+      uses: actions/checkout@v7
 
-    - name: Run Tests
+    - name: Install .NET SDK
+      uses: actions/setup-dotnet@v6
+      with:
+        global-json-file: global.json
+
+    - name: Cache NuGet packages
+      uses: actions/cache@v6
+      with:
+        path: ${{ env.NUGET_PACKAGES }}
+        key: ${{ runner.os }}-nuget-${{ hashFiles('global.json', 'src/**/*.csproj', 'src/**/*.props', 'src/**/*.targets', 'src/**/*.sln', 'src/**/*.slnx') }}
+        restore-keys: |
+          ${{ runner.os }}-nuget-
+
+    - name: Install dependencies
       working-directory: src
+      run: dotnet restore UniGetUI.Windows.slnx
+
+    - name: Build and run the ${{ matrix.shard }} tests
+      shell: pwsh
       env:
         GITHUB_TOKEN: ${{ github.token }}
-      # Keep test hosts serial: several suites share on-disk settings and package-manager state.
-      run: dotnet test UniGetUI.Windows.slnx --no-build --no-restore --verbosity q --nologo /p:Platform=x64 /m:1
+      run: ./scripts/run-test-shard.ps1 -Shard ${{ matrix.shard }} -Build
 
   test-linux-self-update:
     runs-on: ubuntu-latest
@@ -164,15 +189,16 @@ jobs:
           throw "NativeAOT publish did not produce UniGetUI.exe."
         }
 
-  # Preserve the existing required check: neither tests nor NativeAOT may fail or be skipped.
+  # Preserve the existing required check: neither formatting, tests nor NativeAOT may fail or be skipped.
   test-codebase:
-    needs: [test-windows, test-linux-self-update, publish-nativeaot]
+    needs: [format, test-windows, test-linux-self-update, publish-nativeaot]
     if: always()
     runs-on: ubuntu-latest
     steps:
     - name: Require tests and NativeAOT publish
       env:
+        FORMAT_RESULT: ${{ needs.format.result }}
         TEST_RESULT: ${{ needs.test-windows.result }}
         LINUX_TEST_RESULT: ${{ needs.test-linux-self-update.result }}
         PUBLISH_RESULT: ${{ needs.publish-nativeaot.result }}
-      run: test "$TEST_RESULT" = success && test "$LINUX_TEST_RESULT" = success && test "$PUBLISH_RESULT" = success
+      run: test "$FORMAT_RESULT" = success && test "$TEST_RESULT" = success && test "$LINUX_TEST_RESULT" = success && test "$PUBLISH_RESULT" = success

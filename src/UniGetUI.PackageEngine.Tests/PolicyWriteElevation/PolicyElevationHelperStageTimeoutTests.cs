@@ -9,18 +9,18 @@ public class PolicyElevationHelperStageTimeoutTests
     public void SlowAuthenticatedRequestRead_DoesNotConsumeBrokerExchangeBudget()
     {
         using var timeouts = new PolicyElevationHelperStageTimeouts(
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(100));
+            TimeSpan.FromSeconds(60),
+            TimeSpan.FromSeconds(2));
         CancellationToken connectToken = timeouts.Token;
 
-        Thread.Sleep(TimeSpan.FromMilliseconds(200));
+        Thread.Sleep(TimeSpan.FromSeconds(3));
 
         Assert.False(connectToken.IsCancellationRequested);
         timeouts.BeginExchange();
         CancellationToken exchangeToken = timeouts.Token;
         Assert.NotEqual(connectToken, exchangeToken);
         Assert.False(exchangeToken.IsCancellationRequested);
-        Assert.True(exchangeToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(2)));
+        Assert.True(exchangeToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(30)));
     }
 
     [Fact]

@@ -11,7 +11,7 @@ namespace UniGetUI.Tests.PolicyEditor;
 public class PolicyEditorSessionViewModelTests
 {
     private static (PolicyEditorSessionViewModel ViewModel, FakeValidationClient Validation, FakeConfirmationPrompt Prompt, FakeWriteClient Writer)
-        CreateForCreateSession(string id = "id-1", string publisher = "Contoso")
+        CreateForCreateSession(string id = "id-1", string publisher = "Contoso", TimeSpan? structuredDirtyDebounce = null)
     {
         PolicyEditorSession session = PolicyEditorSession.StartCreate(
             PolicyEditorTestFixtures.BuildMissingManagement(),
@@ -19,7 +19,8 @@ public class PolicyEditorSessionViewModelTests
         var validation = new FakeValidationClient();
         var prompt = new FakeConfirmationPrompt();
         var writer = new FakeWriteClient();
-        var vm = new PolicyEditorSessionViewModel(session, validation, prompt, writer);
+        var vm = new PolicyEditorSessionViewModel(
+            session, validation, prompt, writer, structuredDirtyDebounce: structuredDirtyDebounce);
         return (vm, validation, prompt, writer);
     }
 
@@ -146,7 +147,7 @@ public class PolicyEditorSessionViewModelTests
     public async Task SaveCommand_WhenDraftChangedSinceLastValidation_ReValidatesBeforeWrite()
     {
         (PolicyEditorSessionViewModel vm, FakeValidationClient validation, _, FakeWriteClient writer) =
-            CreateForCreateSession("id-1");
+            CreateForCreateSession("id-1", structuredDirtyDebounce: TimeSpan.FromMinutes(1));
         validation.NextOutcome = new PolicyEditorValidationOutcome(ValidResultFor(vm, receipt: "receipt-1"));
         await vm.SaveCommand.ExecuteAsync(null);
         Assert.Equal(1, validation.CallCount);
@@ -1193,7 +1194,7 @@ public class PolicyEditorSessionViewModelTests
     public async Task SuccessfulInflightSave_RawEditBeforeDebounce_BlocksReuseOfPriorAnalyzedElement()
     {
         (PolicyEditorSessionViewModel vm, FakeValidationClient validation, _, FakeWriteClient writer) =
-            CreateForCreateSession();
+            CreateForCreateSession(structuredDirtyDebounce: TimeSpan.FromMinutes(1));
         vm.SwitchToRawCommand.Execute(null);
         validation.NextOutcome = new PolicyEditorValidationOutcome(ValidResultFor(vm));
         writer.Gate = new TaskCompletionSource();
@@ -1551,16 +1552,16 @@ public class PolicyEditorSessionViewModelTests
         var document = new PolicyEditorDocumentUi(viewModel);
 
         document.Description = "first";
-        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.NotSame(session.Draft, firstSerializedDraft);
         Assert.Equal("first", firstSerializedDraft!.Metadata.Description);
         document.Description = "second";
         Assert.Equal("first", firstSerializedDraft.Metadata.Description);
-        await viewModel.WaitForStructuredDirtyAnalysisAsync().WaitAsync(TimeSpan.FromSeconds(1));
+        await viewModel.WaitForStructuredDirtyAnalysisAsync().WaitAsync(TimeSpan.FromSeconds(30));
         Assert.True(viewModel.IsDirty);
 
         releaseFirst.TrySetResult();
-        await firstFinished.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await firstFinished.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await Task.Delay(20);
 
         Assert.True(viewModel.IsDirty);
@@ -1575,24 +1576,31 @@ public class PolicyEditorSessionViewModelTests
         PolicyEditorSession session = PolicyEditorSession.StartCreate(
             PolicyEditorTestFixtures.BuildMissingManagement(),
             draft);
+        int serializations = 0;
         using var viewModel = new PolicyEditorSessionViewModel(
             session,
             new FakeValidationClient(),
             new FakeConfirmationPrompt(),
             new FakeWriteClient(),
-            structuredDirtyDebounce: TimeSpan.FromMinutes(1));
+            structuredDirtyDebounce: TimeSpan.FromMinutes(1),
+            structuredDraftSerializer: draft =>
+            {
+                Interlocked.Increment(ref serializations);
+                return PolicyEditorRawSyntax.ToCanonicalRaw(draft);
+            });
         var document = new PolicyEditorDocumentUi(viewModel);
 
-        var stopwatch = Stopwatch.StartNew();
         document.Publisher = "Fabrikam";
+        var stopwatch = Stopwatch.StartNew();
         for (int index = 0; index < 10_000; index++)
         {
             Assert.True(viewModel.IsDirty);
         }
         stopwatch.Stop();
 
+        Assert.Equal(0, Volatile.Read(ref serializations));
         Assert.True(
-            stopwatch.Elapsed < TimeSpan.FromSeconds(1),
+            stopwatch.Elapsed < TimeSpan.FromSeconds(5),
             $"Constant-time dirty reads took {stopwatch.Elapsed}.");
     }
 

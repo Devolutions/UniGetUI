@@ -32,6 +32,9 @@ internal static class TuiOperationRegistry
     // per run. The operations whose current run already showed its "Operation canceled" notification (UI thread only).
     private static readonly HashSet<AbstractOperation> _cancelNotified = [];
     private static int _changePosted;
+    private static long _startedCount;
+
+    public static long StartedCount => Interlocked.Read(ref _startedCount);
 
     /// <summary>How long a succeeded operation stays listed (Avalonia uses the same 4 s).</summary>
     public static TimeSpan SuccessfulRemovalDelay { get; set; } = TimeSpan.FromSeconds(4);
@@ -258,6 +261,7 @@ internal static class TuiOperationRegistry
         if (_batch.TryGetValue(op, out OperationStatus? status) && status is null) return;
         _batch[op] = null;
         _batchVersion++;
+        Interlocked.Increment(ref _startedCount);
     }
 
     private static void FinishBatchRun(AbstractOperation op, OperationStatus status)

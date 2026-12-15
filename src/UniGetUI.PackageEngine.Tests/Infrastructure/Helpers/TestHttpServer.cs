@@ -81,6 +81,8 @@ internal sealed class TestHttpServer : IDisposable
         }
 
         _listener.Close();
+        if (!((IAsyncResult)_backgroundTask).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(30)))
+            throw new TimeoutException("The test HTTP server's accept loop did not stop within 30 seconds of Dispose.");
         _backgroundTask.GetAwaiter().GetResult();
     }
 
@@ -118,6 +120,10 @@ internal sealed class TestHttpServer : IDisposable
                 break;
             }
             catch (ObjectDisposedException)
+            {
+                break;
+            }
+            catch (InvalidOperationException) when (!_listener.IsListening)
             {
                 break;
             }

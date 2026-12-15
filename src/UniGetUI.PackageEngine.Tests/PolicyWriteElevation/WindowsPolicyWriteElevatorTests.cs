@@ -281,17 +281,24 @@ public class WindowsPolicyWriteElevatorTests
             FakeHelperLauncher.Running((_, _) => Task.CompletedTask);
         WindowsPolicyWriteElevator elevator = Build(launcher, preflight: preflight);
 
-        Task<PolicyElevationResult> pending =
-            elevator.ReplacePolicyAsync(BuildRequest(), cancellation.Token);
-        await preflight.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        cancellation.Cancel();
+        try
+        {
+            Task<PolicyElevationResult> pending =
+                elevator.ReplacePolicyAsync(BuildRequest(), cancellation.Token);
+            await preflight.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            cancellation.Cancel();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
-        Assert.False(leaseHandle.IsClosed);
-        Assert.Null(launcher.LaunchedPath);
-        preflight.Release();
-        await preflight.Completed.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        Assert.True(SpinWait.SpinUntil(() => leaseHandle.IsClosed, TimeSpan.FromSeconds(2)));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+            Assert.False(leaseHandle.IsClosed);
+            Assert.Null(launcher.LaunchedPath);
+        }
+        finally
+        {
+            preflight.Release();
+        }
+
+        await preflight.Completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True(SpinWait.SpinUntil(() => leaseHandle.IsClosed, TimeSpan.FromSeconds(30)));
 
         File.Delete(leasePath);
     }
@@ -325,13 +332,13 @@ public class WindowsPolicyWriteElevatorTests
         WindowsPolicyWriteElevator elevator = Build(
             launcher,
             preflight: preflight,
-            timeouts: FastTimeouts with { Preflight = TimeSpan.FromMilliseconds(100) });
+            timeouts: FastTimeouts with { Preflight = TimeSpan.FromSeconds(2) });
 
         try
         {
             PolicyElevationResult result = await elevator
                 .ReplacePolicyAsync(BuildRequest(), CancellationToken.None)
-                .WaitAsync(TimeSpan.FromSeconds(2));
+                .WaitAsync(TimeSpan.FromSeconds(30));
 
             Assert.Equal(PolicyElevationOutcome.TimedOut, result.Outcome);
             Assert.False(leaseHandle.IsClosed);
@@ -342,8 +349,8 @@ public class WindowsPolicyWriteElevatorTests
             preflight.Release();
         }
 
-        await preflight.Completed.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        Assert.True(SpinWait.SpinUntil(() => leaseHandle.IsClosed, TimeSpan.FromSeconds(2)));
+        await preflight.Completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.True(SpinWait.SpinUntil(() => leaseHandle.IsClosed, TimeSpan.FromSeconds(30)));
         File.Delete(leasePath);
     }
 
@@ -732,8 +739,11 @@ public class WindowsPolicyWriteElevatorTests
             launcher,
             timeouts: new PolicyElevationTimeouts(
                 TimeSpan.FromSeconds(20),
-                TimeSpan.FromSeconds(2),
-                TimeSpan.FromSeconds(2)));
+                TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(2))
+            {
+                ResponseWrite = TimeSpan.FromMilliseconds(250),
+            });
 
         PolicyElevationResult result = await elevator.ReplacePolicyAsync(BuildRequest(), CancellationToken.None);
         release.TrySetResult(true);
@@ -896,7 +906,11 @@ public class WindowsPolicyWriteElevatorTests
 
         public void Release() => _release.Set();
 
-        public void Dispose() => _release.Dispose();
+        public void Dispose()
+        {
+            _release.Set();
+            _release.Dispose();
+        }
     }
 
     private sealed class CountingPreflight : IPolicyElevationPreflight

@@ -2,13 +2,48 @@ using UniGetUI.Core.Data;
 
 namespace UniGetUI.Core.IconEngine.Tests
 {
-    public static class IconCacheEngineTests
+    public sealed class IconCacheEngineTests : IDisposable
     {
-        private const string UniGetUiIconUrl =
-            "https://raw.githubusercontent.com/Devolutions/UniGetUI/main/src/UniGetUI.Core.IconEngine.Tests/TestData/unigetui.png";
+        private readonly string _testRoot;
+        private readonly TestHttpServer _server;
+        private readonly string _uniGetUiIconUrl;
+        private readonly string _elevenClockIconUrl;
 
-        private const string ElevenClockIconUrl =
-            "https://raw.githubusercontent.com/Devolutions/UniGetUI/main/src/UniGetUI.Core.IconEngine.Tests/TestData/elevenclock.png";
+        public IconCacheEngineTests()
+        {
+            _testRoot = Path.Combine(
+                Path.GetTempPath(),
+                nameof(IconCacheEngineTests),
+                Guid.NewGuid().ToString("N")
+            );
+            CoreData.TEST_DataDirectoryOverride = Path.Combine(_testRoot, "Data");
+
+            Dictionary<string, byte[]> icons = new(StringComparer.Ordinal)
+            {
+                ["/unigetui.png"] = File.ReadAllBytes(TestDataPath("unigetui.png")),
+                ["/elevenclock.png"] = File.ReadAllBytes(TestDataPath("elevenclock.png")),
+            };
+            _server = new TestHttpServer(request =>
+                icons.TryGetValue(request.Url?.AbsolutePath ?? "", out byte[]? body)
+                    ? new TestHttpResponse(200, body, "image/png")
+                    : new TestHttpResponse(404, [], "text/plain")
+            );
+            _uniGetUiIconUrl = _server.GetUri("unigetui.png").ToString();
+            _elevenClockIconUrl = _server.GetUri("elevenclock.png").ToString();
+        }
+
+        public void Dispose()
+        {
+            _server.Dispose();
+            CoreData.TEST_DataDirectoryOverride = null;
+            if (Directory.Exists(_testRoot))
+            {
+                Directory.Delete(_testRoot, true);
+            }
+        }
+
+        private static string TestDataPath(string fileName) =>
+            Path.Combine(AppContext.BaseDirectory, "TestData", fileName);
 
         [Theory]
         [InlineData(@"..\..\..\evil")]
@@ -44,9 +79,9 @@ namespace UniGetUI.Core.IconEngine.Tests
         }
 
         [Fact]
-        public static void TestCacheEngineForSha256()
+        public void TestCacheEngineForSha256()
         {
-            Uri ICON_1 = new Uri(UniGetUiIconUrl);
+            Uri ICON_1 = new Uri(_uniGetUiIconUrl);
             byte[] HASH_1 =
             [
                 0xB7,
@@ -82,7 +117,7 @@ namespace UniGetUI.Core.IconEngine.Tests
                 0xAF,
                 0xFF,
             ];
-            Uri ICON_2 = new Uri(ElevenClockIconUrl);
+            Uri ICON_2 = new Uri(_elevenClockIconUrl);
             byte[] HASH_2 =
             [
                 0x9E,
@@ -139,6 +174,7 @@ namespace UniGetUI.Core.IconEngine.Tests
             Assert.Equal(expectedFile, path);
             Assert.True(File.Exists(path));
 
+            File.SetLastWriteTime(path, DateTime.Now.AddMinutes(-5));
             DateTime oldModificationDate = File.GetLastWriteTime(path);
 
             // Test the same icon, modification date shouldn't change
@@ -169,9 +205,9 @@ namespace UniGetUI.Core.IconEngine.Tests
         }
 
         [Fact]
-        public static void TestCacheEngineForPackageVersion()
+        public void TestCacheEngineForPackageVersion()
         {
-            Uri URI = new Uri(UniGetUiIconUrl);
+            Uri URI = new Uri(_uniGetUiIconUrl);
             string VERSION = "v3.01";
             string MANAGER_NAME = "TestManager";
             string PACKAGE_ID = "Package2";
@@ -198,6 +234,7 @@ namespace UniGetUI.Core.IconEngine.Tests
             Assert.Equal(expectedFile, path);
             Assert.True(File.Exists(path));
 
+            File.SetLastWriteTime(path, DateTime.Now.AddMinutes(-5));
             DateTime oldModificationDate = File.GetLastWriteTime(path);
 
             // Test the same version, the icon should not get touched
@@ -222,10 +259,10 @@ namespace UniGetUI.Core.IconEngine.Tests
         }
 
         [Fact]
-        public static void TestCacheEngineForIconUri()
+        public void TestCacheEngineForIconUri()
         {
-            Uri URI_1 = new Uri(UniGetUiIconUrl);
-            Uri URI_2 = new Uri(ElevenClockIconUrl);
+            Uri URI_1 = new Uri(_uniGetUiIconUrl);
+            Uri URI_2 = new Uri(_elevenClockIconUrl);
             string managerName = "TestManager";
             string packageId = "Package12";
 
@@ -246,6 +283,7 @@ namespace UniGetUI.Core.IconEngine.Tests
             Assert.Equal(expectedFile, path);
             Assert.True(File.Exists(path));
 
+            File.SetLastWriteTime(path, DateTime.Now.AddMinutes(-5));
             DateTime oldModificationDate = File.GetLastWriteTime(path);
 
             // Test the same URI, the icon should not get touched
@@ -270,11 +308,11 @@ namespace UniGetUI.Core.IconEngine.Tests
         }
 
         [Fact]
-        public static void TestCacheEngineForPackageSize()
+        public void TestCacheEngineForPackageSize()
         {
-            Uri ICON_1 = new Uri(UniGetUiIconUrl);
+            Uri ICON_1 = new Uri(_uniGetUiIconUrl);
             int ICON_1_SIZE = 19788;
-            Uri ICON_2 = new Uri(ElevenClockIconUrl);
+            Uri ICON_2 = new Uri(_elevenClockIconUrl);
             int ICON_2_SIZE = 19747;
             string managerName = "TestManager";
             string packageId = "Package3";
@@ -297,6 +335,7 @@ namespace UniGetUI.Core.IconEngine.Tests
             Assert.Equal(expectedFile, path);
             Assert.True(File.Exists(path));
 
+            File.SetLastWriteTime(path, DateTime.Now.AddMinutes(-5));
             DateTime oldModificationDate = File.GetLastWriteTime(path);
 
             // Attempt to retrieve the same icon again.

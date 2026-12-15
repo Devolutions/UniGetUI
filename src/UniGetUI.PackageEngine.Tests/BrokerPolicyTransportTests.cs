@@ -231,6 +231,7 @@ public class BrokerPolicyTransportTests
             {
                 PipeName = pipeName,
                 VerifyServer = false,
+                ConnectTimeout = TimeSpan.FromMilliseconds(500),
             });
         using var client = new BrokerClient(new BrokerClientOptions
         {
@@ -275,11 +276,25 @@ public class BrokerPolicyTransportTests
                     await server.WriteAsync(Encoding.UTF8.GetBytes(wireResponse), timeout.Token);
                     await server.FlushAsync(timeout.Token);
                     if (OperatingSystem.IsWindows())
-                        server.WaitForPipeDrain();
+                    {
+                        try
+                        {
+                            server.WaitForPipeDrain();
+                        }
+                        catch (IOException)
+                        {
+                        }
+                    }
                 }
             }
 
-            server.Disconnect();
+            try
+            {
+                server.Disconnect();
+            }
+            catch (IOException)
+            {
+            }
         }
     }
 

@@ -20,9 +20,11 @@ public sealed class ElevatedProcessCancelTests : IDisposable
     private readonly string _previousElevator = CoreData.ElevatorPath;
     private readonly string _previousElevatorArgs = CoreData.ElevatorArgs;
     private readonly TimeSpan _previousGracePeriod = AbstractProcessOperation.ElevatedStopGracePeriod;
+    private readonly IsolatedUserConfigurationFixture _configuration;
 
-    public ElevatedProcessCancelTests()
+    public ElevatedProcessCancelTests(IsolatedUserConfigurationFixture configuration)
     {
+        _configuration = configuration;
         CoreData.TEST_DataDirectoryOverride = Path.Combine(_testRoot, "Data");
         string secureSettingsRoot = Path.Combine(_testRoot, "SecureSettings");
         SecureSettings.TEST_SecureSettingsRootOverride = secureSettingsRoot;
@@ -37,7 +39,7 @@ public sealed class ElevatedProcessCancelTests : IDisposable
         CoreData.ElevatorArgs = _previousElevatorArgs;
         AbstractProcessOperation.ElevatedStopGracePeriod = _previousGracePeriod;
         Settings.ResetSettings();
-        CoreData.TEST_DataDirectoryOverride = null;
+        CoreData.TEST_DataDirectoryOverride = _configuration.DataDirectory;
         SecureSettings.TEST_SecureSettingsRootOverride = null;
         StopProcessFromFile("orphan");
         StopProcessFromFile("prompting");

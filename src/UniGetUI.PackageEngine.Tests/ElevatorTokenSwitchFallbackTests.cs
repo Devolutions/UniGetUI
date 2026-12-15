@@ -18,9 +18,11 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
     );
     private readonly string _previousElevator = CoreData.ElevatorPath;
     private readonly string _previousElevatorArgs = CoreData.ElevatorArgs;
+    private readonly IsolatedUserConfigurationFixture _configuration;
 
-    public ElevatorTokenSwitchFallbackTests()
+    public ElevatorTokenSwitchFallbackTests(IsolatedUserConfigurationFixture configuration)
     {
+        _configuration = configuration;
         CoreData.TEST_DataDirectoryOverride = Path.Combine(_testRoot, "Data");
         string secureSettingsRoot = Path.Combine(_testRoot, "SecureSettings");
         SecureSettings.TEST_SecureSettingsRootOverride = secureSettingsRoot;
@@ -38,7 +40,7 @@ public sealed class ElevatorTokenSwitchFallbackTests : IDisposable
         CoreData.ElevatorArgs = _previousElevatorArgs;
         Settings.ResetSettings();
         ElevatorTokenSwitchFallback.ResetForTests();
-        CoreData.TEST_DataDirectoryOverride = null;
+        CoreData.TEST_DataDirectoryOverride = _configuration.DataDirectory;
         SecureSettings.TEST_SecureSettingsRootOverride = null;
         try
         {

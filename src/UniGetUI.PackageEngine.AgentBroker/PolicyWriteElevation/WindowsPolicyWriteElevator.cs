@@ -105,6 +105,8 @@ public sealed record PolicyElevationTimeouts(TimeSpan Connect, TimeSpan Exchange
 {
     public TimeSpan Preflight { get; init; } = PolicyElevationProtocol.PreflightTimeout;
 
+    public TimeSpan ResponseWrite { get; init; } = PolicyElevationProtocol.ResponseWriteTimeout;
+
     public static PolicyElevationTimeouts Default { get; } = new(
         PolicyElevationProtocol.ConnectTimeout,
         PolicyElevationProtocol.ExchangeTimeout,
@@ -344,7 +346,7 @@ public sealed class WindowsPolicyWriteElevator : IPolicyWriteElevator
                     authentication.Win32ErrorCode);
             }
 
-            timeout.CancelAfter(_timeouts.Exchange + PolicyElevationProtocol.ResponseWriteTimeout);
+            timeout.CancelAfter(_timeouts.Exchange + _timeouts.ResponseWrite);
 
             string requestId = Convert.ToHexStringLower(
                 RandomNumberGenerator.GetBytes(PolicyElevationProtocol.RequestIdCharacters / 2));

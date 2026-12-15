@@ -13,6 +13,9 @@ using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.ManagerClasses.Manager;
+#if WINDOWS
+using UniGetUI.PackageEngine.Managers.WingetManager;
+#endif
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
@@ -1056,6 +1059,68 @@ public sealed class PackageManagerTests : IDisposable
         Assert.Equal(ManagerHealthState.Failing, report.State);
         Assert.True(report.NeedsAttention);
     }
+
+#if WINDOWS
+    [Fact]
+    public void AWinGetSearchRecoveredWithoutItsOnlineCatalogsIsIncompleteNotFailing()
+    {
+        var manager = CreateReadyManager();
+        manager.ExpectsInstalled = true;
+        var row = CreatePackage(manager, "Contoso.Tool", "Contoso Tool");
+        manager.SetInstalledPackages(() =>
+        {
+            bool found = NativeWinGetHelper.FindWithFallbacks(
+                ["msstore", "winget"],
+                static catalog => catalog == "msstore",
+                static catalog => catalog,
+                static selected => !selected.Contains("msstore"),
+                static result => result
+            );
+            Assert.True(found);
+            return [row];
+        });
+
+        Assert.Single(manager.GetInstalledPackages());
+
+        var installed = manager.GetHealthRecord().Installed;
+        Assert.Equal(0, installed.ConsecutiveFailures);
+        Assert.Null(installed.LastFailureUtc);
+        Assert.Equal("the WinGet source msstore was left out after a failed search", installed.LastIncompleteReason);
+        var report = ManagerHealthEvaluator.Evaluate(manager);
+        Assert.Equal(ManagerHealthState.Incomplete, report.State);
+        Assert.False(report.NeedsAttention);
+    }
+
+    [Fact]
+    public void AWinGetSearchRecoveredOnlyFromTheInstalledCatalogIsStillAFailure()
+    {
+        var manager = CreateReadyManager();
+        manager.ExpectsInstalled = true;
+        var row = CreatePackage(manager, "Contoso.Tool", "Contoso Tool");
+        manager.SetInstalledPackages(() =>
+        {
+            bool found = NativeWinGetHelper.FindWithFallbacks(
+                ["msstore", "winget"],
+                static catalog => catalog == "msstore",
+                static catalog => catalog,
+                static selected => selected.Count == 0,
+                static result => result
+            );
+            Assert.True(found);
+            return [row];
+        });
+
+        Assert.Single(manager.GetInstalledPackages());
+
+        var installed = manager.GetHealthRecord().Installed;
+        Assert.Equal(1, installed.ConsecutiveFailures);
+        Assert.Contains("omitted its source catalogs", installed.LastFailureReason);
+        Assert.Null(installed.LastIncompleteUtc);
+        var report = ManagerHealthEvaluator.Evaluate(manager);
+        Assert.Equal(ManagerHealthState.Failing, report.State);
+        Assert.True(report.NeedsAttention);
+    }
+#endif
 
     [Fact]
     public void AnInstalledListingReportsWhyItFailed()

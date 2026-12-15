@@ -217,6 +217,9 @@ minisign key in `[package.metadata.binstall.signing]`, a valid `<binary URL>.sig
 signature from that key; a declared key with no published signature, or another signing
 scheme, uses source compilation. No cargo-quickinstall or other third-party build host is used.
 Checksums of crates.io source archives are never reused as binary checksums.
+Overrides gated solely on a minimum `cargo-binstall` version do not apply to UniGetUI;
+it uses the publisher's default and exact-target metadata instead. Other `cfg` overrides
+still trigger source compilation.
 
 When a compatible verified binary is unavailable, the operation log explains the fallback
 to `cargo install --locked` for the same version. Custom Cargo/build options and elevated

@@ -109,12 +109,18 @@ public partial class AgentSkillsViewModel : ViewModelBase
     public bool IsSkillDetails => SelectedItem?.Skill is not null;
     public bool IsPluginDetails => SelectedItem?.Plugin is not null;
     public int LibraryViewIndex { get => (int)LibraryView; set => LibraryView = (AgentLibraryView)value; }
+    public bool CanRefreshLibrary => CanNavigate && !AgentPlugins.IsLoadingCatalog;
     public bool CanChangeLibrary => ContentType switch
     {
         AgentLibraryTypeFilter.Skills => CanChange,
-        AgentLibraryTypeFilter.Plugins => AgentPlugins.CanChange && !AgentPlugins.HasError,
-        _ => CanNavigate && !NeedsRefresh && !HasLibraryError
-            && !AgentPlugins.IsLoadingCatalog && !AgentPlugins.NeedsRefresh,
+        AgentLibraryTypeFilter.Plugins => CanNavigate && AgentPlugins.CanChange && !AgentPlugins.HasError,
+        _ => CanChange || (CanNavigate && AgentPlugins.CanChange && !AgentPlugins.HasError),
+    };
+    internal bool CanChangeLibraryItem(AgentLibraryItem? item) => item switch
+    {
+        { Skill: not null } => CanChange,
+        { Plugin: not null, PluginProvider: { } provider } => CanNavigate && AgentPlugins.CanChangeProvider(provider),
+        _ => false,
     };
     public bool CanAddSkillSource => IsDiscoverView && ContentType != AgentLibraryTypeFilter.Plugins && CanAddSource;
     public bool CanAddPluginMarketplace => IsDiscoverView && ContentType != AgentLibraryTypeFilter.Skills
@@ -158,7 +164,7 @@ public partial class AgentSkillsViewModel : ViewModelBase
     public string BackLabel => IsUpdates ? CoreTools.Translate("Back to Updates")
         : IsInstalled ? CoreTools.Translate("Back to Installed") : CoreTools.Translate("Back to Discover");
     public string ResultCount => CoreTools.Translate("{0} skills", Skills.Count);
-    public AgentPluginsViewModel AgentPlugins { get; } = new();
+    public AgentPluginsViewModel AgentPlugins { get; }
     public bool HasSelection => SelectedSkill is not null;
     public bool CanOpenSource => SelectedSkill?.Source?.Url.Scheme == "https";
     public bool HasOutput => Output.Length > 0;
@@ -195,12 +201,12 @@ public partial class AgentSkillsViewModel : ViewModelBase
     private string? SingleShownSource => InstallableSkills.Select(skill => skill.SourceName).Distinct().ToArray() is [var only] ? only : null;
     public bool ShowInstallAll => IsDiscover && ContentType != AgentLibraryTypeFilter.Plugins
         && InstallableSkills.Length > 1 && SingleShownSource is not null;
-    public bool CanInstallAll => CanChangeLibrary && ShowInstallAll;
+    public bool CanInstallAll => CanChange && ShowInstallAll;
     public string InstallAllLabel => CoreTools.Translate("Install all {0}", InstallableSkills.Length);
     private SkillItem[] UpdatableSkills => Skills.Where(skill => skill.HasUpdate).ToArray();
     public bool ShowUpdateAll => IsLibraryView && ContentType != AgentLibraryTypeFilter.Plugins
         && !ShowDetails && UpdatableSkills.Length > 0;
-    public bool CanUpdateAll => CanChangeLibrary && ShowUpdateAll;
+    public bool CanUpdateAll => CanChange && ShowUpdateAll;
     public string UpdateAllLabel => CoreTools.Translate("Update all {0}", UpdatableSkills.Length);
     public bool ShowCachedSourceNotice => IsDiscover && !SearchPublicCatalog && _loaded && !HasError;
     public string InstalledHeader => InstalledCount is { } count
@@ -247,12 +253,14 @@ public partial class AgentSkillsViewModel : ViewModelBase
     internal AgentSkillsViewModel(AgentSkillsService service, Func<SkillSourceLocator, Task>? prepareSource = null,
         Func<IReadOnlyList<SkillItem>, IReadOnlyList<AgentInfo>, IReadOnlyList<string>?,
             Task<AgentSkillsInstallSelection?>>? selectInstallTargets = null,
-        Func<string, Task<bool>>? confirm = null)
+        Func<string, Task<bool>>? confirm = null,
+        AgentPluginsViewModel? agentPlugins = null)
     {
         _service = service;
         _prepareSource = prepareSource;
         _selectInstallTargets = selectInstallTargets ?? AgentSkillsInstallDialog.ShowAsync;
         _confirm = confirm ?? ConfirmationDialog.ShowAsync;
+        AgentPlugins = agentPlugins ?? new();
         _sourceFilter = Sources[0];
         _agentFilter = Agents[0];
         Skills.CollectionChanged += (_, _) =>
@@ -281,9 +289,11 @@ public partial class AgentSkillsViewModel : ViewModelBase
             {
                 OnPropertyChanged(nameof(IsLibraryBusy));
                 OnPropertyChanged(nameof(CanNavigate));
+                OnPropertyChanged(nameof(CanRefreshLibrary));
                 OnPropertyChanged(nameof(CanChangeLibrary));
                 OnPropertyChanged(nameof(CanAddPluginMarketplace));
                 OnPropertyChanged(nameof(ShowLibraryEmpty));
+                NotifyLibraryItemCommands();
             }
             if (e.PropertyName is nameof(AgentPluginsViewModel.Status) or nameof(AgentPluginsViewModel.HasError))
             {
@@ -292,9 +302,13 @@ public partial class AgentSkillsViewModel : ViewModelBase
                 OnPropertyChanged(nameof(LibraryEmptyDescription));
                 OnPropertyChanged(nameof(HasLibraryError));
                 OnPropertyChanged(nameof(CanChangeLibrary));
+                NotifyLibraryItemCommands();
             }
             if (e.PropertyName == nameof(AgentPluginsViewModel.NeedsRefresh))
+            {
                 OnPropertyChanged(nameof(CanChangeLibrary));
+                NotifyLibraryItemCommands();
+            }
             if (e.PropertyName is nameof(AgentPluginsViewModel.Activity) or nameof(AgentPluginsViewModel.HasActivity))
             {
                 OnPropertyChanged(nameof(LibraryActivity));
@@ -321,7 +335,7 @@ public partial class AgentSkillsViewModel : ViewModelBase
         {
             var provider = AgentPlugins.Providers.FirstOrDefault(item =>
                 string.Equals(item.Name, agent.DisplayName, StringComparison.OrdinalIgnoreCase));
-            if (provider is not null || agent.IsDetected || inUse.Contains(agent.Id))
+            if (provider is not null || agent.IsDetected || (!agent.IsUniversal && inUse.Contains(agent.Id)))
                 relevant.Add(new(agent.DisplayName, agent.Id, provider));
         }
         foreach (var provider in AgentPlugins.Providers.Where(provider =>
@@ -419,17 +433,17 @@ public partial class AgentSkillsViewModel : ViewModelBase
                     AgentLibraryView.Updates => skill.HasUpdate,
                     _ => true,
                 })
-                .Where(skill => IsAllTools || SelectedTool?.AgentId is { } agentId
-                    && skill.Agents?.Contains(agentId, StringComparer.OrdinalIgnoreCase) == true)
+                .Where(SkillMatchesSelectedTool)
                 .Where(skill => MatchesQuery(skill.Name, skill.Description, skill.SourceName, query))
                 .Select(skill => new AgentLibraryItem(
                     $"skill:{SkillKey(skill)}", skill.Name, skill.Description, AgentLibraryItemType.Skill,
                     skill.SourceName,
                     skill.HasUpdate ? CoreTools.Translate("Update available")
                         : skill.IsInstalled ? CoreTools.Translate("Installed") : "",
-                    skill.IsInstalled ? skill.AgentNames : "",
+                    skill.IsInstalled ? AgentSkillTargetGrouping.FormatInstalledSummary(skill.Agents, _supportedAgents) : "",
                     skill.IsInstalled, skill.HasUpdate, skill.CanInstallFromDiscover, skill.HasUpdate,
-                    skill, null, null));
+                    skill, null, null,
+                    skill.IsInstalled ? AgentSkillTargetGrouping.FormatInstalledDetails(skill.Agents, _supportedAgents) : ""));
         }
         if (LibraryView != AgentLibraryView.Sources && LibraryView != AgentLibraryView.Updates
             && ContentType != AgentLibraryTypeFilter.Skills)
@@ -463,6 +477,17 @@ public partial class AgentSkillsViewModel : ViewModelBase
         OnPropertyChanged(nameof(ShowLibraryEmpty));
         OnPropertyChanged(nameof(LibraryResultCount));
     }
+
+    private bool SkillMatchesSelectedTool(SkillItem skill)
+    {
+        if (IsAllTools) return true;
+        if (SelectedTool?.AgentId is not { } agentId || skill.Agents is not { Count: > 0 }) return false;
+        if (skill.Agents.Contains(agentId, StringComparer.OrdinalIgnoreCase)) return true;
+        return IsUniversalAgent(agentId) && skill.Agents.Any(IsUniversalAgent);
+    }
+
+    private bool IsUniversalAgent(string agentId) =>
+        _supportedAgents.Any(agent => agent.IsUniversal && agent.Id.Equals(agentId, StringComparison.OrdinalIgnoreCase));
 
     private static bool MatchesQuery(string name, string description, string source, string query) =>
         query.Length == 0 || name.Contains(query, StringComparison.OrdinalIgnoreCase)
@@ -523,14 +548,14 @@ public partial class AgentSkillsViewModel : ViewModelBase
         }
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanChangeLibraryItem))]
     private Task InstallLibraryItemAsync(AgentLibraryItem? item) => item?.Skill is { } skill
         ? InstallSkillCommand.ExecuteAsync(skill)
         : item?.Plugin is { } plugin && item.PluginProvider is { } provider
             ? AgentPlugins.ChangeKnownItemAsync(provider, plugin, AgentPluginAction.Install)
             : Task.CompletedTask;
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanChangeLibraryItem))]
     private Task UpdateLibraryItemAsync(AgentLibraryItem? item) => item?.Skill is { } skill
         ? UpdateSkillCommand.ExecuteAsync(skill)
         : item?.Plugin is { } plugin && item.PluginProvider is { } provider
@@ -543,7 +568,7 @@ public partial class AgentSkillsViewModel : ViewModelBase
         if (ContentType == AgentLibraryTypeFilter.Skills)
             return RefreshCommand.ExecuteAsync(null);
         if (ContentType == AgentLibraryTypeFilter.Plugins)
-            return AgentPlugins.RefreshCommand.ExecuteAsync(null);
+            return ReloadKnownPluginsAsync();
         return Task.WhenAll(RefreshCommand.ExecuteAsync(null), ReloadKnownPluginsAsync());
     }
 
@@ -555,18 +580,26 @@ public partial class AgentSkillsViewModel : ViewModelBase
             await AgentPlugins.RefreshCommand.ExecuteAsync(null);
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanChangeLibraryItem))]
     private Task ToggleLibraryItemAsync(AgentLibraryItem? item) => item?.Plugin is { } plugin
         && item.PluginProvider is { } provider
         ? AgentPlugins.ChangeKnownItemAsync(provider, plugin,
             plugin.Enabled ? AgentPluginAction.Disable : AgentPluginAction.Enable)
         : Task.CompletedTask;
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanChangeLibraryItem))]
     private Task UninstallLibraryItemAsync(AgentLibraryItem? item) => item?.Plugin is { } plugin
         && item.PluginProvider is { } provider
         ? AgentPlugins.ChangeKnownItemAsync(provider, plugin, AgentPluginAction.Uninstall)
         : Task.CompletedTask;
+
+    private void NotifyLibraryItemCommands()
+    {
+        InstallLibraryItemCommand.NotifyCanExecuteChanged();
+        UpdateLibraryItemCommand.NotifyCanExecuteChanged();
+        ToggleLibraryItemCommand.NotifyCanExecuteChanged();
+        UninstallLibraryItemCommand.NotifyCanExecuteChanged();
+    }
 
     private void RefreshDiscoverStates()
     {
@@ -705,20 +738,25 @@ public partial class AgentSkillsViewModel : ViewModelBase
         NotifyActions();
         NotifyEmpty();
         OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CanRefreshLibrary));
         OnPropertyChanged(nameof(CanChangeLibrary));
         OnPropertyChanged(nameof(IsLibraryBusy));
         OnPropertyChanged(nameof(ShowLibraryEmpty));
+        NotifyLibraryItemCommands();
     }
     partial void OnIsChoosingTargetsChanged(bool value)
     {
         NotifyActions();
         OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CanRefreshLibrary));
         OnPropertyChanged(nameof(CanChangeLibrary));
+        NotifyLibraryItemCommands();
     }
     partial void OnNeedsRefreshChanged(bool value)
     {
         NotifyActions();
         OnPropertyChanged(nameof(CanChangeLibrary));
+        NotifyLibraryItemCommands();
     }
     partial void OnHasErrorChanged(bool value)
     {
@@ -729,6 +767,7 @@ public partial class AgentSkillsViewModel : ViewModelBase
         OnPropertyChanged(nameof(LibraryEmptyTitle));
         OnPropertyChanged(nameof(LibraryEmptyDescription));
         OnPropertyChanged(nameof(CanChangeLibrary));
+        NotifyLibraryItemCommands();
     }
     partial void OnOutputChanged(string value)
     {
@@ -1257,6 +1296,9 @@ public partial class AgentSkillsViewModel : ViewModelBase
         _service.ClearRegistryResults();
         NotifyActions();
         OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CanRefreshLibrary));
+        OnPropertyChanged(nameof(CanChangeLibrary));
+        NotifyLibraryItemCommands();
     }
 
     public async Task CheckForUpdatesInBackgroundAsync()

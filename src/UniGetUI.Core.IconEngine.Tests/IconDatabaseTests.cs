@@ -1,8 +1,49 @@
+using UniGetUI.Core.Data;
+using UniGetUI.Core.SettingsEngine;
+
 namespace UniGetUI.Core.IconEngine.Tests
 {
-    public class IconDatabaseTests
+    public sealed class IconDatabaseTests : IDisposable
     {
         private readonly IconDatabase iconStore = new();
+        private readonly string _testRoot;
+        private readonly TestHttpServer _server;
+
+        public IconDatabaseTests()
+        {
+            _testRoot = Path.Combine(
+                Path.GetTempPath(),
+                nameof(IconDatabaseTests),
+                Guid.NewGuid().ToString("N")
+            );
+            CoreData.TEST_DataDirectoryOverride = Path.Combine(_testRoot, "Data");
+            Directory.CreateDirectory(CoreData.UniGetUIUserConfigurationDirectory);
+            Settings.ResetSettings();
+
+            byte[] database = File.ReadAllBytes(
+                Path.Combine(AppContext.BaseDirectory, "TestData", "screenshot-database-v2.json")
+            );
+            _server = new TestHttpServer(request =>
+                request.Url?.AbsolutePath == "/screenshot-database-v2.json"
+                    ? new TestHttpResponse(200, database, "application/json")
+                    : new TestHttpResponse(404, [], "text/plain")
+            );
+            Settings.SetValue(
+                Settings.K.IconDataBaseURL,
+                _server.GetUri("screenshot-database-v2.json").ToString()
+            );
+        }
+
+        public void Dispose()
+        {
+            Settings.ResetSettings();
+            _server.Dispose();
+            CoreData.TEST_DataDirectoryOverride = null;
+            if (Directory.Exists(_testRoot))
+            {
+                Directory.Delete(_testRoot, true);
+            }
+        }
 
         [Fact]
         public async Task LoadIconsAndScreenshotsDatabaseTest()

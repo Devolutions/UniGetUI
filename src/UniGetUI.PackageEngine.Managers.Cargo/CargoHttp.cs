@@ -11,6 +11,7 @@ internal sealed class CargoHttp : IDisposable
     internal const long ArchiveLimit = 256L * 1024 * 1024;
     private static readonly SemaphoreSlim ApiGate = new(1);
     private static long _lastApiRequest;
+    internal static TimeSpan ApiInterval { get; set; } = TimeSpan.FromSeconds(1);
     private readonly HttpClient _client;
     internal static Func<HttpMessageHandler>? TestHandlerFactory { get; set; }
 
@@ -34,9 +35,9 @@ internal sealed class CargoHttp : IDisposable
         await ApiGate.WaitAsync(cancellationToken);
         try
         {
-            double elapsed = Stopwatch.GetElapsedTime(_lastApiRequest).TotalMilliseconds;
-            if (_lastApiRequest != 0 && elapsed < 1000)
-                await Task.Delay(TimeSpan.FromMilliseconds(1000 - elapsed), cancellationToken);
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(_lastApiRequest);
+            if (_lastApiRequest != 0 && elapsed < ApiInterval)
+                await Task.Delay(ApiInterval - elapsed, cancellationToken);
             _lastApiRequest = Stopwatch.GetTimestamp();
         }
         finally

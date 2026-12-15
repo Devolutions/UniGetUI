@@ -16,11 +16,12 @@ public sealed class RemoteRescanTests
             DisableReload: false,
             CheckedBydefault: false,
             RequiresInternet: false
-        )
+        ), IDisposable
     {
         private readonly object _lock = new();
         private readonly List<TaskCompletionSource> _gates = [];
         private readonly List<bool> _listingOnly = [];
+        private bool _disposed;
 
         public int Loads
         {
@@ -47,6 +48,8 @@ public sealed class RemoteRescanTests
             {
                 _gates.Add(gate);
                 _listingOnly.Add(PackageListingScope.IsListingOnly);
+                if (_disposed)
+                    gate.TrySetResult();
             }
 
             gate.Task.Wait(Timeout);
@@ -65,6 +68,16 @@ public sealed class RemoteRescanTests
             await WaitForLoadsAsync(load + 1);
             lock (_lock)
                 _gates[load].SetResult();
+        }
+
+        public void Dispose()
+        {
+            lock (_lock)
+            {
+                _disposed = true;
+                foreach (TaskCompletionSource gate in _gates)
+                    gate.TrySetResult();
+            }
         }
 
         protected override Task<bool> IsPackageValid(IPackage package) => Task.FromResult(true);
@@ -88,6 +101,7 @@ public sealed class RemoteRescanTests
     public async Task ScanRunningWhenTheRequestArrivesIsWaitedOutAndANewListingOnlyScanAnswers()
     {
         var (installed, updates) = Loaders();
+        using GateLoader installedGates = installed, updatesGates = updates;
         Task userLoad = installed.ReloadPackages();
         await installed.WaitForLoadsAsync(1);
         long arrival = installed.LoadGeneration;
@@ -114,6 +128,7 @@ public sealed class RemoteRescanTests
     public async Task RequestsWhileAScanIsQueuedShareItAndALaterRequestQueuesTheNext()
     {
         var (installed, updates) = Loaders();
+        using GateLoader installedGates = installed, updatesGates = updates;
         var rescan = new RemoteRescan();
         Task userLoad = installed.ReloadPackages();
         await installed.WaitForLoadsAsync(1);
@@ -143,6 +158,7 @@ public sealed class RemoteRescanTests
     public async Task RequestJoiningAScanIsNotAnsweredByALoadThatStartedBeforeIt()
     {
         var (installed, updates) = Loaders();
+        using GateLoader installedGates = installed, updatesGates = updates;
         var rescan = new RemoteRescan();
         Task? userLoad = null;
         Task<bool>? second = null;
@@ -178,6 +194,7 @@ public sealed class RemoteRescanTests
     public async Task ScanThatPublishesNoResultFailsTheRescan()
     {
         var (installed, updates) = Loaders();
+        using GateLoader installedGates = installed, updatesGates = updates;
         Task<bool> answer = new RemoteRescan().RequestAsync(installed, updates, CancellationToken.None);
         await installed.WaitForLoadsAsync(1);
         installed.StopLoading();
@@ -190,7 +207,8 @@ public sealed class RemoteRescanTests
     [Fact]
     public async Task PeriodicReloadListsOnlyAndIsSkippedWhileALoadIsRunning()
     {
-        var (installed, _) = Loaders();
+        var (installed, updates) = Loaders();
+        using GateLoader installedGates = installed, updatesGates = updates;
         var rescan = new RemoteRescan();
         var seen = new List<(bool Args, bool Ambient)>();
         bool ambientAtStart = true;
@@ -222,7 +240,8 @@ public sealed class RemoteRescanTests
     [Fact]
     public async Task NormalReloadWaitsOutAListingOnlyLoadAndThenRunsItsOwn()
     {
-        var (installed, _) = Loaders();
+        var (installed, updates) = Loaders();
+        using GateLoader installedGates = installed, updatesGates = updates;
         Assert.True(new RemoteRescan().TryStartInstalledReload(installed));
         await installed.WaitForLoadsAsync(1);
 

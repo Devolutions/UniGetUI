@@ -6,7 +6,7 @@ public class TaskRecyclerTests
 {
     private int MySlowMethod1()
     {
-        Thread.Sleep(1000);
+        Thread.Sleep(200);
         return new Random().Next();
     }
 
@@ -21,7 +21,7 @@ public class TaskRecyclerTests
         )]
         public string SlowMethod2()
         {
-            Thread.Sleep(1000);
+            Thread.Sleep(200);
             return new Random().Next().ToString();
         }
 
@@ -32,14 +32,14 @@ public class TaskRecyclerTests
         )]
         public string SlowMethod3()
         {
-            Thread.Sleep(1000);
+            Thread.Sleep(200);
             return new Random().Next().ToString();
         }
     }
 
     private int MySlowMethod4(int argument)
     {
-        Thread.Sleep(1000);
+        Thread.Sleep(200);
         return new Random().Next() + (argument - argument);
     }
 

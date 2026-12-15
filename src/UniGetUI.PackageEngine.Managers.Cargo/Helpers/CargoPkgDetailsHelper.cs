@@ -61,8 +61,12 @@ internal sealed class CargoPkgDetailsHelper(Cargo manager) : BasePkgDetailsHelpe
             details.InstallerSize = versionData.crate_size ?? 0;
             details.InstallerHash = versionData.checksum;
             details.Publisher = versionData.published_by?.name;
-            details.UpdateDate = versionData.updated_at;
         }
+
+        var datedVersion = details.Package.IsUpgradable
+            ? manifest.versions.FirstOrDefault(v => v.num == details.Package.NewVersionString)
+            : versionData;
+        details.UpdateDate = datedVersion?.created_at;
 
         // TODO: most packages are hosted on Github; see if there's a way to use the repository
         // info to extract release notes

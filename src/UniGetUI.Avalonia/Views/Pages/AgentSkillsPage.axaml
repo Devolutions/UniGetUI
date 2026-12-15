@@ -42,11 +42,11 @@
                     </ComboBox>
                     <TextBox x:Name="LibrarySearch" Classes="search-field-standalone" Text="{Binding Query, Mode=TwoWay}"
                              PlaceholderText="{t:Translate Search skills and plugins}" Width="260" automation:AutomationProperties.Name="{t:Translate Search skills and plugins}"/>
-                    <Button Content="{Binding RefreshLabel}" Command="{Binding ReloadLibraryCommand}" IsEnabled="{Binding CanChangeLibrary}"/>
+                    <Button Content="{Binding RefreshLabel}" Command="{Binding ReloadLibraryCommand}" IsEnabled="{Binding CanRefreshLibrary}"/>
                     <Button Content="{t:Translate Add skill source}" Classes="secondary-action" Command="{Binding ToggleAddSourceCommand}"
                             IsVisible="{Binding CanAddSkillSource}" IsEnabled="{Binding CanNavigate}"/>
                     <Button Content="{t:Translate Add marketplace}" Classes="secondary-action" Command="{Binding AgentPlugins.ShowAddMarketplaceCommand}"
-                            IsVisible="{Binding CanAddPluginMarketplace}" IsEnabled="{Binding CanChangeLibrary}"/>
+                            IsVisible="{Binding CanAddPluginMarketplace}" IsEnabled="{Binding AgentPlugins.CanChange}"/>
                     <ComboBox x:Name="MarketplaceFilter" ItemsSource="{Binding AgentPlugins.Marketplaces}"
                               SelectedItem="{Binding AgentPlugins.SelectedMarketplace, Mode=TwoWay}"
                               IsVisible="{Binding ShowPluginBrowseActions}" MinWidth="190"
@@ -148,16 +148,16 @@
                                                    VerticalAlignment="Center" HorizontalAlignment="Right" MaxWidth="240">
                                             <Button Content="{t:Translate Install}" IsVisible="{Binding CanInstall}"
                                                     Command="{Binding $parent[ListBox].((vm:AgentSkillsViewModel)DataContext).InstallLibraryItemCommand}"
-                                                    CommandParameter="{Binding}" IsEnabled="{Binding $parent[ListBox].((vm:AgentSkillsViewModel)DataContext).CanChangeLibrary}"/>
+                                                    CommandParameter="{Binding}"/>
                                             <Button Content="{t:Translate Update}" IsVisible="{Binding CanUpdate}"
                                                     Command="{Binding $parent[ListBox].((vm:AgentSkillsViewModel)DataContext).UpdateLibraryItemCommand}"
-                                                    CommandParameter="{Binding}" IsEnabled="{Binding $parent[ListBox].((vm:AgentSkillsViewModel)DataContext).CanChangeLibrary}"/>
+                                                    CommandParameter="{Binding}"/>
                                             <Button Content="{t:Translate Enable}" IsVisible="{Binding CanEnable}"
                                                     Command="{Binding $parent[ListBox].((vm:AgentSkillsViewModel)DataContext).ToggleLibraryItemCommand}"
-                                                    CommandParameter="{Binding}" IsEnabled="{Binding $parent[ListBox].((vm:AgentSkillsViewModel)DataContext).CanChangeLibrary}"/>
+                                                    CommandParameter="{Binding}"/>
                                             <Button Content="{t:Translate Disable}" IsVisible="{Binding CanDisable}"
                                                     Command="{Binding $parent[ListBox].((vm:AgentSkillsViewModel)DataContext).ToggleLibraryItemCommand}"
-                                                    CommandParameter="{Binding}" IsEnabled="{Binding $parent[ListBox].((vm:AgentSkillsViewModel)DataContext).CanChangeLibrary}"/>
+                                                    CommandParameter="{Binding}"/>
                                         </WrapPanel>
                                     </Grid>
                                 </DataTemplate>
@@ -197,22 +197,17 @@
                         </StackPanel>
                         <WrapPanel Grid.Column="1" ItemSpacing="6" LineSpacing="6" VerticalAlignment="Top">
                             <Button Content="{t:Translate Install}" Classes="accent" IsVisible="{Binding SelectedItem.CanInstall}"
-                                    Command="{Binding InstallLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"
-                                    IsEnabled="{Binding CanChangeLibrary}"/>
+                                    Command="{Binding InstallLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"/>
                             <Button Content="{t:Translate Update}" Classes="accent" IsVisible="{Binding SelectedItem.CanUpdate}"
-                                    Command="{Binding UpdateLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"
-                                    IsEnabled="{Binding CanChangeLibrary}"/>
+                                    Command="{Binding UpdateLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"/>
                             <Button Content="{t:Translate Enable}" IsVisible="{Binding SelectedItem.CanEnable}"
-                                    Command="{Binding ToggleLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"
-                                    IsEnabled="{Binding CanChangeLibrary}"/>
+                                    Command="{Binding ToggleLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"/>
                             <Button Content="{t:Translate Disable}" IsVisible="{Binding SelectedItem.CanDisable}"
-                                    Command="{Binding ToggleLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"
-                                    IsEnabled="{Binding CanChangeLibrary}"/>
+                                    Command="{Binding ToggleLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"/>
                             <Button Content="{t:Translate Uninstall}" IsVisible="{Binding IsSkillDetails}"
                                     Click="UninstallClicked" IsEnabled="{Binding CanRemove}"/>
                             <Button Content="{t:Translate Uninstall}" IsVisible="{Binding SelectedItem.CanPluginUninstall}"
-                                    Command="{Binding UninstallLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"
-                                    IsEnabled="{Binding CanChangeLibrary}"/>
+                                    Command="{Binding UninstallLibraryItemCommand}" CommandParameter="{Binding SelectedItem}"/>
                             <Button Content="{t:Translate Open source}" Command="{Binding OpenSourceCommand}"
                                     IsVisible="{Binding IsSkillDetails}" IsEnabled="{Binding CanOpenSource}"/>
                         </WrapPanel>
@@ -222,7 +217,7 @@
                             <TextBlock Text="{Binding SelectedItem.Description}" TextWrapping="Wrap"/>
                             <StackPanel IsVisible="{Binding IsSkillDetails}" Spacing="6">
                                 <TextBlock Text="{t:Translate Installed in}" FontWeight="SemiBold" IsVisible="{Binding SelectedItem.IsInstalled}"/>
-                                <TextBlock Text="{Binding SelectedItem.Skill.AgentNames}" TextWrapping="Wrap" IsVisible="{Binding SelectedItem.IsInstalled}"/>
+                                <TextBlock Text="{Binding SelectedItem.InstalledSummaryDetails}" TextWrapping="Wrap" IsVisible="{Binding SelectedItem.IsInstalled}"/>
                                 <TextBlock Text="{t:Translate Source}" FontWeight="SemiBold"/>
                                 <SelectableTextBlock Text="{Binding SelectedItem.Skill.Source.InstallSource}" TextWrapping="Wrap"/>
                                 <TextBlock Text="{t:Translate Current revision}" FontWeight="SemiBold" IsVisible="{Binding SelectedItem.IsInstalled}"/>

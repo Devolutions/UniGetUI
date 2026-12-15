@@ -895,12 +895,121 @@ public sealed class AgentSkillsExtensionTests
 
         var savedDefaults = new AgentSkillsInstallDialog([skill], backend.AgentCatalogue, ["claude-code"]);
         Assert.Equal(["claude-code"], savedDefaults.Targets.Where(target => target.IsSelected).Select(target => target.Id));
+        Assert.True(savedDefaults.ShowOtherTargets);
 
         var automaticDefaults = new AgentSkillsInstallDialog([skill], backend.AgentCatalogue, null);
-        Assert.Equal(["codex", "shared-agent"],
+        Assert.Equal(["shared-agent", "codex"],
             automaticDefaults.Targets.Where(target => target.IsSelected).Select(target => target.Id));
-        Assert.Contains(automaticDefaults.Targets, target => target.Id == "claude-code" && !target.IsSelected);
+        Assert.NotNull(automaticDefaults.SharedTarget);
+        Assert.Single(automaticDefaults.DetectedTargets);
+        Assert.Single(automaticDefaults.OtherTargets);
+        Assert.False(automaticDefaults.ShowOtherTargets);
+        Assert.Contains(automaticDefaults.OtherTargets, target => target.Id == "claude-code" && !target.IsSelected);
         return Task.CompletedTask;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task InstallDialogGroupsSharedAndToolSpecificPathsAndFormatsHomePrefix() => _session.Dispatch(() =>
+    {
+        using var fixture = new AgentSkillsSettingsTestFixture();
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string claudeDir = Path.Combine(home, ".claude", "skills");
+        string sharedToolDir = Path.Combine(home, ".custom-ide", "skills");
+
+        AgentInfo[] catalogue =
+        [
+            new("universal", "Universal", ".agents/skills", Path.Combine(home, ".config", "agents", "skills"), true, false),
+            new("amp", "Amp", ".agents/skills", Path.Combine(home, ".config", "agents", "skills"), true, false),
+            new("antigravity", "Antigravity", ".agents/skills", Path.Combine(home, ".gemini", "antigravity", "skills"), true, false),
+            new("codex", "Codex", ".agents/skills", Path.Combine(home, ".codex", "skills"), true, true),
+            new("copilot", "GitHub Copilot", ".agents/skills", Path.Combine(home, ".copilot", "skills"), true, true),
+            new("cursor", "Cursor", ".agents/skills", Path.Combine(home, ".cursor", "skills"), true, false),
+            new("claude-code", "Claude Code", ".claude/skills", claudeDir, false, true),
+            new("ide-a", "IDE A", ".custom-ide/skills", sharedToolDir, false, false),
+            new("ide-b", "IDE B", ".custom-ide/skills", sharedToolDir, false, false),
+        ];
+        var skill = new SkillItem("review", "Reviews code", SkillSourceLocator.Parse("contoso/skills"));
+
+        var dialog = new AgentSkillsInstallDialog([skill], catalogue, null);
+
+        Assert.NotNull(dialog.SharedTarget);
+        Assert.True(dialog.SharedTarget.IsSelected);
+        Assert.Equal("Shared agent skills folder", dialog.SharedTarget.DisplayName);
+        Assert.Equal(Path.Combine("~", ".agents", "skills"), dialog.SharedTarget.PathLabel);
+        Assert.Equal("Used by Codex, GitHub Copilot, Amp, and 2 others", dialog.SharedTarget.Subtitle);
+        Assert.Equal(["universal"], dialog.SharedTarget.AgentIds);
+
+        var matchedFromLegacyDefault = new AgentSkillsInstallDialog([skill], catalogue, ["cursor"]);
+        Assert.True(matchedFromLegacyDefault.SharedTarget?.IsSelected);
+
+        SkillInstallTarget claude = Assert.Single(dialog.DetectedTargets);
+        Assert.Equal("claude-code", claude.Id);
+        Assert.True(claude.IsSelected);
+        Assert.Equal(Path.Combine("~", ".claude", "skills"), claude.PathLabel);
+
+        SkillInstallTarget groupedOther = Assert.Single(dialog.OtherTargets);
+        Assert.Equal("IDE A / IDE B", groupedOther.DisplayName);
+        Assert.Equal(["ide-a", "ide-b"], groupedOther.AgentIds);
+        Assert.False(groupedOther.IsSelected);
+        Assert.False(dialog.ShowOtherTargets);
+
+        string summary = UniGetUI.Avalonia.Infrastructure.AgentSkillTargetGrouping.FormatInstalledSummary(
+            ["amp", "antigravity", "codex", "copilot", "cursor", "claude-code"], catalogue, home);
+        Assert.Equal($"Shared ({Path.Combine("~", ".agents", "skills")}), Claude Code", summary);
+
+        string details = UniGetUI.Avalonia.Infrastructure.AgentSkillTargetGrouping.FormatInstalledDetails(
+            ["amp", "antigravity", "codex", "copilot", "cursor", "claude-code"], catalogue, home);
+        Assert.Equal(
+            $"Shared agent skills folder ({Path.Combine("~", ".agents", "skills")}){Environment.NewLine}Claude Code ({Path.Combine("~", ".claude", "skills")})",
+            details);
+
+        var settingsService = new RecordingSkillsService(catalogue);
+        var settingsVm = new UniGetUI.Avalonia.ViewModels.Pages.SettingsPages.AgentSkillsSettingsViewModel(settingsService);
+        Assert.Equal(2, settingsVm.Agents.Count);
+        Assert.True(settingsVm.Agents[0].IsShared);
+        Assert.Equal(Path.Combine("~", ".agents", "skills"), settingsVm.Agents[0].PathLabel);
+        Assert.Equal("claude-code", settingsVm.Agents[1].Id);
+        settingsVm.TargetMode = 1;
+        settingsVm.Agents[1].IsSelected = false;
+        Assert.Equal(["universal"], settingsService.TargetAgents);
+        return Task.CompletedTask;
+    }, CancellationToken.None);
+
+    [Fact]
+    public Task InstalledLibraryItemSummarizesSharedAndToolSpecificDestinations() => _session.Dispatch<bool>(async () =>
+    {
+        using var fixture = new AgentSkillsSettingsTestFixture();
+        Settings.SetList(AgentSkillsService.SourcesListKey, new List<string> { "contoso/skills" });
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var backend = new RecordingBackend
+        {
+            AgentCatalogue =
+            [
+                new("universal", "Universal", ".agents/skills", Path.Combine(home, ".config", "agents", "skills"), true, false),
+                new("amp", "Amp", ".agents/skills", Path.Combine(home, ".config", "agents", "skills"), true, false),
+                new("codex", "Codex", ".agents/skills", Path.Combine(home, ".codex", "skills"), true, true),
+                new("copilot", "GitHub Copilot", ".agents/skills", Path.Combine(home, ".copilot", "skills"), true, true),
+                new("claude-code", "Claude Code", ".claude/skills", Path.Combine(home, ".claude", "skills"), false, true),
+            ],
+        };
+        backend.Installed.Add(backend.Tracked() with { Agents = ["universal", "amp", "codex", "copilot", "claude-code"] });
+
+        var vm = new AgentSkillsViewModel(new AgentSkillsService(backend))
+        {
+            ContentType = AgentLibraryTypeFilter.Skills,
+        };
+        await vm.RefreshCommand.ExecuteAsync(null);
+
+        AgentLibraryItem item = Assert.Single(vm.Items);
+        Assert.Equal($"Shared ({Path.Combine("~", ".agents", "skills")}), Claude Code", item.InstalledFor);
+        Assert.Equal(
+            $"Shared agent skills folder ({Path.Combine("~", ".agents", "skills")}){Environment.NewLine}Claude Code ({Path.Combine("~", ".claude", "skills")})",
+            item.InstalledSummaryDetails);
+        Assert.DoesNotContain(vm.ToolOptions, tool => tool.AgentId is "amp" or "universal");
+
+        vm.SelectedTool = vm.ToolOptions.Single(tool => tool.AgentId == "copilot");
+        Assert.Single(vm.Items);
+        return true;
     }, CancellationToken.None);
 
     [Theory]
@@ -1252,7 +1361,7 @@ public sealed class AgentSkillsExtensionTests
         Assert.Contains("inventory denied", vm.EmptyDescription);
         var retry = page.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, vm.RefreshLabel));
         Assert.True(retry.IsEffectivelyVisible);
-        Assert.False(retry.IsEnabled);
+        Assert.True(retry.IsEnabled);
         backend.InstalledFailure = null;
         await vm.RefreshCommand.ExecuteAsync(null);
         Assert.False(vm.HasError);
@@ -1546,6 +1655,87 @@ public sealed class AgentSkillsExtensionTests
         Assert.Equal("review", vm.SelectedSkill?.Id);
         return true;
     }, CancellationToken.None);
+
+    [Fact]
+    public Task MissingOrFailingPluginProvidersDoNotDisableSkillInstallOrRefresh() => _session.Dispatch<bool>(async () =>
+    {
+        using var fixture = new AgentSkillsSettingsTestFixture();
+        Settings.SetList(AgentSkillsService.SourcesListKey, new List<string> { "contoso/skills" });
+        AgentSkillsService.TargetAgents = ["claude-code"];
+        var backend = new RecordingBackend();
+        var healthy = new TestPluginProvider("Claude Code")
+        {
+            Catalog = new([new("helper@team", "Team plugin", "1", false, false)], [new("team", "owner/team")]),
+        };
+        var unavailable = new TestPluginProvider("Codex") { IsAvailable = false };
+        var notFoundOnRun = new TestPluginProvider("GitHub Copilot")
+        {
+            CatalogRead = _ => Task.FromException<AgentPluginCatalog>(
+                new AgentPluginToolNotFoundException("GitHub Copilot CLI was not found.")),
+        };
+        var plugins = new AgentPluginsViewModel([healthy, unavailable, notFoundOnRun], _ => Task.FromResult(true));
+        var vm = new AgentSkillsViewModel(new AgentSkillsService(backend),
+            selectInstallTargets: (_, _, _) => Task.FromResult<AgentSkillsInstallSelection?>(new(["claude-code"], false)),
+            agentPlugins: plugins);
+        var page = new AgentSkillsPage(vm);
+        using var host = new AgentSkillsSettingsTestWindow(page, 1100);
+        await vm.LoadLibraryViewAsync();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(vm.HasLibraryError, vm.LibraryStatus);
+        Assert.Equal(0, unavailable.CatalogReads);
+        var refreshButton = page.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, vm.RefreshLabel));
+        Assert.True(refreshButton.IsEnabled);
+        var skillInstall = page.GetVisualDescendants().OfType<Button>()
+            .Single(button => Equals(button.Content, "Install")
+                && button.CommandParameter is AgentLibraryItem { Skill.Id: "review" });
+        Assert.True(skillInstall.IsEffectivelyEnabled);
+
+        notFoundOnRun.CatalogRead = _ => Task.FromException<AgentPluginCatalog>(
+            new InvalidOperationException("unexpected CLI crash"));
+        await vm.ReloadLibraryCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(vm.HasLibraryError);
+        Assert.Contains("unexpected CLI crash", vm.LibraryStatus);
+        Assert.True(refreshButton.IsEnabled);
+        var skillItem = vm.Items.Single(item => item.Skill?.Id == "review");
+        var healthyPluginItem = vm.Items.Single(item => item.Plugin?.Id == "helper@team");
+        Assert.True(vm.InstallLibraryItemCommand.CanExecute(skillItem));
+        Assert.True(vm.InstallLibraryItemCommand.CanExecute(healthyPluginItem));
+        var failingPluginItem = new AgentLibraryItem("plugin:broken", "broken", "", AgentLibraryItemType.Plugin,
+            "market", "", "", false, false, true, false, null, new("broken@market", "", "1", false, false), notFoundOnRun);
+        Assert.False(vm.InstallLibraryItemCommand.CanExecute(failingPluginItem));
+
+        await vm.InstallLibraryItemCommand.ExecuteAsync(skillItem);
+        Assert.Equal(["review"], backend.InstallCalls.Select(call => call.Skill));
+        vm.Stop();
+        return true;
+    }, CancellationToken.None);
+
+    private sealed class TestPluginProvider(string name) : IAgentPluginService
+    {
+        public string Name { get; } = name;
+        public string Guidance => "";
+        public string RemovalWarning => "";
+        public string RestartNotice => "";
+        public bool SupportsUpdate => true;
+        public bool SupportsToggle => true;
+        public bool IsAvailable { get; set; } = true;
+        public AgentPluginCatalog Catalog { get; set; } = new([], []);
+        public Func<CancellationToken, Task<AgentPluginCatalog>>? CatalogRead { get; set; }
+        public int CatalogReads { get; private set; }
+        public Task<AgentPluginCatalog> GetCatalogAsync(CancellationToken token = default)
+        {
+            CatalogReads++;
+            return CatalogRead?.Invoke(token) ?? Task.FromResult(Catalog);
+        }
+        public Task<string> AddMarketplaceAsync(string input, CancellationToken token = default) => Task.FromResult("");
+        public Task<string> UpdateMarketplaceAsync(string name, CancellationToken token = default) => Task.FromResult("");
+        public Task<string> RemoveMarketplaceAsync(string name, CancellationToken token = default) => Task.FromResult("");
+        public Task<string> PerformAsync(string input, AgentPluginAction action, CancellationToken token = default) => Task.FromResult("");
+    }
 
     [Theory]
     [InlineData(0)]

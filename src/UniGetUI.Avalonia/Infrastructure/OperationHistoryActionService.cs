@@ -145,7 +145,7 @@ internal static class OperationHistoryActionService
 
                     Launch(new UninstallPackageOperation(
                         new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
-                        LoadOptions(record)));
+                        OptionsAtRecordedScope(record, manager)));
                     break;
                 }
 
@@ -153,7 +153,7 @@ internal static class OperationHistoryActionService
                 {
                     // Undo an uninstall by reinstalling the version that was removed (not destructive),
                     // at the scope it was removed from.
-                    var options = InstallOptionsAtRecordedScope(record);
+                    var options = InstallOptionsAtRecordedScope(record, manager);
                     if (record.VersionBefore.Length > 0) options.Version = record.VersionBefore;
                     Launch(new InstallPackageOperation(
                         new Package(name, record.PackageId, record.VersionBefore, source, manager, RecordedScope(record)), options));
@@ -171,9 +171,9 @@ internal static class OperationHistoryActionService
 
                     var uninstallOp = new UninstallPackageOperation(
                         new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
-                        LoadOptions(record));
+                        OptionsAtRecordedScope(record, manager));
 
-                    var installOptions = InstallOptionsAtRecordedScope(record);
+                    var installOptions = InstallOptionsAtRecordedScope(record, manager);
                     if (record.VersionBefore.Length > 0) installOptions.Version = record.VersionBefore;
                     // At the scope the uninstall removed it from, which the saved options may not name.
                     var installOp = new InstallPackageOperation(
@@ -260,11 +260,25 @@ internal static class OperationHistoryActionService
 
     // An install takes the scope its options name before the package's for some managers
     // (PowerShell): a reinstall names the recorded one in both.
-    internal static InstallOptions InstallOptionsAtRecordedScope(OperationHistoryRecord record)
+    internal static InstallOptions InstallOptionsAtRecordedScope(OperationHistoryRecord record, IPackageManager manager)
     {
-        var options = LoadOptions(record);
+        var options = OptionsAtRecordedScope(record, manager);
         if (!string.IsNullOrEmpty(record.PackageScope))
             options.InstallationScope = record.PackageScope;
+        return options;
+    }
+
+    // A scope the saved custom arguments choose (PowerShell 7's -Scope) would win over the
+    // recorded one: a revert drops it, and keeps every other argument.
+    internal static InstallOptions OptionsAtRecordedScope(OperationHistoryRecord record, IPackageManager manager)
+    {
+        var options = LoadOptions(record);
+        if (string.IsNullOrEmpty(record.PackageScope))
+            return options;
+        var helper = manager.OperationHelper;
+        options.CustomParameters_Install = [.. helper.WithoutScopeArguments(options.CustomParameters_Install)];
+        options.CustomParameters_Update = [.. helper.WithoutScopeArguments(options.CustomParameters_Update)];
+        options.CustomParameters_Uninstall = [.. helper.WithoutScopeArguments(options.CustomParameters_Uninstall)];
         return options;
     }
 

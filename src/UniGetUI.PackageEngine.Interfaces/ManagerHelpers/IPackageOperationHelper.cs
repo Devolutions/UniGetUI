@@ -120,6 +120,15 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// </summary>
         public string? OperatedScope(IPackage package, InstallOptions options, OperationType operation) =>
             package.OverridenOptions.Scope;
+
+        /// <summary>
+        /// <paramref name="customParameters"/> without the arguments that choose a scope, for a
+        /// command that must act at a scope chosen elsewhere: a history revert, at the scope it
+        /// recorded. Unchanged for a manager whose custom arguments the command does not read a
+        /// scope from.
+        /// </summary>
+        public IReadOnlyList<string> WithoutScopeArguments(IReadOnlyList<string> customParameters) =>
+            customParameters;
     }
 
     /// <summary>What a locally built command selects; see <see cref="IPackageOperationHelper.DescribeLocalCommand"/>.</summary>
@@ -211,6 +220,14 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
                 return false;
             }
         }
+
+        /// <summary>
+        /// Whether a Node project folder and the node_modules folder its packages go to are both
+        /// inside <paramref name="folder"/>, reached through no link: node_modules may be a link
+        /// to a folder every user shares.
+        /// </summary>
+        public static bool IsProjectInFolder(string project, string folder) =>
+            IsInFolder(project, folder) && IsInFolder(Path.Join(project, "node_modules"), folder);
 
         private static bool HasParentComponent(string path) =>
             path.Split(['/', '\\']).Any(component => component == "..");

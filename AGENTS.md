@@ -396,9 +396,10 @@ and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and
 for the current user with or without `--global`, except that one installing into a folder not known to be
 the user's (a tool path, .NET's global tools folder, Cargo root, or Bun's global package or executable folder, from its
 environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link,
-the profile's own included, named with a `..` component, relative, or that cannot be read; a bunfig.toml holding a Unicode
+the profile's own included, named with a `..` component as configured, before it is normalized, relative, or that cannot be read; a bunfig.toml holding a Unicode
 escape is not read) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
-chooses, a local npm project found in a parent of the profile (a local npm command, and the local listings, pass `--no-global`, so that
+chooses, a local npm or Bun project found in a parent of the profile or whose `node_modules` is not known to be
+the user's (as for a global package folder, whose packages go to its `node_modules`; a local npm command, and the local listings, pass `--no-global`, so that
 npm's own global setting cannot turn them global), and a local .NET tool manifest found there; Chocolatey's
 machine scope, for every verb; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
@@ -536,8 +537,11 @@ The route is decided once per run, before any pre-operation (`ResolveRouteAsync`
 
 The history records the scope of the copy an operation's command acted on
 (`IPackageOperationHelper.OperatedScope`: the package's own, except where PowerShell's
-`Install-Module` or PowerShell 7 pass the saved scope instead), and a revert that reinstalls names
-it in the install options too, since PowerShell installs at the scope they name before the package's.
+`Install-Module` or PowerShell 7 pass the saved scope instead; through the Agent, the scope its
+request named, `AgentRequestScope`), and a revert that reinstalls names it in the install options
+too, since PowerShell installs at the scope they name before the package's. A revert also drops
+the scope the saved custom arguments choose (`WithoutScopeArguments`: PowerShell 7's `-Scope`),
+which would otherwise win over the recorded one.
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went.
 

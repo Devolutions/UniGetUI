@@ -53,8 +53,8 @@ internal static class WinInstallerRunner
             var verdict = Verdict(code, log);
             if (verdict == OperationVeredict.Failure && File.Exists(logFile))
                 LogMsiErrors(logFile, log);
-            else if (verdict == OperationVeredict.Success && entriesBefore is not null
-                && InstalledPerMachineBySelfElevation(item, process, entriesBefore))
+            // Whatever it returned: an installer that elevated itself and then failed still ran elevated.
+            if (entriesBefore is not null && InstalledPerMachineBySelfElevation(item, process, entriesBefore))
                 ManagedRunElevation.ReportElevated();
             return verdict;
         }

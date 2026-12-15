@@ -504,6 +504,38 @@ public sealed class WinInstallerTests : IDisposable
     }
 
     [Fact]
+    public async Task AnInstallerThatElevatedItselfAndFailedStillRanElevated()
+    {
+        // An Inno installer started unelevated may elevate itself, register its per-machine entry
+        // and then fail: the history must still say it ran with administrator privileges.
+        string exe = Installer("feed/Tool.exe",
+            [.. Encoding.ASCII.GetBytes("rDlPtS\u00cd\u00e6\u00d7{"), .. Encoding.ASCII.GetBytes("Inno Setup Setup Data (6.3.0)")]);
+        Manifest(exe, "{ \"uninstallKey\": \"Tool_is1\" }");
+        var item = WinFeed.ScanFolder(Path.Combine(_directory, "feed"), CancellationToken.None).Single();
+        Assert.Equal(InstallerKind.Inno, item.Details.Kind);
+
+        var entries = new List<ArpEntry>();
+        ArpEntries.Source = entries.ToArray;
+        WinInstallerRunner.RunProcess = process =>
+        {
+            _started.Add(process);
+            entries.Add(Entry("Tool_is1", item.Name, item.Version, perMachine: true));
+            return Task.FromResult(1);
+        };
+        var failed = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+        Assert.Equal(OperationVeredict.Failure, await WinInstallerRunner.InstallAsync(item, false, _ => { }, _ => { }, CancellationToken.None));
+        Assert.False(_started.Single().Elevated);
+        Assert.True(failed.Elevated);
+
+        // One that failed without registering anything did not elevate.
+        entries.Clear();
+        WinInstallerRunner.RunProcess = _ => Task.FromResult(1);
+        var nothing = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
+        Assert.Equal(OperationVeredict.Failure, await WinInstallerRunner.InstallAsync(item, false, _ => { }, _ => { }, CancellationToken.None));
+        Assert.False(nothing.Elevated);
+    }
+
+    [Fact]
     public async Task AnUninstallSucceedsOnceItsEntryIsGone()
     {
         string uninstaller = WriteFile("uninst.exe", [0]);

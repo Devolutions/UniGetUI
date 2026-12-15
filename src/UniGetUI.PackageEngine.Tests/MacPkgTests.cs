@@ -896,8 +896,12 @@ public sealed class MacPkgTests : IDisposable
             : (1, "0:61: execution error: User canceled. (-128)"));
         try
         {
+            // A dismissed prompt ran nothing as root.
+            var evidence = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
             Assert.Equal(Enums.OperationVeredict.Canceled,
                 await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));
+            Assert.False(evidence.Started);
+            Assert.False(evidence.Elevated);
         }
         finally { PkgInstaller.RunProcess = previous; }
     }
@@ -948,15 +952,21 @@ public sealed class MacPkgTests : IDisposable
             Assert.Equal((item.Id, item.Version, item.Location, item.Sha256, item.Size, true),
                 (back.Id, back.Version, back.Location, back.Sha256, back.Size, order.AllowUnsigned));
 
+            // An accepted prompt ran UniGetUI as root, even when the install it ran then failed.
             answer = "{\"result\":\"failure\",\"message\":\"Gatekeeper rejects it.\"}";
+            var refused = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
             Assert.Equal(Enums.OperationVeredict.Failure,
                 await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));
+            Assert.True(refused.Elevated);
             answer = "Unhandled exception.";
             Assert.Equal(Enums.OperationVeredict.Failure,
                 await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));
             answer = "error 0:61: execution error: User canceled. (-128)";
+            var dismissed = UniGetUI.PackageEngine.Structs.ManagedRunElevation.Begin();
             Assert.Equal(Enums.OperationVeredict.Canceled,
                 await PkgInstaller.InstallAsync(item, "App", _ => { }, _ => { }, CancellationToken.None));
+            Assert.False(dismissed.Started);
+            Assert.False(dismissed.Elevated);
         }
         finally
         {

@@ -74,7 +74,7 @@ internal static class PkgInstaller
             log(line);
         if (code == 0)
             return OperationVeredict.Success;
-        if (output.Contains($"({UserCanceledAppleScriptError})", StringComparison.Ordinal))
+        if (PromptDismissed(code, output))
         {
             log("The administrator prompt was canceled.");
             return OperationVeredict.Canceled;
@@ -97,7 +97,7 @@ internal static class PkgInstaller
         var (code, output) = await RunAsRootAsync(command, displayName, CancellationToken.None);
         // do shell script ends its lines with \r.
         string[] lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (code != 0 && output.Contains($"({UserCanceledAppleScriptError})", StringComparison.Ordinal))
+        if (PromptDismissed(code, output))
         {
             log("The administrator prompt was canceled.");
             return OperationVeredict.Canceled;
@@ -309,13 +309,24 @@ internal static class PkgInstaller
             + $"else /bin/rm -rf {staging}; [ -e {previous} ] && /bin/mv {previous} {destination}; exit 1; fi";
     }
 
-    private static Task<(int, string)> RunAsRootAsync(string command, string displayName, CancellationToken cancellationToken)
+    // Elevation is reported once the command ran: a dismissed prompt started nothing as root, and
+    // the history must not say it ran with administrator privileges.
+    private static async Task<(int, string)> RunAsRootAsync(string command, string displayName, CancellationToken cancellationToken)
     {
-        ManagedRunElevation.ReportElevated();
-        return IsRoot()
-            ? RunProcess("/bin/sh", ["-c", command], cancellationToken)
-            : RunProcess(OsaScriptPath, ["-e", ElevatedScript(command, displayName)], cancellationToken);
+        if (IsRoot())
+        {
+            var asRoot = await RunProcess("/bin/sh", ["-c", command], cancellationToken);
+            ManagedRunElevation.ReportElevated();
+            return asRoot;
+        }
+        var result = await RunProcess(OsaScriptPath, ["-e", ElevatedScript(command, displayName)], cancellationToken);
+        if (!PromptDismissed(result.ExitCode, result.Output))
+            ManagedRunElevation.ReportElevated();
+        return result;
     }
+
+    private static bool PromptDismissed(int code, string output) =>
+        code != 0 && output.Contains($"({UserCanceledAppleScriptError})", StringComparison.Ordinal);
 
     // osascript's "with administrator privileges" shows the standard macOS password dialog and
     // runs the shell command as root.

@@ -7438,6 +7438,32 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task TheHistoryOfAnAgentRunRecordsTheScopeItsRequestNamed()
+    {
+        // The Agent acted at the scope its request named, which may not be the one the local
+        // command would have passed: a revert acts on that copy.
+        var transport = new ScriptedBrokerTransport
+        {
+            StatusAfterCancel = BrokerApiOperationStatus.Completed,
+            CompletedExitCode = 0,
+        };
+        PackageOperation? ran = null;
+
+        var result = await RunBrokeredOperationWithOutput(transport, onOperationCreated: operation =>
+        {
+            ran = (PackageOperation)operation;
+            ran.Options.InstallationScope = PackageScope.Machine;
+        });
+
+        Assert.Equal(OperationVeredict.Success, result.Veredict);
+        Assert.True(ran!.RanThroughAgent);
+        Assert.Null(ran.Package.OverridenOptions.Scope);
+        Assert.Equal(PackageScope.Machine,
+            UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(
+                ran, UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.StatusSucceeded).PackageScope);
+    }
+
+    [Fact]
     public async Task BrokerAllowedRequestDoesNotRunLocally()
     {
         var transport = new ScriptedBrokerTransport();

@@ -15,11 +15,20 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
     // runs Bun at. A global package or executable folder outside the user's profile
     // (BUN_INSTALL_GLOBAL_DIR, BUN_INSTALL_BIN, BUN_INSTALL, or the global bunfig.toml's globalDir
     // and globalBinDir), reached through a link, or named in a bunfig.toml that cannot be read,
-    // may be shared with every user: it is asked about at every scope.
+    // may be shared with every user: it is asked about at every scope. So is a local project
+    // (without --global, around the profile) that is not the user's, or whose node_modules is not.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
-        OperationType operation)
+        OperationType operation) =>
+        DescribeLocalCommand(package, options, operation, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    /// <summary>The command as it runs for the user whose profile is <paramref name="profile"/>.</summary>
+    internal LocalCommandShape DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation,
+        string profile)
     {
         string version = operation switch
         {
@@ -28,8 +37,9 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             _ => "",
         };
         bool global = (package.OverridenOptions.Scope ?? options.InstallationScope) is not PackageScope.Local;
-        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        bool shared = global && !GlobalDirIsTheUsers(profile, [ActiveGlobalConfigFile(profile, Environment.GetEnvironmentVariable)]);
+        bool shared = global
+            ? !GlobalDirIsTheUsers(profile, [ActiveGlobalConfigFile(profile, Environment.GetEnvironmentVariable)])
+            : !LocalProjectIsTheUsers(profile, profile);
         return new LocalCommandShape
         {
             Version = version.Length > 0 ? version : null,
@@ -49,7 +59,32 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             : Path.Join(profile, ".bunfig.toml");
 
     /// <summary>
-    /// Whether every global folder Bun may use is known to be the user's: the package and the
+    /// Whether the project Bun uses without --global, run from <paramref name="workingFolder"/>,
+    /// is known to be the user's: Bun takes the nearest folder up from there that holds a
+    /// package.json, else the working folder itself, and it and its node_modules must be inside
+    /// <paramref name="profile"/>, reached through no link.
+    /// </summary>
+    internal static bool LocalProjectIsTheUsers(string workingFolder, string profile)
+    {
+        try
+        {
+            for (string? folder = Path.GetFullPath(workingFolder); folder is not null; folder = Path.GetDirectoryName(folder))
+            {
+                if (File.Exists(Path.Join(folder, "package.json")))
+                    return LocalCommandShape.IsProjectInFolder(folder, profile);
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+            or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        return LocalCommandShape.IsProjectInFolder(workingFolder, profile);
+    }
+
+    /// <summary>
+    /// Whether every global folder Bun may use is known to be the user's, inside
+    /// <paramref name="profile"/>: the package folder and its node_modules, where packages go, the
     /// executable folders its environment names, and each globalDir and globalBinDir its
     /// configuration files set. A setting whose value cannot be read (not a quoted string, or
     /// written in a way this does not read), which is not a full path, or a file that cannot be
@@ -61,8 +96,8 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
         Func<string, string?>? getEnvironmentVariable = null)
     {
         getEnvironmentVariable ??= Environment.GetEnvironmentVariable;
-        if (!LocalCommandShape.IsInUserProfile(Bun.GetGlobalPackagesDirectory(profile, getEnvironmentVariable))
-            || !LocalCommandShape.IsInUserProfile(Bun.GetGlobalBinDirectory(profile, getEnvironmentVariable)))
+        if (!LocalCommandShape.IsProjectInFolder(Bun.GetGlobalPackagesDirectory(profile, getEnvironmentVariable), profile)
+            || !LocalCommandShape.IsInFolder(Bun.GetGlobalBinDirectory(profile, getEnvironmentVariable), profile))
             return false;
 
         foreach (string file in configFiles)
@@ -95,7 +130,11 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
                     : setting.Groups["literal"].Success ? setting.Groups["literal"].Value : null;
                 if (value is { Length: > 1 } && value[0] == '~' && value[1] is '/' or '\\')
                     value = Path.Join(profile, value[2..]);
-                if (value is null || !Path.IsPathFullyQualified(value) || !LocalCommandShape.IsInUserProfile(value))
+                // globalDir holds packages in its node_modules; globalBinDir holds links itself.
+                if (value is null || !Path.IsPathFullyQualified(value)
+                    || !(setting.Groups["key"].Value.Contains("Bin", StringComparison.Ordinal)
+                        ? LocalCommandShape.IsInFolder(value, profile)
+                        : LocalCommandShape.IsProjectInFolder(value, profile)))
                     return false;
             }
             foreach (Match mention in GlobalDirMention().Matches(text))

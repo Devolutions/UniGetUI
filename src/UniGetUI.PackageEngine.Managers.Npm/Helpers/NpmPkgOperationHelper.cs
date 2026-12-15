@@ -56,7 +56,8 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
     /// Whether the project npm uses without --global, run from <paramref name="workingFolder"/>,
     /// is known to be the user's: npm takes the nearest folder up from there that holds a
     /// package.json or node_modules, else the working folder itself, and it must be inside
-    /// <paramref name="profile"/>, reached through no link.
+    /// <paramref name="profile"/>, reached through no link, and so must its node_modules, where
+    /// packages go.
     /// </summary>
     internal static bool LocalProjectIsTheUsers(string workingFolder, string profile)
     {
@@ -65,7 +66,7 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
             for (string? folder = Path.GetFullPath(workingFolder); folder is not null; folder = Path.GetDirectoryName(folder))
             {
                 if (File.Exists(Path.Join(folder, "package.json")) || Directory.Exists(Path.Join(folder, "node_modules")))
-                    return LocalCommandShape.IsInFolder(folder, profile);
+                    return LocalCommandShape.IsProjectInFolder(folder, profile);
             }
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
@@ -73,7 +74,7 @@ internal sealed class NpmPkgOperationHelper : BasePkgOperationHelper
         {
             return false;
         }
-        return LocalCommandShape.IsInFolder(workingFolder, profile);
+        return LocalCommandShape.IsProjectInFolder(workingFolder, profile);
     }
 
     public NpmPkgOperationHelper(Npm manager)

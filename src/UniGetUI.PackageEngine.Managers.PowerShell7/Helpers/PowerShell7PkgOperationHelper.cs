@@ -125,6 +125,20 @@ internal sealed partial class PowerShell7PkgOperationHelper : BasePkgOperationHe
         return value.Equals("AllUsers", StringComparison.OrdinalIgnoreCase);
     }
 
+    // -Scope:Value is one argument; -Scope Value two.
+    public override IReadOnlyList<string> WithoutScopeArguments(IReadOnlyList<string> customParameters)
+    {
+        var kept = new List<string>(customParameters.Count);
+        for (int i = 0; i < customParameters.Count; i++)
+        {
+            if (!IsScopeParameter(customParameters[i]))
+                kept.Add(customParameters[i]);
+            else if (!customParameters[i].Contains(':'))
+                i++;
+        }
+        return kept;
+    }
+
     private static bool IsScopeParameter(string argument)
     {
         if (!argument.StartsWith('-'))

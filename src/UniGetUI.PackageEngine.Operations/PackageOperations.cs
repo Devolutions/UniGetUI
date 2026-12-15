@@ -519,6 +519,12 @@ namespace UniGetUI.PackageEngine.Operations
         /// </summary>
         public bool RanThroughAgent { get; private set; }
 
+        /// <summary>
+        /// The scope the request the Agent ran named, which may differ from the one the local
+        /// command would pass (PowerShell 7's saved scope); null when it named none.
+        /// </summary>
+        public string? AgentRequestScope { get; private set; }
+
         public virtual bool WillRunElevated =>
             _ranElevated switch
             {
@@ -1878,6 +1884,12 @@ namespace UniGetUI.PackageEngine.Operations
                 }
 
                 RanThroughAgent = true;
+                AgentRequestScope = request.Options.Scope switch
+                {
+                    BrokerScope.User => PackageScope.User,
+                    BrokerScope.Machine => PackageScope.Machine,
+                    _ => null,
+                };
                 string operationId = execution.Operation.OperationId;
                 _unresolvedBrokerOperationId = operationId;
                 _unresolvedBrokerOperationElevated = requestElevated;

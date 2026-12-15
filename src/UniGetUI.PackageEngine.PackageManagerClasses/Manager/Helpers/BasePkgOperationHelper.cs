@@ -216,4 +216,7 @@ public abstract class BasePkgOperationHelper : IPackageOperationHelper
 
     public virtual string? OperatedScope(IPackage package, InstallOptions options, OperationType operation) =>
         package.OverridenOptions.Scope;
+
+    public virtual IReadOnlyList<string> WithoutScopeArguments(IReadOnlyList<string> customParameters) =>
+        customParameters;
 }

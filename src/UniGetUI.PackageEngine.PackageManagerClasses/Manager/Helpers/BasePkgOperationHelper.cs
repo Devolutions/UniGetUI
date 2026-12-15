@@ -213,4 +213,7 @@ public abstract class BasePkgOperationHelper : IPackageOperationHelper
         InstallOptions options,
         OperationType operation
     ) => null;
+
+    public virtual string? OperatedScope(IPackage package, InstallOptions options, OperationType operation) =>
+        package.OverridenOptions.Scope;
 }

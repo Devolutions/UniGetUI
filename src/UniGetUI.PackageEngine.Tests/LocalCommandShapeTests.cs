@@ -651,6 +651,9 @@ public sealed class LocalCommandShapeTests
     [InlineData("-AllVersions")]
     [InlineData("-RequiredVersion:1.0.0")]
     [InlineData("-requiredversion")]
+    [InlineData("-AllV")]
+    [InlineData("-RequiredV:1.0.0")]
+    [InlineData("-MinimumVer")]
     public void PowerShellUninstallKeepsAVersionSelectorTheUserGave(string selector)
     {
         // Uninstall-Module refuses -RequiredVersion beside -AllVersions or a second one.
@@ -664,6 +667,23 @@ public sealed class LocalCommandShapeTests
         Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Uninstall)?.Version);
     }
 #endif
+
+    [Theory]
+    [InlineData(OperationType.Install, false, PackageScope.Machine)]
+    [InlineData(OperationType.Update, true, PackageScope.Machine)]
+    [InlineData(OperationType.Update, false, PackageScope.User)]
+    [InlineData(OperationType.Uninstall, false, PackageScope.User)]
+    public void PowerShellOperatesAtTheScopeItsCommandPasses(OperationType operation, bool throughInstall, string operated)
+    {
+        // Install-Module passes the scope the options name before the one the copy was found in;
+        // Update-Module and Uninstall-Module pass none and act on the copy where it is.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion("1.2.0").Build();
+        package.OverridenOptions.Scope = PackageScope.User;
+        var options = new InstallOptions { InstallationScope = PackageScope.Global, SkipHashCheck = throughInstall };
+
+        Assert.Equal(operated, manager.OperationHelper.OperatedScope(package, options, operation));
+    }
 
     [Fact]
     public void PowerShellUninstallNamesTheListedVersion()
@@ -692,6 +712,41 @@ public sealed class LocalCommandShapeTests
         var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Uninstall);
 
         Assert.Equal(allowsPrerelease, parameters.Contains("-AllowPrerelease"));
+    }
+
+    [Theory]
+    [InlineData("-AllowPrerelease")]
+    [InlineData("-allowp")]
+    [InlineData("-Allo")]
+    public void PowerShellUninstallDoesNotRepeatAPreReleaseSwitchTheUserGave(string given)
+    {
+        // Uninstall-Module refuses -AllowPrerelease bound twice.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion("3.0.0-beta10").Build();
+        var options = new InstallOptions { CustomParameters_Uninstall = [given] };
+
+        var parameters = manager.OperationHelper.GetParameters(package, options, OperationType.Uninstall).ToList();
+
+        Assert.Equal(1, parameters.Count(p => p.TrimStart('-').StartsWith("allo", StringComparison.OrdinalIgnoreCase)));
+        Assert.Contains("3.0.0-beta10", parameters);
+    }
+
+    [Theory]
+    [InlineData("Unknown")]
+    [InlineData("Latest")]
+    [InlineData("1")]
+    [InlineData("1.0-")]
+    public void PowerShellUninstallNamesNoVersionThatIsNotAModuleVersion(string listed)
+    {
+        // -RequiredVersion Unknown fails parameter binding; the uninstall then removes the copy
+        // Uninstall-Module picks, as it did before versions were named.
+        var manager = new PowerShell();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion(listed).Build();
+
+        var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Uninstall).ToList();
+
+        Assert.DoesNotContain("-RequiredVersion", parameters);
+        Assert.Null(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.Version);
     }
 
     [Fact]

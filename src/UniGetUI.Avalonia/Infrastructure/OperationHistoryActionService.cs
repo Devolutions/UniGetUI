@@ -151,11 +151,12 @@ internal static class OperationHistoryActionService
 
             case "uninstall-package":
                 {
-                    // Undo an uninstall by reinstalling the version that was removed (not destructive).
-                    var options = LoadOptions(record);
+                    // Undo an uninstall by reinstalling the version that was removed (not destructive),
+                    // at the scope it was removed from.
+                    var options = InstallOptionsAtRecordedScope(record);
                     if (record.VersionBefore.Length > 0) options.Version = record.VersionBefore;
                     Launch(new InstallPackageOperation(
-                        new Package(name, record.PackageId, record.VersionBefore, source, manager), options));
+                        new Package(name, record.PackageId, record.VersionBefore, source, manager, RecordedScope(record)), options));
                     break;
                 }
 
@@ -172,7 +173,7 @@ internal static class OperationHistoryActionService
                         new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
                         LoadOptions(record));
 
-                    var installOptions = LoadOptions(record);
+                    var installOptions = InstallOptionsAtRecordedScope(record);
                     if (record.VersionBefore.Length > 0) installOptions.Version = record.VersionBefore;
                     // At the scope the uninstall removed it from, which the saved options may not name.
                     var installOp = new InstallPackageOperation(
@@ -256,6 +257,16 @@ internal static class OperationHistoryActionService
     /// </summary>
     internal static OverridenInstallationOptions? RecordedScope(OperationHistoryRecord record) =>
         string.IsNullOrEmpty(record.PackageScope) ? null : new(record.PackageScope);
+
+    // An install takes the scope its options name before the package's for some managers
+    // (PowerShell): a reinstall names the recorded one in both.
+    internal static InstallOptions InstallOptionsAtRecordedScope(OperationHistoryRecord record)
+    {
+        var options = LoadOptions(record);
+        if (!string.IsNullOrEmpty(record.PackageScope))
+            options.InstallationScope = record.PackageScope;
+        return options;
+    }
 
     // The version a revert removes is the recorded one, never another copy found installed now: a
     // copy is not known to be the one the operation installed (an update made outside UniGetUI

@@ -115,7 +115,8 @@ public sealed class OperationHistoryRecord
                     record.OptionsJson = pop.Options.AsJsonString();
                     record.RanElevated = pop.WillRunElevated;
                     record.RequiresReinstallToUpdate = pop.Package.RequiresReinstallToUpdate ? true : null;
-                    record.PackageScope = pop.Package.OverridenOptions.Scope;
+                    // The scope the command acted on, which the options may choose over the package's.
+                    record.PackageScope = pop.Package.Manager.OperationHelper.OperatedScope(pop.Package, pop.Options, pop.Role);
                     break;
                 case DownloadOperation dop:
                     record.PackageId = dop.Package.Id;

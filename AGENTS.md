@@ -587,8 +587,10 @@ superseded right after it was saved, it reads the policy again once and reports 
 applied only if that policy already has it; it never writes a second time, since each write starts
 its own elevated helper and so its own prompt. A write saved and then superseded still counts as
 written when the policy read again keeps its rule unchanged, so it is taken back like any other.
-A write whose result is unknown is read again the same way, without a second write; when the Agent
-reported committing it and only the refresh after it failed, it counts as written too. While the
+A write whose result is unknown is read again the same way, without a second write, and counts as
+written when the policy read again has its rule, since it may have committed. When that policy
+does not have it yet, the change fails saying the write could not be confirmed and may still take
+effect, not that someone else changed the policy. While the
 Agent does not answer, the switch keeps what it last confirmed, except that delegation turned off or
 elevation prohibited here turn it off. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left, unless the policy's default
@@ -636,7 +638,8 @@ turning it on.
   what a retry of the last run left in the overrides, and with what the manager changes in its
   options (`ApplyOperationOverrides`, such as WinGet's architecture), with no version and with each
   version a Deny rule limited to versions names (`ElevatedUpdatesRule.VersionsDenyRulesName`: its
-  exact versions, its range's bounds, and the release of a pre-release lower bound when the range
+  exact versions newer than the one the update installed or that the manager cannot compare with
+  it, its range's bounds, and the release of a pre-release lower bound when the range
   excludes pre-releases), since a request without a version matches no such rule. Rules naming only
   other managers or other exact identifiers are left out, so are versions that package's request
   could not carry (`BrokerRequestValidator.CanNameVersion`), and a sample the Agent refuses to read

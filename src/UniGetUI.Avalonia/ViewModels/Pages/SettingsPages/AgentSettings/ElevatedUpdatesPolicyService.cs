@@ -64,8 +64,10 @@ public sealed class ElevatedUpdatesPolicyService
     {
         // A policy changed by someone else between the read and the write is read again once.
         // A write saved and then superseded still committed: its rule, if the policy read again
-        // keeps it unchanged, is this change's own, and is reported as written.
+        // keeps it unchanged, is this change's own, and is reported as written. So is one found
+        // after a write whose result is unknown, which may have committed, or may still commit.
         bool committed = false;
+        bool uncertain = false;
         for (int attempt = 0; ; attempt++)
         {
             BrokerPolicyManagementResult management = await _management
@@ -111,7 +113,7 @@ public sealed class ElevatedUpdatesPolicyService
                     ElevatedUpdatesChangeStatus.Applied,
                     Management: snapshot,
                     PolicyCanAllowRequests: current is not null && ElevatedUpdatesRule.CanAllowAnyRequest(current),
-                    Wrote: allowed && committed && current is not null && ElevatedUpdatesRule.HasManagedRule(current));
+                    Wrote: allowed && (committed || uncertain) && current is not null && ElevatedUpdatesRule.HasManagedRule(current));
             }
 
             // Asked only now: a policy that already says what was asked needs no write access.
@@ -125,16 +127,21 @@ public sealed class ElevatedUpdatesPolicyService
             // the change, never written a second time.
             if (attempt >= 1)
             {
-                return Failed(CoreTools.Translate("Someone else changed the package policy while UniGetUI was updating it. Try again."));
+                // A write whose result is unknown may still commit after this read, so it is not
+                // reported as someone else's change.
+                return Failed(uncertain
+                    ? CoreTools.Translate("UniGetUI could not confirm whether Devolutions Agent saved the policy change, which may still take effect. Check the package policy before trying again.")
+                    : CoreTools.Translate("Someone else changed the package policy while UniGetUI was updating it. Try again."));
             }
 
             PolicyEditorDraftDocument updated = allowed
                 ? ElevatedUpdatesRule.WithRule(current ?? ElevatedUpdatesRule.CreatePolicy())
                 : ElevatedUpdatesRule.WithoutRule(current!);
 
-            (ElevatedUpdatesChangeOutcome? outcome, bool saved) = await WriteAsync(updated, operation, snapshot.StoreToken, cancellationToken)
+            (ElevatedUpdatesChangeOutcome? outcome, bool saved, bool unknown) = await WriteAsync(updated, operation, snapshot.StoreToken, cancellationToken)
                 .ConfigureAwait(false);
             committed |= saved;
+            uncertain |= unknown;
             if (outcome is not null)
                 return outcome;
         }
@@ -142,9 +149,10 @@ public sealed class ElevatedUpdatesPolicyService
 
     /// <summary>
     /// Validates and writes <paramref name="draft"/>. The outcome is null when the policy changed
-    /// meanwhile; Saved says whether the write committed even so (saved, then superseded).
+    /// meanwhile; Saved says whether the write committed even so (saved, then superseded), and
+    /// Unknown whether it may have, or may still.
     /// </summary>
-    private async Task<(ElevatedUpdatesChangeOutcome? Outcome, bool Saved)> WriteAsync(
+    private async Task<(ElevatedUpdatesChangeOutcome? Outcome, bool Saved, bool Unknown)> WriteAsync(
         PolicyEditorDraftDocument draft,
         PolicyReplacementOperation operation,
         string storeToken,
@@ -158,7 +166,7 @@ public sealed class ElevatedUpdatesPolicyService
         {
             string detail = DescribeRejectedDraft(validation);
             Logger.Warn($"[ElevatedUpdates] The Agent did not accept the policy draft: {detail}");
-            return (Failed(CoreTools.Translate("Devolutions Agent did not accept the policy change: {0}", detail)), false);
+            return (Failed(CoreTools.Translate("Devolutions Agent did not accept the policy change: {0}", detail)), false, false);
         }
 
         using JsonDocument canonicalDocument = JsonDocument.Parse(PolicySerializer.Serialize(canonical));
@@ -176,7 +184,7 @@ public sealed class ElevatedUpdatesPolicyService
         // Another writer replaced the policy right after this one was saved: what is in effect is
         // theirs, which may not have this change. Read it again like any other conflict.
         if (write.Response is not null && write.SavedThenSuperseded)
-            return (null, true);
+            return (null, true, false);
 
         if (write.Response is { } response)
         {
@@ -187,14 +195,14 @@ public sealed class ElevatedUpdatesPolicyService
                 ElevatedUpdatesChangeStatus.Applied,
                 Management: response.Management,
                 PolicyCanAllowRequests: saved is not null && ElevatedUpdatesRule.CanAllowAnyRequest(saved),
-                Wrote: true), true);
+                Wrote: true), true, false);
         }
 
         if (write.FailureKind == PolicyWriteFailureKind.UacCanceled)
-            return (new(ElevatedUpdatesChangeStatus.Canceled), false);
+            return (new(ElevatedUpdatesChangeStatus.Canceled), false, false);
 
         if (write.Error?.Code == ErrorCode.StalePolicyStoreToken)
-            return (null, false);
+            return (null, false, false);
 
         // The result is unknown, or the Agent committed the policy and only the refresh after it
         // failed: read it once more, without writing again, so the caller sees what is in effect
@@ -202,12 +210,13 @@ public sealed class ElevatedUpdatesPolicyService
         if (write.FailureKind == PolicyWriteFailureKind.WriteResultUnknown)
         {
             Logger.Warn($"[ElevatedUpdates] The policy write's result is unknown ({write.DiagnosticCode}): reading the policy again");
-            return (null, write.DiagnosticCode is PolicyWriteDiagnosticCodes.PostCommitRefreshTimeout
-                or PolicyWriteDiagnosticCodes.PostCommitRefreshUnavailable);
+            bool committed = write.DiagnosticCode is PolicyWriteDiagnosticCodes.PostCommitRefreshTimeout
+                or PolicyWriteDiagnosticCodes.PostCommitRefreshUnavailable;
+            return (null, committed, !committed);
         }
 
         Logger.Warn($"[ElevatedUpdates] The policy write failed: {write.FailureKind}, {write.Error?.Code}, {write.DiagnosticCode}");
-        return (Failed(PolicyEditorDialogViewModel.DescribeWriteFailure(write.FailureKind, write.Error?.Code, write.DiagnosticCode)), false);
+        return (Failed(PolicyEditorDialogViewModel.DescribeWriteFailure(write.FailureKind, write.Error?.Code, write.DiagnosticCode)), false, false);
     }
 
     /// <summary>

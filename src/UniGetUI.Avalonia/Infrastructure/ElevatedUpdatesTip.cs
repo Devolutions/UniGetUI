@@ -217,7 +217,11 @@ internal static class ElevatedUpdatesTip
                     ElevatedUpdatesRule.VersionsDenyRulesName(
                         status.Snapshot?.Policy is { } policy ? PolicyEditorMapper.ToDraft(policy) : null,
                         operation.Package.Manager.Name,
-                        operation.Package.Id)));
+                        operation.Package.Id,
+                        // A Deny for a version no newer than the one just installed denies no future update.
+                        UpdateVersionPin.HonoredUpdateVersion(operation.Package, operation.Options)
+                            ?? operation.Package.NewVersionString,
+                        operation.Package.Manager.CompareVersions)));
             if (offer is TipOffer.NotNow)
             {
                 LookAgainLater();

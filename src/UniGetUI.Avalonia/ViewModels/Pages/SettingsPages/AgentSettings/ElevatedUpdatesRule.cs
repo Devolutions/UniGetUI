@@ -183,8 +183,14 @@ public static class ElevatedUpdatesRule
     /// </summary>
     /// <param name="managerName">The package's manager: a rule naming other managers only is left out.</param>
     /// <param name="packageId">The package's identifier: a rule naming other exact identifiers only is left out.</param>
+    /// <param name="updatedTo">The version the update installed: a future update installs a newer one.</param>
+    /// <param name="compareVersions">
+    /// The manager's comparison, which leaves out exact versions it finds no newer than
+    /// <paramref name="updatedTo"/>; one it cannot compare is kept, and so are a range's bounds.
+    /// </param>
     public static IReadOnlyList<string> VersionsDenyRulesName(
-        PolicyEditorDraftDocument? policy, string? managerName = null, string? packageId = null)
+        PolicyEditorDraftDocument? policy, string? managerName = null, string? packageId = null,
+        string? updatedTo = null, Func<string, string, int?>? compareVersions = null)
     {
         if (policy is null)
             return [];
@@ -209,7 +215,9 @@ public static class ElevatedUpdatesRule
             switch (rule.Match.VersionMode)
             {
                 case PackageVersionMode.Exact:
-                    versions.AddRange(rule.Match.ExactVersions);
+                    versions.AddRange(rule.Match.ExactVersions.Where(version =>
+                        string.IsNullOrWhiteSpace(updatedTo) || compareVersions is null
+                        || compareVersions(version, updatedTo) is not <= 0));
                     break;
                 case PackageVersionMode.Range when rule.Match.VersionRange is { } range:
                     versions.Add(string.IsNullOrWhiteSpace(range.MinVersion) ? "0.0.0" : range.MinVersion);

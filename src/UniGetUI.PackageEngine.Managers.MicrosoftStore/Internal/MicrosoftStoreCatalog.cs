@@ -611,7 +611,7 @@ internal sealed partial class MicrosoftStoreCatalog
                 if (excess <= 0)
                     return;
 
-                foreach (var pair in _entries.OrderBy(p => p.Value.ExpiresAt).Take(excess).ToList())
+                foreach (var pair in _entries.ToArray().OrderBy(p => p.Value.ExpiresAt).Take(excess))
                     _entries.TryRemove(pair);
             }
         }

@@ -2,6 +2,8 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using UniGetUI.Avalonia.Infrastructure;
+using UniGetUI.Avalonia.Views;
+using UniGetUI.Avalonia.Views.Pages.SettingsPages;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
 using UniGetUI.Interface;
@@ -41,12 +43,14 @@ public class UserAvatarViewModel : ViewModelBase, IDisposable
     public IRelayCommand LogoutCommand { get; }
     public IRelayCommand MoreDetailsCommand { get; }
 
+    public event EventHandler? FlyoutCloseRequested;
+
     public UserAvatarViewModel()
     {
         _lifetimeToken = _lifetimeCancellation.Token;
         LoginCommand = new AsyncRelayCommand(LoginAsync);
         LogoutCommand = new MvvmRelayCommand(Logout);
-        MoreDetailsCommand = new MvvmRelayCommand(() => CoreTools.Launch("https://devolutions.net/unigetui"));
+        MoreDetailsCommand = new MvvmRelayCommand(OpenBackupSettings);
         GitHubAuthService.AuthStatusChanged += OnAuthStatusChanged;
         _ = RefreshAsync();
     }
@@ -162,6 +166,13 @@ public class UserAvatarViewModel : ViewModelBase, IDisposable
                 Logger.Error(ex);
             }
         }
+    }
+
+    private void OpenBackupSettings()
+    {
+        FlyoutCloseRequested?.Invoke(this, EventArgs.Empty);
+        if (MainWindow.Instance?.DataContext is MainWindowViewModel vm)
+            vm.OpenSettingsPage(typeof(Backup), "CloudBackupCard");
     }
 
     public void Dispose()

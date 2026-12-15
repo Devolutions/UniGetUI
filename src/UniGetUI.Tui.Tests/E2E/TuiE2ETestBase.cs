@@ -61,6 +61,7 @@ internal abstract class TuiE2ETestBase
     /// <summary>Brings the app back to a known state: fresh fake system, no dialogs/operations, given page.</summary>
     protected async Task ResetAsync(string pageId)
     {
+        ReleaseSlowOperations();
         await OnUi(() =>
         {
             TuiModal.CloseAll();
@@ -187,11 +188,28 @@ internal abstract class TuiE2ETestBase
     protected static string? InstalledVersion(string manager, string id)
         => State.Installed.FirstOrDefault(p => p.Manager == manager && p.Id == id)?.Version;
 
-    protected async Task WaitForOperationsToFinishAsync()
+    protected static long OperationsStarted => TuiOperationRegistry.StartedCount;
+
+    protected async Task WaitForOperationsToFinishAsync(long startedBefore, int expected = 1)
     {
-        await Task.Delay(300);
+        await WaitUntilAsync(() => TuiOperationRegistry.StartedCount >= startedBefore + expected,
+            $"{expected} operation(s) to start", TimeSpan.FromSeconds(20));
+        await WaitForNoActiveOperationsAsync();
+    }
+
+    protected async Task WaitForNoActiveOperationsAsync()
+    {
         await WaitUntilAsync(() => TuiOperationRegistry.ActiveCount == 0, "operations to finish", TimeSpan.FromSeconds(40));
         await UITest.WaitRendered();
+    }
+
+    protected static void HoldSlowOperations()
+        => File.WriteAllText(FakePackageManagerProcess.SlowHoldPath(Env.StatePath), "");
+
+    protected static void ReleaseSlowOperations()
+    {
+        string hold = FakePackageManagerProcess.SlowHoldPath(Env.StatePath);
+        if (File.Exists(hold)) File.Delete(hold);
     }
 
     /// <summary>A text description of the focused control (its content / text), for keyboard navigation.</summary>

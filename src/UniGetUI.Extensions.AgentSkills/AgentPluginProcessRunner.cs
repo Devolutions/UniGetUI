@@ -5,8 +5,11 @@ using UniGetUI.Core.Tools;
 
 namespace UniGetUI.Extensions.AgentSkills;
 
+public sealed class AgentPluginToolNotFoundException(string message) : InvalidOperationException(message);
+
 internal interface IAgentPluginRunner
 {
+    bool IsAvailable => true;
     Task<string> RunAsync(IReadOnlyList<string> arguments, CancellationToken token);
 }
 
@@ -15,6 +18,7 @@ internal sealed class AgentPluginProcessRunner : IAgentPluginRunner
     private readonly Func<string?> _findExecutable;
     private readonly TimeSpan _timeout;
     private readonly string _tool;
+    public bool IsAvailable => _findExecutable() is not null;
     public AgentPluginProcessRunner() : this(FindExecutable, TimeSpan.FromMinutes(3)) { }
     internal AgentPluginProcessRunner(Func<string?> findExecutable, TimeSpan timeout, string tool = "Claude")
     {
@@ -38,7 +42,7 @@ internal sealed class AgentPluginProcessRunner : IAgentPluginRunner
     public async Task<string> RunAsync(IReadOnlyList<string> arguments, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        string executable = _findExecutable() ?? throw new InvalidOperationException(NotFoundMessage(_tool));
+        string executable = _findExecutable() ?? throw new AgentPluginToolNotFoundException(NotFoundMessage(_tool));
         var info = new ProcessStartInfo(executable)
         {
             WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),

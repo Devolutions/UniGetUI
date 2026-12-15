@@ -247,21 +247,54 @@ public sealed class DriversExtensionTests : IDisposable
         return true;
     }, CancellationToken.None);
 
+    private sealed class PendingRunner : IDriverScriptRunner
+    {
+        public TaskCompletionSource<ScriptOutput> Result { get; } = new();
+        public int Calls { get; private set; }
+
+        public Task<ScriptOutput> RunAsync(string script, bool elevated, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Result.Task;
+        }
+    }
+
     [WindowsFact]
-    public Task AFreshCachedScanIsShownWithoutAskingWindowsUpdate() => _session.Dispatch<bool>(async () =>
+    public Task AFreshCachedScanIsShownAndCheckedAgainAtStart() => _session.Dispatch<bool>(async () =>
     {
         var now = new DateTimeOffset(2026, 11, 13, 9, 0, 0, TimeSpan.Zero);
-        var seed = new FakeRunner();
-        seed.Respond(Scan(Update(FirstId, "First")));
-        await new DriversViewModel(new DriverUpdateService(seed), NewCache(), () => now).CheckForUpdatesAsync();
-
-        var runner = new FakeRunner();
+        NewCache().Save(new DriverScanSnapshot([new DriverUpdate { Id = FirstId, Title = "First" }], now));
+        var runner = new PendingRunner();
         var vm = new DriversViewModel(new DriverUpdateService(runner), NewCache(), () => now.AddHours(1));
+
+        Task check = vm.CheckForUpdatesAsync();
+        Assert.Equal(1, runner.Calls);
+        Assert.True(vm.HasScanned);
+        Assert.Equal(FirstId, Assert.Single(vm.Updates).Id);
+
+        runner.Result.SetResult(new ScriptOutput(0, "UNIGETUI-DRIVERS:" + Scan(Update(SecondId, "Second")), ""));
+        await check;
+        Assert.Equal(SecondId, Assert.Single(vm.Updates).Id);
+
+        await vm.CheckForUpdatesAsync();
+        Assert.Equal(1, runner.Calls);
+        return true;
+    }, CancellationToken.None);
+
+    [WindowsFact]
+    public Task ACachedScanStaysVisibleWhenTheCheckAtStartFails() => _session.Dispatch<bool>(async () =>
+    {
+        var now = new DateTimeOffset(2026, 11, 13, 9, 0, 0, TimeSpan.Zero);
+        NewCache().Save(new DriverScanSnapshot([new DriverUpdate { Id = FirstId, Title = "First" }], now));
+        var runner = new FakeRunner();
+        runner.Fail(new DriversException(DriversErrorKind.Offline, "offline", unchecked((int)0x8024402C)));
+        var vm = new DriversViewModel(new DriverUpdateService(runner), NewCache(), () => now.AddHours(1));
+
+        await vm.CheckForUpdatesAsync();
         await vm.CheckForUpdatesAsync();
 
-        Assert.Empty(runner.Calls);
-        Assert.True(vm.HasScanned);
-        Assert.Equal(1, vm.UpdateCount);
+        Assert.Single(runner.Calls);
+        Assert.True(vm.HasError);
         Assert.Equal(FirstId, Assert.Single(vm.Updates).Id);
         return true;
     }, CancellationToken.None);

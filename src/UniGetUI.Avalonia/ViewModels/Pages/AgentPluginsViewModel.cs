@@ -19,6 +19,7 @@ public partial class AgentPluginsViewModel : ViewModelBase
     private sealed class ProviderState
     {
         public bool IsLoaded { get; set; }
+        public bool HasError { get; set; }
         public IReadOnlyList<AgentPluginItem> Installed { get; set; } = [];
         public IReadOnlyList<AgentPluginMarketplace> Marketplaces { get; set; } = [];
         public Dictionary<string, IReadOnlyList<AgentPluginItem>> BrowseCatalogs { get; } = new(StringComparer.Ordinal);
@@ -112,6 +113,8 @@ public partial class AgentPluginsViewModel : ViewModelBase
     public bool CanWork => !_stopped && !IsBusy;
     public bool CanSelectProvider => CanWork;
     public bool CanChange => CanWork && !IsLoadingCatalog && !NeedsRefresh;
+    public bool CanChangeProvider(IAgentPluginService provider) =>
+        CanChange && Providers.Contains(provider) && !GetState(provider).HasError;
     public bool CanRetry => CanWork && !IsLoadingCatalog && (HasError || NeedsRefresh);
     public bool ShowInstallAction => SelectedPlugin is { IsInstalled: false, CanInstall: true };
     public bool ShowUninstallAction => SelectedPlugin is { IsInstalled: true, CanManage: true };
@@ -385,13 +388,22 @@ public partial class AgentPluginsViewModel : ViewModelBase
             foreach (var provider in Providers)
             {
                 if (ReferenceEquals(provider, _copilotApp)) continue;
+                if (!provider.IsAvailable)
+                {
+                    if (reload) ClearProviderState(provider);
+                    continue;
+                }
                 if (!reload && GetState(provider).IsLoaded) continue;
                 SelectedProvider = provider;
-                try { await ReadInstalledCatalogAsync(CancellationToken.None, throwOnError: true); }
+                try { await ReadInstalledCatalogAsync(CancellationToken.None, throwOnError: true, ignoreNotFound: true); }
                 catch (OperationCanceledException)
                 {
                     cancelled = true;
                     return;
+                }
+                catch (AgentPluginToolNotFoundException)
+                {
+                    if (reload) ClearProviderState(provider);
                 }
                 catch (Exception ex)
                 {
@@ -410,6 +422,16 @@ public partial class AgentPluginsViewModel : ViewModelBase
             }
         }
         SetProviderInventoryResult(failures, successMessage);
+    }
+
+    private void ClearProviderState(IAgentPluginService provider)
+    {
+        var state = GetState(provider);
+        state.IsLoaded = false;
+        state.HasError = false;
+        state.Installed = [];
+        state.Marketplaces = [];
+        state.BrowseCatalogs.Clear();
     }
 
     private void SetProviderInventoryResult(IReadOnlyCollection<string> failures, string successMessage)
@@ -443,7 +465,7 @@ public partial class AgentPluginsViewModel : ViewModelBase
         Filter(SelectedPlugin?.Id);
     }
 
-    private async Task ReadInstalledCatalogAsync(CancellationToken token, bool throwOnError = false)
+    private async Task ReadInstalledCatalogAsync(CancellationToken token, bool throwOnError = false, bool ignoreNotFound = false)
     {
         CancellationTokenSource read = BeginCatalogRead(token);
         IAgentPluginService provider = _service;
@@ -476,6 +498,7 @@ public partial class AgentPluginsViewModel : ViewModelBase
                         _state.BrowseCatalogs[group.Key] = group.ToArray();
                 }
                 _state.IsLoaded = true;
+                _state.HasError = false;
             }
             finally { _readingCatalog = false; }
             NeedsRefresh = false;
@@ -488,11 +511,19 @@ public partial class AgentPluginsViewModel : ViewModelBase
                 Status = CoreTools.Translate("Plugin catalog loading cancelled.");
             if (throwOnError) throw;
         }
+        catch (AgentPluginToolNotFoundException ex) when (ignoreNotFound)
+        {
+            Logger.Debug(ex.Message);
+            if (IsCurrentRead(provider, generation))
+                _state.HasError = false;
+            if (throwOnError) throw;
+        }
         catch (Exception ex)
         {
             Logger.Error(ex);
             if (IsCurrentRead(provider, generation))
             {
+                _state.HasError = true;
                 HasError = true;
                 Status = CoreTools.Translate("Could not load installed plugins for {0}: {1}", provider.Name, ex.Message);
                 AccessibilityAnnouncementService.Announce(Status, AutomationLiveSetting.Assertive);

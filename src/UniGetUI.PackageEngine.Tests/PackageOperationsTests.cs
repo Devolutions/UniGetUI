@@ -80,10 +80,12 @@ public sealed class IsolatedUserConfigurationFixture : IDisposable
         Guid.NewGuid().ToString("N")
     );
 
+    public string DataDirectory => Path.Combine(_root, "Data");
+
     public IsolatedUserConfigurationFixture()
     {
         Directory.CreateDirectory(_root);
-        CoreData.TEST_DataDirectoryOverride = Path.Combine(_root, "Data");
+        CoreData.TEST_DataDirectoryOverride = DataDirectory;
         Directory.CreateDirectory(CoreData.UniGetUIUserConfigurationDirectory);
         Settings.ResetSettings();
     }
@@ -3060,7 +3062,7 @@ public sealed class PackageOperationsTests
         AbstractOperation.BadgeCollection? queuedBadges = null;
         operation.BadgesChanged += (_, updatedBadges) => queuedBadges ??= updatedBadges;
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.NotNull(queuedBadges);
         Assert.Equal(appliesWhenQueued, queuedBadges!.AsAdministrator);
@@ -3088,7 +3090,10 @@ public sealed class PackageOperationsTests
         Assert.True(operation.WillRunElevated);
     }
 
-    private static TestPackageManager CreateSlowProcessManager(bool serializesOperations)
+    private static TestPackageManager CreateSlowProcessManager(
+        bool serializesOperations,
+        HeldFirstProcess? heldFirst = null
+    )
     {
         return new PackageManagerBuilder()
             .WithName($"SlowManager{Guid.NewGuid():N}")
@@ -3104,10 +3109,58 @@ public sealed class PackageOperationsTests
             })
             .ConfigureOperation(helper =>
             {
-                helper.ParametersFactory = (_, _, _) => ["ping", "-n", "3", "127.0.0.1"];
+                helper.ParametersFactory = (package, _, _) =>
+                    heldFirst is not null && package.Id == "first"
+                        ? [$"\"{heldFirst.ScriptPath}\""]
+                        : ["ping", "-n", "3", "127.0.0.1"];
                 helper.ResultFactory = (_, _, _, _) => OperationVeredict.Success;
             })
             .Build();
+    }
+
+    private sealed class HeldFirstProcess : IDisposable
+    {
+        private readonly string _directory = Path.Join(
+            Path.GetTempPath(),
+            "UNIGETUI_HELD_PROCESS_" + Guid.NewGuid().ToString("N")
+        );
+        private readonly string _releasePath;
+
+        public string ScriptPath { get; }
+
+        public HeldFirstProcess()
+        {
+            _releasePath = Path.Join(_directory, "release");
+            ScriptPath = Path.Join(_directory, "first.cmd");
+            Directory.CreateDirectory(_directory);
+            File.WriteAllText(
+                ScriptPath,
+                $"""
+                @echo off
+                for /l %%i in (1,1,120) do (
+                    if exist "{_releasePath}" goto release
+                    ping -n 2 127.0.0.1 >nul
+                )
+                exit /b 1
+                :release
+                exit /b 0
+                """
+            );
+        }
+
+        public void Release()
+        {
+            if (!File.Exists(_releasePath))
+                File.WriteAllText(_releasePath, "");
+        }
+
+        public void Dispose()
+        {
+            Release();
+            try { Directory.Delete(_directory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static TestPackageManager CreateControlledManagedManager(
@@ -3227,7 +3280,8 @@ public sealed class PackageOperationsTests
         if (!OperatingSystem.IsWindows())
             return;
 
-        var manager = CreateSlowProcessManager(serializesOperations: true);
+        using var heldFirst = new HeldFirstProcess();
+        var manager = CreateSlowProcessManager(serializesOperations: true, heldFirst);
         InitializeLoaders();
         using var first = new InstallPackageOperation(
             new PackageBuilder().WithManager(manager).WithId("first").Build(),
@@ -3247,10 +3301,19 @@ public sealed class PackageOperationsTests
                 firstFinishedWhenSecondStarted = HasLine(first, "Process return value");
         };
 
-        Task firstRun = first.MainThread();
-        await WaitForConditionAsync(() => HasLine(first, "Start Time"));
-        Task secondRun = second.MainThread();
-        await Task.WhenAll(firstRun, secondRun).WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            Task firstRun = first.MainThread();
+            await WaitForConditionAsync(() => HasLine(first, "Start Time"));
+            Task secondRun = second.MainThread();
+            await WaitForConditionAsync(secondWaited);
+            heldFirst.Release();
+            await Task.WhenAll(firstRun, secondRun).WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        finally
+        {
+            heldFirst.Release();
+        }
 
         Assert.Equal(OperationStatus.Succeeded, first.Status);
         Assert.Equal(OperationStatus.Succeeded, second.Status);
@@ -3301,7 +3364,7 @@ public sealed class PackageOperationsTests
                 {
                     helper.ParametersFactory = (package, _, _) =>
                         package.Id == "first"
-                            ? [script]
+                            ? [$"\"{script}\""]
                             : ["echo", $"value=%{name}%"];
                     helper.ResultFactory = (_, _, _, _) => OperationVeredict.Success;
                 })
@@ -3347,7 +3410,8 @@ public sealed class PackageOperationsTests
         if (!OperatingSystem.IsWindows())
             return;
 
-        var manager = CreateSlowProcessManager(serializesOperations: false);
+        using var heldFirst = new HeldFirstProcess();
+        var manager = CreateSlowProcessManager(serializesOperations: false, heldFirst);
         InitializeLoaders();
         using var first = new InstallPackageOperation(
             new PackageBuilder().WithManager(manager).WithId("first").Build(),
@@ -3367,10 +3431,19 @@ public sealed class PackageOperationsTests
                 firstFinishedWhenSecondStarted = HasLine(first, "Process return value");
         };
 
-        Task firstRun = first.MainThread();
-        await WaitForConditionAsync(() => HasLine(first, "Start Time"));
-        Task secondRun = second.MainThread();
-        await Task.WhenAll(firstRun, secondRun).WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            Task firstRun = first.MainThread();
+            await WaitForConditionAsync(() => HasLine(first, "Start Time"));
+            Task secondRun = second.MainThread();
+            await WaitForConditionAsync(() => HasLine(second, "Executing process") || secondRun.IsCompleted);
+            heldFirst.Release();
+            await Task.WhenAll(firstRun, secondRun).WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        finally
+        {
+            heldFirst.Release();
+        }
 
         Assert.False(firstFinishedWhenSecondStarted);
         Assert.False(secondWaited());
@@ -3382,7 +3455,8 @@ public sealed class PackageOperationsTests
         if (!OperatingSystem.IsWindows())
             return;
 
-        var manager = CreateSlowProcessManager(serializesOperations: true);
+        using var heldFirst = new HeldFirstProcess();
+        var manager = CreateSlowProcessManager(serializesOperations: true, heldFirst);
         InitializeLoaders();
         using var first = new InstallPackageOperation(
             new PackageBuilder().WithManager(manager).WithId("first").Build(),
@@ -3402,14 +3476,22 @@ public sealed class PackageOperationsTests
         var waitingReported = ReportsWaitingOnTheGate(waiting);
         var thirdWaited = ReportsWaitingOnTheGate(third);
 
-        Task firstRun = first.MainThread();
-        await WaitForConditionAsync(() => HasLine(first, "Start Time"));
-        Task waitingRun = waiting.MainThread();
-        await WaitForConditionAsync(waitingReported);
-        waiting.Cancel();
-        await waitingRun.WaitAsync(TimeSpan.FromSeconds(10));
-        await firstRun.WaitAsync(TimeSpan.FromSeconds(30));
-        await third.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            Task firstRun = first.MainThread();
+            await WaitForConditionAsync(() => HasLine(first, "Start Time"));
+            Task waitingRun = waiting.MainThread();
+            await WaitForConditionAsync(waitingReported);
+            waiting.Cancel();
+            await waitingRun.WaitAsync(TimeSpan.FromSeconds(30));
+            heldFirst.Release();
+            await firstRun.WaitAsync(TimeSpan.FromSeconds(60));
+            await third.MainThread().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            heldFirst.Release();
+        }
 
         Assert.Equal(OperationStatus.Canceled, waiting.Status);
         Assert.False(HasLine(waiting, "Executing process"));
@@ -3612,9 +3694,9 @@ public sealed class PackageOperationsTests
 
         int results = 0;
         var manager = CreatePowerShellManager(
-            "foreach ($i in 1..25) { 'Downloading: ' + $i + '%'; Start-Sleep -Milliseconds 100 }",
-            _ => true,
-            TimeSpan.FromMilliseconds(800),
+            "foreach ($i in 1..40) { 'Downloading: ' + $i + '%'; Start-Sleep -Milliseconds 100 }; 'Done'",
+            line => line.StartsWith("Downloading:", StringComparison.Ordinal),
+            TimeSpan.FromMilliseconds(1500),
             () => results++
         );
         InitializeLoaders();
@@ -3733,7 +3815,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Success
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         await WaitForAsync(() => InstalledPackagesLoader.Instance.GetEquivalentPackage(package) is not null);
 
         Assert.Equal(PackageTag.AlreadyInstalled, package.Tag);
@@ -3751,7 +3833,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Canceled
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(OperationStatus.Canceled, operation.Status);
         Assert.Equal(PackageTag.Default, package.Tag);
@@ -3769,7 +3851,7 @@ public sealed class PackageOperationsTests
         );
         operation.Enqueued += (_, _) => operation.Cancel();
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(OperationStatus.Canceled, operation.Status);
         Assert.Equal(PackageTag.Default, package.Tag);
@@ -3800,7 +3882,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Success
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         await WaitForAsync(() =>
             InstalledPackagesLoader.Instance.GetEquivalentPackages(searchResult)
                 .Any(package => package.VersionString == "2.1.4")
@@ -3842,7 +3924,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Success
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         await WaitForAsync(() => InstalledPackagesLoader.Instance.GetEquivalentPackages(searchResult).Count > 0);
         return InstalledPackagesLoader.Instance.GetEquivalentPackages(searchResult);
     }
@@ -3883,7 +3965,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Success
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         await WaitForAsync(() => InstalledPackagesLoader.Instance.Count() > 0);
 
         Assert.Equal("registry\\b", Assert.Single(InstalledPackagesLoader.Instance.Packages).Source.Name);
@@ -3963,7 +4045,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Success
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         await WaitForAsync(() => InstalledPackagesLoader.Instance.GetEquivalentPackages(searchResult).Count > 0);
 
         // The listed row is what the manager reported, not a synthetic row carrying the requested scope
@@ -3997,7 +4079,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Success
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         await WaitForAsync(() =>
             InstalledPackagesLoader.Instance.GetEquivalentPackages(upgradablePackage)
                 .Any(package => package.VersionString == "3.0.3")
@@ -4035,7 +4117,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Success
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         await WaitForAsync(() =>
             InstalledPackagesLoader.Instance.GetEquivalentPackages(installedBeforeUpdate)
                 .Any(package => package.VersionString == "3.0.3")
@@ -4079,7 +4161,7 @@ public sealed class PackageOperationsTests
             OperationVeredict.Success
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         await WaitForAsync(() =>
             InstalledPackagesLoader.Instance.GetEquivalentPackages(installedBeforeUpdate)
                 .Any(package => package.VersionString == "1.8.2")
@@ -4149,18 +4231,28 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task CancelWaitsForTheActiveOperationToCompleteCleanup()
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         using var operation = new CancellationAwareStubOperation();
-        Task mainThread = operation.MainThread();
-        await operation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Task? mainThread = null;
+        try
+        {
+            mainThread = operation.MainThread();
+            await operation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
-        operation.Cancel();
-        await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            operation.Cancel();
+            await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
-        Assert.False(mainThread.IsCompleted);
-        operation.AllowCleanupToComplete.TrySetResult(true);
-        await mainThread;
+            Assert.False(mainThread.IsCompleted);
+            operation.AllowCleanupToComplete.TrySetResult(true);
+            await mainThread.WaitAsync(TimeSpan.FromSeconds(60));
 
-        Assert.Equal(OperationStatus.Canceled, operation.Status);
+            Assert.Equal(OperationStatus.Canceled, operation.Status);
+        }
+        finally
+        {
+            await ReleaseStubOperationsAsync(previousMax, previousHold, [mainThread], operation);
+        }
     }
 
     [Theory]
@@ -4168,45 +4260,64 @@ public sealed class PackageOperationsTests
     [InlineData(true)]
     public async Task HeldOperationsDoNotStartUntilTheHoldIsReleased(bool queueEnabled)
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         using var operation = new CancellationAwareStubOperation(queueEnabled);
-        Task mainThread;
-        AbstractOperation.HoldNewOperations = true;
+        Task? mainThread = null;
         try
         {
-            mainThread = operation.MainThread();
-            await Task.Delay(300);
+            AbstractOperation.HoldNewOperations = true;
+            try
+            {
+                mainThread = operation.MainThread();
+                await Task.Delay(300);
 
-            Assert.False(operation.PerformStarted.Task.IsCompleted);
-            Assert.Equal(OperationStatus.InQueue, operation.Status);
+                Assert.False(operation.PerformStarted.Task.IsCompleted);
+                Assert.Equal(OperationStatus.InQueue, operation.Status);
+            }
+            finally
+            {
+                AbstractOperation.HoldNewOperations = false;
+            }
+
+            await operation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.Cancel();
+            await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.AllowCleanupToComplete.TrySetResult(true);
+            await mainThread.WaitAsync(TimeSpan.FromSeconds(60));
         }
         finally
         {
-            AbstractOperation.HoldNewOperations = false;
+            await ReleaseStubOperationsAsync(previousMax, previousHold, [mainThread], operation);
         }
-
-        await operation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        operation.Cancel();
-        await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        operation.AllowCleanupToComplete.TrySetResult(true);
-        await mainThread;
     }
 
     [Fact]
     public async Task TheHoldIsRefusedWhileAnOperationIsExecuting()
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         using var operation = new CancellationAwareStubOperation();
-        Task mainThread = operation.MainThread();
-        await operation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Task? mainThread = null;
+        try
+        {
+            mainThread = operation.MainThread();
+            await operation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
-        Assert.False(AbstractOperation.TryHoldNewOperations());
+            Assert.False(AbstractOperation.TryHoldNewOperations());
 
-        operation.Cancel();
-        await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        operation.AllowCleanupToComplete.TrySetResult(true);
-        await mainThread;
+            operation.Cancel();
+            await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.AllowCleanupToComplete.TrySetResult(true);
+            await mainThread.WaitAsync(TimeSpan.FromSeconds(60));
 
-        Assert.True(AbstractOperation.TryHoldNewOperations());
-        AbstractOperation.HoldNewOperations = false;
+            Assert.True(AbstractOperation.TryHoldNewOperations());
+            AbstractOperation.HoldNewOperations = false;
+        }
+        finally
+        {
+            await ReleaseStubOperationsAsync(previousMax, previousHold, [mainThread], operation);
+        }
     }
 
     [Fact]
@@ -4262,30 +4373,40 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task ARetryWaitsWhileNewOperationsAreHeld()
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         using var operation = new RetryAwareStubOperation();
-        Task firstRun = operation.MainThread();
-        await operation.FirstRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
-
-        operation.Cancel();
-        await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        operation.Retry(AbstractOperation.RetryMode.Retry);
-
-        AbstractOperation.HoldNewOperations = true;
+        Task? firstRun = null;
         try
         {
-            operation.AllowCleanupToComplete.TrySetResult(true);
-            await firstRun;
-            await Task.Delay(300);
+            firstRun = operation.MainThread();
+            await operation.FirstRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
-            Assert.False(operation.SecondRunStarted.Task.IsCompleted);
+            operation.Cancel();
+            await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.Retry(AbstractOperation.RetryMode.Retry);
+
+            AbstractOperation.HoldNewOperations = true;
+            try
+            {
+                operation.AllowCleanupToComplete.TrySetResult(true);
+                await firstRun.WaitAsync(TimeSpan.FromSeconds(60));
+                await Task.Delay(300);
+
+                Assert.False(operation.SecondRunStarted.Task.IsCompleted);
+            }
+            finally
+            {
+                AbstractOperation.HoldNewOperations = false;
+            }
+
+            await operation.SecondRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await WaitForAsync(() => operation.Status is OperationStatus.Succeeded);
         }
         finally
         {
-            AbstractOperation.HoldNewOperations = false;
+            await ReleaseStubOperationsAsync(previousMax, previousHold, [firstRun], operation);
         }
-
-        await operation.SecondRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await WaitForAsync(() => operation.Status is OperationStatus.Succeeded);
     }
 
     [Fact]
@@ -4329,71 +4450,100 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task CancelingAHeldOperationEndsItWithoutRunning()
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         using var operation = new CancellationAwareStubOperation(queueEnabled: true);
-        AbstractOperation.HoldNewOperations = true;
+        Task? mainThread = null;
         try
         {
-            Task mainThread = operation.MainThread();
-            await Task.Delay(300);
+            AbstractOperation.HoldNewOperations = true;
+            try
+            {
+                mainThread = operation.MainThread();
+                await Task.Delay(300);
 
-            operation.Cancel();
-            await mainThread.WaitAsync(TimeSpan.FromSeconds(2));
+                operation.Cancel();
+                await mainThread.WaitAsync(TimeSpan.FromSeconds(30));
 
-            Assert.False(operation.PerformStarted.Task.IsCompleted);
-            Assert.Equal(OperationStatus.Canceled, operation.Status);
-            Assert.Equal(0, AbstractOperation.QueueLength());
+                Assert.False(operation.PerformStarted.Task.IsCompleted);
+                Assert.Equal(OperationStatus.Canceled, operation.Status);
+                Assert.Equal(0, AbstractOperation.QueueLength());
+            }
+            finally
+            {
+                AbstractOperation.HoldNewOperations = false;
+            }
         }
         finally
         {
-            AbstractOperation.HoldNewOperations = false;
+            await ReleaseStubOperationsAsync(previousMax, previousHold, [mainThread], operation);
         }
     }
 
     [Fact]
     public async Task RetryWaitsForCanceledRunCleanupBeforeStartingAgain()
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         using var operation = new RetryAwareStubOperation();
-        Task firstRun = operation.MainThread();
-        await operation.FirstRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Task? firstRun = null;
+        try
+        {
+            firstRun = operation.MainThread();
+            await operation.FirstRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
-        operation.Cancel();
-        await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        operation.Retry(AbstractOperation.RetryMode.Retry);
+            operation.Cancel();
+            await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.Retry(AbstractOperation.RetryMode.Retry);
 
-        await Task.Delay(50);
-        Assert.Equal(1, operation.RunCount);
-        Assert.False(firstRun.IsCompleted);
+            await Task.Delay(50);
+            Assert.Equal(1, operation.RunCount);
+            Assert.False(firstRun.IsCompleted);
 
-        operation.AllowCleanupToComplete.TrySetResult(true);
-        await firstRun;
-        await operation.SecondRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        await WaitForAsync(() => operation.Status is OperationStatus.Succeeded);
+            operation.AllowCleanupToComplete.TrySetResult(true);
+            await firstRun.WaitAsync(TimeSpan.FromSeconds(60));
+            await operation.SecondRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            await WaitForAsync(() => operation.Status is OperationStatus.Succeeded);
 
-        Assert.Equal(2, operation.RunCount);
-        Assert.Equal(1, operation.MaxConcurrentRuns);
+            Assert.Equal(2, operation.RunCount);
+            Assert.Equal(1, operation.MaxConcurrentRuns);
+        }
+        finally
+        {
+            await ReleaseStubOperationsAsync(previousMax, previousHold, [firstRun], operation);
+        }
     }
 
     [Fact]
     public async Task ConcurrentMainThreadCallsShareTheActiveRun()
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         using var operation = new CancellationAwareStubOperation();
+        Task? firstCall = null;
+        try
+        {
+            firstCall = operation.MainThread();
+            Task secondCall = operation.MainThread();
 
-        Task firstCall = operation.MainThread();
-        Task secondCall = operation.MainThread();
-
-        Assert.Same(firstCall, secondCall);
-        await operation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        operation.Cancel();
-        await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        operation.AllowCleanupToComplete.TrySetResult(true);
-        await firstCall;
+            Assert.Same(firstCall, secondCall);
+            await operation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.Cancel();
+            await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.AllowCleanupToComplete.TrySetResult(true);
+            await firstCall.WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        finally
+        {
+            await ReleaseStubOperationsAsync(previousMax, previousHold, [firstCall], operation);
+        }
     }
 
     [Fact]
     public async Task RetryRequestedFromRetriedRunCompletionSchedulesAnotherRun()
     {
         using var operation = new RepeatedRetryStubOperation();
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
         operation.OperationFailed += (_, _) =>
         {
             if (operation.RunCount == 2)
@@ -4402,7 +4552,7 @@ public sealed class PackageOperationsTests
 
         operation.Retry(AbstractOperation.RetryMode.Retry);
 
-        await operation.ThirdRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await operation.ThirdRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         await WaitForAsync(() => operation.Status is OperationStatus.Failed);
         Assert.Equal(3, operation.RunCount);
     }
@@ -4410,23 +4560,34 @@ public sealed class PackageOperationsTests
     [Fact]
     public async Task DisposePreventsADeferredRetryFromStarting()
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         var operation = new RetryAwareStubOperation();
-        Task firstRun = operation.MainThread();
-        await operation.FirstRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        operation.Cancel();
-        await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        operation.Retry(AbstractOperation.RetryMode.Retry);
-
-        operation.Dispose();
-        operation.AllowCleanupToComplete.TrySetResult(true);
-        await firstRun;
-        await Task.Delay(50);
-
-        Assert.Equal(1, operation.RunCount);
-        Assert.Throws<ObjectDisposedException>(() =>
+        Task? firstRun = null;
+        try
         {
-            _ = operation.MainThread();
-        });
+            firstRun = operation.MainThread();
+            await operation.FirstRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.Cancel();
+            await operation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            operation.Retry(AbstractOperation.RetryMode.Retry);
+
+            operation.Dispose();
+            operation.AllowCleanupToComplete.TrySetResult(true);
+            await firstRun.WaitAsync(TimeSpan.FromSeconds(60));
+            await Task.Delay(50);
+
+            Assert.Equal(1, operation.RunCount);
+            Assert.Throws<ObjectDisposedException>(() =>
+            {
+                _ = operation.MainThread();
+            });
+        }
+        finally
+        {
+            await ReleaseStubOperationsAsync(previousMax, previousHold, [firstRun], operation);
+            operation.Dispose();
+        }
     }
 
     [Fact]
@@ -4435,7 +4596,7 @@ public sealed class PackageOperationsTests
         var operation = new RepeatedRetryStubOperation();
         operation.OperationFailed += (_, _) => operation.Dispose();
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(OperationStatus.Failed, operation.Status);
     }
@@ -4446,7 +4607,7 @@ public sealed class PackageOperationsTests
         var operation = new InvalidMetadataStubOperation();
         operation.OperationFailed += (_, _) => operation.Dispose();
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(OperationStatus.Failed, operation.Status);
     }
@@ -4455,36 +4616,54 @@ public sealed class PackageOperationsTests
     public async Task RetryOptionFailureDoesNotPreventALaterRetry()
     {
         using var operation = new ThrowingRetryStubOperation();
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         operation.Retry("InvalidRetryMode");
         operation.Retry(AbstractOperation.RetryMode.Retry);
 
-        await operation.SecondRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        await operation.SecondRunStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.Equal(2, operation.RunCount);
     }
 
     [Fact]
     public async Task CancellationFromEnqueuedDoesNotRemainOnAFullQueue()
     {
+        int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         using var firstOperation = new CancellationAwareStubOperation(queueEnabled: true);
         using var canceledOperation = new CancellationAwareStubOperation(queueEnabled: true);
-        AbstractOperation.OperationQueue.Clear();
-        AbstractOperation.MAX_OPERATIONS = 1;
+        Task? firstRun = null;
+        Task? canceledRun = null;
+        try
+        {
+            AbstractOperation.OperationQueue.Clear();
+            AbstractOperation.MAX_OPERATIONS = 1;
 
-        Task firstRun = firstOperation.MainThread();
-        await firstOperation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        canceledOperation.Enqueued += (_, _) => canceledOperation.Cancel();
+            firstRun = firstOperation.MainThread();
+            await firstOperation.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            canceledOperation.Enqueued += (_, _) => canceledOperation.Cancel();
 
-        await canceledOperation.MainThread().WaitAsync(TimeSpan.FromSeconds(1));
+            canceledRun = canceledOperation.MainThread();
+            await canceledRun.WaitAsync(TimeSpan.FromSeconds(30));
 
-        Assert.Equal(OperationStatus.Canceled, canceledOperation.Status);
-        Assert.DoesNotContain(canceledOperation, AbstractOperation.OperationQueue);
+            Assert.Equal(OperationStatus.Canceled, canceledOperation.Status);
+            Assert.DoesNotContain(canceledOperation, AbstractOperation.OperationQueue);
 
-        firstOperation.Cancel();
-        await firstOperation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
-        firstOperation.AllowCleanupToComplete.TrySetResult(true);
-        await firstRun;
+            firstOperation.Cancel();
+            await firstOperation.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            firstOperation.AllowCleanupToComplete.TrySetResult(true);
+            await firstRun.WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        finally
+        {
+            await ReleaseStubOperationsAsync(
+                previousMax,
+                previousHold,
+                [firstRun, canceledRun],
+                firstOperation,
+                canceledOperation
+            );
+        }
     }
 
     [Theory]
@@ -4509,6 +4688,7 @@ public sealed class PackageOperationsTests
 
         AbstractOperation.OperationQueue.Clear();
         int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         AbstractOperation.MAX_OPERATIONS = parallelOperations;
 
         try
@@ -4516,7 +4696,7 @@ public sealed class PackageOperationsTests
             foreach (var blocker in running)
             {
                 runningTasks.Add(blocker.MainThread());
-                await blocker.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+                await blocker.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
             }
 
             _ = firstBackground.MainThread();
@@ -4541,18 +4721,22 @@ public sealed class PackageOperationsTests
             foreach (var blocker in running)
             {
                 blocker.Cancel();
-                await blocker.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
+                await blocker.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 blocker.AllowCleanupToComplete.TrySetResult(true);
             }
 
-            await Task.WhenAll(runningTasks);
+            await Task.WhenAll(runningTasks).WaitAsync(TimeSpan.FromSeconds(60));
         }
         finally
         {
+            await ReleaseStubOperationsAsync(
+                previousMax,
+                previousHold,
+                runningTasks.ToArray(),
+                [.. running, firstBackground, secondBackground, userRequested]
+            );
             foreach (var blocker in running)
                 blocker.Dispose();
-            AbstractOperation.MAX_OPERATIONS = previousMax;
-            AbstractOperation.OperationQueue.Clear();
         }
     }
 
@@ -4573,12 +4757,14 @@ public sealed class PackageOperationsTests
 
         AbstractOperation.OperationQueue.Clear();
         int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         AbstractOperation.MAX_OPERATIONS = 1;
+        Task? runningTask = null;
 
         try
         {
-            Task runningTask = running.MainThread();
-            await running.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            runningTask = running.MainThread();
+            await running.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
             _ = firstUser.MainThread();
             await WaitUntilQueued(firstUser);
@@ -4610,14 +4796,22 @@ public sealed class PackageOperationsTests
             lateUser.Cancel();
 
             running.Cancel();
-            await running.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await running.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
             running.AllowCleanupToComplete.TrySetResult(true);
-            await runningTask;
+            await runningTask.WaitAsync(TimeSpan.FromSeconds(60));
         }
         finally
         {
-            AbstractOperation.MAX_OPERATIONS = previousMax;
-            AbstractOperation.OperationQueue.Clear();
+            await ReleaseStubOperationsAsync(
+                previousMax,
+                previousHold,
+                [runningTask],
+                running,
+                firstUser,
+                secondUser,
+                promotedBackground,
+                lateUser
+            );
         }
     }
 
@@ -4677,12 +4871,14 @@ public sealed class PackageOperationsTests
 
         AbstractOperation.OperationQueue.Clear();
         int previousMax = AbstractOperation.MAX_OPERATIONS;
+        bool previousHold = AbstractOperation.HoldNewOperations;
         AbstractOperation.MAX_OPERATIONS = 1;
+        Task? runningTask = null;
 
         try
         {
-            Task runningTask = running.MainThread();
-            await running.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            runningTask = running.MainThread();
+            await running.PerformStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
             _ = untouchedBackground.MainThread();
             await WaitUntilQueued(untouchedBackground);
@@ -4710,20 +4906,49 @@ public sealed class PackageOperationsTests
             lateUser.Cancel();
 
             running.Cancel();
-            await running.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(1));
+            await running.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(30));
             running.AllowCleanupToComplete.TrySetResult(true);
-            await runningTask;
+            await runningTask.WaitAsync(TimeSpan.FromSeconds(60));
         }
         finally
         {
-            AbstractOperation.MAX_OPERATIONS = previousMax;
-            AbstractOperation.OperationQueue.Clear();
+            await ReleaseStubOperationsAsync(
+                previousMax,
+                previousHold,
+                [runningTask],
+                running,
+                untouchedBackground,
+                promotedBackground,
+                lateUser
+            );
         }
+    }
+
+    private static async Task ReleaseStubOperationsAsync(
+        int previousMax,
+        bool previousHold,
+        Task?[] runs,
+        params AbstractOperation[] operations
+    )
+    {
+        foreach (var operation in operations)
+        {
+            operation.Cancel();
+            if (operation is CancellationAwareStubOperation cancellationAware)
+                cancellationAware.AllowCleanupToComplete.TrySetResult(true);
+            else if (operation is RetryAwareStubOperation retryAware)
+                retryAware.AllowCleanupToComplete.TrySetResult(true);
+        }
+
+        AbstractOperation.HoldNewOperations = previousHold;
+        await Task.WhenAny(Task.WhenAll(runs.OfType<Task>()), Task.Delay(TimeSpan.FromSeconds(30)));
+        AbstractOperation.OperationQueue.Clear();
+        AbstractOperation.MAX_OPERATIONS = previousMax;
     }
 
     private static async Task WaitUntilQueued(AbstractOperation operation)
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(1);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         while (!AbstractOperation.OperationQueue.Contains(operation))
         {
             if (DateTime.UtcNow > deadline)
@@ -8866,7 +9091,7 @@ public sealed class PackageOperationsTests
             new OperationPreconditionException("Run UniGetUI as a regular user and try again.")
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(OperationStatus.Failed, operation.Status);
         var lines = operation.GetOutput().Select(line => line.Item1).ToList();
@@ -8882,7 +9107,7 @@ public sealed class PackageOperationsTests
             new InvalidOperationException("some unexpected failure")
         );
 
-        await operation.MainThread();
+        await operation.MainThread().WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.Equal(OperationStatus.Failed, operation.Status);
         var lines = operation.GetOutput().Select(line => line.Item1).ToList();

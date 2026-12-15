@@ -16,6 +16,7 @@ public sealed class ClaudePluginService : IAgentPluginService
     public bool SupportsUpdate => true;
     public bool SupportsToggle => true;
     public bool SupportsScopedBrowse => true;
+    public bool IsAvailable => _runner.IsAvailable;
     // Claude has no per-marketplace listing, so marketplaces browsed together share one --available read.
     private static readonly TimeSpan AvailableCatalogLifetime = TimeSpan.FromSeconds(30);
     private readonly IAgentPluginRunner _runner;

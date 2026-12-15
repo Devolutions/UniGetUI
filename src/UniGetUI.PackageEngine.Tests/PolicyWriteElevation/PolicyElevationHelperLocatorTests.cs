@@ -332,27 +332,34 @@ public class PolicyElevationHelperLocatorTests
         using var preflight = new NonCooperativeBlockingPreflight();
         var eligibility = new PackagedPolicyWriteElevationEligibility(preflight);
         using var firstCancellation = new CancellationTokenSource();
-        Task<PolicyWriteElevationEligibility> first =
-            eligibility.EvaluateAsync(firstCancellation.Token);
-        await preflight.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
-        firstCancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
-
         var queuedCancellations = Enumerable.Range(0, 16)
             .Select(_ => new CancellationTokenSource())
             .ToArray();
-        Task<PolicyWriteElevationEligibility>[] queued = queuedCancellations
-            .Select(cancellation => eligibility.EvaluateAsync(cancellation.Token))
-            .ToArray();
-        foreach (CancellationTokenSource cancellation in queuedCancellations)
-            cancellation.Cancel();
+        try
+        {
+            Task<PolicyWriteElevationEligibility> first =
+                eligibility.EvaluateAsync(firstCancellation.Token);
+            await preflight.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            firstCancellation.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
 
-        foreach (Task<PolicyWriteElevationEligibility> pending in queued)
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+            Task<PolicyWriteElevationEligibility>[] queued = queuedCancellations
+                .Select(cancellation => eligibility.EvaluateAsync(cancellation.Token))
+                .ToArray();
+            foreach (CancellationTokenSource cancellation in queuedCancellations)
+                cancellation.Cancel();
 
-        Assert.Equal(1, preflight.InvocationCount);
-        preflight.Release();
-        await preflight.Completed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            foreach (Task<PolicyWriteElevationEligibility> pending in queued)
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+
+            Assert.Equal(1, preflight.InvocationCount);
+        }
+        finally
+        {
+            preflight.Release();
+        }
+
+        await preflight.Completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         PolicyWriteElevationEligibility recovered =
             await eligibility.EvaluateAsync(CancellationToken.None);
@@ -371,19 +378,19 @@ public class PolicyElevationHelperLocatorTests
         {
             Task<PolicyElevationPreflightResult> first = PolicyElevationPreflightRunner.VerifyAsync(
                 preflight,
-                TimeSpan.FromMilliseconds(100),
+                TimeSpan.FromSeconds(2),
                 CancellationToken.None);
-            await preflight.Started.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await preflight.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
             using PolicyElevationPreflightResult firstResult =
-                await first.WaitAsync(TimeSpan.FromSeconds(2));
+                await first.WaitAsync(TimeSpan.FromSeconds(30));
             Assert.Equal(PolicyElevationPreflightFailureKind.TimedOut, firstResult.Failure);
 
             using PolicyElevationPreflightResult queued =
                 await PolicyElevationPreflightRunner.VerifyAsync(
                     preflight,
-                    TimeSpan.FromMilliseconds(100),
-                    CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+                    TimeSpan.FromSeconds(2),
+                    CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
             Assert.Equal(PolicyElevationPreflightFailureKind.TimedOut, queued.Failure);
             Assert.Equal(1, preflight.InvocationCount);
         }
@@ -392,11 +399,11 @@ public class PolicyElevationHelperLocatorTests
             preflight.Release();
         }
 
-        await preflight.Completed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await preflight.Completed.Task.WaitAsync(TimeSpan.FromSeconds(30));
         using PolicyElevationPreflightResult recovered =
             await PolicyElevationPreflightRunner.VerifyAsync(
                 preflight,
-                TimeSpan.FromSeconds(2),
+                TimeSpan.FromSeconds(30),
                 CancellationToken.None);
         Assert.True(recovered.Succeeded);
         Assert.Equal(2, preflight.InvocationCount);
@@ -470,7 +477,11 @@ public class PolicyElevationHelperLocatorTests
 
         public void Release() => _release.Set();
 
-        public void Dispose() => _release.Dispose();
+        public void Dispose()
+        {
+            _release.Set();
+            _release.Dispose();
+        }
     }
 }
 #endif

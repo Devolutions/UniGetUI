@@ -35,4 +35,9 @@
     <ItemGroup>
         <Compile Include="..\SharedAssemblyInfo.cs" Link="SharedAssemblyInfo.cs" />
     </ItemGroup>
+
+    <ItemGroup>
+        <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="..\..\WebBasedData\screenshot-database-v2.json" Link="TestData\screenshot-database-v2.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
 </Project>

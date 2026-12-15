@@ -2971,9 +2971,9 @@ public sealed class PackageOperationsTests
 
         int results = 0;
         var manager = CreatePowerShellManager(
-            "foreach ($i in 1..25) { 'Downloading: ' + $i + '%'; Start-Sleep -Milliseconds 100 }",
-            _ => true,
-            TimeSpan.FromMilliseconds(800),
+            "foreach ($i in 1..40) { 'Downloading: ' + $i + '%'; Start-Sleep -Milliseconds 100 }; 'Done'",
+            line => line.StartsWith("Downloading:", StringComparison.Ordinal),
+            TimeSpan.FromMilliseconds(1500),
             () => results++
         );
         InitializeLoaders();

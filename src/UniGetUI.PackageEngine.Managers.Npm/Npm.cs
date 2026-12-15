@@ -109,6 +109,12 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
             return ParseSearchOutput(strContents, DefaultSource, this);
         }
 
+        // npm's configuration (npm_config_global, an npmrc) can turn global mode on: a local listing
+        // says so, or it would list global packages as the local project's, and operations on those
+        // rows, which pass --no-global, would act on the local project instead.
+        internal static string ListingArguments(string command, string? scope) =>
+            $" {command} {(scope == PackageScope.Global ? "--global" : "--no-global")}";
+
         protected override IReadOnlyList<Package> GetAvailableUpdates_UnSafe()
         {
             List<Package> Packages = [];
@@ -125,10 +131,7 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                     StartInfo = new ProcessStartInfo
                     {
                         FileName = Status.ExecutablePath,
-                        Arguments =
-                            Status.ExecutableCallArgs
-                            + " outdated --json"
-                            + (options.Scope == PackageScope.Global ? " --global" : ""),
+                        Arguments = Status.ExecutableCallArgs + ListingArguments("outdated --json", options.Scope),
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
                         RedirectStandardInput = true,
@@ -237,10 +240,7 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                     StartInfo = new ProcessStartInfo
                     {
                         FileName = Status.ExecutablePath,
-                        Arguments =
-                            Status.ExecutableCallArgs
-                            + " list --json --long"
-                            + (options.Scope == PackageScope.Global ? " --global" : ""),
+                        Arguments = Status.ExecutableCallArgs + ListingArguments("list --json --long", options.Scope),
                         RedirectStandardOutput = true,
                         RedirectStandardError = true,
                         RedirectStandardInput = true,

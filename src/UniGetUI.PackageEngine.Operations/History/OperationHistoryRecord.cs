@@ -134,7 +134,8 @@ public sealed class OperationHistoryRecord
                     record.ElevationPromptDismissed = pop.ElevationPromptDismissed ? true : null;
                     record.CompletedInProcess = pop.CompletedInProcess ? true : null;
                     record.RequiresReinstallToUpdate = pop.Package.RequiresReinstallToUpdate ? true : null;
-                    record.PackageScope = pop.Package.OverridenOptions.Scope;
+                    // The scope the command acted on, which the options may choose over the package's.
+                    record.PackageScope = pop.Package.Manager.OperationHelper.OperatedScope(pop.Package, pop.Options, pop.Role);
                     break;
                 case DownloadOperation dop:
                     record.PackageId = dop.Package.Id;

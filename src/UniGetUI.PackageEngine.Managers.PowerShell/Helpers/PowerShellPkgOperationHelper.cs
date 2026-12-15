@@ -12,17 +12,38 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
 {
     internal const string ErrorVariableName = "UniGetUIOperationError";
 
-    /// <summary>The version an uninstall removes, or null when the listed one is not a version.</summary>
     // A version selector in the uninstall's custom arguments is the user's choice, and
     // Uninstall-Module refuses -RequiredVersion beside it.
-    private static readonly string[] VersionSelectors = ["-AllVersions", "-RequiredVersion", "-MinimumVersion", "-MaximumVersion"];
+    private static readonly string[] VersionSelectors = ["AllVersions", "RequiredVersion", "MinimumVersion", "MaximumVersion"];
 
+    /// <summary>The version an uninstall removes, or null when the listed one is not a module version.</summary>
     private static string? UninstalledVersion(IPackage package, InstallOptions options) =>
-        CoreTools.IsValidPackageVersion(package.VersionString)
-        && !options.CustomParameters_Uninstall.Any(parameter =>
-            VersionSelectors.Contains(parameter.Split(':')[0].Trim(), StringComparer.OrdinalIgnoreCase))
+        IsModuleVersion(package)
+        && !options.CustomParameters_Uninstall.Any(argument => VersionSelectors.Any(selector => Abbreviates(argument, selector)))
             ? package.VersionString
             : null;
+
+    // A module version is a System.Version, with a pre-release label after a dash; a listed
+    // placeholder such as "Unknown" passes the character check but is not one.
+    private static bool IsModuleVersion(IPackage package)
+    {
+        if (!package.HasConcreteVersion || !CoreTools.IsValidPackageVersion(package.VersionString))
+            return false;
+        string[] parts = package.VersionString.Split('-', 2);
+        return Version.TryParse(parts[0], out _)
+            && (parts.Length is 1 || (parts[1].Length > 0 && parts[1].All(char.IsAsciiLetterOrDigit)));
+    }
+
+    // PowerShell binds an argument to any parameter whose name it starts, so -AllV and
+    // -RequiredV:1.0.0 select a version as the full names do.
+    private static bool Abbreviates(string argument, string parameter, int shortest = 1)
+    {
+        string trimmed = argument.Trim();
+        if (!trimmed.StartsWith('-'))
+            return false;
+        string name = trimmed[1..].Split(':')[0].Trim();
+        return name.Length >= shortest && parameter.StartsWith(name, StringComparison.OrdinalIgnoreCase);
+    }
 
     public PowerShellPkgOperationHelper(PowerShell manager)
         : base(manager) { }
@@ -76,6 +97,13 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
             AddedArguments = package.OverridenOptions.PowerShell_AllowClobber ? ["-AllowClobber"] : [],
         };
     }
+
+    // Install-Module passes the scope the options choose before the detected one; Update-Module
+    // and Uninstall-Module pass none and act on the copy where it is.
+    public override string? OperatedScope(IPackage package, InstallOptions options, OperationType operation) =>
+        DescribeLocalCommand(package, options, operation) is { PassesNoScope: false, Scope: { } scope }
+            ? scope
+            : package.OverridenOptions.Scope;
 
     protected override IReadOnlyList<string> _getOperationParameters(
         IPackage package,
@@ -142,8 +170,10 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
         if (operation is OperationType.Uninstall && UninstalledVersion(package, options) is { } version)
         {
             parameters.AddRange(["-RequiredVersion", version]);
-            // Uninstall-Module refuses a pre-release -RequiredVersion without it.
-            if (version.Contains('-'))
+            // Uninstall-Module refuses a pre-release -RequiredVersion without it, and refuses it
+            // twice: "-Allo" is the shortest name only it starts.
+            if (version.Contains('-')
+                && !options.CustomParameters_Uninstall.Any(argument => Abbreviates(argument, "AllowPrerelease", shortest: 4)))
                 parameters.Add("-AllowPrerelease");
         }
 

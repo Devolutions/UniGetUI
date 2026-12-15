@@ -246,9 +246,9 @@ internal sealed partial class DotNetSourceHelper : ReadOnlySourceHelper
             {
                 p.Kill(entireProcessTree: true);
             }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException or AggregateException)
             {
-                // It has exited already.
+                // It has exited already, or a descendant cannot be stopped: the listing still ends as cancelled.
             }
         });
 

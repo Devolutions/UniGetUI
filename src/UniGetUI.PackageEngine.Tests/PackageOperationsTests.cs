@@ -3189,7 +3189,8 @@ public sealed class PackageOperationsTests
         Func<IPackage, LocalCommandShape?>? describe = null,
         Func<IPackage, OperationType, LocalCommandShape?>? describeFor = null,
         Action<IPackage, InstallOptions>? onParametersWithOptions = null,
-        Func<IPackage, bool?>? startsElevated = null
+        Func<IPackage, bool?>? startsElevated = null,
+        Func<IPackage, bool>? fallsBack = null
     ) : BasePkgOperationHelper(manager), IManagedPackageOperationHelper
     {
         public bool? StartsElevated(IPackage package, InstallOptions options, OperationType operation) =>
@@ -3209,6 +3210,9 @@ public sealed class PackageOperationsTests
             CancellationToken cancellationToken
         )
         {
+            // Leaves the operation to the process command, as Cargo does for a source build.
+            if (fallsBack?.Invoke(package) is true)
+                return null;
             await perform(package, cancellationToken);
             return veredict?.Invoke(package) ?? OperationVeredict.Success;
         }
@@ -5102,7 +5106,9 @@ public sealed class PackageOperationsTests
         int attempts = 1,
         Func<IPackage, LocalCommandShape?>? describe = null,
         Func<UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities, UniGetUI.PackageEngine.ManagerClasses.Manager.ManagerCapabilities>? capabilities = null,
-        Func<TestPackageManager, IReadOnlyList<IManagerSource>>? sources = null)
+        Func<TestPackageManager, IReadOnlyList<IManagerSource>>? sources = null,
+        Func<bool>? elevationAvailability = null,
+        Func<IPackage, bool>? fallsBack = null)
     {
         bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
         bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
@@ -5117,7 +5123,7 @@ public sealed class PackageOperationsTests
                 {
                     ranLocally = true;
                     return Task.CompletedTask;
-                }, onParameters, localVeredict, describe));
+                }, onParameters, localVeredict, describe, fallsBack: fallsBack));
             })
             .ConfigureCapabilities(capabilities ?? (c => c))
             .WithSources(sources ?? (m => [m.DefaultSource]))
@@ -5128,7 +5134,7 @@ public sealed class PackageOperationsTests
         PackageOperation.BrokerUnavailable += onBrokerUnavailable;
         PackageOperation.BrokerTransportFactory = () => transport;
         PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
-        PackageOperation.LocalElevationAvailability = () => userCanApproveElevation;
+        PackageOperation.LocalElevationAvailability = elevationAvailability ?? (() => userCanApproveElevation);
         Settings.Set(Settings.K.UseAgentBroker, true);
         Settings.Set(Settings.K.ProhibitElevation, prohibitElevation);
         try
@@ -5460,6 +5466,116 @@ public sealed class PackageOperationsTests
         Assert.False(result.RanLocally);
         // The command that differed from what was asked about was only compared, never kept.
         Assert.Equal(0, committedBuilds);
+    }
+
+    [Fact]
+    public async Task OverridesChangedRightAfterTheProbeAreNotTakenForWhatThePolicyAllowed()
+    {
+        // Another operation switches the package to its installed entry's identifier between the
+        // probe of the attempt and its policy check, which finds the probe's request already
+        // allowed: the command prepared next selects something else, so it is asked about too.
+        IPackage? seen = null;
+        bool changed = false;
+        int availabilityAsked = 0;
+        bool askedAfterChange = false;
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request =>
+            {
+                if (changed)
+                {
+                    askedAfterChange = true;
+                    return RuleDenial("no-local-identifier");
+                }
+                return DefaultDenial();
+            },
+        };
+
+        PackageOperation.ProcessElevationForTests = () => false;
+        LocalFallbackRunResult result;
+        try
+        {
+            result = await RunBrokeredOperationAllowingLocalFallback(
+                transport,
+                userCanApproveElevation: true,
+                elevated: true,
+                describe: package =>
+                {
+                    seen = package;
+                    return new LocalCommandShape
+                    {
+                        PackageId = package.OverridenOptions.WinGet_UseLocalIdentifier ? "Local.Contoso.Test" : null,
+                    };
+                },
+                // Asked when the route is decided, then between the attempt's probe and its policy check.
+                elevationAvailability: () =>
+                {
+                    availabilityAsked++;
+                    if (availabilityAsked == 2 && seen is not null && OperationRoute.ThroughAgent is false)
+                    {
+                        seen.OverridenOptions.WinGet_UseLocalIdentifier = true;
+                        changed = true;
+                    }
+                    return true;
+                });
+        }
+        finally
+        {
+            PackageOperation.ProcessElevationForTests = null;
+        }
+
+        Assert.True(changed);
+        Assert.True(askedAfterChange);
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
+    }
+
+    [Fact]
+    public async Task AManagedInstallerFallingBackToItsCommandIsPreparedAsThePolicyWasAsked()
+    {
+        // The managed installer leaves the operation to its process command, and another
+        // operation on the package switches it to its installed entry's identifier while the
+        // policy is asked about that command: what would run is asked about too, and refused.
+        IPackage? seen = null;
+        int phase = 0;
+        bool fellBack = false;
+        bool changed = false;
+        bool askedAfterChange = false;
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request =>
+            {
+                if (changed)
+                {
+                    askedAfterChange = true;
+                    return RuleDenial("no-local-identifier");
+                }
+                phase++;
+                if (fellBack && OperationRoute.ThroughAgent is false && seen is not null)
+                {
+                    seen.OverridenOptions.WinGet_UseLocalIdentifier = true;
+                    changed = true;
+                }
+                return DefaultDenial();
+            },
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            onParameters: package => seen = package,
+            // Each check differs from the last, so the fallback's own check asks the policy.
+            describe: package => new LocalCommandShape
+            {
+                Version = $"1.0.{phase}",
+                PackageId = package.OverridenOptions.WinGet_UseLocalIdentifier ? "Local.Contoso.Test" : null,
+            },
+            fallsBack: _ => fellBack = true);
+
+        Assert.True(changed);
+        Assert.True(askedAfterChange);
+        Assert.Equal(OperationVeredict.Failure, result.Veredict);
+        Assert.False(result.RanLocally);
     }
 
     [Fact]
@@ -7759,6 +7875,63 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnUpdateBuiltForTheLocalRouteLeavesItsActionsToTheAgent(bool delegatedSince)
+    {
+        // The Agent's request carries the kill actions and pre/post commands, so that its policy
+        // is asked before any of them runs: run here too, they would run before a denial, and
+        // twice when it allows the update. A prerequisite still runs.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        var transport = new ScriptedBrokerTransport();
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, false);
+        try
+        {
+            using var prerequisite = new PrePostOperation("echo prerequisite");
+            using var operation = new BrokerProbingUpdatePackageOperation(
+                package,
+                new InstallOptions
+                {
+                    KillBeforeOperation = ["contoso.exe"],
+                    PreUpdateCommand = "echo before",
+                    PostUpdateCommand = "echo after",
+                },
+                prerequisite);
+            var pre = GetInnerOperations(operation, "PreOperations");
+            var kill = Assert.Single(pre, inner => inner.Operation is KillProcessOperation);
+            var command = Assert.Single(pre, inner => inner.Operation is PrePostOperation && !ReferenceEquals(inner.Operation, prerequisite));
+            var required = Assert.Single(pre, inner => ReferenceEquals(inner.Operation, prerequisite));
+            var post = Assert.Single(GetInnerOperations(operation, "PostOperations"), inner => inner.Operation is PrePostOperation);
+
+            Settings.Set(Settings.K.UseAgentBroker, delegatedSince);
+            await operation.InvokeRefusalBeforeStartForTests();
+
+            Assert.Equal(!delegatedSince, operation.RunsFixedPreOperationForTests(kill));
+            Assert.Equal(!delegatedSince, operation.RunsFixedPreOperationForTests(command));
+            Assert.Equal(!delegatedSince, operation.RunsFixedPostOperationForTests(post));
+            Assert.True(operation.RunsFixedPreOperationForTests(required));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
     [Fact]
     public async Task BrokerWithoutAValidPolicyRunsLocallyForAUserWhoCanApproveElevation()
     {
@@ -8595,13 +8768,16 @@ public sealed class PackageOperationsTests
         public IReadOnlyList<InnerOperation> RunPostOperationsForTests() => GetRunPostOperations();
     }
 
-    private sealed class BrokerProbingUpdatePackageOperation(IPackage package, InstallOptions options)
-        : UpdatePackageOperation(package, options, IgnoreParallelInstalls: true)
+    private sealed class BrokerProbingUpdatePackageOperation(IPackage package, InstallOptions options, AbstractOperation? req = null)
+        : UpdatePackageOperation(package, options, IgnoreParallelInstalls: true, req)
     {
         public Task<string?> InvokeRefusalBeforeStartForTests() => RefusalBeforeStartAsync();
 
         public bool RunsFixedPostOperationForTests(InnerOperation postOperation) =>
             RunsFixedPostOperation(postOperation);
+
+        public bool RunsFixedPreOperationForTests(InnerOperation preOperation) =>
+            RunsFixedPreOperation(preOperation);
 
         public void ApplyRetryActionForTests(string retryMode) => ApplyRetryAction(retryMode);
 

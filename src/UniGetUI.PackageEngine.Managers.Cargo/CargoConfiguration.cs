@@ -99,7 +99,7 @@ internal static class CargoConfiguration
     private static bool TargetSetsMeaningfulKeys(TomlTable? target)
     {
         if (target is null) return false;
-        foreach ((string key, object? value) in target)
+        foreach ((_, object? value) in target)
         {
             // [target.<triple>] and [target.'cfg(...)'] hold per-target settings:
             // only the ones outside the ignored set change the binary.

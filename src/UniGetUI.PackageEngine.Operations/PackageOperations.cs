@@ -2872,10 +2872,6 @@ namespace UniGetUI.PackageEngine.Operations
         }
 
         /// <summary>
-        /// Whether the Agent advertises updates for the package's manager. Asked of its
-        /// capabilities, which it answers with or without a policy.
-        /// </summary>
-        /// <summary>
         /// Whether the Agent's capabilities cover this package's next update as it would send it
         /// (<see cref="BrokerRequestBuilder.CapabilitiesAccept"/>): its scope and architecture
         /// included, which the Agent checks before any policy. False when that request cannot be built.

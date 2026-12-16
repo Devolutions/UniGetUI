@@ -239,6 +239,38 @@ public sealed class OperationHistoryPackageDetailsTests : IDisposable
         Assert.False(PassesGlobal(operation));
     }
 
+    [Theory]
+    [InlineData("npm", "typescript", "5.4.0")]
+    [InlineData("bun", "typescript", "5.4.0")]
+    [InlineData("cargo", "ripgrep", "14.1.0")]
+    public void InstallingFromTheDetailsPackageRequestsTheCurrentRelease(string managerId, string id, string version)
+    {
+        var manager = PEInterface.Managers.Single(m => m.Id == managerId);
+        var record = Record("uninstall-package", managerId, manager.DefaultSource.Name, id, id, before: version);
+
+        var package = OperationHistoryActionService.BuildDetailsPackage(record);
+
+        Assert.NotNull(package);
+        Assert.False(package.HasConcreteVersion);
+        Assert.Equal(version, package.VersionString);
+        var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Install);
+        Assert.DoesNotContain(parameters, parameter => parameter.Contains(version, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ReplayingAnInstallKeepsItsRecordedVersion()
+    {
+        var npm = PEInterface.Managers.Single(m => m.Id == "npm");
+        var record = Record("install-package", "npm", npm.DefaultSource.Name, "typescript", "TypeScript", after: "5.4.0");
+
+        var operation = OperationHistoryActionService.BuildSameKindOperation(record, npm, npm.DefaultSource, new InstallOptions());
+
+        Assert.True(operation!.Package.HasConcreteVersion);
+        Assert.Contains(
+            npm.OperationHelper.GetParameters(operation.Package, operation.Options, OperationType.Install),
+            parameter => parameter.Contains("5.4.0", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void TheDetailsPackageCarriesTheRecordedScope()
     {

@@ -63,7 +63,8 @@ internal static class OperationHistoryActionService
         if (manager is null || source is null || source.IsVirtualManager)
             return null;
 
-        return NewPackage(record, InstalledVersion(record), source, manager);
+        return new CurrentReleasePackage(
+            DisplayName(record), record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record));
     }
 
     internal static TEL_InstallReferral DetailsReferral(OperationHistoryRecord record)
@@ -239,6 +240,18 @@ internal static class OperationHistoryActionService
 
     private static OverridenInstallationOptions? RecordedScope(OperationHistoryRecord record)
         => string.IsNullOrEmpty(record.PackageScope) ? null : new(record.PackageScope);
+
+    private sealed class CurrentReleasePackage(
+        string name,
+        string id,
+        string version,
+        IManagerSource source,
+        IPackageManager manager,
+        OverridenInstallationOptions? options)
+        : Package(name, id, version, source, manager, options)
+    {
+        public override bool HasConcreteVersion => false;
+    }
 
     private static void Launch(AbstractOperation? op)
     {

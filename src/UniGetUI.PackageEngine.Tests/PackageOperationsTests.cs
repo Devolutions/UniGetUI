@@ -653,6 +653,8 @@ public sealed class PackageOperationsTests
         Assert.True(AbstractProcessOperation.IsElevatorLine("sudo: a password is required"));
         Assert.True(AbstractProcessOperation.IsElevatorLine("[sudo] password for user: "));
         Assert.True(AbstractProcessOperation.IsElevatorLine("Error executing command as another user: Request dismissed"));
+        Assert.True(AbstractProcessOperation.IsElevatorLine("This incident has been reported."));
+        Assert.False(AbstractProcessOperation.IsElevatorLine("This incident has been reported. Details follow"));
         Assert.False(AbstractProcessOperation.IsElevatorLine("Reading package lists..."));
     }
 

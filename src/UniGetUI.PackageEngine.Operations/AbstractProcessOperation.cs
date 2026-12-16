@@ -451,14 +451,18 @@ public abstract class AbstractProcessOperation : AbstractOperation
 
     private static bool IsSudoLine(string line) => line.StartsWith("sudo: ", StringComparison.Ordinal);
 
+    // The notice pkexec prints after refusing a request it was not authorized to run.
+    private const string PkexecIncidentNotice = "This incident has been reported.";
+
     /// <summary>
     /// A line the elevator prints itself, rather than its command: sudo's messages and password
-    /// prompt, and pkexec's errors.
+    /// prompt, and pkexec's errors and the notice that follows its refusal.
     /// </summary>
     internal static bool IsElevatorLine(string line) =>
         IsSudoLine(line)
         || line.StartsWith("[sudo] ", StringComparison.Ordinal)
-        || PkexecRefusalPrefixes.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal));
+        || PkexecRefusalPrefixes.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal))
+        || line.Trim() == PkexecIncidentNotice;
 
     /// <summary>
     /// A run canceled after its command printed something of its own keeps the exit code its

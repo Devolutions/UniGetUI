@@ -566,7 +566,7 @@ a manager the Agent supports, that command is built for the badge even when the 
 not asked about it (delegation off). The
 history says an operation ran with administrator privileges only when it did run here: a process
 reported an exit code (a canceled one only once its command printed a line of its own, not
-the elevator's), or the manager's own installer code ran it (`CompletedInProcess`: it
+the elevator's, pkexec's notice that the incident was reported included), or the manager's own installer code ran it (`CompletedInProcess`: it
 succeeded, or started its installer, even one that then failed), reporting through
 `ManagedRunElevation` whether it started anything elevated (an MSI through
 `runas`, or an Inno or Burn installer whose per-machine entry it changed, wrote again or registered

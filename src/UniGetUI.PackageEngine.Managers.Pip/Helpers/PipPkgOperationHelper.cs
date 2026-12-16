@@ -58,6 +58,14 @@ internal sealed class PipPkgOperationHelper : BasePkgOperationHelper
         if (package.OverridenOptions.Pip_BreakSystemPackages)
             parameters.Add("--break-system-packages");
 
+        // #5935 — the recovery pip itself hints at for a corrupted install: a
+        // dist-info without a RECORD file makes every uninstall (and hence every
+        // update) fail with uninstall-no-record-file until --ignore-installed
+        // reinstalls the package over the broken record. `pip uninstall` has no
+        // such flag, so it is only ever added to install/update operations.
+        if (operation is not OperationType.Uninstall && package.OverridenOptions.Pip_IgnoreInstalled)
+            parameters.Add("--ignore-installed");
+
         parameters.Add(Pip.GetProxyArgument());
 
         parameters.AddRange(
@@ -112,6 +120,22 @@ internal sealed class PipPkgOperationHelper : BasePkgOperationHelper
         )
         {
             package.OverridenOptions.Scope = PackageScope.User;
+            return OperationVeredict.AutoRetry;
+        }
+
+        // #5935 — two pip processes racing on the same package (possible before
+        // #5489 made pip operations sequential) can leave a `*.dist-info` folder
+        // without a RECORD file. Every later update then aborts while pip tries
+        // to uninstall that broken record. Retry once with --ignore-installed,
+        // the recovery pip prints in its own hint for this failure; if the flag
+        // is already set the failure is something else and must surface.
+        if (
+            operation is not OperationType.Uninstall
+            && !package.OverridenOptions.Pip_IgnoreInstalled
+            && output_string.Contains("no RECORD file was found", StringComparison.OrdinalIgnoreCase)
+        )
+        {
+            package.OverridenOptions.Pip_IgnoreInstalled = true;
             return OperationVeredict.AutoRetry;
         }
 

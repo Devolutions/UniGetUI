@@ -1531,6 +1531,68 @@ public sealed class PipManagerTests : IDisposable
         Assert.Equal(OperationVeredict.Failure, failureResult);
     }
 
+    [Fact]
+    public void OperationHelperRetriesWithIgnoreInstalledOnABrokenRecord()
+    {
+        var manager = new Pip();
+        var package = new PackageBuilder().WithManager(manager).WithId("google-crc32c").Build();
+        string[] output =
+        [
+            "Attempting uninstall: google-crc32c",
+            "  Found existing installation: google-crc32c None",
+            "error: uninstall-no-record-file",
+            "Cannot uninstall google-crc32c None",
+            "The package's contents are unknown: no RECORD file was found for google-crc32c.",
+        ];
+
+        var first = manager.OperationHelper.GetResult(package, OperationType.Update, output, 1);
+        Assert.Equal(OperationVeredict.AutoRetry, first);
+        Assert.True(package.OverridenOptions.Pip_IgnoreInstalled);
+
+        var updateParameters = manager.OperationHelper.GetParameters(
+            package,
+            new InstallOptions(),
+            OperationType.Update
+        );
+        Assert.Contains("--ignore-installed", updateParameters);
+
+        // While the flag is set the recovery has had its chance: a repeated
+        // failure must surface instead of retrying forever.
+        var second = manager.OperationHelper.GetResult(package, OperationType.Update, output, 1);
+        Assert.Equal(OperationVeredict.Failure, second);
+
+        // `pip uninstall` has no --ignore-installed flag and must never receive it.
+        var uninstallParameters = manager.OperationHelper.GetParameters(
+            package,
+            new InstallOptions(),
+            OperationType.Uninstall
+        );
+        Assert.DoesNotContain("--ignore-installed", uninstallParameters);
+    }
+
+    [Fact]
+    public void OperationHelperDoesNotIgnoreTheRecordWithoutABrokenRecordFailure()
+    {
+        var manager = new Pip();
+        var package = new PackageBuilder().WithManager(manager).WithId("requests").Build();
+
+        var unrelated = manager.OperationHelper.GetResult(
+            package,
+            OperationType.Update,
+            ["error: some other failure"],
+            1
+        );
+
+        Assert.Equal(OperationVeredict.Failure, unrelated);
+        Assert.False(package.OverridenOptions.Pip_IgnoreInstalled);
+        var updateParameters = manager.OperationHelper.GetParameters(
+            package,
+            new InstallOptions(),
+            OperationType.Update
+        );
+        Assert.DoesNotContain("--ignore-installed", updateParameters);
+    }
+
     [Theory]
     [InlineData(OperationType.Install, OperationVeredict.AutoRetry, PackageScope.User)]
     [InlineData(OperationType.Update, OperationVeredict.Failure, null)]

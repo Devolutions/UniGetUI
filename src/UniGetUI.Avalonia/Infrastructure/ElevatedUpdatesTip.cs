@@ -64,6 +64,10 @@ internal static class ElevatedUpdatesTip
                 retriedAsOnlyHereCan,
                 operation.Options.Copy());
         }
+
+        /// <summary>The version the update installed, read from the options it ran with.</summary>
+        public string UpdatedTo =>
+            UpdateVersionPin.HonoredUpdateVersion(Operation.Package, Options) ?? Operation.Package.NewVersionString;
     }
 
     /// <summary>
@@ -219,8 +223,7 @@ internal static class ElevatedUpdatesTip
                         operation.Package.Manager.Name,
                         operation.Package.Id,
                         // A Deny for a version no newer than the one just installed denies no future update.
-                        UpdateVersionPin.HonoredUpdateVersion(operation.Package, operation.Options)
-                            ?? operation.Package.NewVersionString,
+                        candidate.UpdatedTo,
                         operation.Package.Manager.CompareVersions)));
             if (offer is TipOffer.NotNow)
             {

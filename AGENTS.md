@@ -394,13 +394,14 @@ uninstall's custom arguments select one, abbreviations such as `-AllV` included)
 `-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
 and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
 for the current user with or without `--global`, except that one installing into a folder not known to be
-the user's (a tool path, .NET's global tools folder, Cargo root, or Bun's global package or executable folder, from its
+the user's (a tool path, .NET's global tools folder, Cargo root or its `bin` folder, vcpkg's root or its `installed` folder, or Bun's global package or executable folder, from its
 environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link,
 the profile's own included, named with a `..` component as configured, before it is normalized, relative, or that cannot be read; a bunfig.toml holding a Unicode
 escape is not read) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
 chooses, a local npm or Bun project found in a parent of the profile or whose `node_modules` is not known to be
 the user's (as for a global package folder, whose packages go to its `node_modules`; a local npm command, and the local listings, pass `--no-global`, so that
-npm's own global setting cannot turn them global), and a local .NET tool manifest found there; Chocolatey's
+npm's own global setting cannot turn them global), and a local .NET tool manifest found there, or above the nearest one
+up to one marked `"isRoot": true`, since dotnet looks further up for a tool the nearest one does not list; Chocolatey's
 machine scope, for every verb; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
@@ -432,7 +433,9 @@ state for an attempt that never runs (WinGet's installer trust). Every other bui
 command is such a probe too, and what it changes is given back, until the attempt has passed its
 checks: only then is the command that runs built, under the overrides lock, so a refused attempt
 keeps nothing either. The Agent route builds its request from the overrides and never keeps a
-local command. A run held to the policy this
+local command; once the Agent accepted an attempt, the helper is told
+(`IPackageOperationHelper.PrepareAgentAttempt`), so WinGet keeps the installer trust its result
+records. A run held to the policy this
 way, and only one the policy was asked about, is marked
 (`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
 from the repository the policy was asked about, and so does Windows PowerShell's `Install-Module`. A managed installer that falls back to its process
@@ -463,7 +466,15 @@ elevation there whether or not the account can approve it, so a standard account
 verdict rather than losing the command aliases. It is asked again before each
 attempt of a run that went here because the Agent would not take it: an attempt retried after
 access was denied (Chocolatey) can need elevation the first one did not, and fails for a user who
-cannot approve it.
+cannot approve it. The command that runs is checked for it again as it is prepared, under the
+overrides lock, whether or not the policy was asked: another operation may have set elevation on
+the package since.
+
+A command that may take the package from any configured source lists them again before every
+attempt, and asks again when one was added; one added between that listing and the moment the
+package manager reads its configuration is not asked about, since the command reads the live
+configuration rather than the list (passing the list instead would change which credentials and
+mappings apply).
 
 The route is decided once per run, before any pre-operation (`ResolveRouteAsync`, called from
 `RefusalBeforeStartAsync`), by asking the Agent without running anything

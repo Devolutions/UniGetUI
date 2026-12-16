@@ -214,6 +214,9 @@ namespace UniGetUI.PackageEngine.Operations
         // to show what it would run, and what building it changed is given back.
         private bool _attemptCleared;
 
+        /// <summary>Runs before an attempt that runs here is prepared, after it was checked; tests set it.</summary>
+        internal static Action<IPackage>? BeforeLocalAttemptPreparedForTests { get; set; }
+
         // The policy's decision about the Agent's own request when the route was decided, or null
         // when it was not asked.
         private BrokerDecisionInfo? _agentDecision;
@@ -832,13 +835,20 @@ namespace UniGetUI.PackageEngine.Operations
                 // The parameters were prepared before the route was known, and only to show
                 // them. The command that runs is built once it is known to be the one checked,
                 // under the same lock, so what it keeps is never a refused attempt's.
+                BeforeLocalAttemptPreparedForTests?.Invoke(Package);
                 bool asChecked = true;
                 lock (OverridesLock)
                 {
-                    if (_policyCheckedRequest is not null)
+                    // Elevation this account cannot approve, which another operation may have set
+                    // since the check (a retry that learned it), does not run here either, whether
+                    // or not the policy was asked.
+                    bool elevationToCheck = (_runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package)))
+                        && !CanRunLocallyInsteadOfBroker();
+                    if (_policyCheckedRequest is not null || elevationToCheck)
                     {
                         PrepareProcessStartInfo();
-                        asChecked = PreparedAsPolicyChecked();
+                        asChecked = PreparedAsPolicyChecked()
+                            && !(elevationToCheck && (_preparedRequestsElevation || Package.Manager.Capabilities.ElevatesItself));
                     }
                     if (asChecked)
                     {
@@ -1884,6 +1894,9 @@ namespace UniGetUI.PackageEngine.Operations
                 }
 
                 RanThroughAgent = true;
+                // The command is the Agent's: the helper keeps what reading its result needs.
+                lock (OverridesLock)
+                    Package.Manager.OperationHelper.PrepareAgentAttempt(Package, Options, CommandRole);
                 AgentRequestScope = request.Options.Scope switch
                 {
                     BrokerScope.User => PackageScope.User,

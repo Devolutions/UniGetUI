@@ -224,8 +224,45 @@ public sealed class ScoopManagerTests : IDisposable
         Assert.Equal(
             ["main", "extras"],
             ScoopSourceHelper.ParseConfiguredSources(ReadFixtureLines(@"Scoop\bucket-list-output-spaced-path.txt")).Select(source => source.Name));
+        // Each source is named as the bucket's own requests name it.
+        string local = SpacedBucketUrl("main").LocalPath;
+        int width = Math.Max(local.Length, 44) + 1;
+        Assert.Equal(
+            [SpacedBucketUrl("main").ToString(), "https://github.com/ScoopInstaller/Extras", new Uri(Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "my-bucket")).ToString()],
+            ScoopSourceHelper.ParseConfiguredSources(
+            [
+                "Name   " + "Source".PadRight(width) + "Updated            Manifests",
+                "----   " + "------".PadRight(width) + "-------            ---------",
+                "main   " + local.PadRight(width) + "2026-09-22 3:46:27 2",
+                "extras " + "https://github.com/ScoopInstaller/Extras.git".PadRight(width) + "2026-09-22 3:46:27 3",
+                "mine   " + "~/my-bucket".PadRight(width) + "2026-09-22 3:46:27 1",
+            ]).Select(source => source.Url));
         Assert.Throws<InvalidDataException>(() => ScoopSourceHelper.ParseConfiguredSources(
             ["Name Source                Updated            Manifests", "---- ------                -------            ---------", "     https://example.invalid 2026-09-22 3:46:27 2"]));
+    }
+
+    [Fact]
+    public void TheBucketListingIsReadAsUtf8()
+    {
+        // Windows PowerShell writes redirected output in the OEM code page unless told otherwise.
+        Assert.Equal(
+            "-NoProfile -Command try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}; \"C:\\scoop.ps1\" ",
+            Scoop.WithUtf8Output("-NoProfile -Command \"C:\\scoop.ps1\" "));
+        Assert.StartsWith(
+            Scoop.WithUtf8Output("-NoProfile -Command \"C:\\scoop.ps1\" ") + " bucket list",
+            ScoopSourceHelper.ConfiguredSourcesListingArguments("-NoProfile -Command \"C:\\scoop.ps1\" "));
+        using var p = Process.Start(new ProcessStartInfo
+        {
+            FileName = CoreData.PowerShell5,
+            Arguments = Scoop.WithUtf8Output("-NoProfile -ExecutionPolicy Bypass -Command Write-Output") + " ([string][char]0x00E9)",
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+        })!;
+        string output = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        Assert.Equal("\u00E9", output);
     }
 
     [Theory]

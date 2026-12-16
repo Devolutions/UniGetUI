@@ -7207,6 +7207,91 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public void AnArm32RetryThatClosesAnAppIsNotAskedAboutWithoutIt()
+    {
+        // The Agent cannot name arm32, so the policy is asked about the request without it; the
+        // apps a retry closes stay in that request, and Cargo's refuses any, so the retry keeps
+        // the Agent's route instead of running here as if arm32 were all it could not take.
+        var manager = new PackageManagerBuilder()
+            .WithName("Cargo")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\cargo.exe")
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("contoso-tool")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        PackageOperation.RunningCloseProcessNamesForTests = _ => ["UniGetUITestNoSuchApp"];
+        try
+        {
+            using var operation = new BrokerProbingUpdatePackageOperation(
+                package, new InstallOptions { Architecture = Architecture.arm32 });
+            Assert.NotNull(operation.BuildBareBrokerRequest());
+
+            operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseRunningApp);
+
+            Assert.Null(operation.BuildBareBrokerRequest());
+        }
+        finally
+        {
+            PackageOperation.RunningCloseProcessNamesForTests = null;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnArm32RetryNamesTheProgramsItClosesToThePolicy(bool oneHasNoExecutable)
+    {
+        string folder = Path.Join(Path.GetTempPath(), "UniGetUI-locking-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .ConfigureDetails(helper => helper.InstallLocationFactory = _ => folder)
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("Contoso.Test")
+            .WithVersion("1.0.0")
+            .WithNewVersion("2.0.0")
+            .Build();
+        LockingProcessFinder.FindOverride = _ => oneHasNoExecutable
+            ?
+            [
+                new LockingProcess(101, 0, "Contoso", "Contoso.exe", LockingProcessKind.Window),
+                new LockingProcess(102, 0, "Contoso Console", "", LockingProcessKind.Console),
+            ]
+            : [new LockingProcess(101, 0, "Contoso", "Contoso.exe", LockingProcessKind.Window)];
+        try
+        {
+            using var operation = new BrokerProbingUpdatePackageOperation(
+                package, new InstallOptions { Architecture = Architecture.arm32 });
+            operation.GetProcessVeredictForTests(1, []);
+            operation.ApplyRetryActionForTests(AbstractOperation.RetryMode.Retry_CloseLockingApps);
+
+            var bare = operation.BuildBareBrokerRequest();
+
+            if (oneHasNoExecutable)
+            {
+                // A program closed by its process id cannot be named to a rule.
+                Assert.Null(bare);
+            }
+            else
+            {
+                Assert.NotNull(bare);
+                Assert.Contains("Contoso.exe", bare.Options!.KillBeforeOperation!);
+            }
+        }
+        finally
+        {
+            LockingProcessFinder.FindOverride = null;
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task AProgramWhoseExecutableIsUnknownIsNotClosedOnThePolicysWord()
     {
         // A rule names a program by its executable: closing one by its process id instead cannot

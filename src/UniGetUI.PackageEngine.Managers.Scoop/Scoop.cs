@@ -163,6 +163,21 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             "removed,",
         ];
 
+        /// <summary>
+        /// <paramref name="callArguments"/>, run with the console's output encoding set to UTF-8
+        /// first, so that Windows PowerShell does not write redirected output in the OEM code page.
+        /// </summary>
+        internal static string WithUtf8Output(string callArguments)
+        {
+            const string command = "-Command ";
+            int at = callArguments.IndexOf(command, StringComparison.Ordinal);
+            return at < 0
+                ? callArguments
+                : callArguments.Insert(
+                    at + command.Length,
+                    "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}; ");
+        }
+
         internal const string UntruncatedTableOutput =
             " | Format-Table -AutoSize | Out-String -Width 4096";
 

@@ -55,10 +55,7 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = Manager.Status.ExecutablePath,
-                    Arguments =
-                        Manager.Status.ExecutableCallArgs
-                        + " bucket list"
-                        + Scoop.UntruncatedTableOutput,
+                    Arguments = ConfiguredSourcesListingArguments(Manager.Status.ExecutableCallArgs),
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     RedirectStandardInput = true,
@@ -90,7 +87,18 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             return ParseConfiguredSources(lines);
         }
 
-        /// <summary>Every bucket of a <c>scoop bucket list</c> table, under its name and source.</summary>
+        /// <summary>
+        /// The arguments that list the buckets for the policy. Windows PowerShell writes redirected
+        /// output in the OEM code page, which would garble a bucket name outside it before the
+        /// policy is asked about it, so the output is switched to UTF-8 first.
+        /// </summary>
+        internal static string ConfiguredSourcesListingArguments(string callArguments) =>
+            Scoop.WithUtf8Output(callArguments) + " bucket list" + Scoop.UntruncatedTableOutput;
+
+        /// <summary>
+        /// Every bucket of a <c>scoop bucket list</c> table, under its name and its source as the
+        /// bucket's own requests name it (<see cref="BuildSourceUrl"/>).
+        /// </summary>
         internal static IReadOnlyList<LocalCommandSource> ParseConfiguredSources(IEnumerable<string> lines)
         {
             List<LocalCommandSource> sources = [];
@@ -109,7 +117,7 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                 string source = ScoopTable.ReadColumn(line, columns, 1);
                 if (name.Length is 0)
                     throw new InvalidDataException($"A bucket whose source is \"{source}\" has no name that could be read.");
-                sources.Add(new LocalCommandSource(name, source.Length is 0 ? null : source));
+                sources.Add(new LocalCommandSource(name, BuildSourceUrl(name, source).ToString()));
             }
             return sources;
         }
@@ -201,7 +209,7 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             return sources;
         }
 
-        private static Uri BuildSourceUrl(string name, string source)
+        internal static Uri BuildSourceUrl(string name, string source)
         {
             if (source.Contains("https://") || source.Contains("http://"))
             {

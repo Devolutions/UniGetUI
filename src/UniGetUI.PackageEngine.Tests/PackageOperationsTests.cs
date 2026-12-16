@@ -7541,6 +7541,56 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task ACommandRebuiltForAReloadedExecutableIsCheckedAgain()
+    {
+        // The executable was missing and is found again just before the attempt runs; another
+        // operation's retry set elevation on the package meanwhile. A standard account cannot
+        // approve it, so the rebuilt command does not run.
+        PackageOperation.ProcessElevationForTests = () => false;
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool originalProhibitElevation = Settings.Get(Settings.K.ProhibitElevation);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        PackageOperation.BrokerTransportFactory = () => new ScriptedBrokerTransport { Unreachable = true };
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => false;
+        PackageOperation.ReloadMissingExecutableForTests = target =>
+        {
+            target.OverridenOptions.RunAsAdministrator = true;
+            return true;
+        };
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        Settings.Set(Settings.K.ProhibitElevation, false);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions())
+            {
+                KeepsLocalRoute = true,
+            };
+
+            Assert.Equal(
+                OperationVeredict.Failure,
+                await operation.InvokePerformOperationForTests().WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Contains(operation.GetOutput(), line => line.Item1.Contains(
+                "This attempt needs administrator privileges, which this account cannot approve here.",
+                StringComparison.Ordinal));
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            Settings.Set(Settings.K.ProhibitElevation, originalProhibitElevation);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+            PackageOperation.ProcessElevationForTests = null;
+            PackageOperation.ReloadMissingExecutableForTests = null;
+        }
+    }
+
+    [Fact]
     public async Task BrokerAllowedRequestDoesNotRunLocally()
     {
         var transport = new ScriptedBrokerTransport();

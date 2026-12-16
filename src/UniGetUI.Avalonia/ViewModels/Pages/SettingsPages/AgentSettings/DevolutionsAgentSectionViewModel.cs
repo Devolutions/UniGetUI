@@ -38,6 +38,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
 
     [ObservableProperty] private bool _elevatedUpdatesEnabled;
     [ObservableProperty] private bool _canChangeElevatedUpdates;
+    [ObservableProperty] private bool _canRemoveHiddenRule;
     [ObservableProperty] private bool _isApplying;
     [ObservableProperty] private string _elevatedUpdatesNote = "";
     [ObservableProperty] private bool _hasElevatedUpdatesNote;
@@ -103,6 +104,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
                 StatusTitle = CoreTools.Translate("Devolutions Agent could not report its package policy");
                 StatusDetail = ex.Message;
                 CanChangeElevatedUpdates = false;
+                CanRemoveHiddenRule = false;
                 // A switch the user just flipped would otherwise keep showing what they asked for,
                 // which a change that failed did not do: show what was last confirmed instead, and
                 // delegation as it is stored. The note described a status that no longer holds.
@@ -134,6 +136,13 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
 
     [RelayCommand]
     private void OpenPolicy() => OpenPolicyRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// Removes the rule UniGetUI manages while a Deny rule hides it, so that the updates do not
+    /// come back once that Deny rule is gone. The switch is already off.
+    /// </summary>
+    [RelayCommand]
+    internal Task RemoveHiddenRuleAsync() => ChangeElevatedUpdatesAsync(false, removingHiddenRule: true);
 
     partial void OnElevatedUpdatesEnabledChanged(bool value)
     {
@@ -169,16 +178,20 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     {
         UpdateApplying();
         if (IsApplying)
+        {
             CanChangeElevatedUpdates = false;
+            CanRemoveHiddenRule = false;
+        }
     }
 
     private void UpdateApplying() => IsApplying = _changing || ElevatedUpdatesSetting.IsChanging;
 
-    private async Task ChangeElevatedUpdatesAsync(bool enable)
+    private async Task ChangeElevatedUpdatesAsync(bool enable, bool removingHiddenRule = false)
     {
         _changing = true;
         UpdateApplying();
         CanChangeElevatedUpdates = false;
+        CanRemoveHiddenRule = false;
         ElevatedUpdatesError = "";
         HasElevatedUpdatesError = false;
         try
@@ -190,6 +203,12 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
             {
                 ElevatedUpdatesError = message;
                 HasElevatedUpdatesError = true;
+            }
+            else if (outcome.Status == ElevatedUpdatesChangeStatus.Applied)
+            {
+                // What the switch keeps while the Agent does not answer: the read that follows may
+                // not reach it, and would otherwise put back what this change replaced.
+                _confirmedElevatedUpdates = enable;
             }
         }
         catch (Exception ex)
@@ -212,6 +231,12 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         if (HasElevatedUpdatesError)
         {
             _announce(ElevatedUpdatesError, AutomationLiveSetting.Assertive);
+        }
+        else if (removingHiddenRule)
+        {
+            _announce(
+                CoreTools.Translate("The policy rule {0} was removed.", ElevatedUpdatesRule.RuleId),
+                AutomationLiveSetting.Polite);
         }
         else
         {
@@ -246,6 +271,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
 
         UpdateApplying();
         CanChangeElevatedUpdates = !IsApplying && (status.CanTurnOn || status.CanTurnOff);
+        CanRemoveHiddenRule = !IsApplying && status.CanRemoveHiddenRule;
         ElevatedUpdatesNote = DescribeNote(status);
         HasElevatedUpdatesNote = ElevatedUpdatesNote.Length > 0;
     }
@@ -331,7 +357,13 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         // matters more than which rule allows the updates.
         if (ElevatedUpdatesSetting.DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason
             && !status.IsOn)
-            return reason;
+        {
+            return status.CanRemoveHiddenRule
+                ? reason + " " + CoreTools.Translate(
+                    "The policy rule {0} that UniGetUI added is still in the policy, and allows these updates again once they are no longer denied. Remove it to keep them off.",
+                    ElevatedUpdatesRule.RuleId)
+                : reason;
+        }
 
         if (status.IsOn && status.Inspection.AuditMode)
         {

@@ -557,10 +557,13 @@ another rule when it allows the updates, and otherwise keeps the switch from bei
 is never replaced or removed. An enabled Deny rule covering elevated updates (`BlockedByRule`), audit mode, under which
 the Agent also runs what the policy denies, or validity dates today falls outside of, under which
 the Agent refuses everything, keeps the switch from being turned on; audit mode is explained
-first, since it lets through what a Deny rule denies. While operations are delegated, audit mode
+first, since it lets through what a Deny rule denies. While such a Deny rule hides the managed
+rule, which would let the updates through again once the Deny rule is gone, the section offers
+to remove it (`CanRemoveHiddenRule`), through the same path as turning the switch off. While operations are delegated, audit mode
 also counts as on, whatever the rules say. Turning it off fails, without touching anything, when
 the policy cannot be read, is in audit mode, or another rule or the default allows the updates,
-which every read checks again, the one after a conflict included. Turning it on adds the
+which every read checks again, the one after a conflict included. Turning it on reads and checks
+the policy again, even when another rule already allows the updates, and adds the
 managed rule when nothing allows such updates yet, creating a deny-by-default policy when the
 Agent has none, then turns on `UseAgentBroker`. The write goes through the policy editor's own
 path (`ElevatedUpdatesPolicyService`: Agent validation, then the signed elevated helper, one UAC
@@ -573,7 +576,7 @@ A write whose result is unknown is read again the same way, without a second wri
 written when the policy read again has its rule, since it may have committed. When that policy
 does not have it yet, the change fails saying the write could not be confirmed and may still take
 effect, not that someone else changed the policy. While the
-Agent does not answer, the switch keeps what it last confirmed, except that delegation turned off or
+Agent does not answer, the switch keeps what it last confirmed, a change it just applied included, except that delegation turned off or
 elevation prohibited here turn it off. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left, unless the policy's default
 decision is Allow, which still lets the Agent run other operations; a rule the administrator wrote

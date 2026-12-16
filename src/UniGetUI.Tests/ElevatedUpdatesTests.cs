@@ -855,6 +855,122 @@ public sealed class ElevatedUpdatesTests
         Assert.True(viewModel.ElevatedUpdatesEnabled);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AChangeAppliedJustBeforeTheAgentStopsAnsweringStaysAsApplied(bool enable)
+    {
+        // Another Allow rule, which does not cover updates, keeps delegation on once the managed
+        // rule is removed.
+        PolicyEditorDraftRule installs = AllowRule("allow-installs");
+        installs.Match = new PolicyEditorDraftMatch { Operations = [Operation.Install] };
+        PolicyEditorDraftDocument policy = enable ? Draft(installs) : ElevatedUpdatesRule.WithRule(Draft(installs));
+        var harness = new Harness(Active(policy)) { Delegation = !enable };
+        harness.Write.ManagementAfterWrite = new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.AgentUnavailable, null);
+        var announced = new TaskCompletionSource<string?>();
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (message, _) => announced.TrySetResult(message));
+        await viewModel.RefreshAsync();
+        Assert.Equal(!enable, viewModel.ElevatedUpdatesEnabled);
+        Assert.True(viewModel.CanChangeElevatedUpdates);
+
+        viewModel.ElevatedUpdatesEnabled = enable;
+        string? message = await announced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, harness.Write.CallCount);
+        Assert.True(harness.Delegation);
+        Assert.Equal(enable, viewModel.ElevatedUpdatesEnabled);
+        Assert.Contains(enable ? "Enabled" : "Disabled", message);
+    }
+
+    [Fact]
+    public async Task TurningItOnUnderAnotherRuleReadsThePolicyAgain()
+    {
+        // The policy goes into audit mode after the status was read: delegating then would let
+        // through far more than updates.
+        PolicyEditorDraftDocument audited = Draft(AllowRule("allow-all"));
+        audited.Enforcement.AuditMode = true;
+        var harness = new Harness(Active(Draft(AllowRule("allow-all"))), Active(audited));
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Contains("audit mode", outcome.Message);
+        Assert.False(harness.Delegation);
+        Assert.Equal(0, harness.Write.CallCount);
+
+        // Still allowed when read again: delegation starts and nothing is written.
+        var allowed = new Harness(Active(Draft(AllowRule("allow-all"))));
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, (await allowed.Setting.TurnOnAsync(CancellationToken.None)).Status);
+        Assert.True(allowed.Delegation);
+        Assert.Equal(0, allowed.Write.CallCount);
+    }
+
+    [Fact]
+    public async Task AManagedRuleADenyRuleHidesCanBeRemoved()
+    {
+        PolicyEditorDraftRule denyUpdates = DenyRule("deny-updates");
+        denyUpdates.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft(denyUpdates)))) { Delegation = true };
+        var announced = new TaskCompletionSource<string?>();
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (message, _) => announced.TrySetResult(message));
+        await viewModel.RefreshAsync();
+
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+        Assert.False(viewModel.CanChangeElevatedUpdates);
+        Assert.True(viewModel.CanRemoveHiddenRule);
+        Assert.Contains(ElevatedUpdatesRule.RuleId, viewModel.ElevatedUpdatesNote);
+
+        await viewModel.RemoveHiddenRuleCommand.ExecuteAsync(null);
+        string? message = await announced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, harness.Write.CallCount);
+        PolicyEditorDraftDocument written = PolicyEditorMapper.ToDraft(
+            PolicyDraftDocument.ParseJson(harness.Write.LastRequest!.Draft.GetRawText()));
+        Assert.False(ElevatedUpdatesRule.HasManagedRule(written));
+        Assert.Contains("deny-updates", written.Rules.Select(rule => rule.Id));
+        Assert.Contains(ElevatedUpdatesRule.RuleId, message);
+        Assert.False(viewModel.CanRemoveHiddenRule);
+        Assert.Equal("", viewModel.ElevatedUpdatesError);
+    }
+
+    [Fact]
+    public async Task AHiddenManagedRuleIsNotOfferedForRemovalUnderAuditMode()
+    {
+        // Turning it off fails under audit mode, which runs the updates whatever the rules say.
+        PolicyEditorDraftRule denyUpdates = DenyRule("deny-updates");
+        denyUpdates.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        PolicyEditorDraftDocument audited = ElevatedUpdatesRule.WithRule(Draft(denyUpdates));
+        audited.Enforcement.AuditMode = true;
+        var harness = new Harness(Active(audited));
+
+        ElevatedUpdatesStatus status = await harness.Setting.ReadAsync(CancellationToken.None);
+
+        Assert.True(status.Inspection.ManagedRuleHidden);
+        Assert.False(status.IsOn);
+        Assert.False(status.CanRemoveHiddenRule);
+    }
+
+    [Fact]
+    public void OnlyTheManagedRuleAsWrittenAndEnabledCountsAsHidden()
+    {
+        PolicyEditorDraftRule denyUpdates = DenyRule("deny-updates");
+        denyUpdates.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        PolicyEditorDraftDocument disabled = ElevatedUpdatesRule.WithRule(Draft(denyUpdates));
+        disabled.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Enabled = false;
+
+        Assert.True(ElevatedUpdatesRule.Inspect(ElevatedUpdatesRule.WithRule(Draft(denyUpdates))).ManagedRuleHidden);
+        Assert.False(ElevatedUpdatesRule.Inspect(Draft(denyUpdates)).ManagedRuleHidden);
+        Assert.False(ElevatedUpdatesRule.Inspect(disabled).ManagedRuleHidden);
+    }
+
     [Fact]
     public async Task AnUnprotectedInstallationCannotTurnItOn()
     {
@@ -1702,6 +1818,9 @@ public sealed class ElevatedUpdatesTests
         public Queue<PolicyWriteOutcome> Outcomes { get; } = new();
         public PolicyWriteOutcome? NextOutcome { get; set; }
         public QueuedManagementService? Management { get; set; }
+
+        /// <summary>What the Agent reports after a write that succeeds, instead of the written policy.</summary>
+        public BrokerPolicyManagementResult? ManagementAfterWrite { get; set; }
         public int CallCount { get; private set; }
         public PolicyEditorWriteRequest? LastRequest { get; private set; }
 
@@ -1730,7 +1849,7 @@ public sealed class ElevatedUpdatesTests
                 publishedAt: DateTimeOffset.Parse("2026-08-02T00:00:00Z"));
             PolicyReplacementResponse response = PolicyEditorTestFixtures.BuildReplacementResponse(saved);
             response.Management.WriteCapability = PolicyWriteCapability.Writable;
-            Management?.Override = new BrokerPolicyManagementResult(
+            Management?.Override = ManagementAfterWrite ?? new BrokerPolicyManagementResult(
                     BrokerPolicyManagementStatus.Retrieved,
                     response.Management);
 

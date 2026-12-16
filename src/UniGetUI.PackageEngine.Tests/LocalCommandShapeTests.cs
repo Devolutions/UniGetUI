@@ -251,8 +251,10 @@ public sealed class LocalCommandShapeTests
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"global\\u0044ir\" = '{shared}'"));
             // A parent folder spelled with Unicode escapes in a value.
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile}/\\u002e\\u002e/\\u002e\\u002e/shared\""));
-            // Other escapes are decoded: an escaped backslash is a separator, an unknown escape unreadable.
-            Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile.Replace("/", "\\\\")}\""));
+            // Other escapes are decoded: an escaped backslash is a separator on Windows, an unknown
+            // escape unreadable. Elsewhere a backslash is no separator, and DecodeBasicString covers it.
+            if (OperatingSystem.IsWindows())
+                Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile.Replace("/", "\\\\")}\""));
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalDir = \"{inProfile}\\q\""));
         }
         finally

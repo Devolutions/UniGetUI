@@ -377,7 +377,8 @@ Once the policy has to be asked about what would run here (after a default denia
 a request), an answer that does not come keeps the Agent's route. Rules match on nearly everything the Agent
 refuses (pre/post commands, custom arguments, a custom location, processes to close,
 uninstall-previous, the privileges), so only the arm32 architecture, which the Agent cannot name,
-is left out of the request it is asked about (`BuildBareBrokerRequest`); any other such request
+is left out of the request it is asked about (`BuildBareBrokerRequest`, which keeps the apps a retry closes, and is not
+built when one of them has no executable to name); any other such request
 stays with the Agent, which reports why it refuses it.
 
 When the policy is what lets a run go here, it is asked about what would run here: with the
@@ -415,7 +416,7 @@ installs without `--arch`, and every Scoop update), and a saved architecture the
 Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
-updates, Scoop installs whose source is not a bucket the command can name, and Windows PowerShell's `Update-Module`, which updates each copy from the repository it
+updates, Scoop installs whose source is not a bucket the command can name (each bucket named by its URL as its own requests name it, the listing read as UTF-8), and Windows PowerShell's `Update-Module`, which updates each copy from the repository it
 came from) is asked about with each source its configuration lists (Windows PowerShell's
 every registered repository, one whose location is not a URL included; a row whose name cannot
 be read fails the listing), under its configured name and

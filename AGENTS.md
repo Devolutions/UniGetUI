@@ -415,7 +415,9 @@ Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
 updates, and Windows PowerShell's `Update-Module`, which updates each copy from the repository it
-came from) is asked about with each source its configuration lists, under its configured name and
+came from) is asked about with each source its configuration lists (Windows PowerShell's
+every registered repository, one whose location is not a URL included; a row whose name cannot
+be read fails the listing), under its configured name and
 the name UniGetUI shows, read again before every attempt so that a source added since is asked
 about too. The list runs the package manager, so it is read only when the policy is asked, off
 the calling thread and within `SourceListingTimeout`; .NET Tool reads its NuGet configuration

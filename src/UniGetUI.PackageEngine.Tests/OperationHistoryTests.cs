@@ -449,7 +449,14 @@ public sealed class OperationHistoryTests : IDisposable
         package.OverridenOptions.Scope = PackageScope.User;
 
         using var update = new UpdatePackageOperation(package, new InstallOptions { InstallationScope = PackageScope.Global }, IgnoreParallelInstalls: true);
-        Assert.Equal(PackageScope.Global, OperationHistoryRecord.FromOperation(update, OperationHistoryRecord.StatusSucceeded).PackageScope);
+        OperationHistoryRecord updated = OperationHistoryRecord.FromOperation(update, OperationHistoryRecord.StatusSucceeded);
+        Assert.Equal(PackageScope.Global, updated.PackageScope);
+        // The copy for all users replaced a version the per-user row does not tell.
+        Assert.Equal("", updated.VersionBefore);
+        Assert.Equal("2.0.0", updated.VersionAfter);
+
+        using var sameScope = new UpdatePackageOperation(package, new InstallOptions { InstallationScope = PackageScope.User }, IgnoreParallelInstalls: true);
+        Assert.Equal("1.0.0", OperationHistoryRecord.FromOperation(sameScope, OperationHistoryRecord.StatusSucceeded).VersionBefore);
 
         // Uninstall-PSResource removes the copy where it was found.
         using var uninstall = new UninstallPackageOperation(package, new InstallOptions { InstallationScope = PackageScope.Global }, IgnoreParallelInstalls: true);

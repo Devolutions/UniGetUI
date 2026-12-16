@@ -236,6 +236,45 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         public static bool IsProjectInFolder(string project, string folder) =>
             IsInFolder(project, folder) && IsInFolder(Path.Join(project, "node_modules"), folder);
 
+        /// <summary>
+        /// Whether a Node project and every workspace root above it that npm or Bun may write to
+        /// instead (its lockfile and package store) are inside <paramref name="folder"/>, reached
+        /// through no link. A package.json above the project that declares workspaces, or that
+        /// cannot be read, is taken for such a root.
+        /// </summary>
+        public static bool IsProjectWithWorkspaceRootInFolder(string project, string folder)
+        {
+            if (!IsProjectInFolder(project, folder))
+                return false;
+            try
+            {
+                for (string? parent = Path.GetDirectoryName(Path.GetFullPath(project)); parent is not null; parent = Path.GetDirectoryName(parent))
+                {
+                    string manifest = Path.Join(parent, "package.json");
+                    if (File.Exists(manifest) && DeclaresWorkspaces(manifest) && !IsProjectInFolder(parent, folder))
+                        return false;
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
+                or IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+            return true;
+        }
+
+        private static bool DeclaresWorkspaces(string manifest)
+        {
+            try
+            {
+                return File.ReadAllText(manifest).Contains("\"workspaces\"", StringComparison.Ordinal);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
+
         private static bool HasParentComponent(string path) =>
             path.Split(['/', '\\']).Any(component => component == "..");
 

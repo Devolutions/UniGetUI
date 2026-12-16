@@ -21,6 +21,25 @@ public sealed class OperationHistoryRevertVersionTests
     }
 
     [Theory]
+    [InlineData("update-package", "", OperationHistoryRecord.StatusSucceeded, false)]
+    [InlineData("update-package", "1.0.0", OperationHistoryRecord.StatusSucceeded, true)]
+    [InlineData("uninstall-package", "", OperationHistoryRecord.StatusSucceeded, true)]
+    [InlineData("update-package", "1.0.0", OperationHistoryRecord.StatusFailed, false)]
+    public void AnUpdateWhosePreviousVersionIsUnknownCannotBeReverted(string kind, string versionBefore, string status, bool revertible)
+    {
+        var record = new OperationHistoryRecord
+        {
+            Kind = kind,
+            Status = status,
+            PackageId = "Contoso.Module",
+            VersionBefore = versionBefore,
+            VersionAfter = "2.0.0",
+        };
+
+        Assert.Equal(revertible, OperationHistoryActionService.RecordCanBeReverted(record));
+    }
+
+    [Theory]
     [InlineData(PackageScope.User, PackageScope.User)]
     [InlineData(null, PackageScope.Global)]
     public void AReinstallNamesTheRecordedScopeInItsOptions(string? recorded, string expected)

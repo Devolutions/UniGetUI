@@ -7,8 +7,11 @@ using UniGetUI.Avalonia.Views.Pages.LogPages;
 using UniGetUI.Core.Data;
 using UniGetUI.Interface.Telemetry;
 using UniGetUI.PackageEngine;
+using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
+using UniGetUI.PackageEngine.Serializable;
 using CoreSettings = UniGetUI.Core.SettingsEngine.Settings;
 
 namespace UniGetUI.Tests;
@@ -171,6 +174,77 @@ public sealed class OperationHistoryPackageDetailsTests : IDisposable
         Assert.True(OperationHistoryActionService.CanReRun(record));
         Assert.True(OperationHistoryActionService.CanRevert(record));
         Assert.Same(cargo.DefaultSource, OperationHistoryActionService.BuildDetailsPackage(record)!.Source);
+    }
+
+    private static OperationHistoryRecord GlobalNpmRecord(string kind)
+    {
+        var record = Record(
+            kind, "npm", PEInterface.Managers.Single(m => m.Id == "npm").DefaultSource.Name,
+            "typescript", "TypeScript", before: "5.4.0", after: kind == "update-package" ? "5.5.0" : "");
+        record.PackageScope = PackageScope.Global;
+        return record;
+    }
+
+    private static bool PassesGlobal(PackageOperation operation)
+        => operation.Package.Manager.OperationHelper
+            .GetParameters(operation.Package, operation.Options, operation.Role)
+            .Contains("--global");
+
+    [Theory]
+    [InlineData("install-package")]
+    [InlineData("update-package")]
+    [InlineData("uninstall-package")]
+    public void ReplayingAGlobalNpmOperationKeepsItsScope(string kind)
+    {
+        var npm = PEInterface.Managers.Single(m => m.Id == "npm");
+        var record = GlobalNpmRecord(kind);
+
+        var operation = OperationHistoryActionService.BuildSameKindOperation(
+            record, npm, npm.DefaultSource, new InstallOptions());
+
+        Assert.NotNull(operation);
+        Assert.Equal(PackageScope.Global, operation.Package.OverridenOptions.Scope);
+        Assert.True(PassesGlobal(operation));
+    }
+
+    [Theory]
+    [InlineData("install-package", 1)]
+    [InlineData("update-package", 2)]
+    [InlineData("uninstall-package", 1)]
+    public void RevertingAGlobalNpmOperationKeepsItsScope(string kind, int expectedOperations)
+    {
+        var npm = PEInterface.Managers.Single(m => m.Id == "npm");
+
+        var operations = OperationHistoryActionService.BuildRevertOperations(GlobalNpmRecord(kind), npm, npm.DefaultSource);
+
+        Assert.Equal(expectedOperations, operations.Count);
+        Assert.All(operations, operation =>
+        {
+            Assert.Equal(PackageScope.Global, operation.Package.OverridenOptions.Scope);
+            Assert.True(PassesGlobal(operation));
+        });
+    }
+
+    [Fact]
+    public void ARecordWithoutAScopeIsReplayedWithoutOne()
+    {
+        var npm = PEInterface.Managers.Single(m => m.Id == "npm");
+        var record = GlobalNpmRecord("uninstall-package");
+        record.PackageScope = null;
+
+        var operation = OperationHistoryActionService.BuildSameKindOperation(
+            record, npm, npm.DefaultSource, new InstallOptions());
+
+        Assert.Null(operation!.Package.OverridenOptions.Scope);
+        Assert.False(PassesGlobal(operation));
+    }
+
+    [Fact]
+    public void TheDetailsPackageCarriesTheRecordedScope()
+    {
+        var package = OperationHistoryActionService.BuildDetailsPackage(GlobalNpmRecord("install-package"));
+
+        Assert.Equal(PackageScope.Global, package!.OverridenOptions.Scope);
     }
 
     [Fact]

@@ -63,7 +63,7 @@ internal static class OperationHistoryActionService
         if (manager is null || source is null || source.IsVirtualManager)
             return null;
 
-        return new Package(DisplayName(record), record.PackageId, InstalledVersion(record), source, manager);
+        return NewPackage(record, InstalledVersion(record), source, manager);
     }
 
     internal static TEL_InstallReferral DetailsReferral(OperationHistoryRecord record)
@@ -95,7 +95,7 @@ internal static class OperationHistoryActionService
         if (manager is null || source is null || !manager.IsReady())
             return false;
 
-        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record), record.PackageScope);
+        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record));
         if (operation is null)
             return false;
 
@@ -140,24 +140,21 @@ internal static class OperationHistoryActionService
         return Task.CompletedTask;
     }
 
-    private static AbstractOperation? BuildSameKindOperation(
+    internal static PackageOperation? BuildSameKindOperation(
         OperationHistoryRecord record,
         IPackageManager manager,
         IManagerSource source,
-        InstallOptions options,
-        string? packageScope = null)
-    {
-        string name = DisplayName(record);
-        OverridenInstallationOptions? scope = string.IsNullOrEmpty(packageScope) ? null : new(packageScope);
-        return record.Kind switch
+        InstallOptions options)
+        => record.Kind switch
         {
             "install-package" => new InstallPackageOperation(
-                new Package(name, record.PackageId, InstalledVersion(record), source, manager, scope), options),
+                NewPackage(record, InstalledVersion(record), source, manager), options),
             "uninstall-package" => new UninstallPackageOperation(
-                new Package(name, record.PackageId, InstalledVersion(record), source, manager, scope), options),
+                NewPackage(record, InstalledVersion(record), source, manager), options),
             "update-package" => new UpdatePackageOperation(
                 UpdateVersionPin.KeepRecordedTarget(
-                    new Package(name, record.PackageId, record.VersionBefore, record.VersionAfter, source, manager, scope)
+                    new Package(DisplayName(record), record.PackageId, record.VersionBefore, record.VersionAfter,
+                        source, manager, RecordedScope(record))
                     {
                         RequiresReinstallToUpdate = record.RequiresReinstallToUpdate is true,
                     },
@@ -165,7 +162,6 @@ internal static class OperationHistoryActionService
                 options),
             _ => null,
         };
-    }
 
     public static async Task RevertAsync(OperationHistoryRecord record)
     {
@@ -175,29 +171,46 @@ internal static class OperationHistoryActionService
 
         string name = DisplayName(record);
 
+        bool confirmed = record.Kind switch
+        {
+            "install-package" => await ConfirmationDialog.ShowAsync(
+                CoreTools.Translate("This will uninstall {0}. Continue?", name)),
+            "update-package" => await ConfirmationDialog.ShowAsync(
+                CoreTools.Translate("This will downgrade {0} to version {1}. Continue?", name, record.VersionBefore)),
+            _ => true,
+        };
+        if (!confirmed)
+            return;
+
+        var operations = BuildRevertOperations(record, manager, source);
+        foreach (var operation in operations)
+            AvaloniaOperationRegistry.Add(operation);
+        // For a downgrade the uninstall runs as the install's prerequisite; launching it directly too would run it twice.
+        if (operations.Count > 0)
+            _ = operations[^1].MainThread();
+    }
+
+    internal static IReadOnlyList<PackageOperation> BuildRevertOperations(
+        OperationHistoryRecord record,
+        IPackageManager manager,
+        IManagerSource source)
+    {
         switch (record.Kind)
         {
             case "install-package":
-                {
-                    // Undo an install by uninstalling the version that got installed.
-                    if (!await ConfirmationDialog.ShowAsync(
-                            CoreTools.Translate("This will uninstall {0}. Continue?", name)))
-                        return;
-
-                    Launch(new UninstallPackageOperation(
-                        new Package(name, record.PackageId, InstalledVersion(record), source, manager),
-                        LoadOptions(record)));
-                    break;
-                }
+                // Undo an install by uninstalling the version that got installed.
+                return
+                [
+                    new UninstallPackageOperation(
+                        NewPackage(record, InstalledVersion(record), source, manager), LoadOptions(record)),
+                ];
 
             case "uninstall-package":
                 {
                     // Undo an uninstall by reinstalling the version that was removed (not destructive).
                     var options = LoadOptions(record);
                     if (record.VersionBefore.Length > 0) options.Version = record.VersionBefore;
-                    Launch(new InstallPackageOperation(
-                        new Package(name, record.PackageId, record.VersionBefore, source, manager), options));
-                    break;
+                    return [new InstallPackageOperation(NewPackage(record, record.VersionBefore, source, manager), options)];
                 }
 
             case "update-package":
@@ -205,31 +218,27 @@ internal static class OperationHistoryActionService
                     // Undo an update by downgrading. A plain install of the old version would leave the
                     // newer one in place (managers that allow side-by-side versions end up with two copies),
                     // so first uninstall the currently-installed version, then install the previous one.
-                    if (!await ConfirmationDialog.ShowAsync(
-                            CoreTools.Translate("This will downgrade {0} to version {1}. Continue?", name, record.VersionBefore)))
-                        return;
-
                     var uninstallOp = new UninstallPackageOperation(
-                        new Package(name, record.PackageId, InstalledVersion(record), source, manager),
-                        LoadOptions(record));
+                        NewPackage(record, InstalledVersion(record), source, manager), LoadOptions(record));
 
                     var installOptions = LoadOptions(record);
                     if (record.VersionBefore.Length > 0) installOptions.Version = record.VersionBefore;
                     var installOp = new InstallPackageOperation(
-                        new Package(name, record.PackageId, record.VersionBefore, source, manager),
-                        installOptions, req: uninstallOp);
-
-                    AvaloniaOperationRegistry.Add(uninstallOp);
-                    AvaloniaOperationRegistry.Add(installOp);
-                    // uninstallOp runs as installOp's prerequisite; launching it directly too would run it twice.
-                    _ = installOp.MainThread();
-                    break;
+                        NewPackage(record, record.VersionBefore, source, manager), installOptions, req: uninstallOp);
+                    return [uninstallOp, installOp];
                 }
 
             default:
-                return;
+                return [];
         }
     }
+
+    private static Package NewPackage(
+        OperationHistoryRecord record, string version, IManagerSource source, IPackageManager manager)
+        => new(DisplayName(record), record.PackageId, version, source, manager, RecordedScope(record));
+
+    private static OverridenInstallationOptions? RecordedScope(OperationHistoryRecord record)
+        => string.IsNullOrEmpty(record.PackageScope) ? null : new(record.PackageScope);
 
     private static void Launch(AbstractOperation? op)
     {

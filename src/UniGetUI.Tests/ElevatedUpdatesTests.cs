@@ -428,6 +428,23 @@ public sealed class ElevatedUpdatesTests
     [Fact]
     public async Task TurningOffStopsDelegatingWhenNoAllowRuleIsLeft()
     {
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft())))
+        {
+            Delegation = true,
+        };
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOffAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        PolicyDraftDocument written = PolicyDraftDocument.ParseJson(harness.Write.LastRequest!.Draft.GetRawText());
+        Assert.Empty(written.Rules);
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
+    public async Task TurningOffKeepsDelegatingWhileADenyRuleIsLeft()
+    {
+        // Without delegation, UniGetUI would run Contoso's operations itself, past the rule.
         var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft(DenyRule("block-contoso")))))
         {
             Delegation = true,
@@ -438,7 +455,14 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
         PolicyDraftDocument written = PolicyDraftDocument.ParseJson(harness.Write.LastRequest!.Draft.GetRawText());
         Assert.Equal(["block-contoso"], written.Rules.Select(rule => rule.Id));
-        Assert.False(harness.Delegation);
+        Assert.True(harness.Delegation);
+
+        // A disabled Deny rule bans nothing.
+        PolicyEditorDraftDocument disabled = ElevatedUpdatesRule.WithRule(Draft(DenyRule("block-contoso")));
+        disabled.Rules.Single(rule => rule.Id == "block-contoso").Enabled = false;
+        var other = new Harness(Active(disabled)) { Delegation = true };
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, (await other.Setting.TurnOffAsync(CancellationToken.None)).Status);
+        Assert.False(other.Delegation);
     }
 
     [Fact]
@@ -446,7 +470,7 @@ public sealed class ElevatedUpdatesTests
     {
         // The managed rule was disabled after the page was read: nothing allows the updates, but
         // the rule is still there and delegation still on.
-        PolicyEditorDraftDocument draft = ElevatedUpdatesRule.WithRule(Draft(DenyRule("block-contoso")));
+        PolicyEditorDraftDocument draft = ElevatedUpdatesRule.WithRule(Draft());
         draft.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Enabled = false;
         var harness = new Harness(Active(draft)) { Delegation = true };
 
@@ -454,7 +478,7 @@ public sealed class ElevatedUpdatesTests
 
         Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
         PolicyDraftDocument written = PolicyDraftDocument.ParseJson(harness.Write.LastRequest!.Draft.GetRawText());
-        Assert.Equal(["block-contoso"], written.Rules.Select(rule => rule.Id));
+        Assert.Empty(written.Rules);
         Assert.False(harness.Delegation);
     }
 
@@ -1274,6 +1298,31 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
         Assert.True(harness.Delegation);
         Assert.Equal(1, harness.Write.CallCount);
+    }
+
+    [Fact]
+    public async Task AnUnconfirmedWriteIsReportedWhenThePolicyCannotBeReadAgain()
+    {
+        // The write may have committed, and the read after it fails: the change may be in effect.
+        var unavailable = new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.AgentUnavailable, null);
+        PolicyManagementSnapshot missingSnapshot = PolicyEditorTestFixtures.BuildMissingManagement();
+        missingSnapshot.WriteCapability = PolicyWriteCapability.Writable;
+        var missing = new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.Retrieved, missingSnapshot);
+        var harness = new Harness(missing, missing, unavailable);
+        harness.Write.NextOutcome = PolicyWriteOutcome.Failure(PolicyWriteFailureKind.WriteResultUnknown);
+
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.Contains("could not confirm", outcome.Message);
+        Assert.Equal(1, harness.Write.CallCount);
+
+        // Without a write first, the same read failure is only an unreadable policy.
+        var unread = new Harness(unavailable);
+        ElevatedUpdatesChangeOutcome plain = await unread.Policy.SetAllowedAsync(true, CancellationToken.None);
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, plain.Status);
+        Assert.DoesNotContain("could not confirm", plain.Message);
+        Assert.Equal(0, unread.Write.CallCount);
     }
 
     [Fact]

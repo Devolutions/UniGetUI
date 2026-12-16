@@ -597,7 +597,8 @@ Agent does not answer, the switch keeps what it last confirmed, a change just ap
 (`ElevatedUpdatesChangedEventArgs.AppliedValue`), except that delegation turned off or
 elevation prohibited here turn it off. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left, unless the policy's default
-decision is Allow, which still lets the Agent run other operations; a rule the administrator wrote
+decision is Allow, which still lets the Agent run other operations, or an enabled Deny rule is
+left, which delegation keeps enforcing; a rule the administrator wrote
 is never touched. On a standard account, delegation also means that installs and uninstalls that
 need administrator rights and that no rule allows are refused instead of prompting (those that need
 none still run here), which the description says, and the tip confirms in a dialog before

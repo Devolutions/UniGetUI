@@ -645,6 +645,44 @@ public sealed class PackageOperationsTests
         Assert.Equal(OperationStatus.Canceled, operation.Status);
         Assert.Equal(keepsExitCode, operation.LastReturnCode is not null);
     }
+
+    [Fact]
+    public async Task ACanceledRunWhoseCommandPrintedNoNewlineYetKeepsItsExitCode()
+    {
+        // set /p prints its prompt without a newline: the command started all the same.
+        var manager = new PackageManagerBuilder()
+            .WithName($"CancelManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper =>
+            {
+                helper.ParametersFactory = (_, _, _) => ["set /p =partial-output<nul& ping -n 60 127.0.0.1 >nul"];
+                helper.ResultFactory = (_, _, _, _) => OperationVeredict.Success;
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        Task run = operation.MainThread();
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!operation.GetOutput().Any(line => line.Item1.Contains("partial-output", StringComparison.Ordinal)))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The command did not start");
+            await Task.Delay(50);
+        }
+        // The arguments are logged before the process starts; give it time to print.
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        operation.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(OperationStatus.Canceled, operation.Status);
+        Assert.NotNull(operation.LastReturnCode);
+        Assert.Contains(operation.GetOutput(), line => line.Item1 == "partial-output");
+    }
 #endif
 
     [Fact]
@@ -1089,6 +1127,20 @@ public sealed class PackageOperationsTests
     {
         Assert.Equal(refused, AbstractProcessOperation.IsSudoAuthenticationFailure(line));
         Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal("sudo", 1, [line], refusedBeforeStart: false));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void AfterSudoVWasRefusedACommandThatPrintedRan(bool commandPrinted, bool refused)
+    {
+        // sudo -n runs a command a NOPASSWD rule allows even after sudo -v was refused.
+        Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal(
+            "sudo",
+            1,
+            ["sudo: unable to resolve host build-01: Name or service not known", "E: Unable to locate package contoso"],
+            refusedBeforeStart: true,
+            commandPrinted: commandPrinted));
     }
 
     [Fact]

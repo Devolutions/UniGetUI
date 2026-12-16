@@ -295,6 +295,13 @@ public abstract class AbstractProcessOperation : AbstractOperation
         }
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
+            // Text printed without a newline before the cancellation is still the command's own.
+            if (currentLine.Length > 0)
+            {
+                string line = currentLine.ToString();
+                RecordProcessLine(line);
+                Line(line, LineType.Information);
+            }
             await WaitForProcessExitAsync().ConfigureAwait(false);
             await StopWatchingForStallAsync().ConfigureAwait(false);
             KeepExitCodeOfAStartedCommand();
@@ -387,7 +394,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
     protected bool ElevatorRefusedToRunTheCommand(int exitCode) =>
         CoreData.ElevatorPath.Length > 0
         && process.StartInfo.FileName == CoreData.ElevatorPath
-        && IsElevatorRefusal(Path.GetFileName(CoreData.ElevatorPath), exitCode, LastProcessOutput, _elevationRefusedBeforeStart);
+        && IsElevatorRefusal(Path.GetFileName(CoreData.ElevatorPath), exitCode, LastProcessOutput, _elevationRefusedBeforeStart, _commandPrinted);
 
     // Only what the elevator classifier reads is kept: whether the process printed more than a
     // few lines, and sudo's own lines. A long run's output, progress frames included, is not.
@@ -430,15 +437,20 @@ public abstract class AbstractProcessOperation : AbstractOperation
         string elevatorName,
         int exitCode,
         IReadOnlyList<string> output,
-        bool refusedBeforeStart) =>
+        bool refusedBeforeStart,
+        bool commandPrinted = false) =>
         elevatorName switch
         {
             "pkexec" => exitCode is 126 or 127
                 && output.Count(line => !string.IsNullOrWhiteSpace(line)) <= MaxPkexecRefusalLines
                 && output.FirstOrDefault(line => !string.IsNullOrWhiteSpace(line)) is { } first
                 && PkexecRefusalPrefixes.Any(prefix => first.StartsWith(prefix, StringComparison.Ordinal)),
+            // Once sudo -v was refused, sudo -n still runs a command a NOPASSWD rule allows: one
+            // that printed a line of its own ran, whatever sudo warned about first.
             "sudo" => exitCode == 1
-                && output.Any(line => refusedBeforeStart ? IsSudoLine(line) : IsSudoAuthenticationFailure(line)),
+                && (refusedBeforeStart
+                    ? !commandPrinted && output.Any(IsSudoLine)
+                    : output.Any(IsSudoAuthenticationFailure)),
             _ => false,
         };
 

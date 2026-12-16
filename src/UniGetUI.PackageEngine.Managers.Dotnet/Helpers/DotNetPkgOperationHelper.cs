@@ -57,22 +57,32 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
     internal static Func<string, string, bool> LocalManifestCheck { get; set; } = LocalManifestIsTheUsers;
 
     /// <summary>
-    /// Whether the tool manifest a local tool command run from <paramref name="workingFolder"/>
-    /// uses is known to be the user's: dotnet takes the nearest dotnet-tools.json, or
-    /// .config/dotnet-tools.json, from there up, else creates one there, and it must be inside
-    /// <paramref name="profile"/>, reached through no link.
+    /// Whether every tool manifest a local tool command run from <paramref name="workingFolder"/>
+    /// may use is known to be the user's: dotnet looks for dotnet-tools.json, or
+    /// .config/dotnet-tools.json, from there up, and goes on past one that does not list the tool
+    /// (an update or an uninstall) until a manifest marked <c>"isRoot": true</c>; with none, an
+    /// install creates one there. Each must be inside <paramref name="profile"/>, reached through
+    /// no link, or the command is not known to change only the user's tools.
     /// </summary>
     internal static bool LocalManifestIsTheUsers(string workingFolder, string profile)
     {
+        bool found = false;
         try
         {
             for (string? folder = Path.GetFullPath(workingFolder); folder is not null; folder = Path.GetDirectoryName(folder))
             {
+                bool root = false;
                 foreach (string manifest in (string[])[Path.Join(folder, "dotnet-tools.json"), Path.Join(folder, ".config", "dotnet-tools.json")])
                 {
-                    if (File.Exists(manifest))
-                        return LocalCommandShape.IsInFolder(manifest, profile);
+                    if (!File.Exists(manifest))
+                        continue;
+                    found = true;
+                    if (!LocalCommandShape.IsInFolder(manifest, profile))
+                        return false;
+                    root |= IsRootManifest(manifest);
                 }
+                if (root)
+                    return true;
             }
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
@@ -80,7 +90,28 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
         {
             return false;
         }
-        return LocalCommandShape.IsInFolder(workingFolder, profile);
+        return found || LocalCommandShape.IsInFolder(workingFolder, profile);
+    }
+
+    /// <summary>Whether a tool manifest stops dotnet from looking further up. One that cannot be read does not.</summary>
+    private static bool IsRootManifest(string manifest)
+    {
+        try
+        {
+            using var stream = File.OpenRead(manifest);
+            using var document = System.Text.Json.JsonDocument.Parse(stream, new System.Text.Json.JsonDocumentOptions
+            {
+                AllowTrailingCommas = true,
+                CommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+            });
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty("isRoot", out var isRoot)
+                && isRoot.ValueKind == System.Text.Json.JsonValueKind.True;
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static bool PassesGlobal(IPackage package, InstallOptions options)

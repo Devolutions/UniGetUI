@@ -219,4 +219,6 @@ public abstract class BasePkgOperationHelper : IPackageOperationHelper
 
     public virtual IReadOnlyList<string> WithoutScopeArguments(IReadOnlyList<string> customParameters) =>
         customParameters;
+
+    public virtual void PrepareAgentAttempt(IPackage package, InstallOptions options, OperationType operation) { }
 }

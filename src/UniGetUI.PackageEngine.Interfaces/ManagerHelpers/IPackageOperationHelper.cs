@@ -129,6 +129,13 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// </summary>
         public IReadOnlyList<string> WithoutScopeArguments(IReadOnlyList<string> customParameters) =>
             customParameters;
+
+        /// <summary>
+        /// Called once the Devolutions Agent accepted an attempt, whose command is not built here:
+        /// keeps what the attempt's result needs, as building the command does for an attempt run
+        /// here (WinGet's installer trust). Never called for a request that was only evaluated.
+        /// </summary>
+        public void PrepareAgentAttempt(IPackage package, InstallOptions options, OperationType operation) { }
     }
 
     /// <summary>What a locally built command selects; see <see cref="IPackageOperationHelper.DescribeLocalCommand"/>.</summary>

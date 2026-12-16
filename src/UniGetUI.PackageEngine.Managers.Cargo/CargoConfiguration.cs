@@ -51,18 +51,64 @@ internal static class CargoConfiguration
     internal static string? String(TomlTable table, string key) =>
         table.TryGetValue(key, out object? value) ? value as string : null;
 
+    // Keys that do not change the produced binary or where a crate comes from:
+    // where artifacts are written, how the build is cached or parallelized, and
+    // how the built crate is launched. Any other key in the same table is treated
+    // as a build override, so an unknown setting keeps the source-build fallback.
+    private static readonly HashSet<string> IgnoredBuildKeys = new(StringComparer.OrdinalIgnoreCase)
+        { "target-dir", "rustc-wrapper", "jobs", "incremental" };
+
+    private static readonly HashSet<string> IgnoredTargetKeys = new(StringComparer.OrdinalIgnoreCase)
+        { "linker", "runner" };
+
+    private static readonly HashSet<string> IgnoredRegistryKeys = new(StringComparer.OrdinalIgnoreCase)
+        { "global-min-publish-age", "min-publish-age", "token" };
+
     internal static bool HasBuildOverrides()
     {
         TomlTable configuration = ReadConfiguration();
-        return Environment.GetEnvironmentVariable("CARGO_BUILD_TARGET") is { Length: > 0 }
+
+        // Environment mirrors of the config keys that change the produced binary.
+        if (Environment.GetEnvironmentVariable("CARGO_BUILD_TARGET") is { Length: > 0 }
+            || Environment.GetEnvironmentVariable("CARGO_BUILD_RUSTFLAGS") is { Length: > 0 }
             || Environment.GetEnvironmentVariable("RUSTFLAGS") is { Length: > 0 }
-            || Environment.GetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS") is { Length: > 0 }
-            || Table(configuration, "build") is { Count: > 0 }
-            || Table(configuration, "target") is { Count: > 0 }
-            || Table(configuration, "source") is { Count: > 0 }
-            || Table(configuration, "registries") is { Count: > 0 }
-            || Table(configuration, "registry") is { Count: > 0 }
+            || Environment.GetEnvironmentVariable("CARGO_ENCODED_RUSTFLAGS") is { Length: > 0 })
+            return true;
+
+        // A table forces source compilation when it sets a key that is not known
+        // to be binary-neutral: build.target/rustflags, target.<triple>.rustflags,
+        // an unknown build or target setting, and registry.default.
+        return TableSetsMeaningfulKeys(Table(configuration, "build"), IgnoredBuildKeys)
+            || TargetSetsMeaningfulKeys(Table(configuration, "target"))
+            // Only a replacement of crates-io changes where the crate comes from;
+            // other [source.*] and [registries.*] entries are authentication or
+            // bookkeeping, so they keep the publisher's verified binary.
+            || (Table(configuration, "source") is { } sources
+                && Table(sources, "crates-io") is { } cratesIo
+                && cratesIo.ContainsKey("replace-with"))
+            || TableSetsMeaningfulKeys(Table(configuration, "registry"), IgnoredRegistryKeys)
             || configuration.ContainsKey("include");
+    }
+
+    private static bool TableSetsMeaningfulKeys(TomlTable? table, HashSet<string> ignoredKeys)
+    {
+        if (table is null) return false;
+        return table.Keys.Any(key => !ignoredKeys.Contains(key));
+    }
+
+    private static bool TargetSetsMeaningfulKeys(TomlTable? target)
+    {
+        if (target is null) return false;
+        foreach ((_, object? value) in target)
+        {
+            // [target.<triple>] and [target.'cfg(...)'] hold per-target settings:
+            // only the ones outside the ignored set change the binary.
+            if (value is TomlTable perTarget
+                && TableSetsMeaningfulKeys(perTarget, IgnoredTargetKeys)) return true;
+            // A malformed non-table entry is treated conservatively.
+            if (value is not TomlTable) return true;
+        }
+        return false;
     }
 
     internal static void RequireRegularPath(string path)

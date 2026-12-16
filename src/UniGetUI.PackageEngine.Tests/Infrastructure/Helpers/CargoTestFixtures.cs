@@ -28,7 +28,7 @@ internal sealed class CargoTestSandbox : IDisposable
 
     internal IDisposable IsolateEnvironment() => new CargoTestEnvironment(
         ("CARGO_HOME", PathFor("home")), ("CARGO_INSTALL_ROOT", null), ("CARGO_BUILD_TARGET", null),
-        ("RUSTFLAGS", null), ("CARGO_ENCODED_RUSTFLAGS", null));
+        ("RUSTFLAGS", null), ("CARGO_BUILD_RUSTFLAGS", null), ("CARGO_ENCODED_RUSTFLAGS", null));
 
     public void Dispose() => Directory.Delete(Root, recursive: true);
 }

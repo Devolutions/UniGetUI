@@ -159,6 +159,7 @@
                         <MenuFlyout>
                             <MenuItem Header="{t:Translate Update}" IsVisible="{Binding ShowUpdate}" Command="{Binding UpdateCommand}"/>
                             <MenuItem Header="{t:Translate Uninstall}" IsVisible="{Binding ShowUninstall}" Command="{Binding UninstallCommand}"/>
+                            <MenuItem Header="{t:Translate Reinstall package}" IsVisible="{Binding ShowReinstall}" Command="{Binding ReinstallCommand}"/>
                             <MenuItem Header="{t:Translate Package details}" Command="{Binding DetailsCommand}"/>
                         </MenuFlyout>
                     </Button.Flyout>

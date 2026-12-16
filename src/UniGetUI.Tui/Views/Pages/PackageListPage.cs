@@ -1140,6 +1140,8 @@ internal sealed class PackageListPage : UserControl, ITuiPage
                 list.Add(new(CoreTools.Translate("Install as administrator"), null, () => InstallAsync(SelectedOrFocused(), elevated: true), () => caps?.CanRunAsAdmin == true));
                 list.Add(new(CoreTools.Translate("Interactive installation"), null, () => InstallAsync(SelectedOrFocused(), interactive: true), () => caps?.CanRunInteractively == true));
                 list.Add(new(CoreTools.Translate("Skip hash check"), null, () => InstallAsync(SelectedOrFocused(), skipHash: true), () => caps?.CanSkipIntegrityChecks == true));
+                list.Add(new(CoreTools.Translate("Reinstall package"), null, () => ReinstallAsync(focused!),
+                    () => real && focused?.Tag is PackageTag.AlreadyInstalled or PackageTag.IsUpgradable));
                 break;
             case PackagePageKind.Updates:
                 list.Add(new(CoreTools.Translate("Update selection"), "u / Ctrl+Enter", () => RunMainActionAsync(SelectedOrFocused()), () => hasFocus));
@@ -1150,6 +1152,7 @@ internal sealed class PackageListPage : UserControl, ITuiPage
                 list.Add(TuiAction.Separator);
                 list.Add(new(CoreTools.Translate("Uninstall package, then update it"), null, () => UninstallThenInstallAsync(focused!), () => real));
                 list.Add(new(CoreTools.Translate("Uninstall package"), "x", () => UninstallAsync(SelectedOrFocused()), () => hasFocus));
+                list.Add(new(CoreTools.Translate("Reinstall package"), null, () => ReinstallAsync(focused!), () => real));
                 list.Add(TuiAction.Separator);
                 list.Add(new(CoreTools.Translate("Ignore updates for this package"), "g", IgnoreSelectedAsync, () => hasFocus));
                 list.Add(new(CoreTools.Translate("Skip this version"), null, () => SkipVersionAsync(focused!), () => hasFocus));
@@ -1178,6 +1181,8 @@ internal sealed class PackageListPage : UserControl, ITuiPage
                 list.Add(new(CoreTools.Translate("Install as administrator"), null, () => InstallFromBundleAsync(SelectedOrFocused(), elevated: true), () => real && caps?.CanRunAsAdmin == true));
                 list.Add(new(CoreTools.Translate("Interactive installation"), null, () => InstallFromBundleAsync(SelectedOrFocused(), interactive: true), () => real && caps?.CanRunInteractively == true));
                 list.Add(new(CoreTools.Translate("Skip hash checks"), null, () => InstallFromBundleAsync(SelectedOrFocused(), skipHash: true), () => real && caps?.CanSkipIntegrityChecks == true));
+                list.Add(new(CoreTools.Translate("Reinstall package"), null, () => ReinstallFromBundleAsync(focused!),
+                    () => real && focused?.Tag is PackageTag.AlreadyInstalled or PackageTag.IsUpgradable));
                 list.Add(TuiAction.Separator);
                 list.Add(new(CoreTools.Translate("New bundle"), "n", NewBundleAsync));
                 list.Add(new(CoreTools.Translate("Open existing bundle"), "Ctrl+O", OpenBundleAsync));
@@ -1297,6 +1302,14 @@ internal sealed class PackageListPage : UserControl, ITuiPage
     private async Task ReinstallAsync(IPackage package)
     {
         if (await TuiPackageActions.ReinstallAsync(package)) AfterEnqueue(1, CoreTools.Translate("Reinstall"));
+    }
+
+    // Bundle entries are ImportedPackages: registering them turns them into a real package,
+    // whose plain install (which managers force) reinstalls the already-installed copy.
+    private async Task ReinstallFromBundleAsync(IPackage package)
+    {
+        int n = await TuiBundleService.InstallAsync([package]);
+        AfterEnqueue(n, CoreTools.Translate("Reinstall"));
     }
 
     private async Task UninstallThenInstallAsync(IPackage package)

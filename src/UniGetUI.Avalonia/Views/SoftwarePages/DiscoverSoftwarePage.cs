@@ -30,6 +30,7 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
     private MenuItem? _menuInteractive;
     private MenuItem? _menuSkipHash;
     private MenuItem? _menuDownloadInstaller;
+    private MenuItem? _menuReinstall;
     private MenuItem? _menuCopyLink;
     private MenuItem? _menuManual;
 
@@ -266,6 +267,13 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
         _menuDownloadInstaller.Click += (_, _) => _ = AvaloniaPackageOperationHelper.AskLocationAndDownloadAsync(
             SelectedItem, TEL_InstallReferral.DIRECT_SEARCH);
 
+        _menuReinstall = new MenuItem
+        {
+            Header = CoreTools.Translate("Reinstall package"),
+            Icon = LoadMenuIcon("download"),
+        };
+        _menuReinstall.Click += (_, _) => _ = InstalledPackagesPage.LaunchReinstall(SelectedItem);
+
         var menuInstall = new MenuItem { Header = ShortcutHeader(CoreTools.Translate("Install"), MainActionShortcut), Icon = LoadMenuIcon("download") };
         menuInstall.Click += (_, _) => _ = LaunchInstall([SelectedItem!]);
 
@@ -291,6 +299,8 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
         menu.Items.Add(_menuSkipHash);
         menu.Items.Add(_menuDownloadInstaller);
         menu.Items.Add(new Separator());
+        menu.Items.Add(_menuReinstall);
+        menu.Items.Add(new Separator());
         menu.Items.Add(menuDetails);
         menu.Items.Add(_menuCopyLink);
 
@@ -300,7 +310,8 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
     protected override void WhenShowingContextMenu(IPackage package)
     {
         if (_menuAsAdmin is null || _menuInteractive is null
-            || _menuSkipHash is null || _menuDownloadInstaller is null || _menuCopyLink is null || _menuManual is null)
+            || _menuSkipHash is null || _menuDownloadInstaller is null || _menuReinstall is null
+            || _menuCopyLink is null || _menuManual is null)
         {
             Logger.Warn("Context menu items are null on DiscoverSoftwarePage");
             return;
@@ -310,6 +321,9 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
         _menuInteractive.IsEnabled = package.Manager.Capabilities.CanRunInteractively;
         _menuSkipHash.IsEnabled = package.Manager.Capabilities.CanSkipIntegrityChecks;
         _menuDownloadInstaller.IsEnabled = package.Manager.Capabilities.CanDownloadInstaller;
+        // A search result tagged as already installed (or upgradable, which also implies installed) can be
+        // reinstalled; one that is not installed cannot.
+        _menuReinstall.IsVisible = package.Tag is PackageTag.AlreadyInstalled or PackageTag.IsUpgradable;
         _menuCopyLink.IsEnabled = PackageLink.CanLinkTo(package);
     }
 

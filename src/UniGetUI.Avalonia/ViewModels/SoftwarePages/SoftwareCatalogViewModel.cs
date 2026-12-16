@@ -780,6 +780,13 @@ public partial class SoftwareCatalogViewModel
         UpdateStates();
     }
 
+    internal async Task ReinstallTileAsync(CatalogTileViewModel tile)
+    {
+        if (FindInstalled(tile.Entry) is not { } installed) return;
+        await InstalledPackagesPage.LaunchReinstall(installed);
+        UpdateStates();
+    }
+
     internal async Task ShowTileDetailsAsync(CatalogTileViewModel tile)
     {
         if (MainWindow.Instance is not { } window) return;
@@ -861,6 +868,9 @@ public partial class CatalogTileViewModel(CatalogEntry entry, CatalogDefinition?
 
     public bool ShowUninstall => IsInstalled && _canUninstall;
 
+    // A broken install can be repaired without uninstalling first, like on the other package pages.
+    public bool ShowReinstall => IsInstalled && !IsPending;
+
     // An administrator can pin the version the catalog installs; empty means the latest.
     public bool HasPinnedVersion => Entry.Version.Length > 0;
     public string PinnedVersionText => HasPinnedVersion ? CoreTools.Translate("Version {0}", Entry.Version) : "";
@@ -887,6 +897,9 @@ public partial class CatalogTileViewModel(CatalogEntry entry, CatalogDefinition?
 
     [RelayCommand]
     private Task Uninstall() => Owner?.UninstallTileAsync(this) ?? Task.CompletedTask;
+
+    [RelayCommand]
+    private Task Reinstall() => Owner?.ReinstallTileAsync(this) ?? Task.CompletedTask;
 
     [RelayCommand]
     private Task Details() => Owner?.ShowTileDetailsAsync(this) ?? Task.CompletedTask;
@@ -917,6 +930,7 @@ public partial class CatalogTileViewModel(CatalogEntry entry, CatalogDefinition?
     [NotifyPropertyChangedFor(nameof(ShowUpdate))]
     [NotifyPropertyChangedFor(nameof(ShowInstalledLabel))]
     [NotifyPropertyChangedFor(nameof(ShowUninstall))]
+    [NotifyPropertyChangedFor(nameof(ShowReinstall))]
     private bool _isInstalled;
 
     [ObservableProperty]
@@ -941,6 +955,7 @@ public partial class CatalogTileViewModel(CatalogEntry entry, CatalogDefinition?
     [NotifyPropertyChangedFor(nameof(ToolTipText))]
     [NotifyPropertyChangedFor(nameof(ShowUpdate))]
     [NotifyPropertyChangedFor(nameof(ShowInstalledLabel))]
+    [NotifyPropertyChangedFor(nameof(ShowReinstall))]
     private bool _isPending;
 
     [ObservableProperty]

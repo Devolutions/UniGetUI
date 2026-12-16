@@ -32,6 +32,7 @@ public class PackageBundlesPage : AbstractPackagesPage
     private MenuItem? _menuInteractive;
     private MenuItem? _menuSkipHash;
     private MenuItem? _menuDownloadInstaller;
+    private MenuItem? _menuReinstall;
     private MenuItem? _menuDetails;
 
     private readonly PackageBundlesLoader _loader;
@@ -158,6 +159,9 @@ public class PackageBundlesPage : AbstractPackagesPage
         _menuDownloadInstaller.Click += (_, _) => _ = AvaloniaPackageOperationHelper.AskLocationAndDownloadAsync(
             SelectedItem, TEL_InstallReferral.FROM_BUNDLE);
 
+        _menuReinstall = new MenuItem { Header = CoreTools.Translate("Reinstall package"), Icon = LoadMenuIcon("download") };
+        _menuReinstall.Click += (_, _) => _ = ImportAndInstallPackage(SelectedItem is { } p ? [p] : []);
+
         var menuRemoveFromList = new MenuItem { Header = CoreTools.Translate("Remove from list"), Icon = LoadMenuIcon("delete") };
         menuRemoveFromList.Click += (_, _) =>
         {
@@ -180,6 +184,7 @@ public class PackageBundlesPage : AbstractPackagesPage
         menu.Items.Add(_menuInteractive);
         menu.Items.Add(_menuSkipHash);
         menu.Items.Add(_menuDownloadInstaller);
+        menu.Items.Add(_menuReinstall);
         menu.Items.Add(new Separator());
         menu.Items.Add(menuRemoveFromList);
         menu.Items.Add(new Separator());
@@ -191,7 +196,7 @@ public class PackageBundlesPage : AbstractPackagesPage
     {
         if (_menuInstall is null || _menuInstallOptions is null || _menuAsAdmin is null
             || _menuInteractive is null || _menuSkipHash is null || _menuDownloadInstaller is null
-            || _menuDetails is null)
+            || _menuReinstall is null || _menuDetails is null)
         {
             Logger.Warn("Context menu items are null on PackageBundlesPage");
             return;
@@ -206,6 +211,10 @@ public class PackageBundlesPage : AbstractPackagesPage
         _menuInteractive.IsEnabled = isValid && caps.CanRunInteractively;
         _menuSkipHash.IsEnabled = isValid && caps.CanSkipIntegrityChecks;
         _menuDownloadInstaller.IsEnabled = isValid && caps.CanDownloadInstaller;
+        // Only a bundle entry that is already installed can be reinstalled (upgradable also implies
+        // installed); the install action registers the imported package and force-installs it over the
+        // existing copy.
+        _menuReinstall.IsVisible = isValid && package.Tag is PackageTag.AlreadyInstalled or PackageTag.IsUpgradable;
         _menuDetails.IsEnabled = isValid;
     }
 

@@ -391,7 +391,8 @@ scope and architecture it leaves to WinGet when none is saved; PowerShell's scop
 for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
 `Uninstall-Module` names (none when the listed version is not a module version, or the
 uninstall's custom arguments select one, abbreviations such as `-AllV` included), and its
-`-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
+`-AllowClobber` retry; Scoop's `--global` (else user scope, when its user root and that root's `apps`, `shims` and
+`persist` folders are known to be the user's, as for a global package folder below; otherwise no scope), and the `--force` (a pinned update)
 and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
 for the current user with or without `--global`, except that one installing into a folder not known to be
 the user's (a tool path, .NET's global tools folder, Cargo root or its `bin` folder, vcpkg's root or its `installed` folder, or Bun's global package or executable folder, from its
@@ -440,7 +441,8 @@ way, and only one the policy was asked about, is marked
 (`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
 from the repository the policy was asked about, and so does Windows PowerShell's `Install-Module`. A managed installer that falls back to its process
 command is checked again, since it may have changed it (Cargo's preserved build arguments), and
-that command is prepared as an attempt's is, below. An
+that command is prepared as an attempt's is, below; so is a command rebuilt because the manager's
+executable was missing and found again. An
 explicit rule against any of it keeps the Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
 differently, such as a retry that changes the privileges (Chocolatey), the scope (Pip) or the
 arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit

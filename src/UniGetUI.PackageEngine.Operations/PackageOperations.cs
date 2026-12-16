@@ -206,6 +206,9 @@ namespace UniGetUI.PackageEngine.Operations
         private bool _attemptCleared;
 
         /// <summary>Runs before an attempt that runs here is prepared, after it was checked; tests set it.</summary>
+        /// <summary>Replaces reloading a missing executable before a local attempt runs, in tests.</summary>
+        internal static Func<IPackage, bool>? ReloadMissingExecutableForTests;
+
         internal static Action<IPackage>? BeforeLocalAttemptPreparedForTests { get; set; }
 
         // The policy's decision about the Agent's own request when the route was decided, or null
@@ -1106,9 +1109,15 @@ namespace UniGetUI.PackageEngine.Operations
                 }
             }
 
-            if (Package.Manager.IsReady() && Package.Manager.TryReloadMissingExecutable())
+            // A reloaded executable changes the command: it is checked again and prepared as the
+            // attempt's own check prepares it, since another operation may have changed the
+            // overrides (a scope, elevation) since that check.
+            if (ReloadMissingExecutableForTests?.Invoke(Package)
+                ?? (Package.Manager.IsReady() && Package.Manager.TryReloadMissingExecutable()))
             {
-                PrepareProcessStartInfo();
+                _attemptCleared = false;
+                if (await CheckAndPrepareLocalAttemptAsync() is { } reloadRefusal)
+                    return FailWith(reloadRefusal);
             }
 
             return await base.PerformOperation();

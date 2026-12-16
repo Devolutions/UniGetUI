@@ -258,6 +258,23 @@ public sealed class OperationHistoryPackageDetailsTests : IDisposable
     }
 
     [Fact]
+    public void ReplayingAnInstallStartedFromHistoryDetailsInstallsTheCurrentReleaseAgain()
+    {
+        var npm = PEInterface.Managers.Single(m => m.Id == "npm");
+        var oldEntry = Record("uninstall-package", "npm", npm.DefaultSource.Name, "typescript", "TypeScript", before: "5.4.0");
+        var detailsPackage = OperationHistoryActionService.BuildDetailsPackage(oldEntry)!;
+
+        using var install = new InstallPackageOperation(detailsPackage, new InstallOptions(), IgnoreParallelInstalls: true);
+        var newEntry = OperationHistoryRecord.FromOperation(install, OperationHistoryRecord.StatusSucceeded);
+        var replay = OperationHistoryActionService.BuildSameKindOperation(newEntry, npm, npm.DefaultSource, new InstallOptions());
+
+        Assert.Equal("", newEntry.VersionAfter);
+        Assert.DoesNotContain(
+            npm.OperationHelper.GetParameters(replay!.Package, replay.Options, OperationType.Install),
+            parameter => parameter.Contains("5.4.0", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ReplayingAnInstallKeepsItsRecordedVersion()
     {
         var npm = PEInterface.Managers.Single(m => m.Id == "npm");

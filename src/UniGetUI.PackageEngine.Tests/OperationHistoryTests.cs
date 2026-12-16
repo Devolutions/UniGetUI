@@ -2,6 +2,7 @@ using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
+using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
 using UniGetUI.PackageOperations;
@@ -517,6 +518,39 @@ public sealed class OperationHistoryTests : IDisposable
 
         Assert.Equal("", record.VersionBefore);
         Assert.Equal("2.1.7", record.VersionAfter);
+    }
+
+    [Fact]
+    public void FromOperation_Install_RecordsNoVersionWhenThePackageVersionIsNotConcrete()
+    {
+        var manager = new PackageManagerBuilder().WithName("Scoop").Build();
+        var package = new UnpinnedPackage("Contoso Tool", "Contoso.Tool", "2.1.7", manager.DefaultSource, manager);
+
+        using var op = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+        var record = OperationHistoryRecord.FromOperation(op, OperationHistoryRecord.StatusSucceeded);
+
+        Assert.Equal("", record.VersionBefore);
+        Assert.Equal("", record.VersionAfter);
+    }
+
+    [Fact]
+    public void FromOperation_Install_StillRecordsAPinnedVersionForAPackageWithoutAConcreteOne()
+    {
+        var manager = new PackageManagerBuilder().WithName("Scoop").Build();
+        var package = new UnpinnedPackage("Contoso Tool", "Contoso.Tool", "2.1.7", manager.DefaultSource, manager);
+
+        using var op = new InstallPackageOperation(
+            package, new InstallOptions { Version = "3.0.3" }, IgnoreParallelInstalls: true);
+        var record = OperationHistoryRecord.FromOperation(op, OperationHistoryRecord.StatusSucceeded);
+
+        Assert.Equal("3.0.3", record.VersionAfter);
+    }
+
+    private sealed class UnpinnedPackage(
+        string name, string id, string version, IManagerSource source, IPackageManager manager)
+        : Package(name, id, version, source, manager)
+    {
+        public override bool HasConcreteVersion => false;
     }
 
     [Fact]

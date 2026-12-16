@@ -77,6 +77,13 @@ public sealed record ElevatedUpdatesStatus(
         && CanWritePolicy;
 }
 
+/// <summary>What a change of the setting did: once applied, whether the setting is now on.</summary>
+public sealed class ElevatedUpdatesChangedEventArgs(bool? appliedValue) : EventArgs
+{
+    /// <summary>Whether the setting is now on, after a change that applied; null when it did not apply.</summary>
+    public bool? AppliedValue { get; } = appliedValue;
+}
+
 /// <summary>
 /// The "update installed apps without administrator prompts" setting. It is on when updates are
 /// delegated to the Devolutions Agent (<see cref="Settings.K.UseAgentBroker"/>) and the Agent's
@@ -137,9 +144,11 @@ public sealed class ElevatedUpdatesSetting
 
     /// <summary>
     /// Raised after any instance changed the policy or delegation, so that a view showing the
-    /// setting, such as the administrator page while the tip turns it on, reads it again.
+    /// setting, such as the administrator page while the tip turns it on, reads it again. Says
+    /// what the setting is once a change applied, which a view keeps should the Agent not answer
+    /// its next read.
     /// </summary>
-    public static event EventHandler? Changed;
+    public static event EventHandler<ElevatedUpdatesChangedEventArgs>? Changed;
 
     /// <summary>
     /// Raised when any instance starts changing the policy or delegation, so that a view showing
@@ -155,15 +164,17 @@ public sealed class ElevatedUpdatesSetting
     public static bool IsChanging => Volatile.Read(ref _changesInProgress) > 0;
 
     public Task<ElevatedUpdatesChangeOutcome> TurnOnAsync(CancellationToken cancellationToken) =>
-        ChangeAsync(TurnOnCoreAsync, cancellationToken);
+        ChangeAsync(TurnOnCoreAsync, true, cancellationToken);
 
     public Task<ElevatedUpdatesChangeOutcome> TurnOffAsync(CancellationToken cancellationToken) =>
-        ChangeAsync(TurnOffCoreAsync, cancellationToken);
+        ChangeAsync(TurnOffCoreAsync, false, cancellationToken);
 
     private async Task<ElevatedUpdatesChangeOutcome> ChangeAsync(
         Func<CancellationToken, Task<ElevatedUpdatesChangeOutcome>> change,
+        bool enable,
         CancellationToken cancellationToken)
     {
+        bool? applied = null;
         Interlocked.Increment(ref _changesInProgress);
         try
         {
@@ -171,7 +182,10 @@ public sealed class ElevatedUpdatesSetting
             await ChangeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                return await change(cancellationToken).ConfigureAwait(false);
+                ElevatedUpdatesChangeOutcome outcome = await change(cancellationToken).ConfigureAwait(false);
+                if (outcome.Status == ElevatedUpdatesChangeStatus.Applied)
+                    applied = enable;
+                return outcome;
             }
             finally
             {
@@ -181,7 +195,7 @@ public sealed class ElevatedUpdatesSetting
         finally
         {
             Interlocked.Decrement(ref _changesInProgress);
-            Changed?.Invoke(this, EventArgs.Empty);
+            Changed?.Invoke(this, new ElevatedUpdatesChangedEventArgs(applied));
         }
     }
 

@@ -51,10 +51,10 @@ public sealed partial class DevolutionsAgentSection : UserControl
     }
 
     // Changed elsewhere (the tip), or by this section: either way, show what is now in effect.
-    private void OnSettingChanged(object? sender, EventArgs e) =>
+    private void OnSettingChanged(object? sender, ElevatedUpdatesChangedEventArgs e) =>
         Dispatcher.UIThread.Post(() =>
         {
             if (DataContext is DevolutionsAgentSectionViewModel viewModel)
-                _ = viewModel.RefreshAsync();
+                _ = viewModel.OnSettingChangedAsync(e.AppliedValue);
         });
 }

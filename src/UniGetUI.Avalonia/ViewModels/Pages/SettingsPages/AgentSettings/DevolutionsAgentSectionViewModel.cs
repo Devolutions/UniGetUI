@@ -171,6 +171,17 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     }
 
     /// <summary>
+    /// Called once the setting changed anywhere, such as from the tip: a change that applied is
+    /// what the switch keeps should the Agent not answer the read that follows.
+    /// </summary>
+    public Task OnSettingChangedAsync(bool? appliedValue)
+    {
+        if (appliedValue is { } value)
+            _confirmedElevatedUpdates = value;
+        return RefreshAsync();
+    }
+
+    /// <summary>
     /// Called when the setting starts changing anywhere, such as from the tip: both switches stay
     /// disabled until the change ends and the section reads it again.
     /// </summary>
@@ -189,6 +200,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     private async Task ChangeElevatedUpdatesAsync(bool enable, bool removingHiddenRule = false)
     {
         _changing = true;
+        bool applied = false;
         UpdateApplying();
         CanChangeElevatedUpdates = false;
         CanRemoveHiddenRule = false;
@@ -206,6 +218,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
             }
             else if (outcome.Status == ElevatedUpdatesChangeStatus.Applied)
             {
+                applied = true;
                 // What the switch keeps while the Agent does not answer: the read that follows may
                 // not reach it, and would otherwise put back what this change replaced.
                 _confirmedElevatedUpdates = enable;
@@ -232,7 +245,8 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         {
             _announce(ElevatedUpdatesError, AutomationLiveSetting.Assertive);
         }
-        else if (removingHiddenRule)
+        // Only a removal that applied: one whose prompt was dismissed left the rule in place.
+        else if (removingHiddenRule && applied)
         {
             _announce(
                 CoreTools.Translate("The policy rule {0} was removed.", ElevatedUpdatesRule.RuleId),
@@ -369,12 +383,6 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         {
             return CoreTools.Translate(
                 "The package policy is in audit mode, so Devolutions Agent also runs operations the policy denies.");
-        }
-
-        if (status.IsOn && status.Inspection.OutsideValidityWindow)
-        {
-            return CoreTools.Translate(
-                "The package policy is outside its validity dates, so Devolutions Agent refuses every operation until it is valid again.");
         }
 
         // Turning it on also starts delegating operations, which hides some WinGet updates and

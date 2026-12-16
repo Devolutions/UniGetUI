@@ -1656,11 +1656,19 @@ public sealed class ElevatedUpdatesTests
     public async Task ChangingTheSettingTellsEveryViewToReadItAgain()
     {
         var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
-        int changes = 0;
-        EventHandler onChanged = (_, _) => changes++;
+        // Other tests' changes may run meanwhile: only this harness's are counted.
+        List<bool?> applied = [];
+        EventHandler<ElevatedUpdatesChangedEventArgs> onChanged = (sender, args) =>
+        {
+            if (ReferenceEquals(sender, harness.Setting))
+                applied.Add(args.AppliedValue);
+        };
         ElevatedUpdatesSetting.Changed += onChanged;
         try
         {
+            await harness.Setting.TurnOnAsync(CancellationToken.None);
+            // Elevation prohibited since: the change fails, and says nothing applied.
+            harness.ElevationProhibited = true;
             await harness.Setting.TurnOnAsync(CancellationToken.None);
         }
         finally
@@ -1668,7 +1676,54 @@ public sealed class ElevatedUpdatesTests
             ElevatedUpdatesSetting.Changed -= onChanged;
         }
 
-        Assert.True(changes >= 1);
+        Assert.Equal([true, null], applied);
+    }
+
+    [Fact]
+    public async Task AChangeTheTipAppliedStaysAsAppliedWhenTheAgentStopsAnsweringRightAfter()
+    {
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value);
+        await viewModel.RefreshAsync();
+        Assert.False(viewModel.ElevatedUpdatesEnabled);
+
+        // The tip turns it on through its own instance; the Agent then stops answering.
+        harness.Write.ManagementAfterWrite = new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.AgentUnavailable, null);
+        ElevatedUpdatesChangeOutcome outcome = await harness.Setting.TurnOnAsync(CancellationToken.None);
+        Assert.Equal(ElevatedUpdatesChangeStatus.Applied, outcome.Status);
+        await viewModel.OnSettingChangedAsync(true);
+
+        Assert.True(viewModel.ElevatedUpdatesEnabled);
+
+        // A change that did not apply leaves what was confirmed.
+        await viewModel.OnSettingChangedAsync(null);
+        Assert.True(viewModel.ElevatedUpdatesEnabled);
+    }
+
+    [Fact]
+    public async Task ARemovalWhosePromptWasDismissedIsNotAnnouncedAsDone()
+    {
+        PolicyEditorDraftRule denyUpdates = DenyRule("deny-updates");
+        denyUpdates.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft(denyUpdates)))) { Delegation = true };
+        harness.Write.NextOutcome = PolicyWriteOutcome.Failure(PolicyWriteFailureKind.UacCanceled);
+        var announced = new TaskCompletionSource<string?>();
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (message, _) => announced.TrySetResult(message));
+        await viewModel.RefreshAsync();
+
+        await viewModel.RemoveHiddenRuleCommand.ExecuteAsync(null);
+        string? message = await announced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(1, harness.Write.CallCount);
+        Assert.DoesNotContain("was removed", message);
+        Assert.True(viewModel.CanRemoveHiddenRule);
     }
 
     // ---- Helpers ---------------------------------------------------------------------------

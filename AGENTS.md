@@ -587,7 +587,8 @@ A write whose result is unknown is read again the same way, without a second wri
 written when the policy read again has its rule, since it may have committed. When that policy
 does not have it yet, the change fails saying the write could not be confirmed and may still take
 effect, not that someone else changed the policy. While the
-Agent does not answer, the switch keeps what it last confirmed, a change it just applied included, except that delegation turned off or
+Agent does not answer, the switch keeps what it last confirmed, a change just applied from the section or the tip included
+(`ElevatedUpdatesChangedEventArgs.AppliedValue`), except that delegation turned off or
 elevation prohibited here turn it off. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left, unless the policy's default
 decision is Allow, which still lets the Agent run other operations; a rule the administrator wrote

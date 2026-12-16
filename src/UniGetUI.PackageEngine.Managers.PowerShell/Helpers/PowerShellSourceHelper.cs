@@ -64,16 +64,59 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             return ReturnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure;
         }
 
-        protected override IReadOnlyList<IManagerSource> GetSources_UnSafe() => ReadSources(CancellationToken.None);
+        protected override IReadOnlyList<IManagerSource> GetSources_UnSafe() => ParseSources(ReadSourceLines(CancellationToken.None));
 
         /// <summary>
         /// The registered repositories, for the Agent's policy to be asked about each: read anew,
         /// and stopped (with the process it runs) when <paramref name="cancellationToken"/> fires.
         /// </summary>
         internal IReadOnlyList<LocalCommandSource> ListConfiguredSources(CancellationToken cancellationToken) =>
-            [.. ReadSources(cancellationToken).Select(source => new LocalCommandSource(source.Name, source.Url?.OriginalString))];
+            ParseConfiguredSources(ReadSourceLines(cancellationToken));
 
-        private IReadOnlyList<IManagerSource> ReadSources(CancellationToken cancellationToken)
+        /// <summary>
+        /// Every registered repository, under its name: Update-Module may use any of them, so one
+        /// whose location cannot be read as a URL is still named, with its location as written,
+        /// and a row whose name cannot be read fails the listing rather than leaving it out.
+        /// </summary>
+        internal static IReadOnlyList<LocalCommandSource> ParseConfiguredSources(IEnumerable<string> lines)
+        {
+            List<LocalCommandSource> sources = [];
+            foreach ((string name, string location) in ReadRows(lines))
+            {
+                if (name.Length is 0)
+                    throw new InvalidDataException($"A repository whose location is \"{location}\" has no name that could be read.");
+                sources.Add(new LocalCommandSource(
+                    name,
+                    location.Length is 0 ? null
+                        : Uri.TryCreate(location, UriKind.Absolute, out Uri? url) ? url.OriginalString
+                        : location));
+            }
+            return sources;
+        }
+
+        private static IEnumerable<(string Name, string Location)> ReadRows(IEnumerable<string> lines)
+        {
+            IReadOnlyList<int>? columns = null;
+            foreach (string line in lines)
+            {
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+
+                if (columns is null)
+                {
+                    columns = ManagerTable.ReadColumnStarts(line);
+                    continue;
+                }
+
+                string name = ManagerTable.ReadColumn(line, columns, 0);
+                string location = ManagerTable.ReadColumn(line, columns, 1);
+                if (name.Length is 0 && location.Length is 0)
+                    continue;
+                yield return (name, location);
+            }
+        }
+
+        private IReadOnlyList<string> ReadSourceLines(CancellationToken cancellationToken)
         {
             using Process p = new()
             {
@@ -133,30 +176,15 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     + " Run Get-PSRepository in Windows PowerShell to diagnose the repository configuration."
                 );
 
-            return ParseSources(lines);
+            return lines;
         }
 
         internal IReadOnlyList<IManagerSource> ParseSources(IEnumerable<string> lines)
         {
             List<IManagerSource> sources = [];
-            IReadOnlyList<int>? columns = null;
 
-            foreach (string line in lines)
+            foreach ((string name, string location) in ReadRows(lines))
             {
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    continue;
-                }
-
-                if (columns is null)
-                {
-                    columns = ManagerTable.ReadColumnStarts(line);
-                    continue;
-                }
-
-                string name = ManagerTable.ReadColumn(line, columns, 0);
-                string location = ManagerTable.ReadColumn(line, columns, 1);
-
                 if (name.Length is 0 || location.Length is 0)
                 {
                     continue;

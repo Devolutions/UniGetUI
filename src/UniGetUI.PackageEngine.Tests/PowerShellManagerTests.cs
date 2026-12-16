@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Classes.Manager.Providers;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
@@ -110,6 +111,42 @@ public sealed class PowerShellManagerTests
         var source = Assert.Single(helper.ParseSources(result.Output.Split('\n')));
         Assert.Equal("PSGallery", source.Name);
         Assert.Equal("https://www.powershellgallery.com/api/v2", source.Url.ToString());
+    }
+
+    [Fact]
+    public void ThePolicyIsAskedAboutEveryRepositoryEvenOneWhoseLocationIsNotAUrl()
+    {
+        // Update-Module may update from any registered repository, whatever its location says.
+        string[] table =
+        [
+            "Name       SourceLocation",
+            "----       --------------",
+            "PSGallery  https://www.powershellgallery.com/api/v2",
+            "Internal   not a url",
+        ];
+
+        Assert.Equal(
+            [
+                new LocalCommandSource("PSGallery", "https://www.powershellgallery.com/api/v2"),
+                new LocalCommandSource("Internal", "not a url"),
+            ],
+            PowerShellSourceHelper.ParseConfiguredSources(table));
+        // The sources shown keep only those with a location that is a URL.
+        var helper = Assert.IsType<PowerShellSourceHelper>(new PowerShell().SourcesHelper);
+        Assert.Equal("PSGallery", Assert.Single(helper.ParseSources(table)).Name);
+    }
+
+    [Fact]
+    public void ARepositoryWhoseNameCannotBeReadFailsThePolicyListing()
+    {
+        string[] table =
+        [
+            "Name                 SourceLocation",
+            "----                 --------------",
+            "                     https://example.invalid/nuget",
+        ];
+
+        Assert.Throws<InvalidDataException>(() => PowerShellSourceHelper.ParseConfiguredSources(table));
     }
 
     private sealed class TestPowerShell : PowerShell

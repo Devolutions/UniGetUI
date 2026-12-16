@@ -415,7 +415,9 @@ Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
 updates, and Windows PowerShell's `Update-Module`, which updates each copy from the repository it
-came from) is asked about with each source its configuration lists, under its configured name and
+came from) is asked about with each source its configuration lists (Windows PowerShell's
+every registered repository, one whose location is not a URL included; a row whose name cannot
+be read fails the listing), under its configured name and
 the name UniGetUI shows, read again before every attempt so that a source added since is asked
 about too. The list runs the package manager, so it is read only when the policy is asked, off
 the calling thread and within `SourceListingTimeout`; .NET Tool reads its NuGet configuration
@@ -668,7 +670,9 @@ turning it on.
   options (`ApplyOperationOverrides`, such as WinGet's architecture), with no version and with each
   version a Deny rule limited to versions names (`ElevatedUpdatesRule.VersionsDenyRulesName`: its
   exact versions newer than the one the update installed or that the manager cannot compare with
-  it, the bounds of a range that does not end at or below it, and the release of a pre-release lower bound when the range
+  it, the bounds of a range unless its upper bound's numbers are below the installed version's
+  (the policy orders ranges as semantic versions, so 1.0.0-2 may fall in a range ending at
+  1.0.0 after WinGet installed 1.0.0-1), and the release of a pre-release lower bound when the range
   excludes pre-releases), since a request without a version matches no such rule. Rules naming only
   other managers or other exact identifiers are left out, so are versions that package's request
   could not carry (`BrokerRequestValidator.CanNameVersion`), and a sample the Agent refuses to read

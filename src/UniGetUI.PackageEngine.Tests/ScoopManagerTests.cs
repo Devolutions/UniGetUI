@@ -5,6 +5,8 @@ using UniGetUI.Core.SettingsEngine;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
+using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Managers.ScoopManager;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.PackageClasses;
@@ -214,6 +216,75 @@ public sealed class ScoopManagerTests : IDisposable
                 Assert.Equal(PackageScope.Global, package.OverridenOptions.Scope);
             }
         );
+    }
+
+    [Fact]
+    public void ThePolicyIsAskedAboutEveryBucket()
+    {
+        Assert.Equal(
+            ["main", "extras"],
+            ScoopSourceHelper.ParseConfiguredSources(ReadFixtureLines(@"Scoop\bucket-list-output-spaced-path.txt")).Select(source => source.Name));
+        // Each source is named as the bucket's own requests name it.
+        string local = SpacedBucketUrl("main").LocalPath;
+        int width = Math.Max(local.Length, 44) + 1;
+        Assert.Equal(
+            [SpacedBucketUrl("main").ToString(), "https://github.com/ScoopInstaller/Extras", new Uri(Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "my-bucket")).ToString()],
+            ScoopSourceHelper.ParseConfiguredSources(
+            [
+                "Name   " + "Source".PadRight(width) + "Updated            Manifests",
+                "----   " + "------".PadRight(width) + "-------            ---------",
+                "main   " + local.PadRight(width) + "2026-09-22 3:46:27 2",
+                "extras " + "https://github.com/ScoopInstaller/Extras.git".PadRight(width) + "2026-09-22 3:46:27 3",
+                "mine   " + "~/my-bucket".PadRight(width) + "2026-09-22 3:46:27 1",
+            ]).Select(source => source.Url));
+        Assert.Throws<InvalidDataException>(() => ScoopSourceHelper.ParseConfiguredSources(
+            ["Name Source                Updated            Manifests", "---- ------                -------            ---------", "     https://example.invalid 2026-09-22 3:46:27 2"]));
+    }
+
+    [Fact]
+    public void TheBucketListingIsReadAsUtf8()
+    {
+        // Windows PowerShell writes redirected output in the OEM code page unless told otherwise.
+        Assert.Equal(
+            "-NoProfile -Command try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}; \"C:\\scoop.ps1\" ",
+            Scoop.WithUtf8Output("-NoProfile -Command \"C:\\scoop.ps1\" "));
+        Assert.StartsWith(
+            Scoop.WithUtf8Output("-NoProfile -Command \"C:\\scoop.ps1\" ") + " bucket list",
+            ScoopSourceHelper.ConfiguredSourcesListingArguments("-NoProfile -Command \"C:\\scoop.ps1\" "));
+        using var p = Process.Start(new ProcessStartInfo
+        {
+            FileName = CoreData.PowerShell5,
+            Arguments = Scoop.WithUtf8Output("-NoProfile -ExecutionPolicy Bypass -Command Write-Output") + " ([string][char]0x00E9)",
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+        })!;
+        string output = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        Assert.Equal("\u00E9", output);
+    }
+
+    [Theory]
+    [InlineData("main", OperationType.Install, false)]
+    [InlineData("https://example.invalid/app.json", OperationType.Install, true)]
+    [InlineData(@"C:\manifests\app.json", OperationType.Install, true)]
+    [InlineData("https://example.invalid/app.json", OperationType.Update, false)]
+    [InlineData("https://example.invalid/app.json", OperationType.Uninstall, false)]
+    public void AnInstallNamingNoBucketIsAskedAboutEveryBucket(string sourceName, OperationType operation, bool anyBucket)
+    {
+        // Scoop installs an app named without its bucket from any bucket that has it.
+        var manager = new Scoop();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("7zip")
+            .WithSource(new ManagerSource(manager, sourceName, new Uri("https://example.invalid/bucket")))
+            .Build();
+
+        LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation);
+
+        Assert.Equal(anyBucket, shape?.AnySourceOf is not null);
+        Assert.Equal(anyBucket, !manager.OperationHelper.GetParameters(package, new InstallOptions(), operation).Any(argument => argument.Contains('/')) && operation is OperationType.Install);
     }
 
     [Fact]

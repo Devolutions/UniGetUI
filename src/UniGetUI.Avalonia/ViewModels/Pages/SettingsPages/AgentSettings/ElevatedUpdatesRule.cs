@@ -299,6 +299,14 @@ public static class ElevatedUpdatesRule
         policy.Enforcement.DefaultDecision == Decision.Allow
         || policy.Rules.Any(rule => rule.Enabled && rule.Decision == Decision.Allow);
 
+    /// <summary>
+    /// Whether delegating to the Agent still does something under <paramref name="policy"/>: it
+    /// can allow a request, or an enabled Deny rule bans what UniGetUI would otherwise run itself.
+    /// </summary>
+    public static bool StillDecidesRequests(PolicyEditorDraftDocument policy) =>
+        CanAllowAnyRequest(policy)
+        || policy.Rules.Any(rule => rule.Enabled && rule.Decision == Decision.Deny);
+
     private static bool HasManagedId(PolicyEditorDraftRule rule) =>
         string.Equals(rule.Id, RuleId, StringComparison.Ordinal);
 

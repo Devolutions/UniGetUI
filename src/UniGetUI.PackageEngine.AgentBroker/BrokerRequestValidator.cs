@@ -355,7 +355,6 @@ public static partial class BrokerRequestValidator
                 or ManagerName.Dotnet
                 or ManagerName.Pip;
 
-    /// <summary>Returns a localized explanation when the broker would reject the version.</summary>
     /// <summary>
     /// Whether a request for <paramref name="package"/> may name <paramref name="version"/>: the
     /// command-line guards and the manager's own version rules, as for a saved version.
@@ -373,6 +372,7 @@ public static partial class BrokerRequestValidator
         return CheckVersion(manager, package.Manager.DisplayName, version) is null;
     }
 
+    /// <summary>Returns a localized explanation when the broker would reject the version.</summary>
     internal static string? CheckVersion(ManagerName manager, string managerName, string version)
     {
         if (!ManagerAcceptsVersion(manager))

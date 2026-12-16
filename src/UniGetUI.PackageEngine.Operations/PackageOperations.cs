@@ -1517,12 +1517,16 @@ namespace UniGetUI.PackageEngine.Operations
         /// the privileges), so a request without it could miss a rule that refuses the operation:
         /// null then, and the operation stays with the Agent.
         /// </summary>
-        private PackageOperationRequest? BuildBareBrokerRequest()
+        internal PackageOperationRequest? BuildBareBrokerRequest()
         {
             if (!string.Equals(Options.Architecture, Architecture.arm32, StringComparison.OrdinalIgnoreCase))
                 return null;
+            // The programs a retry closes are part of the request too: one whose executable is
+            // unknown cannot be named to a rule, and some managers' requests refuse any.
+            if (_lockingProcessesToClose.Any(process => process.ExecutableName.Length == 0))
+                return null;
 
-            InstallOptions bare = Options.Copy();
+            InstallOptions bare = WithPendingAgentKillActions().Copy();
             bare.Architecture = "";
             try
             {
@@ -3057,10 +3061,6 @@ namespace UniGetUI.PackageEngine.Operations
             }
         }
 
-        /// <summary>
-        /// Whether the Agent advertises updates for the package's manager. Asked of its
-        /// capabilities, which it answers with or without a policy.
-        /// </summary>
         /// <summary>
         /// Whether the Agent's capabilities cover this package's next update as it would send it
         /// (<see cref="BrokerRequestBuilder.CapabilitiesAccept"/>): its scope and architecture

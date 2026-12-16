@@ -377,7 +377,8 @@ Once the policy has to be asked about what would run here (after a default denia
 a request), an answer that does not come keeps the Agent's route. Rules match on nearly everything the Agent
 refuses (pre/post commands, custom arguments, a custom location, processes to close,
 uninstall-previous, the privileges), so only the arm32 architecture, which the Agent cannot name,
-is left out of the request it is asked about (`BuildBareBrokerRequest`); any other such request
+is left out of the request it is asked about (`BuildBareBrokerRequest`, which keeps the apps a retry closes, and is not
+built when one of them has no executable to name); any other such request
 stays with the Agent, which reports why it refuses it.
 
 When the policy is what lets a run go here, it is asked about what would run here: with the
@@ -402,7 +403,8 @@ escape is not read) is asked about at every scope, and so is npm's global prefix
 chooses, a local npm or Bun project found in a parent of the profile or whose `node_modules` is not known to be
 the user's (as for a global package folder, whose packages go to its `node_modules`; a local npm command, and the local listings, pass `--no-global`, so that
 npm's own global setting cannot turn them global), and a local .NET tool manifest found there, or above the nearest one
-up to one marked `"isRoot": true`, since dotnet looks further up for a tool the nearest one does not list; Chocolatey's
+up to one marked `"isRoot": true`, since dotnet looks further up for a tool the nearest one does not list
+(with none, the two places an install would create one, neither reached through a link); Chocolatey's
 machine scope, for every verb; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
 alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
@@ -414,7 +416,7 @@ installs without `--arch`, and every Scoop update), and a saved architecture the
 Arguments a retry adds are refused, as a request the Agent
 cannot check, for a manager whose custom arguments the Agent refuses. A command that may take the
 package from any configured source (`AnySourceOf`: Chocolatey and .NET Tool installs and
-updates, and Windows PowerShell's `Update-Module`, which updates each copy from the repository it
+updates, Scoop installs whose source is not a bucket the command can name (each bucket named by its URL as its own requests name it, the listing read as UTF-8), and Windows PowerShell's `Update-Module`, which updates each copy from the repository it
 came from) is asked about with each source its configuration lists (Windows PowerShell's
 every registered repository, one whose location is not a URL included; a row whose name cannot
 be read fails the listing), under its configured name and
@@ -625,7 +627,8 @@ Agent does not answer, the switch keeps what it last confirmed, a change just ap
 (`ElevatedUpdatesChangedEventArgs.AppliedValue`), except that delegation turned off or
 elevation prohibited here turn it off. Turning it off removes the managed rule only,
 and turns `UseAgentBroker` off when no enabled Allow rule is left, unless the policy's default
-decision is Allow, which still lets the Agent run other operations; a rule the administrator wrote
+decision is Allow, which still lets the Agent run other operations, or an enabled Deny rule is
+left, which delegation keeps enforcing; a rule the administrator wrote
 is never touched. On a standard account, delegation also means that installs and uninstalls that
 need administrator rights and that no rule allows are refused instead of prompting (those that need
 none still run here), which the description says, and the tip confirms in a dialog before

@@ -28,7 +28,7 @@ public sealed record ElevatedUpdatesChangeOutcome(
     ElevatedUpdatesChangeStatus Status,
     string? Message = null,
     PolicyManagementSnapshot? Management = null,
-    bool PolicyCanAllowRequests = false,
+    bool PolicyStillDecidesRequests = false,
     bool Wrote = false)
 {
     /// <summary>
@@ -86,8 +86,12 @@ public sealed class ElevatedUpdatesPolicyService
             BrokerPolicyManagementResult management = await _management
                 .GetManagementAsync(cancellationToken)
                 .ConfigureAwait(false);
+            // After a write that committed or may have, a policy that cannot be read hides that
+            // the change may already be in effect: say so, so it is checked before trying again.
             if (management is not { Status: BrokerPolicyManagementStatus.Retrieved, Snapshot: { } snapshot })
-                return Failed(ElevatedUpdatesSetting.DescribeUnreadablePolicy());
+                return Failed(committed || uncertain
+                    ? UnconfirmedWriteMessage()
+                    : ElevatedUpdatesSetting.DescribeUnreadablePolicy());
 
             PolicyEditorDraftDocument? current;
             PolicyReplacementOperation operation;
@@ -125,7 +129,7 @@ public sealed class ElevatedUpdatesPolicyService
                 return new(
                     ElevatedUpdatesChangeStatus.Applied,
                     Management: snapshot,
-                    PolicyCanAllowRequests: current is not null && ElevatedUpdatesRule.CanAllowAnyRequest(current),
+                    PolicyStillDecidesRequests: current is not null && ElevatedUpdatesRule.StillDecidesRequests(current),
                     Wrote: allowed && (committed || uncertain) && current is not null && ElevatedUpdatesRule.HasManagedRule(current));
             }
 
@@ -143,7 +147,7 @@ public sealed class ElevatedUpdatesPolicyService
                 // A write whose result is unknown may still commit after this read, so it is not
                 // reported as someone else's change.
                 return Failed(uncertain
-                    ? CoreTools.Translate("UniGetUI could not confirm whether Devolutions Agent saved the policy change, which may still take effect. Check the package policy before trying again.")
+                    ? UnconfirmedWriteMessage()
                     : CoreTools.Translate("Someone else changed the package policy while UniGetUI was updating it. Try again."));
             }
 
@@ -159,6 +163,9 @@ public sealed class ElevatedUpdatesPolicyService
                 return outcome;
         }
     }
+
+    private static string UnconfirmedWriteMessage() =>
+        CoreTools.Translate("UniGetUI could not confirm whether Devolutions Agent saved the policy change, which may still take effect. Check the package policy before trying again.");
 
     /// <summary>
     /// Validates and writes <paramref name="draft"/>. The outcome is null when the policy changed
@@ -207,7 +214,7 @@ public sealed class ElevatedUpdatesPolicyService
             return (new(
                 ElevatedUpdatesChangeStatus.Applied,
                 Management: response.Management,
-                PolicyCanAllowRequests: saved is not null && ElevatedUpdatesRule.CanAllowAnyRequest(saved),
+                PolicyStillDecidesRequests: saved is not null && ElevatedUpdatesRule.StillDecidesRequests(saved),
                 Wrote: true), true, false);
         }
 

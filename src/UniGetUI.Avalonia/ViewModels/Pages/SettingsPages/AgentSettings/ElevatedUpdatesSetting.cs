@@ -280,8 +280,9 @@ public sealed class ElevatedUpdatesSetting
         // stopped when the policy can no longer allow anything.
         ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(false, cancellationToken).ConfigureAwait(false);
         // With no Allow rule left and a Deny default, the Agent would only turn every request
-        // down: stop sending them. An Allow default still lets it run other operations.
-        if (outcome.Status == ElevatedUpdatesChangeStatus.Applied && !outcome.PolicyCanAllowRequests)
+        // down: stop sending them. An Allow default still lets it run other operations, and an
+        // administrator's Deny rule still bans what UniGetUI would otherwise run itself.
+        if (outcome.Status == ElevatedUpdatesChangeStatus.Applied && !outcome.PolicyStillDecidesRequests)
             _setDelegation(false);
 
         return outcome;

@@ -144,10 +144,6 @@ public static class BrokerRequestBuilder
         TryMapManagerName(managerName, out _);
 
     /// <summary>
-    /// Whether the Agent advertises updates for a UniGetUI manager in its capabilities: one it
-    /// does not would refuse every update of that manager's packages, whatever its policy says.
-    /// </summary>
-    /// <summary>
     /// Whether the Agent's capabilities cover <paramref name="request"/> as built: its manager and
     /// operation, and the scope, architecture, custom parameters and install location it names.
     /// The Agent refuses any other before a policy is consulted.
@@ -168,6 +164,10 @@ public static class BrokerRequestBuilder
         return true;
     }
 
+    /// <summary>
+    /// Whether the Agent advertises updates for a UniGetUI manager in its capabilities: one it
+    /// does not would refuse every update of that manager's packages, whatever its policy says.
+    /// </summary>
     public static bool AdvertisesUpdate(CapabilitiesResponse capabilities, string managerName) =>
         TryMapManagerName(managerName, out ManagerName mapped)
         && capabilities.Managers?.Any(manager =>

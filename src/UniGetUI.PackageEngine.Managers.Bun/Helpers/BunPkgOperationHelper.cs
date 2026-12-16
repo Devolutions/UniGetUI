@@ -169,6 +169,10 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
                 if (end < 0)
                     return true;
                 i = end + delimiter.Length;
+                // A multi-line string may end in one or two quotes of its own, right before its
+                // closing delimiter: '''a'''' closes after its fourth quote.
+                if (delimiter.Length == 3)
+                    i = PastTrailingQuotes(text, i, '\'');
             }
             else if (c == '"')
             {
@@ -187,6 +191,8 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
                     else if (multiLine ? string.CompareOrdinal(text, i, "\"\"\"", 0, 3) == 0 : text[i] == '"')
                     {
                         i += multiLine ? 3 : 1;
+                        if (multiLine)
+                            i = PastTrailingQuotes(text, i, '"');
                         break;
                     }
                     else
@@ -201,6 +207,14 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             }
         }
         return false;
+    }
+
+    // Up to two more quotes right after a multi-line string's closing delimiter are still its own.
+    private static int PastTrailingQuotes(string text, int i, char quote)
+    {
+        for (int extra = 0; extra < 2 && i < text.Length && text[i] == quote; extra++)
+            i++;
+        return i;
     }
 
     /// <summary>

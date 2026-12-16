@@ -101,18 +101,25 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
 
         private IReadOnlyDictionary<string, string> _pinnedInstalls = new Dictionary<string, string>();
 
-        internal static string GetPackageSpec(IPackage package)
+        internal static string GetPackageSpec(IPackage package) =>
+            NamesItsBucket(package)
+                ? RequireSafePackageSpec($"{package.Source.Name}/{package.Id}")
+                : RequireSafePackageSpec(package.Id);
+
+        /// <summary>
+        /// Whether the command names the package's bucket. A source that is a URL, a path, a
+        /// truncated name or a generated manifest is not, and Scoop installs the app from any
+        /// bucket that has it.
+        /// </summary>
+        internal static bool NamesItsBucket(IPackage package)
         {
             string sourceName = package.Source.Name;
-            if (
+            return !(
                 sourceName.Contains("...")
                 || sourceName.Contains(":\\")
                 || sourceName.StartsWith("http")
                 || sourceName == GeneratedManifestSource
-            )
-                return RequireSafePackageSpec(package.Id);
-
-            return RequireSafePackageSpec($"{sourceName}/{package.Id}");
+            );
         }
 
         internal static bool UpdatesPinnedInstalls(string scoopVersion)

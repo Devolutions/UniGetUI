@@ -90,7 +90,12 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
         {
             return false;
         }
-        return found || LocalCommandShape.IsInFolder(workingFolder, profile);
+        // With none, an install creates one in the working folder, at either place: neither may
+        // be reached through a link, such as a .config folder that is a junction to a shared one.
+        return found
+            || (LocalCommandShape.IsInFolder(workingFolder, profile)
+                && LocalCommandShape.IsInFolder(Path.Join(workingFolder, "dotnet-tools.json"), profile)
+                && LocalCommandShape.IsInFolder(Path.Join(workingFolder, ".config", "dotnet-tools.json"), profile));
     }
 
     /// <summary>Whether a tool manifest stops dotnet from looking further up. One that cannot be read does not.</summary>

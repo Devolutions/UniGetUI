@@ -192,6 +192,32 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
+    public void ADotNetToolManifestAnInstallWouldCreateThroughALinkIsNotTheUsers()
+    {
+        // With no manifest yet, an install creates one in the working folder; a .config folder
+        // that is a junction to a shared one would put it there.
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-dotnet-new-manifest-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        string shared = Path.Join(root, "shared");
+        Directory.CreateDirectory(profile);
+        Directory.CreateDirectory(shared);
+        string config = Path.Join(profile, ".config");
+        try
+        {
+            Assert.True(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+            if (!TryCreateDirectoryLink(config, shared))
+                return;
+            Assert.False(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+        }
+        finally
+        {
+            if (Directory.Exists(config))
+                Directory.Delete(config);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void BunsExecutableFolderAndActiveConfigFollowItsEnvironment()
     {
         string profile = Path.Join(Path.GetTempPath(), "home");
@@ -269,6 +295,10 @@ public sealed class LocalCommandShapeTests
         Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"\\u0041\""));
         Assert.True(BunPkgOperationHelper.HasUnicodeEscape("\"\\U00000041\" = 1"));
         Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"\"\"\nline \\u0041\n\"\"\""));
+        // A multi-line string may end in one or two quotes of its own: they open nothing.
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("note = '''foo''''\n\"global\\u0044ir\" = 1 # it's read"));
+        Assert.True(BunPkgOperationHelper.HasUnicodeEscape("note = '''foo'''''\n\"global\\u0044ir\" = 1 # it's read"));
+        Assert.False(BunPkgOperationHelper.HasUnicodeEscape("note = \"\"\"foo\"\"\"\"\n# \\u0041"));
         // A string left open cannot be read past.
         Assert.True(BunPkgOperationHelper.HasUnicodeEscape("key = \"open"));
         // Literal strings and comments hold no escapes, and an escaped backslash is not one.

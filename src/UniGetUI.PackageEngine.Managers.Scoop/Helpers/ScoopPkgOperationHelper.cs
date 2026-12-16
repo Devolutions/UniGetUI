@@ -30,6 +30,10 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
         {
             Scope = global ? PackageScope.Machine : usersRoot ? PackageScope.User : null,
             PassesNoScope = !global && !usersRoot,
+            // An install naming no bucket takes the app from any configured bucket that has it.
+            AnySourceOf = operation is OperationType.Install && !Scoop.NamesItsBucket(package)
+                ? token => ListSources(Manager, token)
+                : null,
             PassesNoArchitecture = operation is OperationType.Update
                 || (operation is OperationType.Install && ArchArgument(options.Architecture) is null),
             AddedArguments = operation switch
@@ -40,6 +44,10 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
             },
         };
     }
+
+    /// <summary>Lists the configured buckets; tests replace it.</summary>
+    internal static Func<IPackageManager, CancellationToken, IReadOnlyList<LocalCommandSource>> ListSources { get; set; } =
+        (manager, token) => ((ScoopSourceHelper)manager.SourcesHelper).ListConfiguredSources(token);
 
     /// <summary>Finds the user root Scoop works in without --global, null when it cannot be told; tests replace it.</summary>
     internal static Func<Scoop, string?> FindUserRoot { get; set; } = scoop => scoop.CurrentRoots().User;

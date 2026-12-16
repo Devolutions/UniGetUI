@@ -5,6 +5,8 @@ using UniGetUI.Core.SettingsEngine;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
+using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Managers.ScoopManager;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.PackageClasses;
@@ -214,6 +216,38 @@ public sealed class ScoopManagerTests : IDisposable
                 Assert.Equal(PackageScope.Global, package.OverridenOptions.Scope);
             }
         );
+    }
+
+    [Fact]
+    public void ThePolicyIsAskedAboutEveryBucket()
+    {
+        Assert.Equal(
+            ["main", "extras"],
+            ScoopSourceHelper.ParseConfiguredSources(ReadFixtureLines(@"Scoop\bucket-list-output-spaced-path.txt")).Select(source => source.Name));
+        Assert.Throws<InvalidDataException>(() => ScoopSourceHelper.ParseConfiguredSources(
+            ["Name Source                Updated            Manifests", "---- ------                -------            ---------", "     https://example.invalid 2026-09-22 3:46:27 2"]));
+    }
+
+    [Theory]
+    [InlineData("main", OperationType.Install, false)]
+    [InlineData("https://example.invalid/app.json", OperationType.Install, true)]
+    [InlineData(@"C:\manifests\app.json", OperationType.Install, true)]
+    [InlineData("https://example.invalid/app.json", OperationType.Update, false)]
+    [InlineData("https://example.invalid/app.json", OperationType.Uninstall, false)]
+    public void AnInstallNamingNoBucketIsAskedAboutEveryBucket(string sourceName, OperationType operation, bool anyBucket)
+    {
+        // Scoop installs an app named without its bucket from any bucket that has it.
+        var manager = new Scoop();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithId("7zip")
+            .WithSource(new ManagerSource(manager, sourceName, new Uri("https://example.invalid/bucket")))
+            .Build();
+
+        LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), operation);
+
+        Assert.Equal(anyBucket, shape?.AnySourceOf is not null);
+        Assert.Equal(anyBucket, !manager.OperationHelper.GetParameters(package, new InstallOptions(), operation).Any(argument => argument.Contains('/')) && operation is OperationType.Install);
     }
 
     [Fact]

@@ -372,6 +372,39 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
+    public void ANodeProjectInsideAWorkspaceOutsideTheProfileIsNotTheUsers()
+    {
+        // npm and Bun write the workspace root's lockfile and package store, not the member's.
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-node-workspace-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        Directory.CreateDirectory(profile);
+        try
+        {
+            File.WriteAllText(Path.Join(profile, "package.json"), "{}");
+            File.WriteAllText(Path.Join(root, "package.json"), "{ \"name\": \"shared\" }");
+            Assert.True(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            Assert.True(BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+
+            File.WriteAllText(Path.Join(root, "package.json"), "{ \"workspaces\": [\"home\"] }");
+            Assert.False(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            Assert.False(BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+
+            // A workspace root inside the profile is the user's.
+            string member = Path.Join(profile, "app");
+            Directory.CreateDirectory(member);
+            File.WriteAllText(Path.Join(member, "package.json"), "{}");
+            File.WriteAllText(Path.Join(root, "package.json"), "{}");
+            File.WriteAllText(Path.Join(profile, "package.json"), "{ \"workspaces\": [\"app\"] }");
+            Assert.True(NpmPkgOperationHelper.LocalProjectIsTheUsers(member, profile));
+            Assert.True(BunPkgOperationHelper.LocalProjectIsTheUsers(member, profile));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void BunTakesTheNearestPackageJsonAsItsProject()
     {
         // A node_modules folder alone does not make a Bun project, as it does an npm one.
@@ -1000,15 +1033,20 @@ public sealed class LocalCommandShapeTests
 
     [Theory]
     [InlineData("3.0.0-beta10", true)]
+    [InlineData("3.0.0-beta-1", true)]
     [InlineData("3.0.0", false)]
     public void PowerShellUninstallOfAPreReleaseAllowsIt(string version, bool allowsPrerelease)
     {
         var manager = new PowerShell();
         var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Module").WithVersion(version).Build();
 
-        var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Uninstall);
+        var parameters = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Uninstall).ToList();
 
         Assert.Equal(allowsPrerelease, parameters.Contains("-AllowPrerelease"));
+        // The copy is named by its version, so that the newest one is not removed instead.
+        int index = parameters.IndexOf("-RequiredVersion");
+        Assert.True(index >= 0);
+        Assert.Equal(version, parameters[index + 1]);
     }
 
     [Theory]

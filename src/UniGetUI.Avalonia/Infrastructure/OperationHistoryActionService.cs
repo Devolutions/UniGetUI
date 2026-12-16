@@ -26,9 +26,17 @@ internal static class OperationHistoryActionService
         => _packageKinds.Contains(record.Kind) && ResolveManager(record) is not null;
 
     public static bool CanRevert(OperationHistoryRecord record)
+        => RecordCanBeReverted(record) && ResolveManager(record) is not null;
+
+    /// <summary>
+    /// Whether <paramref name="record"/> is a package operation that succeeded and whose revert
+    /// knows what to go back to: an update whose previous version is unknown (it acted on a copy
+    /// at another scope than the listed one) has none to downgrade to.
+    /// </summary>
+    internal static bool RecordCanBeReverted(OperationHistoryRecord record)
         => _packageKinds.Contains(record.Kind)
            && record.Status == OperationHistoryRecord.StatusSucceeded
-           && ResolveManager(record) is not null;
+           && (record.Kind != "update-package" || record.VersionBefore.Length > 0);
 
     public static async Task ReRunAsync(OperationHistoryRecord record)
     {

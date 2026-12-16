@@ -400,7 +400,8 @@ the user's (a tool path, .NET's global tools folder, Cargo root or its `bin` fol
 environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link,
 the profile's own included, named with a `..` component as configured, before it is normalized, relative, or that cannot be read; a bunfig.toml holding a Unicode
 escape is not read) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
-chooses, a local npm or Bun project found in a parent of the profile or whose `node_modules` is not known to be
+chooses, a local npm or Bun project found in a parent of the profile, below a workspace root outside it (a
+`package.json` above it that declares `workspaces`, or cannot be read), or whose `node_modules` is not known to be
 the user's (as for a global package folder, whose packages go to its `node_modules`; a local npm command, and the local listings, pass `--no-global`, so that
 npm's own global setting cannot turn them global), and a local .NET tool manifest found there, or above the nearest one
 up to one marked `"isRoot": true`, since dotnet looks further up for a tool the nearest one does not list
@@ -558,7 +559,9 @@ The history records the scope of the copy an operation's command acted on
 request named, `AgentRequestScope`), and a revert that reinstalls names it in the install options
 too, since PowerShell installs at the scope they name before the package's. A revert also drops
 the scope the saved custom arguments choose (`WithoutScopeArguments`: PowerShell 7's `-Scope`),
-which would otherwise win over the recorded one.
+which would otherwise win over the recorded one. An update that acted on a copy at another scope
+than the listed one records no previous version, since the listed copy's is not the one it replaced, and
+cannot be reverted.
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went.
 

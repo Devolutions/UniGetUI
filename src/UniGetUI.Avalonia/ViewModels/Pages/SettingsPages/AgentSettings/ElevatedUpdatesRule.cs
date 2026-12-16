@@ -195,8 +195,10 @@ public static class ElevatedUpdatesRule
     /// <param name="updatedTo">The version the update installed: a future update installs a newer one.</param>
     /// <param name="compareVersions">
     /// The manager's comparison, which leaves out exact versions it finds no newer than
-    /// <paramref name="updatedTo"/>, and ranges whose upper bound it finds no newer; a version or
-    /// a bound it cannot compare is kept, and so is a range open above.
+    /// <paramref name="updatedTo"/>; one it cannot compare is kept. A range is left out only when
+    /// its upper bound's numbers are below those of <paramref name="updatedTo"/>, which the
+    /// manager agrees with: the policy orders a range as semantic versions, under which a later
+    /// revision or pre-release of the same numbers (1.0.0-2 after 1.0.0-1) may still fall in it.
     /// </param>
     public static IReadOnlyList<string> VersionsDenyRulesName(
         PolicyEditorDraftDocument? policy, string? managerName = null, string? packageId = null,
@@ -230,10 +232,12 @@ public static class ElevatedUpdatesRule
                         || compareVersions(version, updatedTo) is not <= 0));
                     break;
                 case PackageVersionMode.Range when rule.Match.VersionRange is { } range:
-                    // A range that ends at or below the version just installed matches no later update.
+                    // A range whose numbers all end below the version just installed matches no
+                    // later update, whatever revision or pre-release it carries.
                     if (!string.IsNullOrWhiteSpace(updatedTo) && compareVersions is not null
                         && !string.IsNullOrWhiteSpace(range.MaxVersion)
-                        && compareVersions(range.MaxVersion, updatedTo) is <= 0)
+                        && compareVersions(range.MaxVersion, updatedTo) is < 0
+                        && NumbersBelow(range.MaxVersion, updatedTo))
                         break;
                     versions.Add(string.IsNullOrWhiteSpace(range.MinVersion) ? "0.0.0" : range.MinVersion);
                     // A range that excludes pre-releases does not match its pre-release lower
@@ -246,6 +250,38 @@ public static class ElevatedUpdatesRule
             }
         }
         return [.. versions.Where(version => !string.IsNullOrWhiteSpace(version)).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
+    /// Whether the dotted numbers that start <paramref name="version"/> (up to its first '-' or
+    /// '+') are below those of <paramref name="other"/>, missing ones counting as zero; false when
+    /// either does not start with such numbers alone.
+    /// </summary>
+    private static bool NumbersBelow(string version, string other)
+    {
+        if (NumbersOf(version) is not { } a || NumbersOf(other) is not { } b)
+            return false;
+        for (int i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            long x = i < a.Length ? a[i] : 0, y = i < b.Length ? b[i] : 0;
+            if (x != y)
+                return x < y;
+        }
+        return false;
+
+        static long[]? NumbersOf(string value)
+        {
+            int end = value.IndexOfAny(['-', '+']);
+            string[] parts = (end < 0 ? value : value[..end]).Trim().Split('.');
+            var numbers = new long[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (parts[i].Length is 0 || !parts[i].All(char.IsAsciiDigit)
+                    || !long.TryParse(parts[i], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out numbers[i]))
+                    return null;
+            }
+            return numbers;
+        }
     }
 
     private static string? ReleaseOf(string? version)

@@ -838,8 +838,10 @@ public sealed class ElevatedUpdatesTests
     [Fact]
     public void DenyRangesEndingNoLaterThanTheUpdateAreLeftOut()
     {
-        // After an update to 3.0.0, a range up to 2.0.0 or 3.0.0 matches no later update. A range
-        // reaching past it, one whose upper bound cannot be compared, and one open above still count.
+        // After an update to 3.0.0, a range up to 2.0.0 matches no later update. One up to 3.0.0
+        // still may, since the policy orders it as semantic versions (3.0.0-1, a later revision,
+        // is below 3.0.0 there). A range reaching past it, one whose upper bound cannot be
+        // compared, and one open above still count.
         PolicyEditorDraftDocument policy = Draft();
         foreach ((string id, string min, string? max) in new[]
         {
@@ -860,9 +862,38 @@ public sealed class ElevatedUpdatesTests
             return System.Version.TryParse(a, out var x) && System.Version.TryParse(b, out var y) ? x.CompareTo(y) : null;
         }
 
-        Assert.Equal(["2.6.0", "4.0.0", "2.7.0", "nightly", "2.8.0"],
+        Assert.Equal(["2.5.0", "3.0.0", "2.6.0", "4.0.0", "2.7.0", "nightly", "2.8.0"],
             ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "3.0.0", compareVersions: Compare));
         Assert.Contains("2.0.0", ElevatedUpdatesRule.VersionsDenyRulesName(policy, compareVersions: Compare));
+    }
+
+    [Fact]
+    public void ADenyRangeEndingAtTheSameNumbersIsKeptForALaterRevision()
+    {
+        // WinGet installed 1.0.0-1, a revision it finds newer than 1.0.0. A range up to 1.0.0 that
+        // includes pre-releases still covers 1.0.0-2 under the policy's ordering.
+        PolicyEditorDraftDocument policy = Draft();
+        PolicyEditorDraftRule range = ElevatedUpdatesRule.Create();
+        range.Id = "range";
+        range.Decision = Decision.Deny;
+        range.Match = new PolicyEditorDraftMatch
+        {
+            VersionMode = PackageVersionMode.Range,
+            VersionRange = new() { MinVersion = "0.9.0", MaxVersion = "1.0.0", IncludePrerelease = true },
+        };
+        policy.Rules.Add(range);
+        static int? RevisionsAreNewer(string a, string b) => (a, b) switch
+        {
+            ("1.0.0", "1.0.0-1") => -1,
+            ("1.0.0-1", "1.0.0") => 1,
+            _ => string.CompareOrdinal(a, b),
+        };
+
+        Assert.Equal(["0.9.0", "1.0.0"],
+            ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "1.0.0-1", compareVersions: RevisionsAreNewer));
+        // After 1.0.1-1, though, no later version can fall in it.
+        Assert.Empty(
+            ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "1.0.1-1", compareVersions: RevisionsAreNewer));
     }
 
     [Fact]

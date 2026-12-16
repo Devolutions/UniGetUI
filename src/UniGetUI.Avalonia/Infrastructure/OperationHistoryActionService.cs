@@ -1,6 +1,10 @@
 using System.Text.Json.Nodes;
+using UniGetUI.Avalonia.ViewModels.Pages;
+using UniGetUI.Avalonia.Views;
+using UniGetUI.Avalonia.Views.DialogPages;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
+using UniGetUI.Interface.Telemetry;
 using UniGetUI.PackageEngine;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
@@ -28,6 +32,44 @@ internal static class OperationHistoryActionService
         => _packageKinds.Contains(record.Kind)
            && record.Status == OperationHistoryRecord.StatusSucceeded
            && ResolveManager(record) is not null;
+
+    public static bool CanShowDetails(OperationHistoryRecord record)
+        => _packageKinds.Contains(record.Kind)
+           && ResolveManager(record) is { } manager
+           && manager.FindVirtualSource(record.SourceName, record.PackageId) is not { IsVirtualManager: true };
+
+    public static async Task ShowDetailsAsync(OperationHistoryRecord record)
+    {
+        if (MainWindow.Instance is not { } mainWindow)
+            return;
+
+        if (BuildDetailsPackage(record) is not { } package)
+            return;
+
+        var referral = DetailsReferral(record);
+        var dialog = new PackageDetailsWindow(package, OperationType.None, referral);
+        await dialog.ShowDialog(mainWindow);
+
+        if (dialog.ShouldProceedWithOperation)
+            await PackagesPageViewModel.LaunchInstall([package], referral: referral);
+    }
+
+    internal static Package? BuildDetailsPackage(OperationHistoryRecord record)
+    {
+        if (!_packageKinds.Contains(record.Kind))
+            return null;
+
+        var (manager, source) = BuildContext(record);
+        if (manager is null || source is null || source.IsVirtualManager)
+            return null;
+
+        return new Package(DisplayName(record), record.PackageId, InstalledVersion(record), source, manager);
+    }
+
+    internal static TEL_InstallReferral DetailsReferral(OperationHistoryRecord record)
+        => record.Kind is "update-package" or "uninstall-package"
+            ? TEL_InstallReferral.ALREADY_INSTALLED
+            : TEL_InstallReferral.DIRECT_SEARCH;
 
     public static async Task ReRunAsync(OperationHistoryRecord record)
     {
@@ -208,7 +250,9 @@ internal static class OperationHistoryActionService
             }
 
             var source = manager.FindVirtualSource(record.SourceName, record.PackageId)
-                ?? manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName);
+                ?? (manager.Capabilities.SupportsCustomSources
+                    ? manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName)
+                    : manager.DefaultSource);
             return (manager, source);
         }
         catch (Exception ex)

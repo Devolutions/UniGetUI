@@ -486,8 +486,28 @@ public abstract class AbstractProcessOperation : AbstractOperation
     /// sudo's own report of a password that was not given or not accepted ("sudo: no password
     /// was provided", "sudo: a password is required", "sudo: 3 incorrect password attempts").
     /// </summary>
-    internal static bool IsSudoAuthenticationFailure(string line) =>
-        IsSudoLine(line) && line.Contains("password", StringComparison.OrdinalIgnoreCase);
+    internal static bool IsSudoAuthenticationFailure(string line)
+    {
+        // Only sudo's own refusals: a warning that merely mentions a password (a host named
+        // password-server it cannot resolve) lets the command run, and its failure is the command's.
+        string message = line.TrimEnd();
+        return IsSudoLine(message)
+            && (SudoAuthenticationFailures.Any(failure => message.StartsWith(failure, StringComparison.Ordinal))
+                || SudoIncorrectAttempts.IsMatch(message));
+    }
+
+    private static readonly string[] SudoAuthenticationFailures =
+    [
+        "sudo: no password was provided",
+        "sudo: a password is required",
+        "sudo: a terminal is required to read the password",
+        "sudo: no tty present and no askpass program specified",
+        "sudo: no askpass program specified",
+    ];
+
+    private static readonly System.Text.RegularExpressions.Regex SudoIncorrectAttempts = new(
+        @"^sudo: \d+ incorrect password attempts?$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     // The user just declined or failed sudo's prompt: -n makes sudo fail instead of asking again,
     // while commands the sudoers file allows without a password still run.

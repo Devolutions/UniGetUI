@@ -1078,6 +1078,10 @@ public sealed class PackageOperationsTests
     [InlineData("sudo: no password was provided", true)]
     [InlineData("sudo: a password is required", true)]
     [InlineData("sudo: 3 incorrect password attempts", true)]
+    [InlineData("sudo: 1 incorrect password attempt", true)]
+    [InlineData("sudo: no tty present and no askpass program specified", true)]
+    [InlineData("sudo: unable to resolve host password-server: Name or service not known", false)]
+    [InlineData("sudo: setrlimit(RLIMIT_CORE): Operation not permitted; password policy unchanged", false)]
     [InlineData("sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper", true)]
     [InlineData("E: Unable to locate package contoso", false)]
     [InlineData("Enter the new password for the database:", false)]
@@ -1085,6 +1089,17 @@ public sealed class PackageOperationsTests
     {
         Assert.Equal(refused, AbstractProcessOperation.IsSudoAuthenticationFailure(line));
         Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal("sudo", 1, [line], refusedBeforeStart: false));
+    }
+
+    [Fact]
+    public void ASudoWarningBeforeTheCommandFailsIsNotARefusal()
+    {
+        // sudo warns, then runs the command, which fails with 1 on its own.
+        Assert.False(AbstractProcessOperation.IsElevatorRefusal(
+            "sudo",
+            1,
+            ["sudo: unable to resolve host password-server: Name or service not known", "E: Unable to locate package contoso"],
+            refusedBeforeStart: false));
     }
 
     [Theory]

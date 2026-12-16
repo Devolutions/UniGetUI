@@ -280,6 +280,9 @@ public sealed class LocalCommandShapeTests
     [Fact]
     public void ALocalBunPackageIsTheUsers()
     {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (!BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile))
+            return; // This machine's profile is in, or holds, a project that is not the user's.
         var manager = new Bun();
         var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("1.0.0").Build();
         var options = new InstallOptions { InstallationScope = PackageScope.Local };
@@ -291,6 +294,105 @@ public sealed class LocalCommandShapeTests
             Assert.False(shape?.PassesNoScope);
         }
     }
+
+    [Fact]
+    public void ANodeProjectWhoseNodeModulesLinksOutOfTheProfileIsNotTheUsers()
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-node-modules-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        string shared = Path.Join(root, "shared");
+        Directory.CreateDirectory(profile);
+        Directory.CreateDirectory(shared);
+        try
+        {
+            File.WriteAllText(Path.Join(profile, "package.json"), "{}");
+            Assert.True(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            Assert.True(BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            // Bun's global package folder holds packages in its node_modules too.
+            Func<string, string?> globalDirInProfile = name => name == "BUN_INSTALL_GLOBAL_DIR" ? profile : null;
+            Assert.True(BunPkgOperationHelper.GlobalDirIsTheUsers(profile, [], globalDirInProfile));
+            string config = Path.Join(root, ".bunfig.toml");
+            File.WriteAllText(config, $"[install]\nglobalDir = '{profile.Replace('\\', '/')}'");
+            Assert.True(BunPkgOperationHelper.GlobalDirIsTheUsers(profile, [config], _ => null));
+
+            if (!TryCreateDirectoryLink(Path.Join(profile, "node_modules"), shared))
+                return;
+            Assert.False(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            Assert.False(BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            Assert.False(BunPkgOperationHelper.GlobalDirIsTheUsers(profile, [], globalDirInProfile));
+            Assert.False(BunPkgOperationHelper.GlobalDirIsTheUsers(profile, [config], _ => null));
+        }
+        finally
+        {
+            string link = Path.Join(profile, "node_modules");
+            if (Directory.Exists(link))
+                Directory.Delete(link);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void BunTakesTheNearestPackageJsonAsItsProject()
+    {
+        // A node_modules folder alone does not make a Bun project, as it does an npm one.
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-bun-project-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        Directory.CreateDirectory(Path.Join(profile, "node_modules"));
+        try
+        {
+            File.WriteAllText(Path.Join(root, "package.json"), "{}");
+            Assert.False(BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            Assert.True(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+
+            // Such a project is asked about at every scope.
+            var manager = new Bun();
+            var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("1.0.0").Build();
+            LocalCommandShape shape = ((BunPkgOperationHelper)manager.OperationHelper).DescribeLocalCommand(
+                package, new InstallOptions { InstallationScope = PackageScope.Local }, OperationType.Install, profile);
+            Assert.True(shape.PassesNoScope);
+            Assert.Null(shape.Scope);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ACargoRootWithAParentComponentIsNotTheUsers()
+    {
+        // Normalized, profile/x/../tools looks like the user's; Cargo is given the path as it is
+        // configured, and follows x if it is a link.
+        var manager = new Cargo();
+        var package = new PackageBuilder().WithManager(manager).WithId("ripgrep").WithVersion("14.0.0").Build();
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        LocalCommandShape? throughParent = manager.OperationHelper.DescribeLocalCommand(
+            package, new InstallOptions { CustomInstallLocation = Path.Join(profile, "x", "..", "cargo-tools") }, OperationType.Install);
+        Assert.True(throughParent?.PassesNoScope);
+        Assert.Null(throughParent?.Scope);
+
+        LocalCommandShape? direct = manager.OperationHelper.DescribeLocalCommand(
+            package, new InstallOptions { CustomInstallLocation = Path.Join(profile, "cargo-tools") }, OperationType.Install);
+        Assert.Equal(PackageScope.User, direct?.Scope);
+
+        var (resolved, configured) = CargoConfiguration.ResolveRoot(Path.Join("x", "..", "tools"));
+        Assert.Equal(Path.Join(profile, "tools"), resolved);
+        Assert.Equal(Path.Join(profile, "x", "..", "tools"), configured);
+    }
+
+#if WINDOWS
+    [Fact]
+    public void PowerShell7DropsTheScopeArgumentsAHistoryRevertOverrides()
+    {
+        var helper = new PowerShell7().OperationHelper;
+        Assert.Equal(["-Force", "-Verbose"],
+            helper.WithoutScopeArguments(["-Force", "-Scope", "AllUsers", "-Verbose"]));
+        Assert.Equal(["-Force"], helper.WithoutScopeArguments(["-Sc:CurrentUser", "-Force"]));
+        // Other managers read no scope from their custom arguments.
+        Assert.Equal(["--scope", "machine"], new PowerShell().OperationHelper.WithoutScopeArguments(["--scope", "machine"]));
+    }
+#endif
 
     [Fact]
     public void AFolderReachedThroughALinkIsNotKnownToBeInside()
@@ -412,6 +514,8 @@ public sealed class LocalCommandShapeTests
         if (scope == PackageScope.Global && !BunPkgOperationHelper.GlobalDirIsTheUsers(
                 profile, [BunPkgOperationHelper.ActiveGlobalConfigFile(profile, Environment.GetEnvironmentVariable)]))
             return; // This machine's Bun configuration already moves its folders out of the profile.
+        if (scope == PackageScope.Local && !BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile))
+            return; // This machine's profile is in, or holds, a project that is not the user's.
         var manager = new Bun();
         var package = new PackageBuilder().WithManager(manager).WithId("left-pad").WithVersion("").Build();
         var options = new InstallOptions { InstallationScope = scope };

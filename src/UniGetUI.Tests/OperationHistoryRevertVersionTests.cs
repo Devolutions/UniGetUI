@@ -35,6 +35,37 @@ public sealed class OperationHistoryRevertVersionTests
             OptionsJson = options.AsJsonString(),
         };
 
-        Assert.Equal(expected, OperationHistoryActionService.InstallOptionsAtRecordedScope(record).InstallationScope);
+        Assert.Equal(expected, OperationHistoryActionService.InstallOptionsAtRecordedScope(
+            record, new UniGetUI.PackageEngine.Managers.PowerShell7Manager.PowerShell7()).InstallationScope);
+    }
+
+    [Fact]
+    public void ARevertDropsTheScopeTheSavedArgumentsChoose()
+    {
+        // PowerShell 7 passes a custom -Scope instead of the one it would choose: a revert of a
+        // per-user copy would otherwise act on the copy for all users.
+        var manager = new UniGetUI.PackageEngine.Managers.PowerShell7Manager.PowerShell7();
+        var options = new UniGetUI.PackageEngine.Serializable.InstallOptions
+        {
+            CustomParameters_Install = ["-Scope", "AllUsers", "-NoClobber"],
+            CustomParameters_Update = ["-Scope:AllUsers"],
+            CustomParameters_Uninstall = ["-SkipDependencyCheck", "-Scope", "AllUsers"],
+        };
+        var record = new OperationHistoryRecord
+        {
+            PackageId = "Contoso.Module",
+            PackageScope = PackageScope.User,
+            OptionsJson = options.AsJsonString(),
+        };
+
+        var reverted = OperationHistoryActionService.OptionsAtRecordedScope(record, manager);
+        Assert.Equal(["-NoClobber"], reverted.CustomParameters_Install);
+        Assert.Empty(reverted.CustomParameters_Update);
+        Assert.Equal(["-SkipDependencyCheck"], reverted.CustomParameters_Uninstall);
+
+        // With no scope recorded, the saved arguments are what there is to go by.
+        record.PackageScope = null;
+        Assert.Equal(["-Scope", "AllUsers", "-NoClobber"],
+            OperationHistoryActionService.OptionsAtRecordedScope(record, manager).CustomParameters_Install);
     }
 }

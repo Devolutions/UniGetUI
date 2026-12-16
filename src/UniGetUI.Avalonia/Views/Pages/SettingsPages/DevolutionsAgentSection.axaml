@@ -73,6 +73,11 @@
                                Text="{t:Translate Text='Devolutions Agent updates apps that are already installed for all users, so Windows does not ask for administrator approval each time. This covers plain updates from the package managers the Agent supports; updates from installer feeds are not covered and still ask for approval. Every other operation, such as an install, an uninstall, or an interactive or pre-release update, follows the policy of Devolutions Agent: what it allows also runs without a prompt, and what it does not cover still asks for approval on an administrator account, or is refused on a standard account if it needs administrator rights. Options the Agent cannot run, such as custom arguments for Chocolatey, or commands to run before or after an operation with administrator rights, make it fail until they are removed. Changing this setting asks for administrator approval once.'}"/>
                     <TextBlock x:Name="ElevatedUpdatesNoteText" Classes="help"
                                Text="{Binding ElevatedUpdatesNote}" IsVisible="{Binding HasElevatedUpdatesNote}"/>
+                    <Button x:Name="RemoveHiddenRuleButton"
+                            HorizontalAlignment="Left"
+                            Command="{Binding RemoveHiddenRuleCommand}"
+                            Content="{t:Translate Remove the rule UniGetUI added}"
+                            IsVisible="{Binding CanRemoveHiddenRule}"/>
                     <TextBlock x:Name="ElevatedUpdatesErrorText" Classes="validation-error"
                                Text="{Binding ElevatedUpdatesError}" IsVisible="{Binding HasElevatedUpdatesError}"
                                automation:AutomationProperties.LiveSetting="Assertive"/>

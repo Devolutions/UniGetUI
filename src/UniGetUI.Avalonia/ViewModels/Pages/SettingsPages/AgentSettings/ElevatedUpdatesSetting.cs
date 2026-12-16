@@ -68,6 +68,13 @@ public sealed record ElevatedUpdatesStatus(
     /// </summary>
     public bool CanTurnOff => IsOn && Inspection.State == ElevatedUpdatesPolicyState.AllowedByUniGetUI
         && !Inspection.AuditMode && CanWritePolicy;
+
+    /// <summary>
+    /// A Deny rule keeps the setting off, but the rule UniGetUI manages is still in the policy and
+    /// would let these updates through again once that Deny rule is gone: it can be removed here.
+    /// </summary>
+    public bool CanRemoveHiddenRule => !IsOn && Inspection is { State: ElevatedUpdatesPolicyState.BlockedByRule, ManagedRuleHidden: true, AuditMode: false }
+        && CanWritePolicy;
 }
 
 /// <summary>
@@ -190,15 +197,14 @@ public sealed class ElevatedUpdatesSetting
         if (DescribeWhyThePolicyPreventsTurningOn(status.Inspection) is { } reason)
             return new(ElevatedUpdatesChangeStatus.Failed, reason);
 
-        bool wroteRule = false;
-        if (!status.AllowedByPolicy)
-        {
-            ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(true, cancellationToken).ConfigureAwait(false);
-            if (outcome.Status != ElevatedUpdatesChangeStatus.Applied)
-                return outcome;
-            // A rule someone else added meanwhile is theirs, and is never taken back.
-            wroteRule = outcome.Wrote;
-        }
+        // Also when another rule or the default already allows the updates: the policy is read
+        // again, and checked, since it may have changed while eligibility was evaluated (to audit
+        // mode, for one). Nothing is written when it still allows them.
+        ElevatedUpdatesChangeOutcome outcome = await _policy.SetAllowedAsync(true, cancellationToken).ConfigureAwait(false);
+        if (outcome.Status != ElevatedUpdatesChangeStatus.Applied)
+            return outcome;
+        // A rule someone else added meanwhile is theirs, and is never taken back.
+        bool wroteRule = outcome.Wrote;
 
         // Elevation may have been prohibited while the policy was read or written: delegating then
         // would report it on while UniGetUI asks the Agent for no elevated update. A rule written

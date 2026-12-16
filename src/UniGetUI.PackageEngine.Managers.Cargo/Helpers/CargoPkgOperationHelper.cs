@@ -35,8 +35,10 @@ internal sealed class CargoPkgOperationHelper(Cargo cargo)
     {
         try
         {
-            return LocalCommandShape.IsInUserProfile(CargoConfiguration.GetRoot(
-                options.CustomInstallLocation.Length > 0 ? options.CustomInstallLocation : null));
+            // Both as it is given to Cargo and once normalized: a '..' after a link is not the user's.
+            var (root, configured) = CargoConfiguration.ResolveRoot(
+                options.CustomInstallLocation.Length > 0 ? options.CustomInstallLocation : null);
+            return LocalCommandShape.IsInUserProfile(configured) && LocalCommandShape.IsInUserProfile(root);
         }
         catch (Exception)
         {

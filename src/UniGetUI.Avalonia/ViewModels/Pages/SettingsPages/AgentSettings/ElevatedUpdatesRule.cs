@@ -41,7 +41,8 @@ public sealed record ElevatedUpdatesInspection(
     string? CoveringRuleId = null,
     bool AuditMode = false,
     bool OutsideValidityWindow = false,
-    bool ManagedRuleEdited = false)
+    bool ManagedRuleEdited = false,
+    bool ManagedRuleHidden = false)
 {
     public static ElevatedUpdatesInspection NotAllowed { get; } = new(ElevatedUpdatesPolicyState.NotAllowed);
 }
@@ -117,7 +118,12 @@ public static class ElevatedUpdatesRule
         if (policy.Rules.FirstOrDefault(rule =>
                 rule.Enabled && rule.Decision == Decision.Deny
                 && (CoversEveryPlainUpdate(rule.Match, Elevation.Elevated) || CoversEveryPlainUpdate(rule.Match, Elevation.Standard))) is { } denying)
-            return new(ElevatedUpdatesPolicyState.BlockedByRule, denying.Id, auditMode, outsideValidity, edited);
+        {
+            // The managed rule, enabled and as UniGetUI writes it, lets the updates through again
+            // once the Deny rule is gone.
+            bool hidden = policy.Rules.Any(rule => rule.Enabled && IsManagedRule(rule));
+            return new(ElevatedUpdatesPolicyState.BlockedByRule, denying.Id, auditMode, outsideValidity, edited, hidden);
+        }
 
         // Looked at before the managed rule: removing that one would not turn these updates off.
         // A managed rule an administrator edited is theirs, and counts here.

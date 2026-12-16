@@ -22,8 +22,8 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
     {
         /// <summary>
         /// Applies to V2 sources and to local folder feeds. When true, V2 searches use
-        /// Packages()?$filter=substringof(query,Id) which searches by package name only but
-        /// returns reliable results (e.g. PSGallery's Search() endpoint silently omits some
+        /// Packages()?$filter=substringof(query,tolower(Id)) which searches by package name only
+        /// but returns reliable results (e.g. PSGallery's Search() endpoint silently omits some
         /// packages), and a local feed matches the package id alone instead of also matching
         /// title, tags, summary, description, and authors. When false, the standard Search()
         /// endpoint is used which supports full-text search across name, description, and
@@ -153,46 +153,86 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                         continue;
                     }
 
-                    string versionFilter = canPrerelease ? "IsAbsoluteLatestVersion eq true" : "IsLatestVersion eq true";
+                    string baseUrl = source.Url.ToString().Trim('/');
+                    string sourceKey = GetV2SourceKey(source);
+                    string versionFilter = canPrerelease
+                        ? "IsAbsoluteLatestVersion"
+                        : "IsLatestVersion";
                     string odataQuery = HttpUtility.UrlEncode(query.Replace("'", "''"));
-                    Uri? SearchUrl = UseSubstringSearch
+                    string odataLowerQuery = HttpUtility.UrlEncode(
+                        query.ToLowerInvariant().Replace("'", "''")
+                    );
+                    Uri searchEndpointUrl = new(
+                        $"{baseUrl}/Search()"
+                            + $"?$filter={versionFilter}"
+                            + $"&$orderby=Id&searchTerm='{odataQuery}'"
+                            + $"&targetFramework=''"
+                            + $"&includePrerelease={(canPrerelease ? "true" : "false")}"
+                            + $"&$skip=0"
+                            + $"&$top=50"
+                            + $"&semVerLevel=2.0.0"
+                    );
+                    bool useSubstringSearch =
+                        UseSubstringSearch && !IsKnownV2SourceRequiringSearchEndpoint(sourceKey);
+                    Uri? SearchUrl = useSubstringSearch
                         ? new Uri(
-                            $"{source.Url}/Packages()"
-                                + $"?$filter=substringof('{odataQuery}',Id) and {versionFilter}"
+                            $"{baseUrl}/Packages()"
+                                + $"?$filter=substringof('{odataLowerQuery}',tolower(Id)) and {versionFilter}"
                                 + $"&$orderby=DownloadCount desc"
                                 + $"&$skip=0"
                                 + $"&$top=50"
                         )
-                        : new Uri(
-                            $"{source.Url}/Search()"
-                                + $"?$filter=IsLatestVersion"
-                                + $"&$orderby=Id&searchTerm='{odataQuery}'"
-                                + $"&targetFramework=''"
-                                + $"&includePrerelease={(canPrerelease ? "true" : "false")}"
-                                + $"&$skip=0"
-                                + $"&$top=50"
-                                + $"&semVerLevel=2.0.0"
-                        );
+                        : searchEndpointUrl;
                     logger.Log($"Begin package search with url={SearchUrl} on manager {Name}");
                     Dictionary<string, SearchResult> AlreadyProcessedPackages = [];
+                    HashSet<string> visitedSearchUrls = [];
+                    bool isFirstPage = true;
+                    bool fellBackToSearchEndpoint = false;
 
                     using HttpClient client = new(CoreTools.GenericHttpClientParameters);
                     client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
 
                     while (SearchUrl is not null)
                     {
+                        if (!visitedSearchUrls.Add(SearchUrl.AbsoluteUri))
+                            break;
+
                         using var request = new HttpRequestMessage(HttpMethod.Get, SearchUrl);
                         NuGetFeedCredentials.ApplyTo(request, source.Url);
                         using HttpResponseMessage response = client.Send(request);
 
                         if (!response.IsSuccessStatusCode)
                         {
+                            if (
+                                useSubstringSearch
+                                && isFirstPage
+                                && IsUnsupportedV2QueryStatus(response.StatusCode)
+                            )
+                            {
+                                logger.Log(
+                                    $"Packages() search on source {source.Name} returned HTTP {(int)response.StatusCode} "
+                                        + $"({response.StatusCode}), falling back to Search()"
+                                );
+                                useSubstringSearch = false;
+                                fellBackToSearchEndpoint = true;
+                                SearchUrl = searchEndpointUrl;
+                                continue;
+                            }
+
                             logger.Error(
                                 $"Failed to fetch api at Url={SearchUrl} with status code {response.StatusCode}"
                             );
                             SearchUrl = null;
                             continue;
                         }
+
+                        if (fellBackToSearchEndpoint)
+                        {
+                            V2SourcesRequiringSearchEndpoint[sourceKey] = DateTime.UtcNow;
+                            fellBackToSearchEndpoint = false;
+                        }
+
+                        isFirstPage = false;
 
                         string SearchResults = response
                             .Content.ReadAsStringAsync()
@@ -607,22 +647,16 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
 
                 int requestErrors = 0;
                 string sourceUrl = source.Url.AbsoluteUri;
-                string sourceKey = $"{source.Manager.Properties.Id}\n{source.Name}\n{sourceUrl}";
+                string sourceKey = GetV2SourceKey(source);
                 bool servedByArtifactory = IsKnownArtifactory(sourceUrl);
                 bool requiresIdLookup = IsKnownV2SourceRequiringIdLookup(sourceKey);
                 bool fallbackProbeWasRecentlyUnproductive = IsKnownV2SourceNotRequiringIdLookup(sourceKey);
-                string? Fetch(string url, bool optionalProbe = false)
+                string? FetchOptionalProbe(string url)
                 {
                     V2Response response = FetchV2(client, source, url);
                     if (response.Error is not null)
                     {
-                        if (optionalProbe)
-                            logger.Log($"Optional GetUpdates fallback probe failed: {response.Error}");
-                        else
-                        {
-                            logger.Error(response.Error);
-                            requestErrors++;
-                        }
+                        logger.Log($"Optional GetUpdates fallback probe failed: {response.Error}");
                         return null;
                     }
 
@@ -646,25 +680,47 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     );
 
                 bool foundAny = false;
+                bool anyGetUpdatesSucceeded = false;
+                HttpStatusCode? unsupportedGetUpdatesStatus = null;
                 if (!servedByArtifactory && !requiresIdLookup)
                 {
                     foreach (
                         string SearchUrl in BuildV2UpdateUrls(source, installedPackages, canPrerelease)
                     )
                     {
-                        if (Fetch(SearchUrl) is not { } SearchResults)
+                        V2Response response = FetchV2(client, source, SearchUrl);
+                        if (response.Error is not null)
+                        {
+                            if (
+                                !anyGetUpdatesSucceeded
+                                && requestErrors is 0
+                                && IsUnsupportedV2EndpointStatus(response.StatusCode)
+                            )
+                            {
+                                unsupportedGetUpdatesStatus = response.StatusCode;
+                                break;
+                            }
+
+                            logger.Error(response.Error);
+                            requestErrors++;
                             continue;
+                        }
 
-                        if (servedByArtifactory)
+                        anyGetUpdatesSucceeded = true;
+                        if (response.FromArtifactory && !servedByArtifactory)
+                        {
+                            servedByArtifactory = true;
+                            ArtifactorySources[sourceUrl] = DateTime.UtcNow;
                             break;
+                        }
 
-                        List<Package> found = Parse(SearchResults);
+                        List<Package> found = Parse(response.Content!);
                         foundAny |= found.Count > 0;
                         packages.AddRange(found);
                     }
                 }
 
-                void LookUpEachId()
+                bool LookUpEachId()
                 {
                     IPackage[] installed = [.. newestInstalled.Values];
                     var lookups = new V2IdLookup[installed.Length];
@@ -680,7 +736,15 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                         {
                             if (Volatile.Read(ref unreachable) is not 0)
                             {
-                                lookups[i] = new(null, false, 0, string.Empty, false, [], Skipped: true);
+                                lookups[i] = new(
+                                    null,
+                                    false,
+                                    0,
+                                    string.Empty,
+                                    false,
+                                    [],
+                                    Skipped: true
+                                );
                                 return;
                             }
 
@@ -693,6 +757,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     List<string> notListed = [];
                     int skipped = 0;
                     bool sentCredentials = false;
+                    bool anyHttpSuccess = false;
                     for (int i = 0; i < installed.Length; i++)
                     {
                         IPackage package = installed[i];
@@ -704,6 +769,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                         }
 
                         sentCredentials |= lookup.SentCredentials;
+                        anyHttpSuccess |= lookup.AnyHttpSuccess;
                         foreach (string error in lookup.Errors)
                             logger.Error(error);
                         requestErrors += lookup.Errors.Count;
@@ -737,6 +803,8 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                             $"Source {source.Name} lists no version of {string.Join(", ", notListed)} "
                                 + $"(credentials sent: {(sentCredentials ? "yes" : "no")})"
                         );
+
+                    return anyHttpSuccess && Volatile.Read(ref unreachable) is 0;
                 }
 
                 if (servedByArtifactory)
@@ -750,10 +818,22 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 else if (requiresIdLookup)
                 {
                     logger.Log(
-                        $"Source {source.Name} previously returned no updates from GetUpdates() "
-                            + "despite newer versions, so each package is looked up by id instead"
+                        $"Source {source.Name} previously required per-id lookup instead of GetUpdates(), "
+                            + "so each package is looked up by id instead"
                     );
                     LookUpEachId();
+                }
+                else if (unsupportedGetUpdatesStatus is { } unsupportedStatus)
+                {
+                    logger.Log(
+                        $"GetUpdates() on source {source.Name} returned HTTP {(int)unsupportedStatus} "
+                            + $"({unsupportedStatus}), so each package is looked up by id instead"
+                    );
+                    if (LookUpEachId())
+                    {
+                        V2SourcesNotRequiringIdLookup.TryRemove(sourceKey, out _);
+                        V2SourcesRequiringIdLookup[sourceKey] = DateTime.UtcNow;
+                    }
                 }
                 else if (
                     !foundAny
@@ -771,7 +851,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                         )
                     )
                     {
-                        if (Fetch(url, optionalProbe: true) is not { } content)
+                        if (FetchOptionalProbe(url) is not { } content)
                         {
                             continue;
                         }
@@ -841,8 +921,9 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
         private static readonly ConcurrentDictionary<string, DateTime> ArtifactorySources = new();
         private static readonly ConcurrentDictionary<string, DateTime> V2SourcesNotRequiringIdLookup = new();
         private static readonly ConcurrentDictionary<string, DateTime> V2SourcesRequiringIdLookup = new();
+        private static readonly ConcurrentDictionary<string, DateTime> V2SourcesRequiringSearchEndpoint = new();
 
-        private static readonly Regex V2Entry = new("<entry(?:\\s[^>]*)?>[\\s\\S]*?</entry>");
+        internal static readonly Regex V2Entry = new("<entry(?:\\s[^>]*)?>[\\s\\S]*?</entry>");
         private static readonly Regex V2IdElement = V2PropertyElement("Id");
         private static readonly Regex V2IdLink = V2PropertyLink("Id");
         private static readonly Regex V2VersionElement = V2PropertyElement("Version");
@@ -863,6 +944,9 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
         internal static string? ReadV2Version(string entry) =>
             ReadV2Property(entry, V2VersionElement, V2VersionLink);
 
+        internal static string? ReadV2LinkVersion(string entry) =>
+            ReadV2Property(entry, V2VersionLink, V2VersionElement);
+
         private static string? ReadV2Property(string entry, Regex preferred, Regex fallback)
         {
             string value = WebUtility.HtmlDecode(preferred.Match(entry).Groups[1].Value).Trim();
@@ -870,6 +954,23 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 value = WebUtility.HtmlDecode(fallback.Match(entry).Groups[1].Value).Trim();
             return value.Length > 0 ? value : null;
         }
+
+        private static string GetV2SourceKey(IManagerSource source) =>
+            $"{source.Manager.Properties.Id}\n{source.Name}\n{source.Url.AbsoluteUri}";
+
+        private static bool IsUnsupportedV2EndpointStatus(HttpStatusCode? statusCode) =>
+            statusCode is HttpStatusCode.NotFound
+                or HttpStatusCode.MethodNotAllowed
+                or HttpStatusCode.NotImplemented;
+
+        internal static bool IsUnsupportedV2QueryStatus(HttpStatusCode statusCode) =>
+            statusCode is HttpStatusCode.BadRequest
+                or HttpStatusCode.NotFound
+                or HttpStatusCode.MethodNotAllowed
+                or HttpStatusCode.NotImplemented;
+
+        private static bool IsUnsupportedV2FilterStatus(HttpStatusCode? statusCode) =>
+            statusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotImplemented;
 
         private static bool IsV2UpdateCandidate(string entry, string version, bool canPrerelease) =>
             !V2Unlisted.IsMatch(entry) && (canPrerelease || !version.Split('+')[0].Contains('-'));
@@ -879,6 +980,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             string? Error,
             bool FromArtifactory,
             bool SentCredentials,
+            HttpStatusCode? StatusCode = null,
             bool Unreachable = false
         );
 
@@ -899,7 +1001,8 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                         null,
                         $"Failed to fetch api at Url={url} with status code {response.StatusCode}",
                         false,
-                        sentCredentials
+                        sentCredentials,
+                        response.StatusCode
                     );
 
                 string content = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
@@ -909,7 +1012,8 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     response.Headers.Contains("X-Artifactory-Id")
                         || response.Headers.Contains("X-JFrog-Version")
                         || content.Contains(ArtifactoryNamespace, StringComparison.Ordinal),
-                    sentCredentials
+                    sentCredentials,
+                    response.StatusCode
                 );
             }
             catch (Exception ex)
@@ -936,8 +1040,13 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             V2SourcesRequiringIdLookup.TryGetValue(sourceKey, out DateTime seen)
             && DateTime.UtcNow - seen < V2UpdateModeMemoLifetime;
 
+        private static bool IsKnownV2SourceRequiringSearchEndpoint(string sourceKey) =>
+            V2SourcesRequiringSearchEndpoint.TryGetValue(sourceKey, out DateTime seen)
+            && DateTime.UtcNow - seen < V2SearchModeMemoLifetime;
+
         private static readonly TimeSpan ArtifactoryMemoLifetime = TimeSpan.FromHours(1);
         private static readonly TimeSpan V2UpdateModeMemoLifetime = TimeSpan.FromHours(1);
+        private static readonly TimeSpan V2SearchModeMemoLifetime = TimeSpan.FromHours(1);
         private static readonly TimeSpan V2NoFallbackMemoLifetime = TimeSpan.FromMinutes(5);
 
         private sealed record V2IdLookup(
@@ -947,6 +1056,7 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             string Excerpt,
             bool SentCredentials,
             IReadOnlyList<string> Errors,
+            bool AnyHttpSuccess = false,
             bool Unreachable = false,
             bool Skipped = false
         );
@@ -991,12 +1101,18 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             int unreadable = 0;
             string lastContent = string.Empty;
             bool sentCredentials = false;
+            bool anyHttpSuccess = false;
             bool unreachable = false;
             List<string> errors = [];
 
-            bool ListsAnyVersion(string firstPage)
+            bool ListsAnyVersion(
+                string firstPage,
+                bool allowFilterRejectionFallback,
+                out bool filterRejected
+            )
             {
                 bool listed = false;
+                filterRejected = false;
                 HashSet<string> visited = [];
                 HashSet<string> seenVersions = new(StringComparer.OrdinalIgnoreCase);
                 Uri? url = new(firstPage);
@@ -1009,11 +1125,22 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                     sentCredentials |= response.SentCredentials;
                     if (response.Content is not { } content)
                     {
+                        if (
+                            allowFilterRejectionFallback
+                            && page is 0
+                            && IsUnsupportedV2FilterStatus(response.StatusCode)
+                        )
+                        {
+                            filterRejected = true;
+                            break;
+                        }
+
                         errors.Add(response.Error ?? $"No content from Url={url}");
                         unreachable |= response.Unreachable;
                         break;
                     }
 
+                    anyHttpSuccess = true;
                     lastContent = content;
                     bool newVersionOnPage = false;
                     foreach (Match entry in V2Entry.Matches(content))
@@ -1053,8 +1180,19 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             }
 
             bool listed =
-                ListsAnyVersion($"{lookup}&$filter={latestFilter}")
-                || (errors.Count is 0 && ListsAnyVersion($"{lookup}&semVerLevel=2.0.0"));
+                ListsAnyVersion(
+                    $"{lookup}&$filter={latestFilter}",
+                    allowFilterRejectionFallback: true,
+                    out bool filterRejected
+                )
+                || (
+                    (errors.Count is 0 || filterRejected)
+                    && ListsAnyVersion(
+                        $"{lookup}&semVerLevel=2.0.0",
+                        allowFilterRejectionFallback: false,
+                        out _
+                    )
+                );
 
             string excerpt = string.Empty;
             if (unreadable > 0)
@@ -1063,7 +1201,16 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 excerpt = excerpt[..Math.Min(excerpt.Length, 600)];
             }
 
-            return new(newestEntry, listed, unreadable, excerpt, sentCredentials, errors, unreachable);
+            return new(
+                newestEntry,
+                listed,
+                unreadable,
+                excerpt,
+                sentCredentials,
+                errors,
+                anyHttpSuccess,
+                unreachable
+            );
         }
 
         internal static Uri? FindNextPageUrl(string content, Uri currentUrl)

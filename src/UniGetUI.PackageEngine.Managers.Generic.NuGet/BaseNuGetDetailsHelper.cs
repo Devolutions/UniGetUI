@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Net;
 using System.Text.RegularExpressions;
+using System.Web;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.IconEngine;
 using UniGetUI.Core.Logging;
@@ -56,145 +58,151 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
 
                 details.InstallerType = CoreTools.Translate("NuPkg (zipped manifest)");
 
-                foreach (
-                    Match match in Regex.Matches(
-                        PackageManifestContents,
-                        @"<content type=[""']\w+\/\w+[""'] src=""([^""]+)"" ?\/>"
-                    )
-                )
+                foreach (Match match in Regex.Matches(PackageManifestContents, @"<content\b[^>]*>"))
                 {
-                    try
+                    Match srcMatch = Regex.Match(
+                        match.Value,
+                        @"\bsrc\s*=\s*(?:""([^""]+)""|'([^']+)')"
+                    );
+                    if (!srcMatch.Success)
+                        continue;
+
+                    string rawUrl = WebUtility.HtmlDecode(
+                        srcMatch.Groups[1].Success
+                            ? srcMatch.Groups[1].Value
+                            : srcMatch.Groups[2].Value
+                    ).Trim();
+                    if (rawUrl.Length is 0)
+                        continue;
+
+                    if (Uri.TryCreate(details.ManifestUrl, rawUrl, out Uri? installerUrl))
                     {
-                        details.InstallerUrl = new Uri(match.Groups[1].Value);
+                        details.InstallerUrl = installerUrl;
                         break;
                     }
-                    catch (Exception ex)
-                    {
-                        Logger.Warn(
-                            $"Failed to parse NuGet Installer URL on package Id={details.Package.Id} for value={match.Groups[1].Value}: "
-                                + ex.Message
-                        );
-                    }
+
+                    Logger.Warn(
+                        $"Failed to parse NuGet Installer URL on package Id={details.Package.Id} for value={rawUrl}"
+                    );
                 }
 
                 foreach (
                     Match match in Regex.Matches(
                         PackageManifestContents,
-                        @"<(d\:)?PackageSize (m\:type=""[^""]+"")?>([0-9]+)<\/"
+                        @"<(?:[\w.-]+:)?PackageSize(?:\s[^>]*)?>\s*([0-9]+)\s*</(?:[\w.-]+:)?PackageSize>"
                     )
                 )
                 {
-                    try
+                    if (long.TryParse(match.Groups[1].Value, out long installerSize))
                     {
-                        details.InstallerSize = long.Parse(match.Groups[3].Value);
+                        details.InstallerSize = installerSize;
                         break;
                     }
-                    catch (Exception ex)
-                    {
+
+                    Logger.Warn(
+                        $"Failed to parse NuGet Installer Size on package Id={details.Package.Id} for value={match.Groups[1].Value}"
+                    );
+                }
+
+                foreach (
+                    Match match in Regex.Matches(
+                        PackageManifestContents,
+                        @"<name(?:\s[^>]*)?>([^<]+)</name>"
+                    )
+                )
+                {
+                    string author = WebUtility.HtmlDecode(match.Groups[1].Value);
+                    details.Author = author;
+                    details.Publisher = author;
+                    break;
+                }
+
+                foreach (
+                    Match match in Regex.Matches(
+                        PackageManifestContents,
+                        @"<(?:[\w.-]+:)?Description(?:\s[^>]*)?>([^<]+)</(?:[\w.-]+:)?Description>"
+                    )
+                )
+                {
+                    details.Description = WebUtility.HtmlDecode(match.Groups[1].Value);
+                    break;
+                }
+
+                foreach (
+                    Match match in Regex.Matches(
+                        PackageManifestContents,
+                        @"<updated(?:\s[^>]*)?>([^<]+)</updated>"
+                    )
+                )
+                {
+                    details.UpdateDate = WebUtility.HtmlDecode(match.Groups[1].Value);
+                    break;
+                }
+
+                foreach (
+                    Match match in Regex.Matches(
+                        PackageManifestContents,
+                        @"<(?:[\w.-]+:)?ProjectUrl(?:\s[^>]*)?>([^<]+)</(?:[\w.-]+:)?ProjectUrl>"
+                    )
+                )
+                {
+                    string projectUrl = WebUtility.HtmlDecode(match.Groups[1].Value).Trim();
+                    if (Uri.TryCreate(projectUrl, UriKind.Absolute, out Uri? homepageUrl))
+                        details.HomepageUrl = homepageUrl;
+                    else
                         Logger.Warn(
-                            $"Failed to parse NuGet Installer Size on package Id={details.Package.Id} for value={match.Groups[1].Value}: "
-                                + ex.Message
+                            $"Failed to parse NuGet ProjectUrl on package Id={details.Package.Id} for value={projectUrl}"
                         );
-                    }
-                }
-
-                foreach (
-                    Match match in Regex.Matches(PackageManifestContents, @"<name>[^<>]+<\/name>")
-                )
-                {
-                    details.Author = match.Value.Replace("<name>", "").Replace("</name>", "");
-                    details.Publisher = match.Value.Replace("<name>", "").Replace("</name>", "");
                     break;
                 }
 
                 foreach (
                     Match match in Regex.Matches(
                         PackageManifestContents,
-                        @"<d:Description>[^<>]+<\/d:Description>"
+                        @"<(?:[\w.-]+:)?LicenseUrl(?:\s[^>]*)?>([^<]+)</(?:[\w.-]+:)?LicenseUrl>"
                     )
                 )
                 {
-                    details.Description = match
-                        .Value.Replace("<d:Description>", "")
-                        .Replace("</d:Description>", "");
+                    string rawLicenseUrl = WebUtility.HtmlDecode(match.Groups[1].Value).Trim();
+                    if (Uri.TryCreate(rawLicenseUrl, UriKind.Absolute, out Uri? licenseUrl))
+                        details.LicenseUrl = licenseUrl;
+                    else
+                        Logger.Warn(
+                            $"Failed to parse NuGet LicenseUrl on package Id={details.Package.Id} for value={rawLicenseUrl}"
+                        );
                     break;
                 }
 
                 foreach (
                     Match match in Regex.Matches(
                         PackageManifestContents,
-                        @"<updated>[^<>]+<\/updated>"
+                        @"<(?:[\w.-]+:)?PackageHash(?:\s[^>]*)?>([^<]+)</(?:[\w.-]+:)?PackageHash>"
                     )
                 )
                 {
-                    details.UpdateDate = match
-                        .Value.Replace("<updated>", "")
-                        .Replace("</updated>", "");
+                    details.InstallerHash = WebUtility.HtmlDecode(match.Groups[1].Value);
                     break;
                 }
 
                 foreach (
                     Match match in Regex.Matches(
                         PackageManifestContents,
-                        @"<d:ProjectUrl>[^<>]+<\/d:ProjectUrl>"
+                        @"<(?:[\w.-]+:)?ReleaseNotes(?:\s[^>]*)?>([^<]+)</(?:[\w.-]+:)?ReleaseNotes>"
                     )
                 )
                 {
-                    details.HomepageUrl = new Uri(
-                        match.Value.Replace("<d:ProjectUrl>", "").Replace("</d:ProjectUrl>", "")
-                    );
+                    details.ReleaseNotes = WebUtility.HtmlDecode(match.Groups[1].Value);
                     break;
                 }
 
                 foreach (
                     Match match in Regex.Matches(
                         PackageManifestContents,
-                        @"<d:LicenseUrl>[^<>]+<\/d:LicenseUrl>"
+                        @"<(?:[\w.-]+:)?LicenseNames(?:\s[^>]*)?>([^<]+)</(?:[\w.-]+:)?LicenseNames>"
                     )
                 )
                 {
-                    details.LicenseUrl = new Uri(
-                        match.Value.Replace("<d:LicenseUrl>", "").Replace("</d:LicenseUrl>", "")
-                    );
-                    break;
-                }
-
-                foreach (
-                    Match match in Regex.Matches(
-                        PackageManifestContents,
-                        @"<d:PackageHash>[^<>]+<\/d:PackageHash>"
-                    )
-                )
-                {
-                    details.InstallerHash = match
-                        .Value.Replace("<d:PackageHash>", "")
-                        .Replace("</d:PackageHash>", "");
-                    break;
-                }
-
-                foreach (
-                    Match match in Regex.Matches(
-                        PackageManifestContents,
-                        @"<d:ReleaseNotes>[^<>]+<\/d:ReleaseNotes>"
-                    )
-                )
-                {
-                    details.ReleaseNotes = match
-                        .Value.Replace("<d:ReleaseNotes>", "")
-                        .Replace("</d:ReleaseNotes>", "");
-                    break;
-                }
-
-                foreach (
-                    Match match in Regex.Matches(
-                        PackageManifestContents,
-                        @"<d:LicenseNames>[^<>]+<\/d:LicenseNames>"
-                    )
-                )
-                {
-                    details.License = match
-                        .Value.Replace("<d:LicenseNames>", "")
-                        .Replace("</d:LicenseNames>", "");
+                    details.License = WebUtility.HtmlDecode(match.Groups[1].Value);
                     break;
                 }
 
@@ -202,11 +210,12 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 foreach (
                     Match match in Regex.Matches(
                         PackageManifestContents,
-                        @"<d\:Dependencies>([^<]+)</d\:Dependencies>"
+                        @"<(?:[\w.-]+:)?Dependencies(?:\s[^>]*)?>([^<]+)</(?:[\w.-]+:)?Dependencies>"
                     )
                 )
                 {
-                    foreach (var dep in match.Groups[1].ToString().Split('|'))
+                    string dependencies = WebUtility.HtmlDecode(match.Groups[1].Value);
+                    foreach (var dep in dependencies.Split('|'))
                     {
                         if (string.IsNullOrEmpty(dep))
                             continue;
@@ -220,14 +229,17 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                                 }
                             );
                         else
+                        {
+                            string[] parts = dep.Split(':');
                             details.Dependencies.Add(
                                 new()
                                 {
-                                    Name = dep.Split(':')[0],
-                                    Version = dep.Split(':')[1].TrimEnd(':'),
+                                    Name = parts[0],
+                                    Version = parts.Length > 1 ? parts[1].TrimEnd(':') : "",
                                     Mandatory = true,
                                 }
                             );
+                        }
                     }
                 }
 
@@ -486,20 +498,17 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
 
             Match possibleIconUrl = Regex.Match(
                 ManifestContent,
-                "<(?:d\\:)?IconUrl>(.*)<(?:\\/d:)?IconUrl>"
+                @"<(?:[\w.-]+:)?IconUrl(?:\s[^>]*)?>([^<]*)</(?:[\w.-]+:)?IconUrl>"
             );
 
-            if (!possibleIconUrl.Success || possibleIconUrl.Groups[1].Value == "")
-            {
-                // Logger.Warn($"No Icon URL could be parsed on the manifest Url={NuGetManifestLoader.GetManifestUrl(package).ToString()}");
+            if (!possibleIconUrl.Success)
                 return null;
-            }
 
-            // Logger.Debug($"A native icon with Url={possibleIconUrl.Groups[1].Value} was found");
-            return new CacheableIcon(
-                new Uri(possibleIconUrl.Groups[1].Value),
-                package.VersionString
-            );
+            string rawIconUrl = WebUtility.HtmlDecode(possibleIconUrl.Groups[1].Value).Trim();
+            if (!Uri.TryCreate(rawIconUrl, UriKind.Absolute, out Uri? iconUri))
+                return null;
+
+            return new CacheableIcon(iconUri, package.VersionString);
         }
 
         private CacheableIcon? GetIconLocal(IPackage package, string directory)
@@ -604,19 +613,26 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 return NuGetV3Client.GetVersionsDescending(index, package.Id);
             }
 
-            Uri? SearchUrl = new($"{package.Source.Url}/FindPackagesById()?id='{package.Id}'");
+            string encodedId = HttpUtility.UrlEncode(package.Id.Replace("'", "''"));
+            Uri? SearchUrl = new(
+                $"{package.Source.Url.ToString().Trim('/')}/FindPackagesById()?id='{encodedId}'&semVerLevel=2.0.0"
+            );
             Logger.Debug(
                 $"Begin package version search with url={SearchUrl} on manager {Manager.Name}"
             );
 
             List<string> results = [];
             HashSet<string> alreadyProcessed = [];
+            HashSet<string> visited = [];
 
             using HttpClient client = new(CoreTools.GenericHttpClientParameters);
             client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
 
             for (int page = 0; SearchUrl is not null && page < BaseNuGet.MaxV2VersionPages; page++)
             {
+                if (!visited.Add(SearchUrl.AbsoluteUri))
+                    break;
+
                 using var request = new HttpRequestMessage(HttpMethod.Get, SearchUrl);
                 NuGetFeedCredentials.ApplyTo(request, package.Source.Url);
                 using HttpResponseMessage response = client.Send(request);
@@ -630,15 +646,37 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
 
                 string SearchResults = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
 
-                MatchCollection matches = Regex.Matches(SearchResults, "Version='([^<>']+)'");
-                foreach (Match match in matches)
+                bool newVersionOnPage = false;
+                MatchCollection entries = BaseNuGet.V2Entry.Matches(SearchResults);
+                if (entries.Count > 0)
                 {
-                    if (!alreadyProcessed.Contains(match.Groups[1].Value) && match.Success)
+                    foreach (Match entry in entries)
                     {
-                        results.Add(match.Groups[1].Value);
-                        alreadyProcessed.Add(match.Groups[1].Value);
+                        if (
+                            BaseNuGet.ReadV2LinkVersion(entry.Value) is { } entryVersion
+                            && alreadyProcessed.Add(entryVersion)
+                        )
+                        {
+                            results.Add(entryVersion);
+                            newVersionOnPage = true;
+                        }
                     }
                 }
+                else
+                {
+                    MatchCollection matches = Regex.Matches(SearchResults, "Version='([^<>']+)'");
+                    foreach (Match match in matches)
+                    {
+                        if (match.Success && alreadyProcessed.Add(match.Groups[1].Value))
+                        {
+                            results.Add(match.Groups[1].Value);
+                            newVersionOnPage = true;
+                        }
+                    }
+                }
+
+                if (!newVersionOnPage)
+                    break;
 
                 SearchUrl = BaseNuGet.FindNextPageUrl(SearchResults, SearchUrl);
             }

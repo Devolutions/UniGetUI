@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Web;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
@@ -34,13 +35,14 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
         public static Uri GetManifestUrl(IPackage package, string? version = null)
         {
             version ??= package.VersionString;
+            string baseUrl = package.Source.Url.ToString().Trim('/');
             // A package without a version, such as an unpinned Software Catalog entry, gets the
             // newest listed one; "Version=''" matches nothing.
             if (version.Length == 0)
                 return new Uri(
-                    $"{package.Source.Url}/Packages()?$filter=Id eq '{Uri.EscapeDataString(package.Id)}' and IsLatestVersion"
+                    $"{baseUrl}/Packages()?$filter=Id eq '{Uri.EscapeDataString(package.Id)}' and IsLatestVersion"
                 );
-            return new Uri($"{package.Source.Url}/Packages(Id='{package.Id}',Version='{version}')");
+            return new Uri($"{baseUrl}/Packages(Id='{package.Id}',Version='{version}')");
         }
 
         /// <summary>
@@ -69,7 +71,9 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
                 );
             }
 
-            return new Uri($"{package.Source.Url}/package/{package.Id}/{package.VersionString}");
+            return new Uri(
+                $"{package.Source.Url.ToString().Trim('/')}/package/{package.Id}/{package.VersionString}"
+            );
         }
 
         /// <summary>
@@ -115,15 +119,40 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
                     NuGetFeedCredentials.ApplyTo(initialRequest, package.Source.Url);
                     using HttpResponseMessage initialResponse = client.Send(initialRequest);
 
-                    if (!initialResponse.IsSuccessStatusCode && version.EndsWith(".0"))
+                    if (
+                        !initialResponse.IsSuccessStatusCode
+                        && version.Length == 0
+                        && BaseNuGet.IsUnsupportedV2QueryStatus(initialResponse.StatusCode)
+                    )
                     {
+                        string encodedId = HttpUtility.UrlEncode(package.Id.Replace("'", "''"));
+                        string fallbackUrl =
+                            $"{package.Source.Url.ToString().Trim('/')}/FindPackagesById()?id='{encodedId}'&$filter=IsLatestVersion";
                         using var fallbackRequest = new HttpRequestMessage(
                             HttpMethod.Get,
-                            new Uri(PackageManifestUrl.ToString().Replace(".0')", "')"))
+                            new Uri(fallbackUrl)
                         );
                         NuGetFeedCredentials.ApplyTo(fallbackRequest, package.Source.Url);
                         using HttpResponseMessage fallbackResponse = client.Send(fallbackRequest);
-                        return CacheManifestContent(cacheKey, package, PackageManifestUrl, fallbackResponse, latest: false);
+                        return CacheManifestContent(
+                            cacheKey,
+                            package,
+                            fallbackUrl,
+                            fallbackResponse,
+                            latest: true
+                        );
+                    }
+
+                    if (!initialResponse.IsSuccessStatusCode && version.EndsWith(".0"))
+                    {
+                        string fallbackUrl = PackageManifestUrl.Replace(".0')", "')");
+                        using var fallbackRequest = new HttpRequestMessage(
+                            HttpMethod.Get,
+                            new Uri(fallbackUrl)
+                        );
+                        NuGetFeedCredentials.ApplyTo(fallbackRequest, package.Source.Url);
+                        using HttpResponseMessage fallbackResponse = client.Send(fallbackRequest);
+                        return CacheManifestContent(cacheKey, package, fallbackUrl, fallbackResponse, latest: false);
                     }
 
                     return CacheManifestContent(cacheKey, package, PackageManifestUrl, initialResponse, latest: version.Length == 0);

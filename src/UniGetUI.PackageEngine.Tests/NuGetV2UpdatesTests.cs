@@ -586,6 +586,339 @@ public sealed class NuGetV2UpdatesTests
         Assert.Equal(expected, next?.AbsoluteUri);
     }
 
+    [Theory]
+    [InlineData(404)]
+    [InlineData(405)]
+    [InlineData(501)]
+    public void UnsupportedGetUpdatesFallsBackToFindPackagesByIdAndMemoizesTheSource(int statusCode)
+    {
+        using var feed = new V2UpdatesFeed
+        {
+            GetUpdatesStatusCode = statusCode,
+            VersionPages = UpdateVersionPages,
+        };
+        var manager = feed.CreateManager(InstalledModules(50, duplicatedVersions: 0));
+        var source = manager.Properties.DefaultSource;
+        var installed = manager.GetInstalledPackages();
+        Assert.True(manager.BuildV2UpdateUrls(source, installed, canPrerelease: false).Count > 1);
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            List<Exception> failures = [];
+            var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+            IReadOnlyList<Package> updates;
+            using (PackageListingScope.TrackFailures(failures.Add))
+            {
+                updates = manager.GetAvailableUpdatesFromSource(
+                    source,
+                    installed,
+                    false,
+                    logger,
+                    out int errors
+                );
+                logger.Close(errors);
+                Assert.Equal(0, errors);
+            }
+
+            Assert.Empty(failures);
+            Assert.Equal(50, updates.Count);
+            Assert.All(updates, update => Assert.Equal("99.0.0", update.NewVersionString));
+            Assert.Equal(
+                1,
+                feed.Server.RequestPaths.Count(path => path.Contains("/GetUpdates()"))
+            );
+            Assert.Equal(
+                50 * (attempt + 1),
+                feed.Server.RequestPaths.Count(path => path.Contains("/FindPackagesById()"))
+            );
+        }
+    }
+
+    [Fact]
+    public void UnsupportedGetUpdatesReportsFailureAndDoesNotMemoizeWhenFindPackagesByIdAlsoFails()
+    {
+        using var feed = new V2UpdatesFeed
+        {
+            GetUpdatesStatusCode = 404,
+            FindPackagesByIdStatusCode = 404,
+        };
+        var manager = feed.CreateManager(InstalledModules(3, duplicatedVersions: 0));
+        var source = manager.Properties.DefaultSource;
+        var installed = manager.GetInstalledPackages();
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            List<Exception> failures = [];
+            var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+            IReadOnlyList<Package> updates;
+            using (PackageListingScope.TrackFailures(failures.Add))
+            {
+                updates = manager.GetAvailableUpdatesFromSource(
+                    source,
+                    installed,
+                    false,
+                    logger,
+                    out int errors
+                );
+                logger.Close(errors);
+                Assert.Equal(3, errors);
+            }
+
+            Assert.Empty(updates);
+            Assert.Single(failures);
+            Assert.Equal(
+                attempt + 1,
+                feed.Server.RequestPaths.Count(path => path.Contains("/GetUpdates()"))
+            );
+        }
+    }
+
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(500)]
+    public void NonUnsupportedGetUpdatesErrorsDoNotFallBackToFindPackagesById(int statusCode)
+    {
+        using var feed = new V2UpdatesFeed { GetUpdatesStatusCode = statusCode };
+        var manager = feed.CreateManager(InstalledModules(3, duplicatedVersions: 0));
+        var source = manager.Properties.DefaultSource;
+        var installed = manager.GetInstalledPackages();
+        List<Exception> failures = [];
+        var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+
+        IReadOnlyList<Package> updates;
+        using (PackageListingScope.TrackFailures(failures.Add))
+        {
+            updates = manager.GetAvailableUpdatesFromSource(
+                source,
+                installed,
+                false,
+                logger,
+                out int errors
+            );
+            logger.Close(errors);
+            Assert.Equal(1, errors);
+        }
+
+        Assert.Empty(updates);
+        Assert.Single(failures);
+        Assert.DoesNotContain(
+            feed.Server.RequestPaths,
+            path => path.Contains("/FindPackagesById()")
+        );
+    }
+
+    [Fact]
+    public void GetUpdates404OnALaterBatchReportsAnErrorWithoutDroppingEarlierBatches()
+    {
+        using var feed = new V2UpdatesFeed
+        {
+            FailingPackageId = "Microsoft.Graph.Beta.Module045",
+            FailingPackageStatusCode = 404,
+        };
+        var manager = feed.CreateManager(InstalledModules(50, duplicatedVersions: 0));
+        var source = manager.Properties.DefaultSource;
+        var installed = manager.GetInstalledPackages();
+        Assert.True(manager.BuildV2UpdateUrls(source, installed, canPrerelease: false).Count > 1);
+        List<Exception> failures = [];
+        var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+
+        IReadOnlyList<Package> updates;
+        using (PackageListingScope.TrackFailures(failures.Add))
+        {
+            updates = manager.GetAvailableUpdatesFromSource(
+                source,
+                installed,
+                false,
+                logger,
+                out int errors
+            );
+            logger.Close(errors);
+            Assert.Equal(1, errors);
+        }
+
+        Assert.NotEmpty(updates);
+        Assert.True(updates.Count < 50);
+        Assert.Single(failures);
+        Assert.DoesNotContain(
+            feed.Server.RequestPaths,
+            path => path.Contains("/FindPackagesById()")
+        );
+    }
+
+    [Fact]
+    public void FindPackagesByIdFallsBackToUnfilteredListingWhenFilterIsRejected()
+    {
+        using var feed = new V2UpdatesFeed
+        {
+            GetUpdatesStatusCode = 404,
+            RejectFilteredFindPackagesById = true,
+            VersionPages = UpdateVersionPages,
+        };
+        var manager = feed.CreateManager([("Contoso.Module", "1.0.0")]);
+        var source = manager.Properties.DefaultSource;
+        var installed = manager.GetInstalledPackages();
+        List<Exception> failures = [];
+        var logger = manager.TaskLogger.CreateNew(LoggableTaskType.ListUpdates);
+
+        IReadOnlyList<Package> updates;
+        using (PackageListingScope.TrackFailures(failures.Add))
+        {
+            updates = manager.GetAvailableUpdatesFromSource(
+                source,
+                installed,
+                false,
+                logger,
+                out int errors
+            );
+            logger.Close(errors);
+            Assert.Equal(0, errors);
+        }
+
+        Assert.Empty(failures);
+        Assert.Equal("101.0.0", Assert.Single(updates).NewVersionString);
+    }
+
+    [Fact]
+    public void SubstringSearchOmitsEqTrueAndWorksWithoutFallingBackWhenPackagesSucceeds()
+    {
+        using var feed = new V2UpdatesFeed { RejectEqTrueInPackagesFilter = true };
+        var manager = feed.CreateManager([], useSubstringSearch: true);
+
+        var packages = manager.FindPackages("contoso");
+
+        Assert.Equal("1.2.0", Assert.Single(packages).VersionString);
+        Assert.Single(feed.Server.RequestPaths, path => path.Contains("/Packages()"));
+        Assert.DoesNotContain(feed.Server.RequestPaths, path => path.Contains("/Search()"));
+        Assert.DoesNotContain(
+            feed.Server.RequestPaths,
+            path => path.Contains("eq%20true", StringComparison.OrdinalIgnoreCase)
+                || path.Contains("eq true", StringComparison.OrdinalIgnoreCase)
+        );
+    }
+
+    [Theory]
+    [InlineData("contoso")]
+    [InlineData("CONTOSO")]
+    [InlineData("Contoso.Tool")]
+    public void SubstringSearchUsesCaseInsensitiveToLowerFilter(string query)
+    {
+        using var feed = new V2UpdatesFeed { EnforceCaseSensitiveSubstringFilter = true };
+        var manager = feed.CreateManager([], useSubstringSearch: true);
+
+        var packages = manager.FindPackages(query);
+
+        Assert.Equal("Contoso.Tool", Assert.Single(packages).Id);
+        Assert.Contains(
+            feed.Server.RequestPaths,
+            path => path.Contains("tolower(Id)", StringComparison.Ordinal)
+        );
+    }
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(404)]
+    [InlineData(405)]
+    [InlineData(501)]
+    public void SubstringSearchFallsBackToSearchEndpointAndMemoizesTheSource(int statusCode)
+    {
+        using var feed = new V2UpdatesFeed { PackagesSearchStatusCode = statusCode };
+        var manager = feed.CreateManager([], useSubstringSearch: true);
+
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var packages = manager.FindPackages("contoso");
+            Assert.Equal("1.2.0", Assert.Single(packages).VersionString);
+            Assert.Equal(
+                1,
+                feed.Server.RequestPaths.Count(path => path.Contains("/Packages()"))
+            );
+            Assert.Equal(
+                attempt + 1,
+                feed.Server.RequestPaths.Count(path => path.Contains("/Search()"))
+            );
+        }
+    }
+
+    [Fact]
+    public void SubstringSearchDoesNotFallBackOnServerErrors()
+    {
+        using var feed = new V2UpdatesFeed { PackagesSearchStatusCode = 500 };
+        var manager = feed.CreateManager([], useSubstringSearch: true);
+
+        Assert.Empty(manager.FindPackages("contoso"));
+        Assert.Single(feed.Server.RequestPaths, path => path.Contains("/Packages()"));
+        Assert.DoesNotContain(feed.Server.RequestPaths, path => path.Contains("/Search()"));
+    }
+
+    [Fact]
+    public void SubstringSearchDoesNotMemoizeFallbackWhenSearchEndpointAlsoFails()
+    {
+        using var feed = new V2UpdatesFeed
+        {
+            PackagesSearchStatusCode = 400,
+            SearchEndpointStatusCode = 500,
+        };
+        var manager = feed.CreateManager([], useSubstringSearch: true);
+
+        Assert.Empty(manager.FindPackages("contoso"));
+        Assert.Empty(manager.FindPackages("contoso"));
+        Assert.Equal(2, feed.Server.RequestPaths.Count(path => path.Contains("/Packages()")));
+        Assert.Equal(2, feed.Server.RequestPaths.Count(path => path.Contains("/Search()")));
+    }
+
+    [Fact]
+    public void V2DetailsAndIconDecodeXmlEntitiesInInstallerUrlAndMetadata()
+    {
+        BaseNuGet.Manifests.Clear();
+        const string manifest =
+            "<entry>"
+            + "<updated>2026-04-01T12:00:00Z</updated>"
+            + "<author><name>Contoso &amp; Friends</name></author>"
+            + "<content type=\"application/octet-stream\" src=\"https://feed.example.test/nuget/v2?id=contoso.pki&amp;version=4.4.1\" />"
+            + "<m:properties>"
+            + "<d:Description>PKI &amp; Certificates</d:Description>"
+            + "<d:PackageSize>2035085</d:PackageSize>"
+            + "<d:ProjectUrl>https://example.test/project?a=1&amp;b=2</d:ProjectUrl>"
+            + "<d:LicenseUrl>https://example.test/license?a=1&amp;b=2</d:LicenseUrl>"
+            + "<d:IconUrl>https://cdn.example.test/icon.png?v=1&amp;size=64</d:IconUrl>"
+            + "<d:ReleaseNotes>Fix &lt;encoding&gt; &amp; retries</d:ReleaseNotes>"
+            + "</m:properties>"
+            + "</entry>";
+
+        using var server = new TestHttpServer(_ => (200, manifest, "application/atom+xml"));
+        var manager = new V2TestManager($"{server.BaseUri.AbsoluteUri}api/v2/", [("Contoso.PKI", "4.4.1")]);
+        manager.Initialize();
+        var package = manager.GetInstalledPackages()[0];
+        var details = new PackageDetails(package);
+
+        manager.DetailsHelper.GetDetails(details);
+        var icon = manager.DetailsHelper.GetIcon(package);
+
+        Assert.Equal(
+            "https://feed.example.test/nuget/v2?id=contoso.pki&version=4.4.1",
+            details.InstallerUrl?.AbsoluteUri
+        );
+        Assert.Equal(2035085, details.InstallerSize);
+        Assert.Equal("Contoso & Friends", details.Author);
+        Assert.Equal("PKI & Certificates", details.Description);
+        Assert.Equal("Fix <encoding> & retries", details.ReleaseNotes);
+        Assert.Equal("https://example.test/project?a=1&b=2", details.HomepageUrl?.AbsoluteUri);
+        Assert.Equal("https://example.test/license?a=1&b=2", details.LicenseUrl?.AbsoluteUri);
+        Assert.Equal("https://cdn.example.test/icon.png?v=1&size=64", icon?.Url?.AbsoluteUri);
+    }
+
+    [Fact]
+    public void V2VersionListsStopWhenNextPageRepeatsEarlierVersions()
+    {
+        using var feed = new V2UpdatesFeed { NextLinkRepeatsPage = true };
+        var manager = feed.CreateManager(InstalledModules(1, duplicatedVersions: 0));
+        var package = manager.GetInstalledPackages()[0];
+
+        Assert.Equal(["1.0.0", "1.1.0"], manager.DetailsHelper.GetVersions(package).Order());
+        Assert.Equal(2, feed.Server.RequestPaths.Count);
+    }
+
     [Fact]
     public void AFeedWithoutANextLinkHasNoNextPage()
     {
@@ -625,6 +958,22 @@ public sealed class NuGetV2UpdatesTests
             );
 
         public string? FailingPackageId { get; init; }
+
+        public int FailingPackageStatusCode { get; init; } = 500;
+
+        public int? GetUpdatesStatusCode { get; init; }
+
+        public int? FindPackagesByIdStatusCode { get; init; }
+
+        public bool RejectFilteredFindPackagesById { get; init; }
+
+        public int? PackagesSearchStatusCode { get; init; }
+
+        public int? SearchEndpointStatusCode { get; init; }
+
+        public bool RejectEqTrueInPackagesFilter { get; init; }
+
+        public bool EnforceCaseSensitiveSubstringFilter { get; init; }
 
         public int MaxUrlLength { get; init; } = FeedMaxUrlLength;
 
@@ -666,10 +1015,16 @@ public sealed class NuGetV2UpdatesTests
 
         public V2TestManager CreateManager(
             IReadOnlyList<(string Id, string Version)> installed,
-            Func<string, bool>? canResolve = null
+            Func<string, bool>? canResolve = null,
+            bool useSubstringSearch = false
         )
         {
-            var manager = new V2TestManager($"{Server.BaseUri.AbsoluteUri}api/v2/", installed, canResolve);
+            var manager = new V2TestManager(
+                $"{Server.BaseUri.AbsoluteUri}api/v2/",
+                installed,
+                canResolve,
+                useSubstringSearch
+            );
             manager.Initialize();
             Assert.True(manager.IsReady());
             return manager;
@@ -690,8 +1045,14 @@ public sealed class NuGetV2UpdatesTests
             string path = request.Url?.AbsolutePath ?? string.Empty;
             if (path.EndsWith("/FindPackagesById()"))
             {
+                if (FindPackagesByIdStatusCode is { } findStatus)
+                    return (findStatus, string.Empty, "application/xml");
+
                 string id = (request.QueryString["id"] ?? string.Empty).Trim('\'');
                 string? filter = request.QueryString["$filter"];
+                if (filter is not null && RejectFilteredFindPackagesById)
+                    return (400, string.Empty, "application/xml");
+
                 if (filter is not null && !IgnoresLatestFilter)
                 {
                     if (FlagsNoLatestVersion)
@@ -713,11 +1074,51 @@ public sealed class NuGetV2UpdatesTests
                 return (200, body.ToString(), "application/atom+xml");
             }
 
-            if (path.EndsWith("/Search()"))
+            if (path.EndsWith("/Packages()"))
+            {
+                if (PackagesSearchStatusCode is { } packagesStatus)
+                    return (packagesStatus, string.Empty, "application/xml");
+
+                string filter = request.QueryString["$filter"] ?? string.Empty;
+                if (
+                    RejectEqTrueInPackagesFilter
+                    && filter.Contains("eq true", StringComparison.OrdinalIgnoreCase)
+                )
+                    return (400, string.Empty, "application/xml");
+
+                if (EnforceCaseSensitiveSubstringFilter)
+                {
+                    var match = System.Text.RegularExpressions.Regex.Match(
+                        filter,
+                        @"substringof\('([^']*)',(tolower\(Id\)|Id)\)"
+                    );
+                    if (!match.Success)
+                        return (400, string.Empty, "application/xml");
+
+                    string needle = match.Groups[1].Value;
+                    string haystack = match.Groups[2].Value == "tolower(Id)"
+                        ? "contoso.tool"
+                        : "Contoso.Tool";
+                    if (!haystack.Contains(needle, StringComparison.Ordinal))
+                        return (200, $"{FeedOpen}</feed>", "application/atom+xml");
+                }
+
                 return (200, $"{FeedOpen}{Entry("Contoso.Tool", "1.0.0")}{Entry("Contoso.Tool", "1.2.0")}</feed>", "application/atom+xml");
+            }
+
+            if (path.EndsWith("/Search()"))
+            {
+                if (SearchEndpointStatusCode is { } searchStatus)
+                    return (searchStatus, string.Empty, "application/xml");
+
+                return (200, $"{FeedOpen}{Entry("Contoso.Tool", "1.0.0")}{Entry("Contoso.Tool", "1.2.0")}</feed>", "application/atom+xml");
+            }
 
             if (!path.EndsWith("/GetUpdates()"))
                 return (404, string.Empty, "application/xml");
+
+            if (GetUpdatesStatusCode is { } getUpdatesStatus)
+                return (getUpdatesStatus, string.Empty, "application/xml");
 
             string[] ids = (request.QueryString["packageIds"] ?? string.Empty)
                 .Trim('\'')
@@ -738,7 +1139,7 @@ public sealed class NuGetV2UpdatesTests
                 return (404, string.Empty, "application/xml");
 
             if (FailingPackageId is not null && ids.Contains(FailingPackageId))
-                return (500, string.Empty, "application/xml");
+                return (FailingPackageStatusCode, string.Empty, "application/xml");
 
             var feed = new StringBuilder(FeedOpen);
             foreach (string id in ids)
@@ -782,14 +1183,20 @@ public sealed class NuGetV2UpdatesTests
 
         private readonly Func<string, bool>? _canResolve;
 
+        private readonly bool _useSubstringSearch;
+
+        protected override bool UseSubstringSearch => _useSubstringSearch;
+
         public V2TestManager(
             string sourceUrl,
             IReadOnlyList<(string Id, string Version)> installed,
-            Func<string, bool>? canResolve = null
+            Func<string, bool>? canResolve = null,
+            bool useSubstringSearch = false
         )
         {
             _installed = installed;
             _canResolve = canResolve;
+            _useSubstringSearch = useSubstringSearch;
 
             Capabilities = new ManagerCapabilities
             {

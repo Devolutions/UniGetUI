@@ -110,6 +110,7 @@ public sealed class OperationHistoryRecord
                         not OperationType.Update when pop.Options.Version is { Length: > 0 } pinnedVersion
                             => pinnedVersion,
                         OperationType.Update => pop.Package.NewVersionString,
+                        _ when !pop.Package.HasConcreteVersion => "",
                         _ => pop.Package.VersionString,
                     };
                     record.OptionsJson = pop.Options.AsJsonString();

@@ -80,7 +80,18 @@ public partial class OperationHistoryPage : UserControl, IEnterLeaveListener, IK
         if (e.Source is not Control source) return;
         if (source.FindAncestorOfType<DataGridRow>()?.DataContext is not OperationHistoryRowViewModel row) return;
 
+        var menu = BuildRowMenu(row);
+        menu.Placement = PlacementMode.Pointer;
+        menu.Open(source);
+        e.Handled = true;
+    }
+
+    internal ContextMenu BuildRowMenu(OperationHistoryRowViewModel row)
+    {
         var menu = new ContextMenu();
+        menu.Items.Add(BuildMenuItem(
+            CoreTools.Translate("Package details"), "info_round.svg", row.ShowDetailsCommand, row.CanShowDetails));
+        menu.Items.Add(new Separator());
         menu.Items.Add(BuildMenuItem(
             CoreTools.Translate("Revert this operation"), "undo.svg", row.RevertCommand, row.CanRevert));
         menu.Items.Add(BuildMenuItem(
@@ -108,9 +119,7 @@ public partial class OperationHistoryPage : UserControl, IEnterLeaveListener, IK
         menu.Items.Add(BuildMenuItem(
             CoreTools.Translate("Remove from history"), "cross.svg", row.RemoveCommand, true));
 
-        menu.Placement = PlacementMode.Pointer;
-        menu.Open(source);
-        e.Handled = true;
+        return menu;
     }
 
     private static MenuItem BuildMenuItem(string header, string svg, ICommand command, bool enabled) => new()

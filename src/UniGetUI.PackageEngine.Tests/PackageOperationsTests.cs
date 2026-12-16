@@ -596,6 +596,66 @@ public sealed class PackageOperationsTests
         }
     }
 
+#if WINDOWS
+    [Theory]
+    [InlineData("command-started", true)]
+    [InlineData(null, false)]
+    // What the elevator prints, its password prompt for one, does not show that its command started.
+    [InlineData("sudo: a password is required", false)]
+    public async Task ACanceledRunKeepsItsExitCodeOnlyOnceItsCommandPrintedSomething(string? firstLine, bool keepsExitCode)
+    {
+        // ping stands in for a long command; cmd.exe and the ping it starts are this test's own,
+        // and canceling kills that tree only.
+        var manager = new PackageManagerBuilder()
+            .WithName($"CancelManager{Guid.NewGuid():N}")
+            .ConfigureManager(manager =>
+            {
+                manager.ExecutablePath = Path.Join(Environment.SystemDirectory, "cmd.exe");
+                manager.ExecutableArguments = "/c";
+            })
+            .ConfigureOperation(helper =>
+            {
+                helper.ParametersFactory = (_, _, _) => firstLine is null
+                    ? ["ping -n 60 127.0.0.1 >nul"]
+                    : [$"echo {firstLine}& ping -n 60 127.0.0.1 >nul"];
+                helper.ResultFactory = (_, _, _, _) => OperationVeredict.Success;
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Tool").Build();
+        InitializeLoaders();
+        using var operation = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+
+        Task run = operation.MainThread();
+        DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+        // The arguments are logged before the process starts; a printed line is the process's own.
+        while (firstLine is null
+            ? !operation.GetOutput().Any(line => line.Item1.Contains("ping", StringComparison.OrdinalIgnoreCase))
+            : !operation.GetOutput().Any(line => line.Item1.Trim() == firstLine))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The command did not start");
+            await Task.Delay(50);
+        }
+
+        // Let a silent command start and run.
+        if (firstLine is null)
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        operation.Cancel();
+        await run.WaitAsync(TimeSpan.FromSeconds(30));
+
+        Assert.Equal(OperationStatus.Canceled, operation.Status);
+        Assert.Equal(keepsExitCode, operation.LastReturnCode is not null);
+    }
+#endif
+
+    [Fact]
+    public void TheElevatorsOwnLinesDoNotShowItsCommandStarted()
+    {
+        Assert.True(AbstractProcessOperation.IsElevatorLine("sudo: a password is required"));
+        Assert.True(AbstractProcessOperation.IsElevatorLine("[sudo] password for user: "));
+        Assert.True(AbstractProcessOperation.IsElevatorLine("Error executing command as another user: Request dismissed"));
+        Assert.False(AbstractProcessOperation.IsElevatorLine("Reading package lists..."));
+    }
+
     [Fact]
     public async Task ADismissedElevationPromptIsRecordedAsSuch()
     {

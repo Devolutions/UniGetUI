@@ -84,6 +84,10 @@ public abstract class AbstractProcessOperation : AbstractOperation
     /// <summary>The non-blank lines the last process printed, on either stream, in arrival order.</summary>
     internal IReadOnlyList<string> LastProcessOutput => [.. _processOutput];
 
+    // The last process printed a line of its command's own, not only the elevator's: its command
+    // started. Set from the output and error readers alike.
+    private volatile bool _commandPrinted;
+
     // This attempt's request for administrator rights was refused before its command started.
     private bool _elevationRefusedBeforeStart;
 
@@ -191,6 +195,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
             CoreTools.PrepareForegroundForElevation();
 
         _processOutput.Clear();
+        _commandPrinted = false;
         Interlocked.Exchange(ref _recordedSudoLines, 0);
         process.Start();
         if (CancellationToken.IsCancellationRequested)
@@ -292,6 +297,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         {
             await WaitForProcessExitAsync().ConfigureAwait(false);
             await StopWatchingForStallAsync().ConfigureAwait(false);
+            KeepExitCodeOfAStartedCommand();
             return OperationVeredict.Canceled;
         }
 
@@ -303,6 +309,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         {
             await WaitForProcessExitAsync().ConfigureAwait(false);
             await StopWatchingForStallAsync().ConfigureAwait(false);
+            KeepExitCodeOfAStartedCommand();
             return OperationVeredict.Canceled;
         }
 
@@ -393,6 +400,9 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (string.IsNullOrWhiteSpace(line))
             return;
 
+        if (!IsElevatorLine(line))
+            _commandPrinted = true;
+
         bool sudoLine = IsSudoLine(line);
         if (_processOutput.Count < MaxRecordedLines)
         {
@@ -440,6 +450,33 @@ public abstract class AbstractProcessOperation : AbstractOperation
         ["Error executing command as another user: ", "Error checking for authorization "];
 
     private static bool IsSudoLine(string line) => line.StartsWith("sudo: ", StringComparison.Ordinal);
+
+    /// <summary>
+    /// A line the elevator prints itself, rather than its command: sudo's messages and password
+    /// prompt, and pkexec's errors.
+    /// </summary>
+    internal static bool IsElevatorLine(string line) =>
+        IsSudoLine(line)
+        || line.StartsWith("[sudo] ", StringComparison.Ordinal)
+        || PkexecRefusalPrefixes.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal));
+
+    /// <summary>
+    /// A run canceled after its command printed something of its own keeps the exit code its
+    /// process ended with, so that the history says how that command ran. One canceled before
+    /// that, at the elevator's prompt for one, ran nothing as far as anyone can tell, and keeps none.
+    /// </summary>
+    private void KeepExitCodeOfAStartedCommand()
+    {
+        if (!_commandPrinted)
+            return;
+
+        try
+        {
+            if (process.HasExited)
+                LastReturnCode = process.ExitCode;
+        }
+        catch (InvalidOperationException) { }
+    }
 
     /// <summary>
     /// sudo's own report of a password that was not given or not accepted ("sudo: no password

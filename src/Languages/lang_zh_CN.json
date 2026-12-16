@@ -3230,5 +3230,7 @@
   "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "从 PowerShell Gallery 下载 PackageManagement {0} 和 PowerShellGet {1}，并将它们解压到 {2}，如这里所述：",
   "The elevator could not switch the process token, retrying in piped mode": "提权辅助进程无法切换进程令牌，正在改用管道模式重试",
   "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store 已有 {minutes} 分钟未能处理 {package}，可能正在等待您的操作。请打开 Microsoft Store 应用，并在“库”页面完成操作",
-  "This package has its own installation options": "此软件包有自己的安装选项"
+  "This package has its own installation options": "此软件包有自己的安装选项",
+  "New driver: {0} ({1})": "新驱动程序：{0} ({1})",
+  "New driver: {0}": "新驱动程序：{0}"
 }

@@ -144,6 +144,44 @@ public sealed class OperationHistoryPackageDetailsTests : IDisposable
         Assert.False(package.Source.IsVirtualManager);
     }
 
+    [Theory]
+    [InlineData("git+https://github.com/BurntSushi/ripgrep#4649aa9")]
+    [InlineData("registry+https://my-registry.example/index")]
+    [InlineData("path+file:///C:/src/my-tool")]
+    public void ACargoCrateFromAnotherOriginIsNotRebuiltFromCratesIo(string origin)
+    {
+        var record = Record("install-package", "cargo", origin, "ripgrep", "Ripgrep", after: "14.1.0");
+        var failed = Record("install-package", "cargo", origin, "ripgrep", "Ripgrep", after: "14.1.0");
+        failed.Status = OperationHistoryRecord.StatusFailed;
+
+        Assert.Null(OperationHistoryActionService.BuildDetailsPackage(record));
+        Assert.False(OperationHistoryActionService.CanShowDetails(record));
+        Assert.False(OperationHistoryActionService.CanReRun(record));
+        Assert.False(OperationHistoryActionService.CanRevert(record));
+        Assert.Equal((false, false, false), OperationHistoryActionService.GetRetryModes(failed));
+    }
+
+    [Fact]
+    public void ACargoCrateFromCratesIoStaysActionable()
+    {
+        var cargo = PEInterface.Managers.Single(m => m.Id == "cargo");
+        var record = Record("install-package", "cargo", cargo.DefaultSource.Name, "ripgrep", "Ripgrep", after: "14.1.0");
+
+        Assert.True(OperationHistoryActionService.CanShowDetails(record));
+        Assert.True(OperationHistoryActionService.CanReRun(record));
+        Assert.True(OperationHistoryActionService.CanRevert(record));
+        Assert.Same(cargo.DefaultSource, OperationHistoryActionService.BuildDetailsPackage(record)!.Source);
+    }
+
+    [Fact]
+    public void ARecordWithoutASourceNameUsesTheDefaultSource()
+    {
+        var package = OperationHistoryActionService.BuildDetailsPackage(
+            Record("uninstall-package", source: "", before: "24.1.0"));
+
+        Assert.Same(Pip.DefaultSource, package!.Source);
+    }
+
     [Fact]
     public void AnInstallShowsTheInstalledVersionFromItsManagerAndSource()
     {

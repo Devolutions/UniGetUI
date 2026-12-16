@@ -26,16 +26,16 @@ internal static class OperationHistoryActionService
     private static readonly string[] _packageKinds = ["install-package", "update-package", "uninstall-package"];
 
     public static bool CanReRun(OperationHistoryRecord record)
-        => _packageKinds.Contains(record.Kind) && ResolveManager(record) is not null;
+        => _packageKinds.Contains(record.Kind) && ResolveRebuildableManager(record) is not null;
 
     public static bool CanRevert(OperationHistoryRecord record)
         => _packageKinds.Contains(record.Kind)
            && record.Status == OperationHistoryRecord.StatusSucceeded
-           && ResolveManager(record) is not null;
+           && ResolveRebuildableManager(record) is not null;
 
     public static bool CanShowDetails(OperationHistoryRecord record)
         => _packageKinds.Contains(record.Kind)
-           && ResolveManager(record) is { } manager
+           && ResolveRebuildableManager(record) is { } manager
            && manager.FindVirtualSource(record.SourceName, record.PackageId) is not { IsVirtualManager: true };
 
     public static async Task ShowDetailsAsync(OperationHistoryRecord record)
@@ -109,7 +109,7 @@ internal static class OperationHistoryActionService
         if (record.Status != OperationHistoryRecord.StatusFailed || !_packageKinds.Contains(record.Kind))
             return (false, false, false);
 
-        var manager = ResolveManager(record);
+        var manager = ResolveRebuildableManager(record);
         if (manager is null) return (false, false, false);
 
         var options = LoadOptions(record);
@@ -252,7 +252,9 @@ internal static class OperationHistoryActionService
             var source = manager.FindVirtualSource(record.SourceName, record.PackageId)
                 ?? (manager.Capabilities.SupportsCustomSources
                     ? manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName)
-                    : manager.DefaultSource);
+                    : IsDefaultSource(manager, record) ? manager.DefaultSource : null);
+            if (source is null)
+                Logger.Warn($"Cannot act on history entry: {manager.Id} cannot rebuild the source \"{record.SourceName}\"");
             return (manager, source);
         }
         catch (Exception ex)
@@ -262,6 +264,18 @@ internal static class OperationHistoryActionService
             return (null, null);
         }
     }
+
+    private static IPackageManager? ResolveRebuildableManager(OperationHistoryRecord record)
+        => ResolveManager(record) is { } manager
+           && (manager.Capabilities.SupportsCustomSources
+               || IsDefaultSource(manager, record)
+               || manager.FindVirtualSource(record.SourceName, record.PackageId) is not null)
+            ? manager
+            : null;
+
+    private static bool IsDefaultSource(IPackageManager manager, OperationHistoryRecord record)
+        => record.SourceName.Length == 0
+           || string.Equals(record.SourceName, manager.DefaultSource.Name, StringComparison.Ordinal);
 
     private static IPackageManager? ResolveManager(OperationHistoryRecord record)
         => PEInterface.Managers.FirstOrDefault(

@@ -572,7 +572,8 @@ the Agent also runs what the policy denies, or validity dates today falls outsid
 the Agent refuses everything, keeps the switch from being turned on; audit mode is explained
 first, since it lets through what a Deny rule denies. While such a Deny rule hides the managed
 rule, which would let the updates through again once the Deny rule is gone, the section offers
-to remove it (`CanRemoveHiddenRule`), through the same path as turning the switch off. While operations are delegated, audit mode
+to remove it (`CanRemoveHiddenRule`), through the same path as turning the switch off, and says
+it was removed only when the policy left has no rule with its id (one edited since is kept). While operations are delegated, audit mode
 also counts as on, whatever the rules say. Turning it off fails, without touching anything, when
 the policy cannot be read, is in audit mode, or another rule or the default allows the updates,
 which every read checks again, the one after a conflict included. Turning it on reads and checks
@@ -638,7 +639,7 @@ turning it on.
   options (`ApplyOperationOverrides`, such as WinGet's architecture), with no version and with each
   version a Deny rule limited to versions names (`ElevatedUpdatesRule.VersionsDenyRulesName`: its
   exact versions newer than the one the update installed or that the manager cannot compare with
-  it, its range's bounds, and the release of a pre-release lower bound when the range
+  it, the bounds of a range that does not end at or below it, and the release of a pre-release lower bound when the range
   excludes pre-releases), since a request without a version matches no such rule. Rules naming only
   other managers or other exact identifiers are left out, so are versions that package's request
   could not carry (`BrokerRequestValidator.CanNameVersion`), and a sample the Agent refuses to read

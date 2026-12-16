@@ -29,7 +29,20 @@ public sealed record ElevatedUpdatesChangeOutcome(
     string? Message = null,
     PolicyManagementSnapshot? Management = null,
     bool PolicyCanAllowRequests = false,
-    bool Wrote = false);
+    bool Wrote = false)
+{
+    /// <summary>
+    /// Whether the policy the change left still has a rule with the managed rule's id, such as one
+    /// an administrator edited, which turning the setting off keeps; null when that policy is unknown.
+    /// </summary>
+    public bool? LeftRuleWithManagedId => Management switch
+    {
+        null => null,
+        { Policy: { } policy } => ElevatedUpdatesRule.HasRuleWithManagedId(PolicyEditorMapper.ToDraft(policy)),
+        { State: PolicyManagementState.Missing } => false,
+        _ => null,
+    };
+}
 
 /// <summary>
 /// Adds or removes <see cref="ElevatedUpdatesRule"/> in the active package broker policy, through

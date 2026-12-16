@@ -178,6 +178,9 @@ public static class ElevatedUpdatesRule
         return updated;
     }
 
+    /// <summary>Whether <paramref name="policy"/> contains a rule with the managed rule's id, edited or not.</summary>
+    public static bool HasRuleWithManagedId(PolicyEditorDraftDocument policy) => policy.Rules.Any(HasManagedId);
+
     /// <summary>Whether <paramref name="policy"/> contains the managed rule as UniGetUI writes it.</summary>
     public static bool HasManagedRule(PolicyEditorDraftDocument policy) => policy.Rules.Any(IsManagedRule);
 
@@ -192,7 +195,8 @@ public static class ElevatedUpdatesRule
     /// <param name="updatedTo">The version the update installed: a future update installs a newer one.</param>
     /// <param name="compareVersions">
     /// The manager's comparison, which leaves out exact versions it finds no newer than
-    /// <paramref name="updatedTo"/>; one it cannot compare is kept, and so are a range's bounds.
+    /// <paramref name="updatedTo"/>, and ranges whose upper bound it finds no newer; a version or
+    /// a bound it cannot compare is kept, and so is a range open above.
     /// </param>
     public static IReadOnlyList<string> VersionsDenyRulesName(
         PolicyEditorDraftDocument? policy, string? managerName = null, string? packageId = null,
@@ -226,6 +230,11 @@ public static class ElevatedUpdatesRule
                         || compareVersions(version, updatedTo) is not <= 0));
                     break;
                 case PackageVersionMode.Range when rule.Match.VersionRange is { } range:
+                    // A range that ends at or below the version just installed matches no later update.
+                    if (!string.IsNullOrWhiteSpace(updatedTo) && compareVersions is not null
+                        && !string.IsNullOrWhiteSpace(range.MaxVersion)
+                        && compareVersions(range.MaxVersion, updatedTo) is <= 0)
+                        break;
                     versions.Add(string.IsNullOrWhiteSpace(range.MinVersion) ? "0.0.0" : range.MinVersion);
                     // A range that excludes pre-releases does not match its pre-release lower
                     // bound, but does match that bound's release (2.0.0 for 2.0.0-beta).

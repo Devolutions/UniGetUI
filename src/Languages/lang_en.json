@@ -3216,6 +3216,7 @@
   "The policy rule {0} denies these updates. Change the policy to allow them.": "The policy rule {0} denies these updates. Change the policy to allow them.",
   "The policy rule {0} that UniGetUI added is still in the policy, and allows these updates again once they are no longer denied. Remove it to keep them off.": "The policy rule {0} that UniGetUI added is still in the policy, and allows these updates again once they are no longer denied. Remove it to keep them off.",
   "The policy rule {0} was removed.": "The policy rule {0} was removed.",
+  "The policy rule {0} was changed by someone else, so UniGetUI left it in the policy.": "The policy rule {0} was changed by someone else, so UniGetUI left it in the policy.",
   "Remove the rule UniGetUI added": "Remove the rule UniGetUI added",
   "The operation needs administrator privileges": "The operation needs administrator privileges",
   "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.": "Devolutions Agent did not run this operation, and UniGetUI cannot ask for administrator approval for it on this account.",

@@ -836,6 +836,36 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public void DenyRangesEndingNoLaterThanTheUpdateAreLeftOut()
+    {
+        // After an update to 3.0.0, a range up to 2.0.0 or 3.0.0 matches no later update. A range
+        // reaching past it, one whose upper bound cannot be compared, and one open above still count.
+        PolicyEditorDraftDocument policy = Draft();
+        foreach ((string id, string min, string? max) in new[]
+        {
+            ("old", "1.0.0", "2.0.0"), ("ending-at", "2.5.0", "3.0.0"), ("past", "2.6.0", "4.0.0"),
+            ("unknown", "2.7.0", "nightly"), ("open", "2.8.0", (string?)null),
+        })
+        {
+            PolicyEditorDraftRule range = ElevatedUpdatesRule.Create();
+            range.Id = id;
+            range.Decision = Decision.Deny;
+            range.Match = new PolicyEditorDraftMatch { VersionMode = PackageVersionMode.Range, VersionRange = new() { MinVersion = min, MaxVersion = max } };
+            policy.Rules.Add(range);
+        }
+        // A manager's comparison is never given a missing bound.
+        static int? Compare(string a, string b)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(a);
+            return System.Version.TryParse(a, out var x) && System.Version.TryParse(b, out var y) ? x.CompareTo(y) : null;
+        }
+
+        Assert.Equal(["2.6.0", "4.0.0", "2.7.0", "nightly", "2.8.0"],
+            ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "3.0.0", compareVersions: Compare));
+        Assert.Contains("2.0.0", ElevatedUpdatesRule.VersionsDenyRulesName(policy, compareVersions: Compare));
+    }
+
+    [Fact]
     public async Task ChangingTheSwitchAnnouncesWhereItEndedUp()
     {
         var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
@@ -937,8 +967,38 @@ public sealed class ElevatedUpdatesTests
         Assert.False(ElevatedUpdatesRule.HasManagedRule(written));
         Assert.Contains("deny-updates", written.Rules.Select(rule => rule.Id));
         Assert.Contains(ElevatedUpdatesRule.RuleId, message);
+        Assert.Contains("was removed", message);
         Assert.False(viewModel.CanRemoveHiddenRule);
         Assert.Equal("", viewModel.ElevatedUpdatesError);
+    }
+
+    [Fact]
+    public async Task AHiddenManagedRuleEditedSinceIsNotAnnouncedAsRemoved()
+    {
+        PolicyEditorDraftRule denyUpdates = DenyRule("deny-updates");
+        denyUpdates.Match = new PolicyEditorDraftMatch { Operations = [Operation.Update] };
+        var harness = new Harness(Active(ElevatedUpdatesRule.WithRule(Draft(denyUpdates)))) { Delegation = true };
+        var announced = new TaskCompletionSource<string?>();
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (message, _) => announced.TrySetResult(message));
+        await viewModel.RefreshAsync();
+        Assert.True(viewModel.CanRemoveHiddenRule);
+
+        // An administrator edits the rule after the section read the policy: it is theirs now.
+        PolicyEditorDraftDocument edited = ElevatedUpdatesRule.WithRule(Draft(denyUpdates));
+        edited.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Match.ExactPackageIdentifiers = ["Contoso.App"];
+        edited.Rules.Single(rule => rule.Id == ElevatedUpdatesRule.RuleId).Match.PackageIdentifierMode = PackageIdentifierMode.Exact;
+        harness.Management.Override = new BrokerPolicyManagementResult(BrokerPolicyManagementStatus.Retrieved, Active(edited));
+
+        await viewModel.RemoveHiddenRuleCommand.ExecuteAsync(null);
+        string? message = await announced.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(0, harness.Write.CallCount);
+        Assert.DoesNotContain("was removed", message);
+        Assert.Contains("left it in the policy", message);
     }
 
     [Fact]

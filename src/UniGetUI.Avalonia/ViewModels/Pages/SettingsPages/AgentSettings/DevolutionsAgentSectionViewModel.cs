@@ -201,6 +201,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
     {
         _changing = true;
         bool applied = false;
+        bool? ruleLeft = null;
         UpdateApplying();
         CanChangeElevatedUpdates = false;
         CanRemoveHiddenRule = false;
@@ -219,6 +220,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
             else if (outcome.Status == ElevatedUpdatesChangeStatus.Applied)
             {
                 applied = true;
+                ruleLeft = outcome.LeftRuleWithManagedId;
                 // What the switch keeps while the Agent does not answer: the read that follows may
                 // not reach it, and would otherwise put back what this change replaced.
                 _confirmedElevatedUpdates = enable;
@@ -245,11 +247,18 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         {
             _announce(ElevatedUpdatesError, AutomationLiveSetting.Assertive);
         }
-        // Only a removal that applied: one whose prompt was dismissed left the rule in place.
-        else if (removingHiddenRule && applied)
+        // Only a removal that applied and left no rule with that id: one whose prompt was
+        // dismissed left the rule in place, and one an administrator edited since is kept.
+        else if (removingHiddenRule && applied && ruleLeft == false)
         {
             _announce(
                 CoreTools.Translate("The policy rule {0} was removed.", ElevatedUpdatesRule.RuleId),
+                AutomationLiveSetting.Polite);
+        }
+        else if (removingHiddenRule && applied && ruleLeft == true)
+        {
+            _announce(
+                CoreTools.Translate("The policy rule {0} was changed by someone else, so UniGetUI left it in the policy.", ElevatedUpdatesRule.RuleId),
                 AutomationLiveSetting.Polite);
         }
         else

@@ -391,7 +391,8 @@ scope and architecture it leaves to WinGet when none is saved; PowerShell's scop
 for `Update-Module`, `Uninstall-Module` or its retry without `-Scope`, the version
 `Uninstall-Module` names (none when the listed version is not a module version, or the
 uninstall's custom arguments select one, abbreviations such as `-AllV` included), and its
-`-AllowClobber` retry; Scoop's `--global` (else user scope), and the `--force` (a pinned update)
+`-AllowClobber` retry; Scoop's `--global` (else user scope, when its user root and that root's `apps`, `shims` and
+`persist` folders are known to be the user's, as for a global package folder below; otherwise no scope), and the `--force` (a pinned update)
 and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
 for the current user with or without `--global`, except that one installing into a folder not known to be
 the user's (a tool path, .NET's global tools folder, Cargo root or its `bin` folder, vcpkg's root or its `installed` folder, or Bun's global package or executable folder, from its
@@ -440,7 +441,8 @@ way, and only one the policy was asked about, is marked
 (`OperationRoute.HeldToAgentPolicy`): PowerShell 7 then passes `-Repository`, so the module comes
 from the repository the policy was asked about, and so does Windows PowerShell's `Install-Module`. A managed installer that falls back to its process
 command is checked again, since it may have changed it (Cargo's preserved build arguments), and
-that command is prepared as an attempt's is, below. An
+that command is prepared as an attempt's is, below; so is a command rebuilt because the manager's
+executable was missing and found again. An
 explicit rule against any of it keeps the Agent's route. What was asked about is remembered (`PolicyRequestKey`); an attempt that runs
 differently, such as a retry that changes the privileges (Chocolatey), the scope (Pip) or the
 arguments, is asked about again (`LocalAttemptPolicyRefusalAsync`) and fails on an explicit
@@ -599,7 +601,8 @@ the Agent also runs what the policy denies, or validity dates today falls outsid
 the Agent refuses everything, keeps the switch from being turned on; audit mode is explained
 first, since it lets through what a Deny rule denies. While such a Deny rule hides the managed
 rule, which would let the updates through again once the Deny rule is gone, the section offers
-to remove it (`CanRemoveHiddenRule`), through the same path as turning the switch off. While operations are delegated, audit mode
+to remove it (`CanRemoveHiddenRule`), through the same path as turning the switch off, and says
+it was removed only when the policy left has no rule with its id (one edited since is kept). While operations are delegated, audit mode
 also counts as on, whatever the rules say. Turning it off fails, without touching anything, when
 the policy cannot be read, is in audit mode, or another rule or the default allows the updates,
 which every read checks again, the one after a conflict included. Turning it on reads and checks
@@ -665,7 +668,7 @@ turning it on.
   options (`ApplyOperationOverrides`, such as WinGet's architecture), with no version and with each
   version a Deny rule limited to versions names (`ElevatedUpdatesRule.VersionsDenyRulesName`: its
   exact versions newer than the one the update installed or that the manager cannot compare with
-  it, its range's bounds, and the release of a pre-release lower bound when the range
+  it, the bounds of a range that does not end at or below it, and the release of a pre-release lower bound when the range
   excludes pre-releases), since a request without a version matches no such rule. Rules naming only
   other managers or other exact identifiers are left out, so are versions that package's request
   could not carry (`BrokerRequestValidator.CanNameVersion`), and a sample the Agent refuses to read

@@ -13,16 +13,23 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
     public ScoopPkgOperationHelper(Scoop manager)
         : base(manager) { }
 
-    // Without --global, Scoop installs for the current user; without --arch, Scoop picks the
-    // build, which an update always leaves to it. --force (a pinned update) and --purge (removing
-    // data on uninstall) are added by this helper, not by the options the Agent request carries.
+    // Without --global, Scoop works in its user root, for the current user only when that root
+    // is the user's: SCOOP or root_path may name a shared folder, which is then asked about at
+    // every scope, as is a root that cannot be told. Without --arch, Scoop picks the build, which
+    // an update always leaves to it. --force (a pinned update) and --purge (removing data on
+    // uninstall) are added by this helper, not by the options the Agent request carries.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
-        OperationType operation) =>
-        new()
+        OperationType operation)
+    {
+        bool global = PassesGlobal(package, options);
+        bool usersRoot = !global && FindUserRoot((Scoop)Manager) is { } root
+            && UserRootIsTheUsers(root, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        return new()
         {
-            Scope = PassesGlobal(package, options) ? PackageScope.Machine : PackageScope.User,
+            Scope = global ? PackageScope.Machine : usersRoot ? PackageScope.User : null,
+            PassesNoScope = !global && !usersRoot,
             PassesNoArchitecture = operation is OperationType.Update
                 || (operation is OperationType.Install && ArchArgument(options.Architecture) is null),
             AddedArguments = operation switch
@@ -32,6 +39,18 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
                 _ => [],
             },
         };
+    }
+
+    /// <summary>Finds the user root Scoop works in without --global, null when it cannot be told; tests replace it.</summary>
+    internal static Func<Scoop, string?> FindUserRoot { get; set; } = scoop => scoop.CurrentRoots().User;
+
+    /// <summary>
+    /// Whether a Scoop user root, and the folders its commands change (apps, shims, persist), are
+    /// inside <paramref name="profile"/>, reached through no link.
+    /// </summary>
+    internal static bool UserRootIsTheUsers(string root, string profile) =>
+        LocalCommandShape.IsInFolder(root, profile)
+        && new[] { "apps", "shims", "persist" }.All(folder => LocalCommandShape.IsInFolder(Path.Join(root, folder), profile));
 
     private static bool PassesGlobal(IPackage package, InstallOptions options) =>
         package.OverridenOptions.Scope == PackageScope.Global

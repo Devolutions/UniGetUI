@@ -819,11 +819,80 @@ public sealed class LocalCommandShapeTests
     [InlineData(PackageScope.Global, PackageScope.Machine)]
     public void ScoopDescribesTheScopeItsCommandPasses(string scope, string described)
     {
+        var original = ScoopPkgOperationHelper.FindUserRoot;
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        ScoopPkgOperationHelper.FindUserRoot = _ => Path.Join(profile, "UniGetUI-test-scoop");
+        try
+        {
+            var manager = new Scoop();
+            var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
+            var options = new InstallOptions { InstallationScope = scope };
+
+            Assert.Equal(described, manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install)?.Scope);
+        }
+        finally
+        {
+            ScoopPkgOperationHelper.FindUserRoot = original;
+        }
+    }
+
+    [Fact]
+    public void AScoopUserRootOutsideTheProfileIsAskedAboutAtEveryScope()
+    {
+        // SCOOP or root_path may name a folder every user shares; one that cannot be told is no better.
+        var original = ScoopPkgOperationHelper.FindUserRoot;
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var manager = new Scoop();
         var package = new PackageBuilder().WithManager(manager).WithId("7zip").Build();
-        var options = new InstallOptions { InstallationScope = scope };
+        try
+        {
+            foreach (string? root in new[] { Path.Join(Path.GetPathRoot(profile), "UniGetUI-shared-scoop"), null })
+            {
+                ScoopPkgOperationHelper.FindUserRoot = _ => root;
+                LocalCommandShape? shape = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update);
+                Assert.Null(shape?.Scope);
+                Assert.True(shape?.PassesNoScope);
+            }
 
-        Assert.Equal(described, manager.OperationHelper.DescribeLocalCommand(package, options, OperationType.Install)?.Scope);
+            // --global names the machine scope whatever the user root.
+            LocalCommandShape? global = manager.OperationHelper.DescribeLocalCommand(
+                package, new InstallOptions { InstallationScope = PackageScope.Global }, OperationType.Install);
+            Assert.Equal(PackageScope.Machine, global?.Scope);
+            Assert.False(global?.PassesNoScope);
+        }
+        finally
+        {
+            ScoopPkgOperationHelper.FindUserRoot = original;
+        }
+    }
+
+    [Theory]
+    [InlineData("apps")]
+    [InlineData("shims")]
+    [InlineData("persist")]
+    public void AScoopUserRootWhoseFoldersLinkOutIsNotTheUsers(string folder)
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-scoop-root-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        string scoopRoot = Path.Join(profile, "scoop");
+        string shared = Path.Join(root, "shared");
+        Directory.CreateDirectory(scoopRoot);
+        Directory.CreateDirectory(shared);
+        string linked = Path.Join(scoopRoot, folder);
+        try
+        {
+            Assert.True(ScoopPkgOperationHelper.UserRootIsTheUsers(scoopRoot, profile));
+            Assert.False(ScoopPkgOperationHelper.UserRootIsTheUsers(shared, profile));
+            if (!TryCreateDirectoryLink(linked, shared))
+                return;
+            Assert.False(ScoopPkgOperationHelper.UserRootIsTheUsers(scoopRoot, profile));
+        }
+        finally
+        {
+            if (Directory.Exists(linked))
+                Directory.Delete(linked);
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Theory]

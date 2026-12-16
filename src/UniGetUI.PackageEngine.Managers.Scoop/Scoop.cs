@@ -514,6 +514,10 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             return packages;
         }
 
+        /// <summary>The roots the Scoop this manager runs would use now.</summary>
+        internal ScoopRoots CurrentRoots() =>
+            ResolveRoots(_scoopScript, Environment.GetEnvironmentVariable, ReadFileIfExists, Environment.GetFolderPath);
+
         internal IReadOnlyList<Package> ParseInstalledPackages(IEnumerable<string> lines)
         {
             List<Package> packages = [];

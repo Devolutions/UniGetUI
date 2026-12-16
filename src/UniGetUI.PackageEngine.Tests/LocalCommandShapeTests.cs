@@ -6,6 +6,7 @@ using UniGetUI.PackageEngine.Managers.CargoManager;
 using UniGetUI.PackageEngine.Managers.DotNetManager;
 using UniGetUI.PackageEngine.Managers.NpmManager;
 using UniGetUI.PackageEngine.Managers.PipManager;
+using UniGetUI.PackageEngine.Managers.VcpkgManager;
 #if WINDOWS
 using UniGetUI.PackageEngine.Managers.ChocolateyManager;
 using UniGetUI.PackageEngine.Managers.PowerShell7Manager;
@@ -172,10 +173,17 @@ public sealed class LocalCommandShapeTests
             Assert.True(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
             File.WriteAllText(Path.Join(root, "dotnet-tools.json"), "{}");
             Assert.False(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
-            // The nearest manifest wins: one in the profile's .config folder is the user's.
+            // A manifest in the profile that does not list the tool leaves dotnet looking further
+            // up, at the shared one: only one marked as the root stops it.
             Directory.CreateDirectory(Path.Join(profile, ".config"));
-            File.WriteAllText(Path.Join(profile, ".config", "dotnet-tools.json"), "{}");
+            File.WriteAllText(Path.Join(profile, ".config", "dotnet-tools.json"), "{ \"version\": 1, \"tools\": {} }");
+            Assert.False(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+            File.WriteAllText(Path.Join(profile, ".config", "dotnet-tools.json"), "{ \"version\": 1, \"isRoot\": true, \"tools\": {} }");
             Assert.True(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
+            // A root manifest elsewhere does not stop it before one outside the profile.
+            File.WriteAllText(Path.Join(profile, ".config", "dotnet-tools.json"), "{ \"isRoot\": false }");
+            File.WriteAllText(Path.Join(root, "dotnet-tools.json"), "{ \"isRoot\": true }");
+            Assert.False(DotNetPkgOperationHelper.LocalManifestIsTheUsers(profile, profile));
         }
         finally
         {
@@ -379,6 +387,90 @@ public sealed class LocalCommandShapeTests
         var (resolved, configured) = CargoConfiguration.ResolveRoot(Path.Join("x", "..", "tools"));
         Assert.Equal(Path.Join(profile, "tools"), resolved);
         Assert.Equal(Path.Join(profile, "x", "..", "tools"), configured);
+    }
+
+    [Fact]
+    public void ACargoRootWhoseBinFolderLinksOutIsNotTheUsers()
+    {
+        // Cargo puts the executables in the root's bin folder, which may link to a shared one.
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-cargo-bin-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        string cargoRoot = Path.Join(profile, "cargo-tools");
+        string shared = Path.Join(root, "shared");
+        Directory.CreateDirectory(cargoRoot);
+        Directory.CreateDirectory(shared);
+        string bin = Path.Join(cargoRoot, "bin");
+        try
+        {
+            var options = new InstallOptions { CustomInstallLocation = cargoRoot };
+            Assert.True(CargoPkgOperationHelper.RootIsTheUsers(options, profile));
+            if (!TryCreateDirectoryLink(bin, shared))
+                return;
+            Assert.False(CargoPkgOperationHelper.RootIsTheUsers(options, profile));
+        }
+        finally
+        {
+            if (Directory.Exists(bin))
+                Directory.Delete(bin);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void AVcpkgRootIsTheUsersOnlyInsideTheProfileAndWithoutALinkedInstalledFolder()
+    {
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-vcpkg-root-" + Guid.NewGuid().ToString("N"));
+        string profile = Path.Join(root, "home");
+        string vcpkgRoot = Path.Join(profile, "vcpkg");
+        string shared = Path.Join(root, "shared");
+        Directory.CreateDirectory(vcpkgRoot);
+        Directory.CreateDirectory(shared);
+        string installed = Path.Join(vcpkgRoot, "installed");
+        try
+        {
+            Assert.True(VcpkgPkgOperationHelper.RootIsTheUsers(vcpkgRoot, profile));
+            // C:\vcpkg, say: every user's.
+            Assert.False(VcpkgPkgOperationHelper.RootIsTheUsers(shared, profile));
+            Assert.False(VcpkgPkgOperationHelper.RootIsTheUsers("", profile));
+            if (!TryCreateDirectoryLink(installed, shared))
+                return;
+            Assert.False(VcpkgPkgOperationHelper.RootIsTheUsers(vcpkgRoot, profile));
+        }
+        finally
+        {
+            if (Directory.Exists(installed))
+                Directory.Delete(installed);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void VcpkgDescribesItsRootsScope()
+    {
+        var original = VcpkgPkgOperationHelper.FindRoot;
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var manager = new Vcpkg();
+        var package = new PackageBuilder().WithManager(manager).WithId("zlib:x64-windows").Build();
+        try
+        {
+            VcpkgPkgOperationHelper.FindRoot = () => Tuple.Create(true, Path.Join(Path.GetPathRoot(profile), "UniGetUI-shared-vcpkg"));
+            LocalCommandShape? shared = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Install);
+            Assert.True(shared?.PassesNoScope);
+            Assert.Null(shared?.Scope);
+
+            VcpkgPkgOperationHelper.FindRoot = () => Tuple.Create(true, Path.Join(profile, "UniGetUI-test-vcpkg"));
+            LocalCommandShape? users = manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Update);
+            Assert.False(users?.PassesNoScope);
+            Assert.Equal(PackageScope.User, users?.Scope);
+
+            // A root that is not found is not known to be the user's.
+            VcpkgPkgOperationHelper.FindRoot = () => Tuple.Create(false, "");
+            Assert.True(manager.OperationHelper.DescribeLocalCommand(package, new InstallOptions(), OperationType.Uninstall)?.PassesNoScope);
+        }
+        finally
+        {
+            VcpkgPkgOperationHelper.FindRoot = original;
+        }
     }
 
 #if WINDOWS

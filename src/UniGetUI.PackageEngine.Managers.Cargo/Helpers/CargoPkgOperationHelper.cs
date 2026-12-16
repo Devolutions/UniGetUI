@@ -13,14 +13,15 @@ internal sealed class CargoPkgOperationHelper(Cargo cargo)
     // Cargo pins the listed version when the options choose none. Every verb runs for the current
     // user: user scope, the only one the Agent runs Cargo at. A root outside the user's profile
     // (chosen, or configured through CARGO_INSTALL_ROOT or install.root), reached through a link,
-    // or that cannot be read, may be shared with every user: it is asked about at every scope.
+    // whose bin folder, where the executables go, is a link, or that cannot be read, may be shared
+    // with every user: it is asked about at every scope.
     public override LocalCommandShape? DescribeLocalCommand(
         IPackage package,
         InstallOptions options,
         OperationType operation)
     {
         // Read once: the configuration may change between two reads.
-        bool usersRoot = RootIsTheUsers(options);
+        bool usersRoot = RootIsTheUsers(options, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         return new()
         {
             Version = operation is not OperationType.Uninstall && RequestedVersion(package, options, operation) is { Length: > 0 } version
@@ -31,14 +32,17 @@ internal sealed class CargoPkgOperationHelper(Cargo cargo)
         };
     }
 
-    private static bool RootIsTheUsers(InstallOptions options)
+    internal static bool RootIsTheUsers(InstallOptions options, string profile)
     {
         try
         {
             // Both as it is given to Cargo and once normalized: a '..' after a link is not the user's.
+            // Its bin folder too, which may link elsewhere even when the root does not.
             var (root, configured) = CargoConfiguration.ResolveRoot(
                 options.CustomInstallLocation.Length > 0 ? options.CustomInstallLocation : null);
-            return LocalCommandShape.IsInUserProfile(configured) && LocalCommandShape.IsInUserProfile(root);
+            return LocalCommandShape.IsInFolder(configured, profile)
+                && LocalCommandShape.IsInFolder(root, profile)
+                && LocalCommandShape.IsInFolder(Path.Join(root, "bin"), profile);
         }
         catch (Exception)
         {

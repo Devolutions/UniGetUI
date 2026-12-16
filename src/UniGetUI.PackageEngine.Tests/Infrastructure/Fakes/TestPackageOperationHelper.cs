@@ -32,6 +32,11 @@ public sealed class TestPackageOperationHelper(TestPackageManager manager)
 
     public Action<IPackage, InstallOptions, OperationType>? OperationOverridesAction { get; set; }
 
+    public Action<IPackage, InstallOptions, OperationType>? AgentAttemptAction { get; set; }
+
+    public override void PrepareAgentAttempt(IPackage package, InstallOptions options, OperationType operation) =>
+        AgentAttemptAction?.Invoke(package, options, operation);
+
     public override void ApplyOperationOverrides(
         IPackage package,
         InstallOptions options,

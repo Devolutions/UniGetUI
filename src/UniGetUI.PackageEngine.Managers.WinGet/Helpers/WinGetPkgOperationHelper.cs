@@ -284,16 +284,7 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
 
             // A probe's command never runs: what an attempt that does run trusts is its own.
             if (!standalone && !OperationRoute.Probing)
-            {
-                _pendingInstallerTrust.AddOrUpdate(
-                    package,
-                    new PendingInstallerTrust(
-                        GetRequestedVersion(package, options, operation),
-                        GetEffectiveScope(package, options, operation),
-                        GetEffectiveArchitecture(package, options, operation: operation)
-                    )
-                );
-            }
+                NotePendingInstallerTrust(package, options, operation);
         }
 
         ApplyInstallerElevationRequirements(package, options, operation);
@@ -978,6 +969,24 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
     }
 
     internal sealed record PendingInstallerTrust(string Version, string? Scope, string? Architecture);
+
+    private void NotePendingInstallerTrust(IPackage package, InstallOptions options, OperationType operation) =>
+        _pendingInstallerTrust.AddOrUpdate(
+            package,
+            new PendingInstallerTrust(
+                GetRequestedVersion(package, options, operation),
+                GetEffectiveScope(package, options, operation),
+                GetEffectiveArchitecture(package, options, operation: operation)
+            )
+        );
+
+    // An attempt the Agent runs builds no command here: its installer trust is kept as one run
+    // here would keep it, for the result to record.
+    public override void PrepareAgentAttempt(IPackage package, InstallOptions options, OperationType operation)
+    {
+        if (operation is not OperationType.Uninstall)
+            NotePendingInstallerTrust(package, options, operation);
+    }
 
     private static readonly ConditionalWeakTable<IPackage, PendingInstallerTrust> _pendingInstallerTrust = new();
 

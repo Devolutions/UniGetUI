@@ -3212,6 +3212,21 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal("2.0.0", Assert.Single(recorded).Version);
     }
 
+    [Fact]
+    public void AnAttemptTheAgentRunsKeepsTheInstallerTrustItsResultRecords()
+    {
+        // No command is built here for it: the helper is told once the Agent accepted it.
+        var (manager, package) = CreateTrustTestPackage("Contoso.TrustedAgent");
+
+        var recorded = RecordTrustedHosts(() =>
+        {
+            manager.OperationHelper.PrepareAgentAttempt(package, new InstallOptions(), OperationType.Update);
+            manager.OperationHelper.GetResult(package, OperationType.Update, [], 0);
+        });
+
+        Assert.Equal("2.0.0", Assert.Single(recorded).Version);
+    }
+
     private static (WinGet Manager, IPackage Package) CreateTrustTestPackage(string id)
     {
         var manager = new WinGet();

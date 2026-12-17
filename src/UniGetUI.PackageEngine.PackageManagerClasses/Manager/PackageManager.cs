@@ -22,7 +22,12 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
     {
         private const int PackageListingTaskTimeout = 60;
 
-        protected virtual TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(PackageListingTaskTimeout);
+        /// <summary>
+        /// How long a listing task (available packages, installed packages, sources) may run
+        /// before its processes are killed and the task is aborted. Managers whose CLI has a
+        /// high cold-start cost may override this.
+        /// </summary>
+        public virtual TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(PackageListingTaskTimeout);
 
         public ManagerProperties Properties { get; set; } = new(IsDummy: true);
         public ManagerCapabilities Capabilities { get; set; } = new(IsDummy: true);

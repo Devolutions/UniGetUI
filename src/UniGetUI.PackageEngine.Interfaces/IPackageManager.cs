@@ -30,6 +30,12 @@ namespace UniGetUI.PackageEngine.Interfaces
         public IManagerSource DefaultSource { get; }
         public IManagerLogger TaskLogger { get; }
         public IMultiSourceHelper SourcesHelper { get; }
+
+        /// <summary>
+        /// How long a listing task (available packages, installed packages, sources) may run
+        /// before its processes are killed and the task is aborted.
+        /// </summary>
+        public TimeSpan ListingTaskTimeout { get; }
         public IPackageDetailsHelper DetailsHelper { get; }
         public IPackageOperationHelper OperationHelper { get; }
         public IReadOnlyList<ManagerDependency> Dependencies { get; }

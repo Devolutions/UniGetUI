@@ -207,7 +207,7 @@ public sealed class PowerShellManagerTests
 
     private sealed class NoisyListingPowerShell(string modulePath) : PowerShell
     {
-        protected override TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(15);
+        public override TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(15);
         protected override bool RetryListingTasksOnTimeout => false;
 
         public override void PrepareProcessEnvironment(IDictionary<string, string?> environment)
@@ -551,6 +551,76 @@ public sealed class PowerShellManagerTests
         {
             Environment.SetEnvironmentVariable(WindowsPowerShellModulePath.VariableName, parentModulePath);
             coreHome.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ListingCallArgumentsRunNonInteractive()
+    {
+        // A prompt inside a listing process can never be answered: its stdin is a pipe that
+        // UniGetUI never writes to or closes, so the process blocks until the listing timeout
+        // kills it, which shows up as exit code -1 with no output at all (issue #6015).
+        Assert.Contains("-NonInteractive", PowerShell.CallArguments);
+        Assert.Contains("-ExecutionPolicy Bypass", PowerShell.CallArguments);
+    }
+
+    [Fact]
+    public void ListingTimeoutLeavesRoomForWindowsPowerShellModuleLoading()
+    {
+        // Windows PowerShell 5.x can spend more than the default 60 seconds loading
+        // PowerShellGet before a listing produces anything, and a process killed on timeout
+        // cannot write the module analysis cache that would speed the next launch up, so
+        // every listing after the first timeout pays the full cost again (issue #6015).
+        Assert.Equal(TimeSpan.FromSeconds(180), new ListingTimeoutProbe().ListingTimeout);
+    }
+
+    [Fact]
+    public void SourceListingTimesOutWithTheManagerTimeout()
+    {
+        var manager = new SlowSourcesPowerShell();
+
+        // The fixture needs 3 seconds to produce its source; with the manager's own one
+        // second listing timeout the source listing must give up instead of returning it.
+        Assert.Empty(((BaseSourceHelper)manager.SourcesHelper).RefreshSources());
+    }
+
+    private sealed class ListingTimeoutProbe : PowerShell
+    {
+        public TimeSpan ListingTimeout => ListingTaskTimeout;
+    }
+
+    private sealed class SlowSourcesPowerShell : PowerShell
+    {
+        public SlowSourcesPowerShell()
+        {
+            SourcesHelper = new SlowSourceHelper(this);
+        }
+
+        public override TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(1);
+
+        private sealed class SlowSourceHelper(PowerShell manager) : BaseSourceHelper(manager)
+        {
+            public override string[] GetAddSourceParameters(IManagerSource source) => [];
+
+            public override string[] GetRemoveSourceParameters(IManagerSource source) => [];
+
+            protected override OperationVeredict _getAddSourceOperationVeredict(
+                IManagerSource source,
+                int ReturnCode,
+                string[] Output
+            ) => OperationVeredict.Success;
+
+            protected override OperationVeredict _getRemoveSourceOperationVeredict(
+                IManagerSource source,
+                int ReturnCode,
+                string[] Output
+            ) => OperationVeredict.Success;
+
+            protected override IReadOnlyList<IManagerSource> GetSources_UnSafe()
+            {
+                Task.Delay(TimeSpan.FromSeconds(3)).Wait();
+                return [Manager.Properties.DefaultSource];
+            }
         }
     }
 

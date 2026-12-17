@@ -191,6 +191,19 @@ Python CLI tools installed into uv's isolated tool environments.
   file is yanked, and drops pre-releases unless asked, so uv's version dropdown lists stable
   releases only; uv's `ListVersionsForUpdateSelection` override keeps pre-releases available
   to within-major update selection, as Pip does.
+- Custom PyPI simple-index reads go through `PyPIIndexCredentials.Send`, which checks URL
+  embedded credentials, `.netrc`/`_netrc` (`PyPINetrc`), and on HTTP 401 acquires a
+  non-interactive `keyring` credential (`PyPIKeyringClient`, preferring Pip's Python `keyring`
+  module with `keyring` CLI fallback and NativeAOT-safe `PyPIKeyringJsonContext`) under a
+  per-index single-flight lock, scoped to the index's own origin, cached for 15 minutes with
+  one refresh retry and a 2-minute failure cooldown. When a custom mirror still returns
+  `401`/`403`/`404`/`405`/`501` on root `/simple/` enumeration, `PyPIIndexClient` probes
+  `GET <indexUrl>pip/` (bounded to 4 KiB) and falls back to `pypi.org` only when that probe
+  returns a same-origin `200 OK` PEP 691 JSON or PEP 503 HTML project page; locked-down or
+  broken mirrors fail loudly instead of silently searching `pypi.org`. Pip subprocesses
+  (`Pip.RunPipCommand` and `PipPkgDetailsHelper.ListVersions`) also set non-interactive
+  `artifacts-keyring` environment variables and close stdin so background refreshes never block
+  on prompts.
 - `uv python list --output-format json` is the interpreter catalogue; a row with a non-null
   `path` is installed, one with a non-null `url` is downloadable. `UvPythonService` parses it
   and `UvPkgOperationHelper.ListPythonInterpreters()` exposes it to the install-options dialog

@@ -45,6 +45,8 @@ public sealed class PipManagerTests : IDisposable
         Settings.Set(Settings.K.EnableProxy, false);
         Settings.Set(Settings.K.EnableProxyAuth, false);
         Settings.SetValue(Settings.K.ProxyURL, "");
+        PyPINetrc.TEST_NetrcPathOverride = "";
+        PyPIKeyringClient.TEST_KeyringQueryOverride = static (_, _, _) => null;
         PyPIIndexClient.TEST_ResetState();
     }
 
@@ -57,6 +59,8 @@ public sealed class PipManagerTests : IDisposable
         PyPIIndexClient.TEST_CacheFilePathOverride = null;
         PyPIIndexClient.TEST_IndexDownloadOverride = null;
         PyPIIndexClient.TEST_HttpHandlerOverride = null;
+        PyPINetrc.TEST_NetrcPathOverride = null;
+        PyPIKeyringClient.TEST_KeyringQueryOverride = null;
         PyPIIndexClient.TEST_ResetState();
         CoreData.TEST_DataDirectoryOverride = null;
         if (Directory.Exists(_testRoot))
@@ -1101,7 +1105,8 @@ public sealed class PipManagerTests : IDisposable
             if (request.RequestUri!.Host != "mirror.example")
                 throw new InvalidOperationException("pypi.org must not be downloaded");
 
-            Interlocked.Increment(ref mirrorRequests);
+            if (request.RequestUri.AbsolutePath == "/simple/")
+                Interlocked.Increment(ref mirrorRequests);
             if (!Volatile.Read(ref mirrorDown))
                 return SimpleIndexHandler.Json("internal-tool");
 
@@ -1215,6 +1220,741 @@ public sealed class PipManagerTests : IDisposable
         Assert.Equal(["requests"], first.GetAwaiter().GetResult());
         Assert.Equal(["requests"], second.GetAwaiter().GetResult());
         Assert.Equal(1, downloads);
+    }
+
+    [Fact]
+    public void NetrcParserHandlesMachinesDefaultsCommentsQuotesMacdefAndUsernameHints()
+    {
+        const string content = """
+            # Global comment
+            machine Private.Example
+                login "build user"
+                account ignored-account
+                password "p@ss \"word\" \\1"
+
+            macdef init
+                machine fake.example login wrong password wrong
+
+            default login fallback-user password fallback-pass
+            """;
+
+        Assert.Equal(
+            new PyPIBasicCredential("build user", "p@ss \"word\" \\1"),
+            PyPINetrc.Parse(content, "private.example")
+        );
+        Assert.Equal(
+            new PyPIBasicCredential("build user", "p@ss \"word\" \\1"),
+            PyPINetrc.Parse(content, "private.example", "build user")
+        );
+        Assert.Null(PyPINetrc.Parse(content, "private.example", "other-user"));
+        Assert.Equal(
+            new PyPIBasicCredential("fallback-user", "fallback-pass"),
+            PyPINetrc.Parse(content, "unlisted.example")
+        );
+        Assert.Equal(
+            new PyPIBasicCredential("fallback-user", "fallback-pass"),
+            PyPINetrc.Parse(content, "fake.example")
+        );
+    }
+
+    [Fact]
+    public void NetrcParserPreservesHashesAndBackslashEscapesInUnquotedValues()
+    {
+        const string content = """
+            machine embedded.example login user#1 password abc#def # trailing comment
+            machine leading.example login alice password #leading-hash
+            machine escaped.example login my\ user password pass\ word\\\#1
+            """;
+
+        Assert.Equal(
+            new PyPIBasicCredential("user#1", "abc#def"),
+            PyPINetrc.Parse(content, "embedded.example")
+        );
+        Assert.Equal(
+            new PyPIBasicCredential("alice", "#leading-hash"),
+            PyPINetrc.Parse(content, "leading.example")
+        );
+        Assert.Equal(
+            new PyPIBasicCredential("my user", @"pass word\#1"),
+            PyPINetrc.Parse(content, "escaped.example")
+        );
+    }
+
+    [Fact]
+    public void CustomIndexUsesNetrcCredentialsProactivelyWithoutSpawningKeyring()
+    {
+        string netrcFile = Path.Combine(_testRoot, ".netrc");
+        File.WriteAllText(
+            netrcFile,
+            "machine private.example login netrc-user password netrc-secret\n"
+        );
+        PyPINetrc.TEST_NetrcPathOverride = netrcFile;
+        PyPIKeyringClient.TEST_KeyringQueryOverride = static (_, _, _) =>
+            throw new InvalidOperationException("keyring must not be queried when .netrc succeeds");
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            Assert.Equal("Basic", request.Headers.Authorization?.Scheme);
+            Assert.Equal(
+                "netrc-user:netrc-secret",
+                System.Text.Encoding.UTF8.GetString(
+                    Convert.FromBase64String(request.Headers.Authorization!.Parameter!)
+                )
+            );
+            return SimpleIndexHandler.Json("internal-tool");
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(
+            ["internal-tool"],
+            PyPIIndexClient.GetProjectNames(null, "https://private.example/simple/")
+        );
+        Assert.Equal(1, handler.Requests);
+    }
+
+    [Fact]
+    public void CustomIndex401TriggersKeyringLookupCachesTokenAndRefreshesWhenRejected()
+    {
+        const string mirror = "https://private.example/simple/";
+        string cacheFile = Path.Combine(_testRoot, "Cache", "pypi_simple_index.cache");
+        PyPIIndexClient.TEST_CacheFilePathOverride = cacheFile;
+
+        int keyringCalls = 0;
+        string acceptedToken = "token-1";
+        PyPIKeyringClient.TEST_KeyringQueryOverride = (uri, username, pythonPath) =>
+        {
+            int call = Interlocked.Increment(ref keyringCalls);
+            Assert.Equal("private.example", uri.Host);
+            Assert.Null(username);
+            Assert.Equal("C:\\fake\\python.exe", pythonPath);
+            return new PyPIBasicCredential("vss", $"token-{call}");
+        };
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.Headers.Authorization?.Scheme == "Basic")
+            {
+                string decoded = System.Text.Encoding.UTF8.GetString(
+                    Convert.FromBase64String(request.Headers.Authorization.Parameter!)
+                );
+                if (decoded == $"vss:{Volatile.Read(ref acceptedToken)}")
+                    return SimpleIndexHandler.Json("internal-tool");
+            }
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        // First search: anonymous 401 -> keyring acquires token-1 -> retry 200.
+        Assert.Equal(
+            ["internal-tool"],
+            PyPIIndexClient.GetProjectNames(null, mirror, out string served, "C:\\fake\\python.exe")
+        );
+        Assert.Equal(mirror, served);
+        Assert.Equal(1, Volatile.Read(ref keyringCalls));
+        Assert.Equal(2, handler.Requests);
+
+        // Second request directly via PyPIIndexCredentials reuses cached token-1 without keyring.
+        using (var client = new HttpClient(handler, disposeHandler: false))
+        {
+            var (cachedResponse, applied) = PyPIIndexCredentials.Send(
+                client,
+                new Uri(mirror),
+                mirror,
+                "application/vnd.pypi.simple.v1+json",
+                TimeSpan.FromSeconds(10),
+                "C:\\fake\\python.exe",
+                null
+            );
+            using (cachedResponse)
+            {
+                Assert.Equal(System.Net.HttpStatusCode.OK, cachedResponse.StatusCode);
+                Assert.Equal(new PyPIBasicCredential("vss", "token-1"), applied);
+            }
+        }
+        Assert.Equal(1, Volatile.Read(ref keyringCalls));
+        Assert.Equal(3, handler.Requests);
+
+        // Rotate token on the server: stale cached token-1 gets 401 -> refreshed to token-2.
+        Volatile.Write(ref acceptedToken, "token-2");
+        using (var client = new HttpClient(handler, disposeHandler: false))
+        {
+            var (refreshedResponse, applied) = PyPIIndexCredentials.Send(
+                client,
+                new Uri(mirror),
+                mirror,
+                "application/vnd.pypi.simple.v1+json",
+                TimeSpan.FromSeconds(10),
+                "C:\\fake\\python.exe",
+                null
+            );
+            using (refreshedResponse)
+            {
+                Assert.Equal(System.Net.HttpStatusCode.OK, refreshedResponse.StatusCode);
+                Assert.Equal(new PyPIBasicCredential("vss", "token-2"), applied);
+            }
+        }
+        Assert.Equal(2, Volatile.Read(ref keyringCalls));
+        Assert.Equal(5, handler.Requests);
+    }
+
+    [Fact]
+    public void CustomIndex401KeyringFailureEntersCooldownAndDoesNotFallbackWhenProbeFails()
+    {
+        const string mirror = "https://private.example/simple/";
+        string defaultCacheFile = Path.Combine(_testRoot, "Cache", "pypi_simple_index.cache");
+        PyPIIndexClient.TEST_CacheFilePathOverride = defaultCacheFile;
+
+        int keyringCalls = 0;
+        PyPIKeyringClient.TEST_KeyringQueryOverride = (_, _, _) =>
+        {
+            Interlocked.Increment(ref keyringCalls);
+            return new PyPIBasicCredential("vss", "rejected-token");
+        };
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.RequestUri!.Host != "private.example")
+                throw new InvalidOperationException("pypi.org must not be contacted");
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Throws<HttpRequestException>(() => PyPIIndexClient.GetProjectNames(null, mirror));
+        Assert.Equal(1, Volatile.Read(ref keyringCalls));
+
+        // Second search within the failure cooldown does not re-spawn keyring.
+        Assert.Throws<HttpRequestException>(() => PyPIIndexClient.GetProjectNames(null, mirror));
+        Assert.Equal(1, Volatile.Read(ref keyringCalls));
+        Assert.False(File.Exists(defaultCacheFile));
+    }
+
+    [Fact]
+    public void CustomIndexWithUsernameHintInUrlPassesHintToKeyringAndOverridesEmptyPassword()
+    {
+        const string indexUrl = "https://alice@private.example/simple/";
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        string? observedHint = null;
+        PyPIKeyringClient.TEST_KeyringQueryOverride = (_, username, _) =>
+        {
+            observedHint = username;
+            return new PyPIBasicCredential("alice", "keyring-secret");
+        };
+
+        List<string?> authHeaders = [];
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            string? decoded =
+                request.Headers.Authorization?.Scheme == "Basic"
+                    ? System.Text.Encoding.UTF8.GetString(
+                        Convert.FromBase64String(request.Headers.Authorization.Parameter!)
+                    )
+                    : null;
+            authHeaders.Add(decoded);
+            return decoded == "alice:keyring-secret"
+                ? SimpleIndexHandler.Json("internal-tool")
+                : new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(["internal-tool"], PyPIIndexClient.GetProjectNames(null, indexUrl));
+        Assert.Equal("alice", observedHint);
+        Assert.Equal(["alice:", "alice:keyring-secret"], authHeaders);
+    }
+
+    [Fact]
+    public void Concurrent401RequestsShareOneKeyringLookup()
+    {
+        const string mirror = "https://private.example/simple/";
+        int keyringCalls = 0;
+        using ManualResetEventSlim entered = new();
+        using ManualResetEventSlim release = new();
+
+        PyPIKeyringClient.TEST_KeyringQueryOverride = (_, _, _) =>
+        {
+            Interlocked.Increment(ref keyringCalls);
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+            return new PyPIBasicCredential("vss", "shared-token");
+        };
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.Headers.Authorization?.Scheme == "Basic")
+            {
+                string decoded = System.Text.Encoding.UTF8.GetString(
+                    Convert.FromBase64String(request.Headers.Authorization.Parameter!)
+                );
+                if (decoded == "vss:shared-token")
+                    return SimpleIndexHandler.Json("internal-tool");
+            }
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+        });
+        using var client = new HttpClient(handler, disposeHandler: false);
+
+        Task<System.Net.HttpStatusCode> first = Task.Run(() =>
+        {
+            var (resp, _) = PyPIIndexCredentials.Send(
+                client,
+                new Uri(mirror),
+                mirror,
+                "application/vnd.pypi.simple.v1+json",
+                TimeSpan.FromSeconds(10),
+                null,
+                null
+            );
+            using (resp)
+                return resp.StatusCode;
+        });
+
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(10)));
+
+        Task<System.Net.HttpStatusCode> second = Task.Run(() =>
+        {
+            var (resp, _) = PyPIIndexCredentials.Send(
+                client,
+                new Uri(mirror),
+                mirror,
+                "application/vnd.pypi.simple.v1+json",
+                TimeSpan.FromSeconds(10),
+                null,
+                null
+            );
+            using (resp)
+                return resp.StatusCode;
+        });
+
+        // Give the second caller time to reach the single-flight lock while the first holds it.
+        Assert.False(second.Wait(TimeSpan.FromMilliseconds(150)));
+        release.Set();
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, first.GetAwaiter().GetResult());
+        Assert.Equal(System.Net.HttpStatusCode.OK, second.GetAwaiter().GetResult());
+        Assert.Equal(1, Volatile.Read(ref keyringCalls));
+    }
+
+    [Fact]
+    public async Task ConcurrentStaleKeyringRefreshFailureRespectsCooldown()
+    {
+        const string mirror = "https://private.example/simple/";
+        bool acceptToken = true;
+        int keyringCalls = 0;
+        using ManualResetEventSlim enteredRefresh = new();
+        using ManualResetEventSlim releaseRefresh = new();
+
+        PyPIKeyringClient.TEST_KeyringQueryOverride = (_, _, _) =>
+        {
+            int call = Interlocked.Increment(ref keyringCalls);
+            if (call == 1)
+                return new PyPIBasicCredential("vss", "stale-token");
+
+            enteredRefresh.Set();
+            releaseRefresh.Wait(TimeSpan.FromSeconds(10));
+            return new PyPIBasicCredential("vss", "stale-token");
+        };
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (
+                Volatile.Read(ref acceptToken)
+                && request.Headers.Authorization?.Scheme == "Basic"
+                && System.Text.Encoding.UTF8.GetString(
+                    Convert.FromBase64String(request.Headers.Authorization.Parameter!)
+                ) == "vss:stale-token"
+            )
+                return SimpleIndexHandler.Json("internal-tool");
+
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+        });
+        using var client = new HttpClient(handler, disposeHandler: false);
+
+        // Seed cached keyring credential.
+        var (seedResp, _) = PyPIIndexCredentials.Send(
+            client,
+            new Uri(mirror),
+            mirror,
+            "application/vnd.pypi.simple.v1+json",
+            TimeSpan.FromSeconds(10),
+            null,
+            null
+        );
+        using (seedResp)
+            Assert.Equal(System.Net.HttpStatusCode.OK, seedResp.StatusCode);
+
+        Volatile.Write(ref acceptToken, false);
+
+        Task<System.Net.HttpStatusCode> first = Task.Run(() =>
+        {
+            var (resp, _) = PyPIIndexCredentials.Send(
+                client,
+                new Uri(mirror),
+                mirror,
+                "application/vnd.pypi.simple.v1+json",
+                TimeSpan.FromSeconds(10),
+                null,
+                null
+            );
+            using (resp)
+                return resp.StatusCode;
+        });
+
+        Assert.True(enteredRefresh.Wait(TimeSpan.FromSeconds(10)));
+
+        Task<System.Net.HttpStatusCode> second = Task.Run(() =>
+        {
+            var (resp, _) = PyPIIndexCredentials.Send(
+                client,
+                new Uri(mirror),
+                mirror,
+                "application/vnd.pypi.simple.v1+json",
+                TimeSpan.FromSeconds(10),
+                null,
+                null
+            );
+            using (resp)
+                return resp.StatusCode;
+        });
+
+        Assert.NotSame(second, await Task.WhenAny(second, Task.Delay(150)));
+        releaseRefresh.Set();
+
+        System.Net.HttpStatusCode[] statuses = await Task.WhenAll(first, second);
+        Assert.All(statuses, s => Assert.Equal(System.Net.HttpStatusCode.Unauthorized, s));
+        Assert.Equal(2, Volatile.Read(ref keyringCalls)); // 1 initial seed + 1 single refresh attempt
+    }
+
+    [Fact]
+    public void ProbeTimeoutCoversStalledResponseBody()
+    {
+        const string mirror = "https://stalled.example/pypi/simple/";
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+        PyPIIndexClient.PackageProbeTimeout = TimeSpan.FromMilliseconds(200);
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/pypi/simple/")
+                return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+
+            var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StreamContent(new StallingStream()),
+            };
+            response.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(
+                "application/vnd.pypi.simple.v1+json"
+            );
+            return response;
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Throws<HttpRequestException>(() => PyPIIndexClient.GetProjectNames(null, mirror));
+        sw.Stop();
+
+        Assert.True(
+            sw.Elapsed < TimeSpan.FromSeconds(5),
+            $"Probe took {sw.Elapsed}, expected cancellation near PackageProbeTimeout"
+        );
+    }
+
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new InvalidOperationException(
+                "Synchronous Read must not be used for the probe response body"
+            );
+
+        public override async ValueTask<int> ReadAsync(
+            Memory<byte> buffer,
+            CancellationToken cancellationToken = default
+        )
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(
+            byte[] buffer,
+            int offset,
+            int count,
+            CancellationToken cancellationToken
+        ) => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void KeyringJsonPayloadParsingAndServiceCandidatesFollowPipConventions()
+    {
+        Assert.Equal(
+            new PyPIBasicCredential("vss", "tok"),
+            PyPIKeyringClient.ParseCredentialJson("""{"username":"vss","password":"tok"}""")
+        );
+        Assert.Equal(
+            new PyPIBasicCredential("vss", ""),
+            PyPIKeyringClient.ParseCredentialJson("""{"Username":"vss","Password":""}""")
+        );
+        Assert.Null(PyPIKeyringClient.ParseCredentialJson("""{"username":"","password":"tok"}"""));
+        Assert.Null(PyPIKeyringClient.ParseCredentialJson("not json"));
+
+        Assert.Equal(
+            [
+                "https://private.example:8443/pypi/simple/",
+                "https://private.example:8443/pypi/simple",
+                "private.example:8443",
+            ],
+            PyPIKeyringClient.BuildServiceCandidates(
+                new Uri("https://user:pass@private.example:8443/pypi/simple/")
+            )
+        );
+    }
+
+    [Theory]
+    [InlineData("https://other.example/pypi/simple/")]
+    [InlineData("http://private.example/pypi/simple/")]
+    [InlineData("https://private.example:8443/pypi/simple/")]
+    public void BasicAuthIsNeverAppliedToADifferentOrigin(string targetUrl)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, targetUrl);
+        PyPIIndexCredentials.ApplyBasicAuth(
+            request,
+            new Uri("https://private.example/pypi/simple/"),
+            new PyPIBasicCredential("user", "secret")
+        );
+
+        Assert.Null(request.Headers.Authorization);
+    }
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.Unauthorized, true)]
+    [InlineData(System.Net.HttpStatusCode.Forbidden, true)]
+    [InlineData(System.Net.HttpStatusCode.NotFound, true)]
+    [InlineData(System.Net.HttpStatusCode.MethodNotAllowed, false)]
+    public void RootBlockedProxyMirrorFallsBackToPyPIWhenPerPackageLookupSucceeds(
+        System.Net.HttpStatusCode rootStatus,
+        bool jsonProbe
+    )
+    {
+        const string proxy = "https://packagefeedproxy.example/pypi/simple/";
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        int proxyRequests = 0;
+        int pypiRequests = 0;
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.RequestUri!.Host == "packagefeedproxy.example")
+            {
+                Interlocked.Increment(ref proxyRequests);
+                if (request.RequestUri.AbsolutePath == "/pypi/simple/")
+                    return new HttpResponseMessage(rootStatus);
+
+                if (request.RequestUri.AbsolutePath == "/pypi/simple/pip/")
+                {
+                    return jsonProbe
+                        ? new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                        {
+                            Content = new StringContent(
+                                """{"meta":{"api-version":"1.1"},"name":"pip","versions":["26.3"]}""",
+                                System.Text.Encoding.UTF8,
+                                "application/vnd.pypi.simple.v1+json"
+                            ),
+                        }
+                        : new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                        {
+                            Content = new StringContent(
+                                "<html><body><a href=\"pip-26.3-py3-none-any.whl\">pip-26.3-py3-none-any.whl</a></body></html>",
+                                System.Text.Encoding.UTF8,
+                                "text/html"
+                            ),
+                        };
+                }
+            }
+
+            if (request.RequestUri.Host == "pypi.org")
+            {
+                Interlocked.Increment(ref pypiRequests);
+                return SimpleIndexHandler.Json("requests", "pip");
+            }
+
+            throw new InvalidOperationException($"Unexpected request: {request.RequestUri}");
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(
+            ["requests", "pip"],
+            PyPIIndexClient.GetProjectNames(null, proxy, out string served)
+        );
+        Assert.Equal(PyPIIndexClient.DefaultIndexUrl, served);
+        Assert.Equal(2, Volatile.Read(ref proxyRequests));
+        Assert.Equal(1, Volatile.Read(ref pypiRequests));
+
+        // Cached in _unusableIndexes: subsequent search skips the proxy entirely.
+        Assert.Equal(
+            ["requests", "pip"],
+            PyPIIndexClient.GetProjectNames(null, proxy, out served)
+        );
+        Assert.Equal(PyPIIndexClient.DefaultIndexUrl, served);
+        Assert.Equal(2, Volatile.Read(ref proxyRequests));
+        Assert.Equal(1, Volatile.Read(ref pypiRequests));
+    }
+
+    [Fact]
+    public void AuthenticatedMirrorWithoutRootListingForwardsCredentialToPackageProbe()
+    {
+        // Models Azure Artifacts PyPI with PyPI upstream enabled: anonymous GET /simple/ -> 401,
+        // authenticated GET /simple/ -> 404 (not implemented), authenticated GET /simple/pip/ -> 200.
+        const string feed = "https://artifacts.example/One/_packaging/Feed/pypi/simple/";
+        PyPIIndexClient.TEST_CacheFilePathOverride = Path.Combine(
+            _testRoot,
+            "Cache",
+            "pypi_simple_index.cache"
+        );
+
+        PyPIKeyringClient.TEST_KeyringQueryOverride = static (_, _, _) =>
+            new PyPIBasicCredential("VssSessionToken", "ado-token");
+
+        bool probeCarriedAuth = false;
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.RequestUri!.Host == "artifacts.example")
+            {
+                bool authed =
+                    request.Headers.Authorization?.Scheme == "Basic"
+                    && System.Text.Encoding.UTF8.GetString(
+                        Convert.FromBase64String(request.Headers.Authorization.Parameter!)
+                    ) == "VssSessionToken:ado-token";
+
+                if (!authed)
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+
+                if (request.RequestUri.AbsolutePath.EndsWith("/simple/", StringComparison.Ordinal))
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+
+                if (request.RequestUri.AbsolutePath.EndsWith("/simple/pip/", StringComparison.Ordinal))
+                {
+                    probeCarriedAuth = true;
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            """{"meta":{"api-version":"1.1"},"name":"pip","versions":["26.3"]}""",
+                            System.Text.Encoding.UTF8,
+                            "application/vnd.pypi.simple.v1+json"
+                        ),
+                    };
+                }
+            }
+
+            if (request.RequestUri.Host == "pypi.org")
+                return SimpleIndexHandler.Json("requests");
+
+            throw new InvalidOperationException($"Unexpected request: {request.RequestUri}");
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Equal(
+            ["requests"],
+            PyPIIndexClient.GetProjectNames(null, feed, out string served)
+        );
+        Assert.True(probeCarriedAuth);
+        Assert.Equal(PyPIIndexClient.DefaultIndexUrl, served);
+    }
+
+    [Theory]
+    [InlineData("203-signin")]
+    [InlineData("cross-origin-login")]
+    [InlineData("non-pypi-html")]
+    [InlineData("404-no-upstream")]
+    public void RootBlockedMirrorDoesNotFallBackWhenProbeIsNotAValidSameOriginPackageResponse(
+        string probeOutcome
+    )
+    {
+        const string mirror = "https://private.example/pypi/simple/";
+        string defaultCacheFile = Path.Combine(_testRoot, "Cache", "pypi_simple_index.cache");
+        PyPIIndexClient.TEST_CacheFilePathOverride = defaultCacheFile;
+
+        using var handler = new SimpleIndexHandler(request =>
+        {
+            if (request.RequestUri!.Host != "private.example")
+                throw new InvalidOperationException("pypi.org must not be contacted");
+
+            if (request.RequestUri.AbsolutePath == "/pypi/simple/")
+                return new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized);
+
+            return probeOutcome switch
+            {
+                "203-signin" => new HttpResponseMessage(
+                    System.Net.HttpStatusCode.NonAuthoritativeInformation
+                )
+                {
+                    Content = new StringContent(
+                        "<html><body><a href=\"/signin\">pip</a></body></html>",
+                        System.Text.Encoding.UTF8,
+                        "text/html"
+                    ),
+                },
+                "cross-origin-login" => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    RequestMessage = new HttpRequestMessage(
+                        HttpMethod.Get,
+                        "https://login.microsoftonline.com/common/oauth2/authorize"
+                    ),
+                    Content = new StringContent(
+                        "<html><body><a href=\"https://login.microsoftonline.com\">pip</a></body></html>",
+                        System.Text.Encoding.UTF8,
+                        "text/html"
+                    ),
+                },
+                "non-pypi-html" => new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "<html><body>Sign in to continue</body></html>",
+                        System.Text.Encoding.UTF8,
+                        "text/html"
+                    ),
+                },
+                _ => new HttpResponseMessage(System.Net.HttpStatusCode.NotFound),
+            };
+        });
+        PyPIIndexClient.TEST_HttpHandlerOverride = handler;
+
+        Assert.Throws<HttpRequestException>(() => PyPIIndexClient.GetProjectNames(null, mirror));
+        Assert.False(File.Exists(defaultCacheFile));
     }
 
     [Theory]

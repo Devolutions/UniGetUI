@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -25,6 +24,9 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
         private const int CacheMaxAgeHours = 24;
         private const string LegacyCacheFileName = "pip_simple_index.cache";
         private const string SimpleIndexJsonMediaType = "application/vnd.pypi.simple.v1+json";
+        private const string SimplePackageProbeAcceptHeader =
+            "application/vnd.pypi.simple.v1+json, application/vnd.pypi.simple.v1+html;q=0.9, text/html;q=0.5";
+        private const int MaxProbePrefixBytes = 4096;
 
         private readonly record struct IndexResult(string[] Names, string IndexUrl);
 
@@ -52,6 +54,10 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
 
         private static readonly TimeSpan IndexDownloadTimeout = TimeSpan.FromMinutes(30);
 
+        private static readonly TimeSpan DefaultPackageProbeTimeout = TimeSpan.FromSeconds(15);
+
+        internal static TimeSpan PackageProbeTimeout { get; set; } = DefaultPackageProbeTimeout;
+
         internal static Task TEST_PendingRefresh
         {
             get
@@ -76,6 +82,9 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                 _indexes.Clear();
                 _unusableIndexes.Clear();
             }
+
+            PackageProbeTimeout = DefaultPackageProbeTimeout;
+            PyPIIndexCredentials.TEST_ResetState();
         }
 
         internal static string GetCacheFilePath() =>
@@ -128,13 +137,17 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
         /// </summary>
         /// <exception cref="HttpRequestException">The fresh download failed.</exception>
         /// <exception cref="InvalidDataException">The fresh download was malformed.</exception>
-        internal static string[] GetProjectNames(INativeTaskLogger? logger = null, string? indexUrl = null) =>
-            GetProjectNames(logger, indexUrl, out _);
+        internal static string[] GetProjectNames(
+            INativeTaskLogger? logger = null,
+            string? indexUrl = null,
+            string? pythonExecutablePath = null
+        ) => GetProjectNames(logger, indexUrl, out _, pythonExecutablePath);
 
         internal static string[] GetProjectNames(
             INativeTaskLogger? logger,
             string? indexUrl,
-            out string servedIndexUrl
+            out string servedIndexUrl,
+            string? pythonExecutablePath = null
         )
         {
             // A use starts here: a release scheduled by an earlier search must not drop the
@@ -142,7 +155,11 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
             lock (_cacheLock) { _cacheUseStamp++; }
             try
             {
-                IndexResult result = GetProjectNamesCore(NormalizeIndexUrl(indexUrl), logger);
+                IndexResult result = GetProjectNamesCore(
+                    NormalizeIndexUrl(indexUrl),
+                    logger,
+                    pythonExecutablePath
+                );
                 servedIndexUrl = result.IndexUrl;
                 return result.Names;
             }
@@ -174,7 +191,11 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
             });
         }
 
-        private static IndexResult GetProjectNamesCore(string indexUrl, INativeTaskLogger? logger)
+        private static IndexResult GetProjectNamesCore(
+            string indexUrl,
+            INativeTaskLogger? logger,
+            string? pythonExecutablePath
+        )
         {
             Task<IndexResult> load;
             lock (_cacheLock)
@@ -192,14 +213,16 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                 if (state.Names is not null)
                 {
                     if ((DateTime.Now - state.Timestamp).TotalHours >= CacheMaxAgeHours)
-                        StartBackgroundRefresh(indexUrl, state);
+                        StartBackgroundRefresh(indexUrl, state, pythonExecutablePath);
                     return new IndexResult(state.Names, indexUrl);
                 }
 
                 if (state.Inflight is null)
                 {
                     string url = indexUrl;
-                    state.Inflight = Task.Run(() => LoadProjectNames(url, state, logger));
+                    state.Inflight = Task.Run(() =>
+                        LoadProjectNames(url, state, logger, pythonExecutablePath)
+                    );
                 }
                 else
                 {
@@ -215,27 +238,45 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
         /// Reads the index from the file cache or downloads it, and leaves the in-flight slot
         /// empty whether it succeeded or not, so a failed load is retried by the next search.
         /// </summary>
-        private static IndexResult LoadProjectNames(string indexUrl, IndexState state, INativeTaskLogger? logger)
+        private static IndexResult LoadProjectNames(
+            string indexUrl,
+            IndexState state,
+            INativeTaskLogger? logger,
+            string? pythonExecutablePath
+        )
         {
             try
             {
                 if (indexUrl == DefaultIndexUrl)
-                    return new IndexResult(LoadIndex(indexUrl, state, logger), indexUrl);
+                    return new IndexResult(
+                        LoadIndex(indexUrl, state, logger, pythonExecutablePath),
+                        indexUrl
+                    );
 
                 try
                 {
-                    return new IndexResult(LoadIndex(indexUrl, state, logger), indexUrl);
+                    return new IndexResult(
+                        LoadIndex(indexUrl, state, logger, pythonExecutablePath),
+                        indexUrl
+                    );
                 }
                 catch (Exception e)
-                    when (e is SimpleIndexNotJsonException or JsonException or InvalidDataException)
+                    when (
+                        e
+                            is SimpleIndexNotJsonException
+                                or SimpleIndexRootUnsupportedException
+                                or JsonException
+                                or InvalidDataException
+                    )
                 {
                     lock (_cacheLock)
                     {
                         _unusableIndexes[indexUrl] = DateTime.Now + UnsupportedIndexRetryDelay;
                     }
 
-                    string message =
-                        $"The package index {WithoutCredentials(indexUrl)} does not serve the JSON simple index (PEP 691), searching {DefaultIndexUrl} instead";
+                    string message = e is SimpleIndexRootUnsupportedException rootUnsupported
+                        ? $"The package index {WithoutCredentials(indexUrl)} does not serve a root project listing (returned {rootUnsupported.StatusSummary}, while per-package lookups succeed), searching {DefaultIndexUrl} instead"
+                        : $"The package index {WithoutCredentials(indexUrl)} does not serve the JSON simple index (PEP 691), searching {DefaultIndexUrl} instead";
                     if (logger is not null)
                         logger.Log(message);
                     else
@@ -247,10 +288,15 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                 lock (_cacheLock) { state.Inflight = null; }
             }
 
-            return GetProjectNamesCore(DefaultIndexUrl, logger);
+            return GetProjectNamesCore(DefaultIndexUrl, logger, pythonExecutablePath);
         }
 
-        private static string[] LoadIndex(string indexUrl, IndexState state, INativeTaskLogger? logger)
+        private static string[] LoadIndex(
+            string indexUrl,
+            IndexState state,
+            INativeTaskLogger? logger,
+            string? pythonExecutablePath
+        )
         {
             string displayUrl = WithoutCredentials(indexUrl);
             logger?.Log($"Loading the package index {displayUrl}");
@@ -281,14 +327,21 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                         logger?.Log(
                             $"The index cache of {displayUrl} is {(DateTime.Now - written).TotalDays:0.#} days old, refreshing it in the background"
                         );
-                        StartBackgroundRefresh(indexUrl, state);
+                        StartBackgroundRefresh(indexUrl, state, pythonExecutablePath);
                     }
                     return cached;
                 }
                 LogError(logger, "PyPI index file cache was empty, re-downloading...");
             }
 
-            return DownloadAndStore(indexUrl, state, cacheFile, logger, replaceReleasedIndex: true);
+            return DownloadAndStore(
+                indexUrl,
+                state,
+                cacheFile,
+                logger,
+                pythonExecutablePath,
+                replaceReleasedIndex: true
+            );
         }
 
         private static string[] DownloadAndStore(
@@ -296,13 +349,14 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
             IndexState state,
             string cacheFile,
             INativeTaskLogger? logger,
+            string? pythonExecutablePath,
             bool replaceReleasedIndex
         )
         {
             string displayUrl = WithoutCredentials(indexUrl);
             string[] names = TEST_IndexDownloadOverride is { } download
                 ? download()
-                : DownloadProjectNames(indexUrl, logger);
+                : DownloadProjectNames(indexUrl, logger, pythonExecutablePath);
 
             if (logger is not null)
                 logger.Log($"Downloaded {names.Length} package names from {displayUrl}");
@@ -323,7 +377,11 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
             return names;
         }
 
-        private static void StartBackgroundRefresh(string indexUrl, IndexState state)
+        private static void StartBackgroundRefresh(
+            string indexUrl,
+            IndexState state,
+            string? pythonExecutablePath
+        )
         {
             lock (_cacheLock)
             {
@@ -334,7 +392,14 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                 {
                     try
                     {
-                        DownloadAndStore(indexUrl, state, GetCacheFilePath(indexUrl), null, replaceReleasedIndex: false);
+                        DownloadAndStore(
+                            indexUrl,
+                            state,
+                            GetCacheFilePath(indexUrl),
+                            null,
+                            pythonExecutablePath,
+                            replaceReleasedIndex: false
+                        );
                     }
                     catch (Exception e)
                     {
@@ -350,7 +415,11 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
             }
         }
 
-        private static string[] DownloadProjectNames(string indexUrl, INativeTaskLogger? logger)
+        private static string[] DownloadProjectNames(
+            string indexUrl,
+            INativeTaskLogger? logger,
+            string? pythonExecutablePath
+        )
         {
             string displayUrl = WithoutCredentials(indexUrl);
             logger?.Log($"Downloading the simple index of {displayUrl} (one-time download, ~38 MB from pypi.org, cached for 24 h)...");
@@ -360,41 +429,43 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                 : new(CoreTools.GenericHttpClientParameters);
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
-            client.DefaultRequestHeaders.Add("Accept", SimpleIndexJsonMediaType);
 
             Uri index = new(indexUrl);
-            using var request = new HttpRequestMessage(HttpMethod.Get, displayUrl);
-            if (index.UserInfo.Length > 0)
-            {
-                string[] parts = index.UserInfo.Split(':', 2);
-                string credentials = Uri.UnescapeDataString(parts[0]) + ":"
-                    + (parts.Length > 1 ? Uri.UnescapeDataString(parts[1]) : "");
-                request.Headers.Authorization = new AuthenticationHeaderValue(
-                    "Basic",
-                    Convert.ToBase64String(Encoding.UTF8.GetBytes(credentials))
-                );
-            }
-
             Stopwatch elapsed = Stopwatch.StartNew();
-            HttpResponseMessage sent;
-            using (CancellationTokenSource responseTimeout = new(IndexResponseTimeout))
-            {
-                try
-                {
-                    sent = client.Send(request, HttpCompletionOption.ResponseHeadersRead, responseTimeout.Token);
-                }
-                catch (OperationCanceledException) when (responseTimeout.IsCancellationRequested)
-                {
-                    throw new TimeoutException(
-                        $"{displayUrl} did not answer within {IndexResponseTimeout.TotalSeconds:0} seconds"
-                    );
-                }
-            }
+            var (sent, appliedCredential) = PyPIIndexCredentials.Send(
+                client,
+                index,
+                displayUrl,
+                SimpleIndexJsonMediaType,
+                IndexResponseTimeout,
+                pythonExecutablePath,
+                logger
+            );
             using HttpResponseMessage response = sent;
             if (response.StatusCode is HttpStatusCode.NotAcceptable)
                 throw new SimpleIndexNotJsonException($"{displayUrl} answered 406 Not Acceptable");
             if (!response.IsSuccessStatusCode)
-                throw new HttpRequestException($"{displayUrl} returned {(int)response.StatusCode} {response.ReasonPhrase}");
+            {
+                if (
+                    indexUrl != DefaultIndexUrl
+                    && IsRootListingProbeStatus(response.StatusCode)
+                    && SupportsPackageLookupWithoutRootIndex(
+                        client,
+                        index,
+                        displayUrl,
+                        appliedCredential
+                    )
+                )
+                    throw new SimpleIndexRootUnsupportedException(
+                        displayUrl,
+                        response.StatusCode,
+                        response.ReasonPhrase
+                    );
+
+                throw new HttpRequestException(
+                    $"{displayUrl} returned {(int)response.StatusCode} {response.ReasonPhrase}"
+                );
+            }
 
             string? mediaType = response.Content.Headers.ContentType?.MediaType;
             if (
@@ -428,7 +499,127 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
             return ParseSimpleIndexProjectNames(json, allowEmpty: indexUrl != DefaultIndexUrl);
         }
 
+        private static bool IsRootListingProbeStatus(HttpStatusCode statusCode) =>
+            statusCode
+                is HttpStatusCode.Unauthorized
+                    or HttpStatusCode.Forbidden
+                    or HttpStatusCode.NotFound
+                    or HttpStatusCode.MethodNotAllowed
+                    or HttpStatusCode.NotImplemented;
+
+        /// <summary>
+        /// Some PyPI proxy mirrors (such as Azure Artifacts feeds and corporate PyPI proxies)
+        /// reject or do not implement root <c>/simple/</c> enumeration while still serving
+        /// per-package endpoints like <c>/simple/pip/</c>. Probing <c>pip/</c> distinguishes a
+        /// working PyPI proxy mirror (safe to fall back to pypi.org for search) from a broken or
+        /// locked-down private index (must fail without leaking searches to pypi.org).
+        /// </summary>
+        private static bool SupportsPackageLookupWithoutRootIndex(
+            HttpClient client,
+            Uri indexUri,
+            string displayUrl,
+            PyPIBasicCredential? appliedCredential
+        )
+        {
+            try
+            {
+                Uri probeUri = new(new Uri(displayUrl), "pip/");
+                using var probeRequest = new HttpRequestMessage(HttpMethod.Get, probeUri);
+                probeRequest.Headers.TryAddWithoutValidation(
+                    "Accept",
+                    SimplePackageProbeAcceptHeader
+                );
+                PyPIIndexCredentials.ApplyBasicAuth(probeRequest, indexUri, appliedCredential);
+
+                using CancellationTokenSource timeout = new(PackageProbeTimeout);
+                using HttpResponseMessage probe = client.Send(
+                    probeRequest,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    timeout.Token
+                );
+
+                // Strictly require 200 OK: Azure DevOps sign-in redirects/pages return 203.
+                if (probe.StatusCode != HttpStatusCode.OK)
+                    return false;
+
+                Uri effectiveUri = probe.RequestMessage?.RequestUri ?? probeUri;
+                if (!PyPIIndexCredentials.IsSameOrigin(indexUri, effectiveUri))
+                    return false;
+
+                string mediaType = probe.Content.Headers.ContentType?.MediaType ?? "";
+                bool isJson =
+                    mediaType.Equals(SimpleIndexJsonMediaType, StringComparison.OrdinalIgnoreCase)
+                    || mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase);
+                bool isHtml =
+                    mediaType.Equals(
+                        "application/vnd.pypi.simple.v1+html",
+                        StringComparison.OrdinalIgnoreCase
+                    )
+                    || mediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase)
+                    || mediaType.Equals(
+                        "application/xhtml+xml",
+                        StringComparison.OrdinalIgnoreCase
+                    );
+
+                if (!isJson && !isHtml)
+                    return false;
+
+                using Stream stream = probe.Content.ReadAsStream(timeout.Token);
+                byte[] buffer = new byte[MaxProbePrefixBytes];
+                int totalRead = 0;
+                while (totalRead < buffer.Length)
+                {
+                    int read = stream
+                        .ReadAsync(
+                            buffer.AsMemory(totalRead, buffer.Length - totalRead),
+                            timeout.Token
+                        )
+                        .AsTask()
+                        .GetAwaiter()
+                        .GetResult();
+                    if (read <= 0)
+                        break;
+                    totalRead += read;
+                }
+
+                if (totalRead == 0)
+                    return false;
+
+                string prefix = Encoding.UTF8.GetString(buffer, 0, totalRead).TrimStart('\uFEFF');
+                if (isJson)
+                {
+                    string trimmed = prefix.TrimStart();
+                    return trimmed.StartsWith('{')
+                        && (
+                            trimmed.Contains("\"files\"", StringComparison.Ordinal)
+                            || trimmed.Contains("\"name\"", StringComparison.Ordinal)
+                            || trimmed.Contains("\"versions\"", StringComparison.Ordinal)
+                        );
+                }
+
+                return prefix.Contains("href=", StringComparison.OrdinalIgnoreCase)
+                    && prefix.Contains("pip", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception e)
+            {
+                Logger.Debug($"PyPI: per-package probe on {displayUrl}pip/ failed: {e.Message}");
+                return false;
+            }
+        }
+
         private sealed class SimpleIndexNotJsonException(string message) : Exception(message);
+
+        private sealed class SimpleIndexRootUnsupportedException(
+            string displayUrl,
+            HttpStatusCode statusCode,
+            string? reasonPhrase
+        ) : Exception($"{displayUrl} returned {(int)statusCode} {reasonPhrase}")
+        {
+            public string StatusSummary { get; } =
+                string.IsNullOrWhiteSpace(reasonPhrase)
+                    ? $"{(int)statusCode}"
+                    : $"{(int)statusCode} {reasonPhrase}";
+        }
 
         /// <summary>
         /// Pip used to keep the index under its own name. Moves a fresh one to the shared name
@@ -499,7 +690,10 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
         /// the ~38 MB download inside the search timeout window. Only the file needs to be
         /// ready; a fresh one is not loaded until a search.
         /// </summary>
-        internal static Task PreWarmIndexAsync(Func<string?>? resolveIndexUrl = null)
+        internal static Task PreWarmIndexAsync(
+            Func<string?>? resolveIndexUrl = null,
+            Func<string?>? resolvePythonExecutable = null
+        )
         {
             return Task.Run(() =>
             {
@@ -507,7 +701,7 @@ namespace UniGetUI.PackageEngine.Managers.Generic.PyPI
                 {
                     string indexUrl = NormalizeIndexUrl(resolveIndexUrl?.Invoke());
                     if (!IsIndexFileFresh(GetCacheFilePath(indexUrl)))
-                        _ = GetProjectNames(null, indexUrl);
+                        _ = GetProjectNames(null, indexUrl, resolvePythonExecutable?.Invoke());
                     Logger.Info("PyPI: the simple index is cached and ready");
                 }
                 catch (Exception e)

@@ -112,12 +112,11 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
                 using (HttpClient client = new(CoreTools.GenericHttpClientParameters))
                 {
                     client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
-                    using var initialRequest = new HttpRequestMessage(
-                        HttpMethod.Get,
-                        PackageManifestUrl
+                    using HttpResponseMessage initialResponse = NuGetFeedCredentials.Send(
+                        client,
+                        () => new HttpRequestMessage(HttpMethod.Get, PackageManifestUrl),
+                        package.Source.Url
                     );
-                    NuGetFeedCredentials.ApplyTo(initialRequest, package.Source.Url);
-                    using HttpResponseMessage initialResponse = client.Send(initialRequest);
 
                     if (
                         !initialResponse.IsSuccessStatusCode
@@ -128,12 +127,12 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
                         string encodedId = HttpUtility.UrlEncode(package.Id.Replace("'", "''"));
                         string fallbackUrl =
                             $"{package.Source.Url.ToString().Trim('/')}/FindPackagesById()?id='{encodedId}'&$filter=IsLatestVersion";
-                        using var fallbackRequest = new HttpRequestMessage(
-                            HttpMethod.Get,
-                            new Uri(fallbackUrl)
+                        Uri fallbackUri = new(fallbackUrl);
+                        using HttpResponseMessage fallbackResponse = NuGetFeedCredentials.Send(
+                            client,
+                            () => new HttpRequestMessage(HttpMethod.Get, fallbackUri),
+                            package.Source.Url
                         );
-                        NuGetFeedCredentials.ApplyTo(fallbackRequest, package.Source.Url);
-                        using HttpResponseMessage fallbackResponse = client.Send(fallbackRequest);
                         return CacheManifestContent(
                             cacheKey,
                             package,
@@ -143,15 +142,19 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
                         );
                     }
 
-                    if (!initialResponse.IsSuccessStatusCode && version.EndsWith(".0"))
+                    if (
+                        !initialResponse.IsSuccessStatusCode
+                        && initialResponse.StatusCode != System.Net.HttpStatusCode.Unauthorized
+                        && version.EndsWith(".0")
+                    )
                     {
                         string fallbackUrl = PackageManifestUrl.Replace(".0')", "')");
-                        using var fallbackRequest = new HttpRequestMessage(
-                            HttpMethod.Get,
-                            new Uri(fallbackUrl)
+                        Uri fallbackUri = new(fallbackUrl);
+                        using HttpResponseMessage fallbackResponse = NuGetFeedCredentials.Send(
+                            client,
+                            () => new HttpRequestMessage(HttpMethod.Get, fallbackUri),
+                            package.Source.Url
                         );
-                        NuGetFeedCredentials.ApplyTo(fallbackRequest, package.Source.Url);
-                        using HttpResponseMessage fallbackResponse = client.Send(fallbackRequest);
                         return CacheManifestContent(cacheKey, package, fallbackUrl, fallbackResponse, latest: false);
                     }
 

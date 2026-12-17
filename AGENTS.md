@@ -140,6 +140,28 @@ There is no V2 fallback for a URL that looks like a V3 service index: such a URL
 valid V2 root, so a failed or malformed service index is reported as an error rather than
 retried against a fabricated V2 endpoint. V2-only feeds never enter the V3 path at all.
 
+### Credential provider plugins
+
+Every NuGet HTTP read path (`NuGetV3Client`, `NuGetManifestLoader`, `BaseNuGetDetailsHelper`,
+`BaseNuGet`) sends through `NuGetFeedCredentials.Send` rather than attaching headers and calling
+`HttpClient.Send` directly. The first attempt sends only a static `NuGet.Config` credential or an
+already-cached plugin credential (always restricted to the feed's own origin), so anonymous feeds
+never spawn a plugin. On HTTP 401 from the feed's origin, `NuGetFeedCredentials` acquires a Basic
+credential non-interactively under a per-feed single-flight lock:
+
+- `NuGetPluginDiscovery` locates standard NuGet cross-platform plugins (`NUGET_NETCORE_PLUGIN_PATHS`,
+  `NUGET_PLUGIN_PATHS`, `NUGET_NETFX_PLUGIN_PATHS` on Windows, `~/.nuget/plugins/{netcore,netfx}`,
+  Visual Studio bundled NuGet plugins on Windows, and `nuget-plugin-*` on `PATH`), launching `.dll`
+  plugins through `dotnet` and native/netfx executables directly.
+- `NuGetCredentialPluginClient` speaks NuGet plugin protocol v2.0.0 over stdin/stdout (source-generated
+  `NuGetPluginJsonContext` for NativeAOT safety) with `IsNonInteractive: true` and
+  `CanShowDialog: false`, so background refreshes never trigger interactive sign-in prompts.
+- Acquired credentials are cached per feed for 15 minutes (`NuGetFeedCredentials.Replace` keeps
+  cached plugin credentials whose static `NuGet.Config` entry did not change). When a cached token
+  — either in memory or returned from a plugin's own disk cache on the initial 401 — is rejected
+  with 401, one `isRetry: true` refresh is attempted before placing the feed on a 2-minute failure
+  cooldown and logging an actionable warning once per cooldown window.
+
 ### Which feed is which
 
 - **.NET Tool** — the enabled sources of the user's NuGet configuration, read (not edited) by

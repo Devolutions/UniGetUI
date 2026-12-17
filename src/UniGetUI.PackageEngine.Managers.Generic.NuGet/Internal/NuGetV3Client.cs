@@ -67,9 +67,11 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
                 using HttpClient client = new(CoreTools.GenericHttpClientParameters);
 
                 client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                NuGetFeedCredentials.ApplyTo(request, feed);
-                using HttpResponseMessage response = client.Send(request);
+                using HttpResponseMessage response = NuGetFeedCredentials.Send(
+                    client,
+                    () => new HttpRequestMessage(HttpMethod.Get, url),
+                    feed
+                );
 
                 if (!response.IsSuccessStatusCode)
                 {

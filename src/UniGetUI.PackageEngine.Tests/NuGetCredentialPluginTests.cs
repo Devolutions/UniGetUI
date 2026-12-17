@@ -270,7 +270,9 @@ public sealed class NuGetCredentialPluginTests : IDisposable
 
         var env = CreateEnv(
             isWindows: false,
-            pathSeparator: ':',
+            // pathDir lives on the host filesystem, so use the host separator to avoid splitting
+            // Windows drive prefixes (e.g. "C:\...") when the test runner runs on another drive.
+            pathSeparator: Path.PathSeparator,
             dotnetHost: "/usr/bin/dotnet",
             userProfile: userProfile,
             isUnixExecutable: path =>

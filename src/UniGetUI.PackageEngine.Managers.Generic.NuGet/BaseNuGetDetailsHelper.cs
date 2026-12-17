@@ -633,9 +633,12 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                 if (!visited.Add(SearchUrl.AbsoluteUri))
                     break;
 
-                using var request = new HttpRequestMessage(HttpMethod.Get, SearchUrl);
-                NuGetFeedCredentials.ApplyTo(request, package.Source.Url);
-                using HttpResponseMessage response = client.Send(request);
+                Uri pageUrl = SearchUrl;
+                using HttpResponseMessage response = NuGetFeedCredentials.Send(
+                    client,
+                    () => new HttpRequestMessage(HttpMethod.Get, pageUrl),
+                    package.Source.Url
+                );
                 if (!response.IsSuccessStatusCode)
                 {
                     Logger.Warn(

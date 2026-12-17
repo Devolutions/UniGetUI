@@ -1081,6 +1081,9 @@ namespace UniGetUI.PackageEngine.ManagerClasses.Manager
                 {
                     FileName = fileName,
                     Arguments = arguments,
+                    WorkingDirectory = Environment.GetFolderPath(
+                        Environment.SpecialFolder.UserProfile
+                    ),
                     UseShellExecute = elevated,
                     Verb = elevated ? "runas" : string.Empty,
                     CreateNoWindow = !elevated,

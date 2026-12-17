@@ -678,6 +678,23 @@ public sealed class DotNetManagerTests
         Assert.Equal("3.0.0", update.NewVersionString);
     }
 
+    // Launching UniGetUI from a repository whose global.json pins an uninstalled SDK must not
+    // cause dotnet tool probing or listing to fail SDK resolution.
+    [Fact]
+    public void DotNetCliProcessesRunInTheUserProfileDirectory()
+    {
+        var startInfo = DotNet.CreateDotNetStartInfo("dotnet", "tool -h");
+
+        Assert.Equal(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            startInfo.WorkingDirectory
+        );
+        Assert.True(startInfo.RedirectStandardOutput);
+        Assert.True(startInfo.RedirectStandardError);
+        Assert.False(startInfo.UseShellExecute);
+        Assert.True(startInfo.CreateNoWindow);
+    }
+
     private static string Nuspec(string id, string? packageType) =>
         $"""
         <?xml version="1.0" encoding="utf-8"?>

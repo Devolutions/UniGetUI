@@ -197,9 +197,12 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
                         if (!visitedSearchUrls.Add(SearchUrl.AbsoluteUri))
                             break;
 
-                        using var request = new HttpRequestMessage(HttpMethod.Get, SearchUrl);
-                        NuGetFeedCredentials.ApplyTo(request, source.Url);
-                        using HttpResponseMessage response = client.Send(request);
+                        Uri pageUrl = SearchUrl;
+                        using HttpResponseMessage response = NuGetFeedCredentials.Send(
+                            client,
+                            () => new HttpRequestMessage(HttpMethod.Get, pageUrl),
+                            source.Url
+                        );
 
                         if (!response.IsSuccessStatusCode)
                         {
@@ -991,10 +994,12 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             bool sentCredentials = false;
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                NuGetFeedCredentials.ApplyTo(request, source.Url);
-                sentCredentials = request.Headers.Authorization is not null;
-                using HttpResponseMessage response = client.Send(request);
+                using HttpResponseMessage response = NuGetFeedCredentials.Send(
+                    client,
+                    () => new HttpRequestMessage(HttpMethod.Get, url),
+                    source.Url,
+                    out sentCredentials
+                );
 
                 if (!response.IsSuccessStatusCode)
                     return new(

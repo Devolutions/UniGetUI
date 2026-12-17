@@ -100,8 +100,11 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 LoggableTaskType.LoadPackageVersions,
                 p
             );
+            PyPIKeyringClient.ApplyNonInteractiveEnvironment(p.StartInfo.Environment);
             p.Start();
+            p.StandardInput.Close();
 
+            Task<string> stdErrTask = p.StandardError.ReadToEndAsync();
             string? line;
             string[] result = [];
             while ((line = p.StandardOutput.ReadLine()) is not null)
@@ -113,7 +116,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 }
             }
 
-            logger.AddToStdErr(p.StandardError.ReadToEnd());
+            logger.AddToStdErr(stdErrTask.GetAwaiter().GetResult());
             p.WaitForExit();
             logger.Close(p.ExitCode);
 

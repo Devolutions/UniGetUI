@@ -152,6 +152,13 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
             return string.Join(" ---> ", parts);
         }
 
+        internal string? GetPythonExecutablePath() =>
+            Status.Found
+            && !string.IsNullOrWhiteSpace(Status.ExecutablePath)
+            && Status.ExecutableCallArgs.Contains("-m pip", StringComparison.Ordinal)
+                ? Status.ExecutablePath
+                : null;
+
         protected override IReadOnlyList<Package> FindPackages_UnSafe(string query)
         {
             INativeTaskLogger logger = TaskLogger.CreateNew(LoggableTaskType.FindPackages);
@@ -160,7 +167,8 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 string[] names = PyPIIndexClient.GetProjectNames(
                     logger,
                     GetConfiguredIndexUrl(),
-                    out string servedIndexUrl
+                    out string servedIndexUrl,
+                    GetPythonExecutablePath()
                 );
                 string[] matches = PyPIIndexClient.SelectSearchMatches(query, names);
 
@@ -873,6 +881,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 {
                     FileName = Status.ExecutablePath,
                     Arguments = Status.ExecutableCallArgs + arguments,
+                    RedirectStandardInput = true,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
@@ -882,12 +891,15 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
             };
 
             IProcessTaskLogger logger = TaskLogger.CreateNew(taskType, p);
-            // Redirected Python output otherwise uses the ANSI code page, which garbles non-ASCII paths.
-            p.StartInfo.Environment["PYTHONIOENCODING"] = "utf-8";
+            // Redirected Python output otherwise uses the ANSI code page, which garbles non-ASCII
+            // paths, and background pip calls must keep keyring plugins strictly non-interactive.
+            PyPIKeyringClient.ApplyNonInteractiveEnvironment(p.StartInfo.Environment);
 
             p.Start();
+            p.StandardInput.Close();
             RegisterListingProcess(p);
 
+            Task<string> stdErrTask = p.StandardError.ReadToEndAsync();
             string? line;
             List<string> outputLines = [];
             while ((line = p.StandardOutput.ReadLine()) is not null)
@@ -896,7 +908,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 outputLines.Add(line);
             }
 
-            string error = redactLog(p.StandardError.ReadToEnd());
+            string error = redactLog(stdErrTask.GetAwaiter().GetResult());
             logger.AddToStdErr(error);
             p.WaitForExit();
             logger.Close(p.ExitCode);
@@ -1420,7 +1432,10 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 EnvironmentVariableTarget.Process
             );
 
-            _ = PyPIIndexClient.PreWarmIndexAsync(GetConfiguredIndexUrl);
+            _ = PyPIIndexClient.PreWarmIndexAsync(
+                GetConfiguredIndexUrl,
+                GetPythonExecutablePath
+            );
         }
     }
 }

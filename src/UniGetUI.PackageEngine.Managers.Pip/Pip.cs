@@ -481,7 +481,13 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
         }
 
         private static readonly SemaphoreSlim _updateFetchSemaphore = new(6, 6);
-        private static readonly TimeSpan UpdateResolutionBudget = TimeSpan.FromSeconds(45);
+        internal static readonly TimeSpan UpdateResolutionBudget = TimeSpan.FromSeconds(45);
+
+        // A per-request cap below the listing's own budget can never help:
+        // the budget token already bounds the whole listing, while a tighter
+        // client timeout kills individual lookups that pypi.org answers
+        // slowly but correctly, leaving the budget unused.
+        internal static TimeSpan UpdateRequestTimeout => UpdateResolutionBudget;
 
         internal static async Task<VersionResolution> ResolveLatestVersionAsync(
             HttpClient client,
@@ -551,7 +557,6 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                 Logger.Debug(
                     $"Pip: the latest version of {packageId} could not be resolved: {e.Message}"
                 );
-                PackageListingScope.ReportIncomplete(e);
 
                 string reason = token.IsCancellationRequested
                     ? $"the update check ran out of time before this lookup finished: {DescribeFailure(e)}"
@@ -563,8 +568,16 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
                         out CachedResolution known
                     )
                 )
+                {
+                    // The stale version is still a complete answer for this
+                    // listing — the caller keeps the last known one by design.
+                    // Report a failure only when nothing usable comes back,
+                    // or a fully served listing still lands in the health
+                    // record and turns the manager card red.
                     return new VersionResolution(known.Version, false, reason);
+                }
 
+                PackageListingScope.ReportIncomplete(e);
                 return new VersionResolution(null, true, reason);
             }
             finally
@@ -750,7 +763,7 @@ namespace UniGetUI.PackageEngine.Managers.PipManager
 
                 using HttpClient client = new(CoreTools.GenericHttpClientParameters)
                 {
-                    Timeout = TimeSpan.FromSeconds(20),
+                    Timeout = UpdateRequestTimeout,
                 };
                 client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
 

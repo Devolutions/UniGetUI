@@ -1708,7 +1708,7 @@ public sealed class PipManagerTests : IDisposable
         Assert.True(PythonVersion.TryParse("3.12.0", out PythonVersion interpreter));
         const string packageId = "pip-5791-cached";
 
-        using HttpClient client = new(new CachedThenFailingHandler());
+        using HttpClient client = new(new CachedThenFailingHandler("pip_5791_cached"));
 
         Pip.VersionResolution first = await Pip.ResolveLatestVersionAsync(
             client,
@@ -1728,6 +1728,46 @@ public sealed class PipManagerTests : IDisposable
         Assert.False(second.Failed);
         Assert.Equal("1.0.0", second.Version);
         Assert.Contains("connection reset", second.Error);
+    }
+
+    [Fact]
+    public async Task AlookupRecoveredFromTheCacheDoesNotReportAnIncompleteListing()
+    {
+        Assert.True(PythonVersion.TryParse("3.12.0", out PythonVersion interpreter));
+        const string packageId = "pip-6029-cached-recovery";
+
+        using HttpClient client = new(new CachedThenFailingHandler("pip_6029_cached_recovery"));
+        List<Exception> failures = [];
+
+        using (PackageListingScope.TrackFailures(failures.Add))
+        {
+            Pip.VersionResolution first = await Pip.ResolveLatestVersionAsync(
+                client,
+                packageId,
+                interpreter,
+                CancellationToken.None
+            );
+            Assert.Equal("1.0.0", first.Version);
+
+            Pip.VersionResolution second = await Pip.ResolveLatestVersionAsync(
+                client,
+                packageId,
+                interpreter,
+                CancellationToken.None
+            );
+            Assert.False(second.Failed);
+            Assert.Equal("1.0.0", second.Version);
+        }
+
+        // The second lookup came back from the cache with a usable version,
+        // so the listing it belongs to is complete — nothing to report.
+        Assert.Empty(failures);
+    }
+
+    [Fact]
+    public void APerRequestLookupTimeoutNeverSitsBelowTheListingBudget()
+    {
+        Assert.Equal(Pip.UpdateResolutionBudget, Pip.UpdateRequestTimeout);
     }
 
     [Theory]
@@ -1766,7 +1806,7 @@ public sealed class PipManagerTests : IDisposable
         });
     }
 
-    private sealed class CachedThenFailingHandler : HttpMessageHandler
+    private sealed class CachedThenFailingHandler(string wheelStem) : HttpMessageHandler
     {
         private int _calls;
 
@@ -1781,7 +1821,7 @@ public sealed class PipManagerTests : IDisposable
             var response = new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
                 Content = new StringContent(
-                    """{"versions":["1.0.0"],"files":[{"filename":"pip_5791_cached-1.0.0-py3-none-any.whl"}]}"""
+                    $$"""{"versions":["1.0.0"],"files":[{"filename":"{{wheelStem}}-1.0.0-py3-none-any.whl"}]}"""
                 ),
             };
             response.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"v1\"");

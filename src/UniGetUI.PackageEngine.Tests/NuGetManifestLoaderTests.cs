@@ -148,4 +148,45 @@ public sealed class NuGetManifestLoaderTests
             server.RequestPaths[1].Contains("Version='1.0'") || server.RequestPaths[1].Contains("Version=%271.0%27")
         );
     }
+
+    [Fact]
+    public void GetManifestContent_WithoutVersionFallsBackToFindPackagesByIdWhenPackagesFilterFails()
+    {
+        using var server = new TestHttpServer(request =>
+        {
+            string path = request.Url?.AbsolutePath ?? string.Empty;
+            if (path.EndsWith("/Packages()"))
+                return (400, string.Empty, "application/xml");
+            if (path.EndsWith("/FindPackagesById()"))
+                return (200, "<feed><entry>latest</entry></feed>", "application/atom+xml");
+            return (404, string.Empty, "application/xml");
+        });
+        var manager = new PackageManagerBuilder().Build();
+        var source = new SourceBuilder()
+            .WithManager(manager)
+            .WithUrl($"{server.BaseUri.AbsoluteUri}api/v2/")
+            .Build();
+        var package = new PackageBuilder()
+            .WithManager(manager)
+            .WithSource(source)
+            .WithId("Contoso.LatestFallback")
+            .WithVersion("")
+            .Build();
+        long key = NuGetManifestLoader.GetCacheKey(package);
+        try
+        {
+            NuGetManifestLoader.LatestManifests.TryRemove(key, out _);
+
+            string? manifest = NuGetManifestLoader.GetManifestContent(package);
+
+            Assert.Equal("<feed><entry>latest</entry></feed>", manifest);
+            Assert.Equal(2, server.RequestPaths.Count);
+            Assert.Contains("/Packages()", server.RequestPaths[0]);
+            Assert.Contains("/FindPackagesById()", server.RequestPaths[1]);
+        }
+        finally
+        {
+            NuGetManifestLoader.LatestManifests.TryRemove(key, out _);
+        }
+    }
 }

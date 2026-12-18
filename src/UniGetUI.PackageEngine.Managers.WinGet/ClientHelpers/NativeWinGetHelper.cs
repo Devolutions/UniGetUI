@@ -1257,6 +1257,7 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
             FindPackagesResult TaskResult = FindWithFallbacks(
                 availableCatalogs,
                 IsOnlineOnlyCatalog,
+                DescribeCatalog,
                 catalogs => FindInstalledPackages(catalogs, logger),
                 static result => result.Status == FindPackagesResultStatus.Ok,
                 (failed, nextAttempt) =>
@@ -1334,6 +1335,7 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
     internal static TResult FindWithFallbacks<TCatalog, TResult>(
         IReadOnlyList<TCatalog> catalogs,
         Func<TCatalog, bool> isOnlineOnly,
+        Func<TCatalog, string> describeCatalog,
         Func<IReadOnlyList<TCatalog>, TResult> find,
         Func<TResult, bool> succeeded,
         Action<TResult, string>? onRetry = null
@@ -1343,24 +1345,33 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
         if (succeeded(result))
             return result;
 
-        TCatalog[] offlineCatalogs = [.. catalogs.Where(catalog => !isOnlineOnly(catalog))];
-        if (offlineCatalogs.Length < catalogs.Count)
+        List<TCatalog> onlineCatalogs = [];
+        List<TCatalog> offlineCatalogs = [];
+        foreach (TCatalog catalog in catalogs)
+            (isOnlineOnly(catalog) ? onlineCatalogs : offlineCatalogs).Add(catalog);
+
+        if (onlineCatalogs.Count > 0)
         {
             onRetry?.Invoke(
                 result,
-                offlineCatalogs.Length > 0
+                offlineCatalogs.Count > 0
                     ? "without its online-only catalogs"
                     : "from the installed-packages catalog alone"
             );
-            PackageListingScope.ReportIncomplete(new InvalidOperationException(
-                "WinGet local package enumeration omitted online-only catalogs after a failed search."
-            ));
+            foreach (TCatalog catalog in onlineCatalogs)
+            {
+                string catalogName = describeCatalog(catalog);
+                PackageListingScope.ReportSourceUnavailable(
+                    catalogName,
+                    $"the WinGet source {catalogName} was left out after a failed search"
+                );
+            }
             result = find(offlineCatalogs);
             if (succeeded(result))
                 return result;
         }
 
-        if (offlineCatalogs.Length > 0)
+        if (offlineCatalogs.Count > 0)
         {
             onRetry?.Invoke(result, "from the installed-packages catalog alone");
             PackageListingScope.ReportIncomplete(new InvalidOperationException(
@@ -1381,6 +1392,22 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
         catch
         {
             return false;
+        }
+    }
+
+    internal static string DescribeCatalog(PackageCatalogReference catalog) =>
+        DescribeCatalog(() => catalog.Info.Name);
+
+    internal static string DescribeCatalog(Func<string?> readName)
+    {
+        try
+        {
+            string? name = readName();
+            return string.IsNullOrWhiteSpace(name) ? "<unknown catalog>" : name;
+        }
+        catch
+        {
+            return "<unknown catalog>";
         }
     }
 

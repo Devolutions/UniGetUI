@@ -3199,5 +3199,7 @@
   "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "הורד את PackageManagement {0} ואת PowerShellGet {1} מ-PowerShell Gallery וחלץ אותם אל {2}, כפי שמתואר כאן:",
   "The elevator could not switch the process token, retrying in piped mode": "כלי ההרשאות המוגברות לא הצליח להחליף את אסימון התהליך, מנסה שוב במצב צינור",
   "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store לא התקדמה עם {package} במשך {minutes} דקות, וייתכן שהיא ממתינה לפעולתך. פתח את אפליקציית Microsoft Store והשלם את הפעולה בדף הספרייה שלה",
-  "This package has its own installation options": "לחבילה זו יש אפשרויות התקנה משלה"
+  "This package has its own installation options": "לחבילה זו יש אפשרויות התקנה משלה",
+  "New driver: {0} ({1})": "מנהל התקן חדש: {0} ({1})",
+  "New driver: {0}": "מנהל התקן חדש: {0}"
 }

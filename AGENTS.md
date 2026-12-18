@@ -97,9 +97,20 @@ source whose responses carry `X-Artifactory-Id` or `X-JFrog-Version`, or the
 `http://jfrog.com/xmlns/nuget/` namespace in their body (which survives a proxy that strips
 headers), therefore skips `GetUpdates()` after its first answer, and on later checks for an hour,
 and each installed package is looked up by id instead.
-On other servers, when every `GetUpdates()` batch comes back empty, one `includeAllVersions=true`
-request tells "nothing is newer" (still empty: stop there) from "this server ignores the
-request", which leads to the same lookup by id.
+On other servers, when the first `GetUpdates()` batch answers 404, 405, or 501 (such as Azure
+Artifacts V2, which does not implement `GetUpdates()`), update checking falls back to per-id
+lookup and remembers the source for an hour once `FindPackagesById()` responds over HTTP; if
+`FindPackagesById()` also fails or is unreachable, the failure is reported and the source is not
+remembered. When every `GetUpdates()` batch comes back empty with HTTP 200, one
+`includeAllVersions=true` request tells "nothing is newer" (still empty: stop there) from "this
+server ignores the request", which leads to the same lookup by id.
+
+For V2 substring search (`UseSubstringSearch`, used by Windows PowerShell), `Packages()` filters
+with `substringof('<lower>',tolower(Id))` (for case-insensitive matching on case-sensitive OData
+feeds such as Azure Artifacts V2) and `IsLatestVersion` / `IsAbsoluteLatestVersion` (without
+`eq true`, which Azure Artifacts V2 rejects with HTTP 400); if a feed still rejects the first
+`Packages()` request with 400, 404, 405, or 501, search falls back to `Search()` and remembers
+that source for an hour on success.
 
 That lookup runs for several packages at once (`NuGetV3Client.MaxConcurrentRequests`); a failure
 looking up one package is logged against that package alone, and once the feed cannot be reached
@@ -110,7 +121,7 @@ pre-releases) without `semVerLevel`, because Artifactory ignores `IsLatestVersio
 eligible version above the installed one wins, and `next` links are followed, so a server that
 ignores the filter costs pages, not a wrong answer. Paging stops at a link already fetched or a
 page that adds no version, since some servers answer a paged link with the first page again.
-When the filtered request lists nothing for the id, the full
+When the filtered request lists nothing for the id (or is rejected with 400/501), the full
 `FindPackagesById()?semVerLevel=2.0.0` listing is read instead. Versions published in 1900 are
 unlisted and skipped. Packages no version of which is listed are named in one log line per
 source with whether credentials were sent; a response whose entries cannot be read is logged with

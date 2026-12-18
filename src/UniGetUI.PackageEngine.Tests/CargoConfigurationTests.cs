@@ -61,8 +61,6 @@ public sealed class CargoConfigurationTests
     }
 
     [Theory]
-    [InlineData("source")]
-    [InlineData("registries")]
     [InlineData("registry")]
     [InlineData("target")]
     [InlineData("include")]
@@ -72,6 +70,83 @@ public sealed class CargoConfigurationTests
         using var environment = sandbox.IsolateEnvironment();
         sandbox.WriteText("home/config.toml", section == "include"
             ? "include = ['other.toml']" : $"[{section}]\nsetting = 'custom'");
+        Assert.True(CargoConfiguration.HasBuildOverrides());
+    }
+
+    [Fact]
+    public void BinaryNeutralBuildKeysKeepTheManagedBinaryInstall()
+    {
+        using var sandbox = new CargoTestSandbox();
+        using var environment = sandbox.IsolateEnvironment();
+
+        // The exact developer config from the issue: a build directory, a cache
+        // wrapper, a publish-age policy, and a linker override change neither the
+        // produced binary nor where the crate comes from.
+        sandbox.WriteText("home/config.toml", """
+            [registry]
+            global-min-publish-age = "3 days"
+
+            [build]
+            target-dir = "C:/tmp/cargo-build-dir"
+            rustc-wrapper = "sccache"
+            jobs = 4
+            incremental = true
+
+            [target.x86_64-pc-windows-msvc]
+            linker = "rust-lld.exe"
+            runner = "run.cmd"
+            """);
+        Assert.False(CargoConfiguration.HasBuildOverrides());
+    }
+
+    [Theory]
+    [InlineData("[build]\ntarget-dir = 'C:/tmp'")]
+    [InlineData("[build]\nrustc-wrapper = 'sccache'")]
+    [InlineData("[build]\njobs = 4")]
+    [InlineData("[build]\nincremental = true")]
+    [InlineData("[target.x86_64-pc-windows-msvc]\nlinker = 'rust-lld.exe'")]
+    [InlineData("[target.x86_64-pc-windows-msvc]\nrunner = 'run.cmd'")]
+    [InlineData("[target.'cfg(target_os = \"linux\")']\nlinker = 'clang'")]
+    [InlineData("[registry]\nglobal-min-publish-age = '3 days'")]
+    [InlineData("[registry]\nmin-publish-age = '1 day'")]
+    [InlineData("[registry]\ntoken = 'tok'")]
+    [InlineData("[registries.private]\nindex = 'https://example.com'")]
+    [InlineData("[source.private-source]\nregistry = 'https://example.com'")]
+    public void EachBinaryNeutralKeyAloneKeepsTheManagedBinaryInstall(string config)
+    {
+        using var sandbox = new CargoTestSandbox();
+        using var environment = sandbox.IsolateEnvironment();
+        sandbox.WriteText("home/config.toml", config);
+        Assert.False(CargoConfiguration.HasBuildOverrides());
+    }
+
+    [Theory]
+    [InlineData("[build]\nrustflags = ['-C', 'target-cpu=native']")]
+    [InlineData("[build]\ntarget = 'aarch64-unknown-linux-musl'")]
+    [InlineData("[build]\nsome-unknown-setting = true")]
+    [InlineData("[target.x86_64-pc-windows-msvc]\nrustflags = '-Ctarget-cpu=native'")]
+    [InlineData("[target.'cfg(all())']\nrustflags = '-Ctarget-cpu=native'")]
+    [InlineData("[source.crates-io]\nreplace-with = 'mirrors'")]
+    [InlineData("[registry]\ndefault = 'private'")]
+    [InlineData("[registry]\nsome-unknown-setting = true")]
+    [InlineData("include = ['other.toml']")]
+    public void EachBinaryChangingKeyAloneForcesSourceCompilation(string config)
+    {
+        using var sandbox = new CargoTestSandbox();
+        using var environment = sandbox.IsolateEnvironment();
+        sandbox.WriteText("home/config.toml", config);
+        Assert.True(CargoConfiguration.HasBuildOverrides());
+    }
+
+    [Fact]
+    public void RustflagEnvironmentMirrorsForceSourceCompilation()
+    {
+        using var sandbox = new CargoTestSandbox();
+        using var environment = sandbox.IsolateEnvironment();
+        Assert.False(CargoConfiguration.HasBuildOverrides());
+        using var rustflags = new CargoTestEnvironment(("CARGO_BUILD_RUSTFLAGS", "-Ctarget-cpu=native"));
+        Assert.True(CargoConfiguration.HasBuildOverrides());
+        using var encoded = new CargoTestEnvironment(("CARGO_ENCODED_RUSTFLAGS", "\x1f-Ctarget-cpu=native"));
         Assert.True(CargoConfiguration.HasBuildOverrides());
     }
 

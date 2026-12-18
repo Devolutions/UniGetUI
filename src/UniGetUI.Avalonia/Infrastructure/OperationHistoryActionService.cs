@@ -1,6 +1,10 @@
 using System.Text.Json.Nodes;
+using UniGetUI.Avalonia.ViewModels.Pages;
+using UniGetUI.Avalonia.Views;
+using UniGetUI.Avalonia.Views.DialogPages;
 using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
+using UniGetUI.Interface.Telemetry;
 using UniGetUI.PackageEngine;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
@@ -23,10 +27,10 @@ internal static class OperationHistoryActionService
     private static readonly string[] _packageKinds = ["install-package", "update-package", "uninstall-package"];
 
     public static bool CanReRun(OperationHistoryRecord record)
-        => _packageKinds.Contains(record.Kind) && ResolveManager(record) is not null;
+        => _packageKinds.Contains(record.Kind) && ResolveRebuildableManager(record) is not null;
 
     public static bool CanRevert(OperationHistoryRecord record)
-        => RecordCanBeReverted(record) && ResolveManager(record) is not null;
+        => RecordCanBeReverted(record) && ResolveRebuildableManager(record) is not null;
 
     /// <summary>
     /// Whether <paramref name="record"/> is a package operation that succeeded and whose revert
@@ -35,6 +39,45 @@ internal static class OperationHistoryActionService
     /// </summary>
     internal static bool RecordCanBeReverted(OperationHistoryRecord record)
         => OperationHistoryRevert.RecordCanBeReverted(record);
+
+    public static bool CanShowDetails(OperationHistoryRecord record)
+        => _packageKinds.Contains(record.Kind)
+           && ResolveRebuildableManager(record) is { } manager
+           && manager.FindVirtualSource(record.SourceName, record.PackageId) is not { IsVirtualManager: true };
+
+    public static async Task ShowDetailsAsync(OperationHistoryRecord record)
+    {
+        if (MainWindow.Instance is not { } mainWindow)
+            return;
+
+        if (BuildDetailsPackage(record) is not { } package)
+            return;
+
+        var referral = DetailsReferral(record);
+        var dialog = new PackageDetailsWindow(package, OperationType.None, referral);
+        await dialog.ShowDialog(mainWindow);
+
+        if (dialog.ShouldProceedWithOperation)
+            await PackagesPageViewModel.LaunchInstall([package], referral: referral);
+    }
+
+    internal static Package? BuildDetailsPackage(OperationHistoryRecord record)
+    {
+        if (!_packageKinds.Contains(record.Kind))
+            return null;
+
+        var (manager, source) = BuildContext(record);
+        if (manager is null || source is null || source.IsVirtualManager)
+            return null;
+
+        return new CurrentReleasePackage(
+            DisplayName(record), record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record));
+    }
+
+    internal static TEL_InstallReferral DetailsReferral(OperationHistoryRecord record)
+        => record.Kind is "update-package" or "uninstall-package"
+            ? TEL_InstallReferral.ALREADY_INSTALLED
+            : TEL_InstallReferral.DIRECT_SEARCH;
 
     public static async Task ReRunAsync(OperationHistoryRecord record)
     {
@@ -60,7 +103,7 @@ internal static class OperationHistoryActionService
         if (manager is null || source is null || !manager.IsReady())
             return false;
 
-        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record), record.PackageScope);
+        var operation = BuildSameKindOperation(record, manager, source, LoadOptions(record));
         if (operation is null)
             return false;
 
@@ -74,7 +117,7 @@ internal static class OperationHistoryActionService
         if (record.Status != OperationHistoryRecord.StatusFailed || !_packageKinds.Contains(record.Kind))
             return (false, false, false);
 
-        var manager = ResolveManager(record);
+        var manager = ResolveRebuildableManager(record);
         if (manager is null) return (false, false, false);
 
         var options = LoadOptions(record);
@@ -105,24 +148,21 @@ internal static class OperationHistoryActionService
         return Task.CompletedTask;
     }
 
-    private static AbstractOperation? BuildSameKindOperation(
+    internal static PackageOperation? BuildSameKindOperation(
         OperationHistoryRecord record,
         IPackageManager manager,
         IManagerSource source,
-        InstallOptions options,
-        string? packageScope = null)
-    {
-        string name = DisplayName(record);
-        OverridenInstallationOptions? scope = string.IsNullOrEmpty(packageScope) ? null : new(packageScope);
-        return record.Kind switch
+        InstallOptions options)
+        => record.Kind switch
         {
             "install-package" => new InstallPackageOperation(
-                new Package(name, record.PackageId, InstalledVersion(record), source, manager, scope), options),
+                NewPackage(record, InstalledVersion(record), source, manager), options),
             "uninstall-package" => new UninstallPackageOperation(
-                new Package(name, record.PackageId, InstalledVersion(record), source, manager, scope), options),
+                NewPackage(record, InstalledVersion(record), source, manager), options),
             "update-package" => new UpdatePackageOperation(
                 UpdateVersionPin.KeepRecordedTarget(
-                    new Package(name, record.PackageId, record.VersionBefore, record.VersionAfter, source, manager, scope)
+                    new Package(DisplayName(record), record.PackageId, record.VersionBefore, record.VersionAfter,
+                        source, manager, RecordedScope(record))
                     {
                         RequiresReinstallToUpdate = record.RequiresReinstallToUpdate is true,
                     },
@@ -130,7 +170,6 @@ internal static class OperationHistoryActionService
                 options),
             _ => null,
         };
-    }
 
     public static async Task RevertAsync(OperationHistoryRecord record)
     {
@@ -140,20 +179,40 @@ internal static class OperationHistoryActionService
 
         string name = DisplayName(record);
 
+        bool confirmed = record.Kind switch
+        {
+            "install-package" => await ConfirmationDialog.ShowAsync(
+                CoreTools.Translate("This will uninstall {0}. Continue?", name)),
+            "update-package" => await ConfirmationDialog.ShowAsync(
+                CoreTools.Translate("This will downgrade {0} to version {1}. Continue?", name, record.VersionBefore)),
+            _ => true,
+        };
+        if (!confirmed)
+            return;
+
+        var operations = BuildRevertOperations(record, manager, source);
+        foreach (var operation in operations)
+            AvaloniaOperationRegistry.Add(operation);
+        // For a downgrade the uninstall runs as the install's prerequisite; launching it directly too would run it twice.
+        if (operations.Count > 0)
+            _ = operations[^1].MainThread();
+    }
+
+    internal static IReadOnlyList<PackageOperation> BuildRevertOperations(
+        OperationHistoryRecord record,
+        IPackageManager manager,
+        IManagerSource source)
+    {
         switch (record.Kind)
         {
             case "install-package":
-                {
-                    // Undo an install by uninstalling the version that got installed.
-                    if (!await ConfirmationDialog.ShowAsync(
-                            CoreTools.Translate("This will uninstall {0}. Continue?", name)))
-                        return;
-
-                    Launch(new UninstallPackageOperation(
-                        new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
-                        OptionsAtRecordedScope(record, manager)));
-                    break;
-                }
+                // Undo an install by uninstalling the version that got installed.
+                return
+                [
+                    new UninstallPackageOperation(
+                        NewPackage(record, InstalledVersion(record), source, manager),
+                        OptionsAtRecordedScope(record, manager)),
+                ];
 
             case "uninstall-package":
                 {
@@ -161,9 +220,7 @@ internal static class OperationHistoryActionService
                     // at the scope it was removed from.
                     var options = InstallOptionsAtRecordedScope(record, manager);
                     if (record.VersionBefore.Length > 0) options.Version = record.VersionBefore;
-                    Launch(new InstallPackageOperation(
-                        new Package(name, record.PackageId, record.VersionBefore, source, manager, RecordedScope(record)), options));
-                    break;
+                    return [new InstallPackageOperation(NewPackage(record, record.VersionBefore, source, manager), options)];
                 }
 
             case "update-package":
@@ -171,31 +228,37 @@ internal static class OperationHistoryActionService
                     // Undo an update by downgrading. A plain install of the old version would leave the
                     // newer one in place (managers that allow side-by-side versions end up with two copies),
                     // so first uninstall the currently-installed version, then install the previous one.
-                    if (!await ConfirmationDialog.ShowAsync(
-                            CoreTools.Translate("This will downgrade {0} to version {1}. Continue?", name, record.VersionBefore)))
-                        return;
-
                     var uninstallOp = new UninstallPackageOperation(
-                        new Package(name, record.PackageId, InstalledVersion(record), source, manager, RecordedScope(record)),
+                        NewPackage(record, InstalledVersion(record), source, manager),
                         OptionsAtRecordedScope(record, manager));
 
                     var installOptions = InstallOptionsAtRecordedScope(record, manager);
                     if (record.VersionBefore.Length > 0) installOptions.Version = record.VersionBefore;
                     // At the scope the uninstall removed it from, which the saved options may not name.
                     var installOp = new InstallPackageOperation(
-                        new Package(name, record.PackageId, record.VersionBefore, source, manager, RecordedScope(record)),
-                        installOptions, req: uninstallOp);
-
-                    AvaloniaOperationRegistry.Add(uninstallOp);
-                    AvaloniaOperationRegistry.Add(installOp);
-                    // uninstallOp runs as installOp's prerequisite; launching it directly too would run it twice.
-                    _ = installOp.MainThread();
-                    break;
+                        NewPackage(record, record.VersionBefore, source, manager), installOptions, req: uninstallOp);
+                    return [uninstallOp, installOp];
                 }
 
             default:
-                return;
+                return [];
         }
+    }
+
+    private static Package NewPackage(
+        OperationHistoryRecord record, string version, IManagerSource source, IPackageManager manager)
+        => new(DisplayName(record), record.PackageId, version, source, manager, RecordedScope(record));
+
+    private sealed class CurrentReleasePackage(
+        string name,
+        string id,
+        string version,
+        IManagerSource source,
+        IPackageManager manager,
+        OverridenInstallationOptions? options)
+        : Package(name, id, version, source, manager, options)
+    {
+        public override bool HasConcreteVersion => false;
     }
 
     private static void Launch(AbstractOperation? op)
@@ -217,7 +280,11 @@ internal static class OperationHistoryActionService
             }
 
             var source = manager.FindVirtualSource(record.SourceName, record.PackageId)
-                ?? manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName);
+                ?? (manager.Capabilities.SupportsCustomSources
+                    ? manager.SourcesHelper.Factory.GetSourceOrDefault(record.SourceName)
+                    : IsDefaultSource(manager, record) ? manager.DefaultSource : null);
+            if (source is null)
+                Logger.Warn($"Cannot act on history entry: {manager.Id} cannot rebuild the source \"{record.SourceName}\"");
             return (manager, source);
         }
         catch (Exception ex)
@@ -227,6 +294,18 @@ internal static class OperationHistoryActionService
             return (null, null);
         }
     }
+
+    private static IPackageManager? ResolveRebuildableManager(OperationHistoryRecord record)
+        => ResolveManager(record) is { } manager
+           && (manager.Capabilities.SupportsCustomSources
+               || IsDefaultSource(manager, record)
+               || manager.FindVirtualSource(record.SourceName, record.PackageId) is not null)
+            ? manager
+            : null;
+
+    private static bool IsDefaultSource(IPackageManager manager, OperationHistoryRecord record)
+        => record.SourceName.Length == 0
+           || string.Equals(record.SourceName, manager.DefaultSource.Name, StringComparison.Ordinal);
 
     private static IPackageManager? ResolveManager(OperationHistoryRecord record)
         => PEInterface.Managers.FirstOrDefault(

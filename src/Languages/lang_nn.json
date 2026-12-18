@@ -3199,5 +3199,7 @@
   "Download PackageManagement {0} and PowerShellGet {1} from the PowerShell Gallery and extract them into {2}, as described here:": "Last ned PackageManagement {0} og PowerShellGet {1} frå PowerShell Gallery og pakk dei ut til {2}, slik det er skildra her:",
   "The elevator could not switch the process token, retrying in piped mode": "Elevatoren kunne ikkje byte prosesstokenet, prøver på nytt i piped-modus",
   "Microsoft Store made no progress with {package} for {minutes} minutes and may be waiting for you. Open the Microsoft Store app and finish it from its Library page": "Microsoft Store har ikkje gjort framsteg med {package} på {minutes} minutt og ventar kanskje på deg. Opne Microsoft Store-appen og fullfør dette frå Bibliotek-sida.",
-  "This package has its own installation options": "Denne pakken har eigne installasjonsalternativ"
+  "This package has its own installation options": "Denne pakken har eigne installasjonsalternativ",
+  "New driver: {0} ({1})": "Ny drivar: {0} ({1})",
+  "New driver: {0}": "Ny drivar: {0}"
 }

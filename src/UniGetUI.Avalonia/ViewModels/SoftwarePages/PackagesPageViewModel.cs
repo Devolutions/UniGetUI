@@ -1004,7 +1004,7 @@ public partial class PackagesPageViewModel : ViewModelBase
         InstallerHostColumnVisible = OptionalColumnsAvailable && Settings.Get(Settings.K.ShowInstallerHostColumn);
         DownloadSizeColumnVisible = OptionalColumnsAvailable && Settings.Get(Settings.K.ShowDownloadSizeColumn);
         ReleaseDateColumnVisible = OptionalColumnsAvailable && Settings.Get(Settings.K.ShowReleaseDateColumn);
-        PriceColumnVisible = PriceColumnAvailable && !ColumnHidden(PriceColumn);
+        PriceColumnVisible = PriceColumnAvailable && Settings.Get(Settings.K.ShowPriceColumn);
         if (!IdColumnVisible && !VersionColumnVisible && !NewVersionHeaderVisible && !SourceColumnVisible
             && !InstallerHostColumnVisible && !DownloadSizeColumnVisible && !ReleaseDateColumnVisible && !PriceColumnVisible)
             NameColumnVisible = true;
@@ -1029,6 +1029,9 @@ public partial class PackagesPageViewModel : ViewModelBase
                 break;
             case ReleaseDateColumn:
                 Settings.Set(Settings.K.ShowReleaseDateColumn, visible);
+                break;
+            case PriceColumn:
+                Settings.Set(Settings.K.ShowPriceColumn, visible);
                 break;
             default:
                 if (visible) Settings.RemoveDictionaryKey<string, bool>(Settings.K.HiddenPackageListColumns, column);

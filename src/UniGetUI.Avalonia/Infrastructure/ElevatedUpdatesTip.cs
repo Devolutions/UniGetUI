@@ -36,13 +36,11 @@ internal static class ElevatedUpdatesTip
 
     /// <summary>
     /// An update that succeeded, with what its run left that a retry, or the run's end, changes
-    /// afterwards, read when it succeeded: whether its manager had learned elevation (an update
-    /// built for the Agent that ran here gives that back once it ends), which way it ran, whether
-    /// it closed programs first, WinGet's local retries, and the options it ran with.
+    /// afterwards, read when it succeeded: which way it ran, whether it closed programs first,
+    /// WinGet's local retries, and the options it ran with.
     /// </summary>
     internal sealed record TipCandidate(
         PackageOperation Operation,
-        bool LearnedElevation,
         bool RanThroughAgent,
         bool RanElevated,
         bool ClosedProgramsFirst,
@@ -52,18 +50,20 @@ internal static class ElevatedUpdatesTip
         public static TipCandidate Capture(PackageOperation operation)
         {
             // Under the overrides lock: another operation's probe may clear them for a moment.
-            (bool learnedElevation, bool retriedAsOnlyHereCan) = operation.ReadOverrides(overrides => (
-                overrides.RunAsAdministrator is true,
-                overrides.WinGet_UseLocalIdentifier || overrides.WinGet_DropArchAndScope));
+            bool retriedAsOnlyHereCan = operation.ReadOverrides(overrides =>
+                overrides.WinGet_UseLocalIdentifier || overrides.WinGet_DropArchAndScope);
             return new(
                 operation,
-                learnedElevation,
                 operation.RanThroughAgent,
                 operation.WillRunElevated,
                 operation.ClosedProgramsFirst,
                 retriedAsOnlyHereCan,
                 operation.Options.Copy());
         }
+
+        /// <summary>The version the update installed, read from the options it ran with.</summary>
+        public string UpdatedTo =>
+            UpdateVersionPin.HonoredUpdateVersion(Operation.Package, Options) ?? Operation.Package.NewVersionString;
     }
 
     /// <summary>
@@ -202,7 +202,7 @@ internal static class ElevatedUpdatesTip
             // ask for a plain update too, whether or not the Agent has a policy to ask.
             InstallOptions saved = await InstallOptionsFactory.LoadApplicableAsync(operation.Package);
             if (!IsPlainUpdate(operation.Package, saved)
-                || !await NextUpdateGetsElevationThroughAgentAsync(operation, saved, candidate.LearnedElevation))
+                || !await NextUpdateGetsElevationThroughAgentAsync(operation, saved))
                 return true;
 
             var setting = new ElevatedUpdatesSetting();
@@ -219,8 +219,7 @@ internal static class ElevatedUpdatesTip
                         operation.Package.Manager.Name,
                         operation.Package.Id,
                         // A Deny for a version no newer than the one just installed denies no future update.
-                        UpdateVersionPin.HonoredUpdateVersion(operation.Package, operation.Options)
-                            ?? operation.Package.NewVersionString,
+                        candidate.UpdatedTo,
                         operation.Package.Manager.CompareVersions)));
             if (offer is TipOffer.NotNow)
             {
@@ -251,17 +250,16 @@ internal static class ElevatedUpdatesTip
     }
 
     /// <summary>
-    /// Whether the next update gets, through the Agent, the elevation this one succeeded with: it
-    /// asks for it (saved options, or what the manager requires), or the manager learned it during
-    /// this run (a retry after access was denied), which it learns again on the Agent's route. A
-    /// one-off "Update as administrator" gives the next update none, and a standard request would
-    /// fail as this one would have. The Agent must also accept the update as it would then send it.
-    /// Whether the manager learned it is read when the update succeeded (<paramref name="learnedByManager"/>).
+    /// Whether the next update gets, through the Agent, the elevation this one succeeded with: its
+    /// request starts elevated (saved options, or what the manager requires, such as Chocolatey's
+    /// folder). Elevation learned during a run (a retry after access was denied) does not count,
+    /// since the Agent may not stream the output that would tell it again. A one-off "Update as
+    /// administrator" gives the next update none, and a standard request would fail as this one
+    /// would have. The Agent must also accept the update as it would then send it.
     /// </summary>
-    internal static async Task<bool> NextUpdateGetsElevationThroughAgentAsync(
-        PackageOperation operation, InstallOptions saved, bool learnedByManager)
+    internal static async Task<bool> NextUpdateGetsElevationThroughAgentAsync(PackageOperation operation, InstallOptions saved)
     {
-        if (!learnedByManager && !await PackageOperation.AgentUpdateStartsElevatedAsync(operation.Package, saved))
+        if (!await PackageOperation.AgentUpdateStartsElevatedAsync(operation.Package, saved))
             return false;
 
         InstallOptions elevated = saved.Copy();

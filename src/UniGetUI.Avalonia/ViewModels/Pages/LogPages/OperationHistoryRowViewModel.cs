@@ -169,6 +169,7 @@ public partial class OperationHistoryRowViewModel : ViewModelBase
 
     public bool CanRevert => OperationHistoryActionService.CanRevert(Record);
     public bool CanReRun => OperationHistoryActionService.CanReRun(Record);
+    public bool CanShowDetails => OperationHistoryActionService.CanShowDetails(Record);
 
     private (bool AsAdmin, bool Interactive, bool SkipHash)? _retryModes;
     private (bool AsAdmin, bool Interactive, bool SkipHash) RetryModes
@@ -183,6 +184,9 @@ public partial class OperationHistoryRowViewModel : ViewModelBase
 
     [RelayCommand]
     private async Task ReRun() => await OperationHistoryActionService.ReRunAsync(Record);
+
+    [RelayCommand]
+    private async Task ShowDetails() => await OperationHistoryActionService.ShowDetailsAsync(Record);
 
     [RelayCommand]
     private async Task ViewLog() => await OperationHistoryLogDialog.ShowAsync(Record);

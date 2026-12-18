@@ -126,6 +126,7 @@ public sealed class OperationHistoryRecord
                         not OperationType.Update when pop.Options.Version is { Length: > 0 } pinnedVersion
                             => pinnedVersion,
                         OperationType.Update => pop.Package.NewVersionString,
+                        _ when !pop.Package.HasConcreteVersion => "",
                         _ => pop.Package.VersionString,
                     };
                     record.OptionsJson = pop.Options.AsJsonString();
@@ -139,6 +140,13 @@ public sealed class OperationHistoryRecord
                     record.PackageScope = pop.RanThroughAgent
                         ? pop.AgentRequestScope ?? pop.Package.OverridenOptions.Scope
                         : pop.Package.Manager.OperationHelper.OperatedScope(pop.Package, pop.Options, pop.Role);
+                    // An update that acted on the copy at another scope than the listed one replaced
+                    // a version this does not know: a revert has none to go back to.
+                    if (pop.Role is OperationType.Update
+                        && record.PackageScope is { } operated
+                        && pop.Package.OverridenOptions.Scope is { } listed
+                        && !string.Equals(operated, listed, StringComparison.OrdinalIgnoreCase))
+                        record.VersionBefore = "";
                     break;
                 case DownloadOperation dop:
                     record.PackageId = dop.Package.Id;

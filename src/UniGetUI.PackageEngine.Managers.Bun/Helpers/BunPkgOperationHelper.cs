@@ -71,7 +71,7 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             for (string? folder = Path.GetFullPath(workingFolder); folder is not null; folder = Path.GetDirectoryName(folder))
             {
                 if (File.Exists(Path.Join(folder, "package.json")))
-                    return LocalCommandShape.IsProjectInFolder(folder, profile);
+                    return LocalCommandShape.IsProjectWithWorkspaceRootInFolder(folder, profile);
             }
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException
@@ -79,7 +79,7 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
         {
             return false;
         }
-        return LocalCommandShape.IsProjectInFolder(workingFolder, profile);
+        return LocalCommandShape.IsProjectWithWorkspaceRootInFolder(workingFolder, profile);
     }
 
     /// <summary>

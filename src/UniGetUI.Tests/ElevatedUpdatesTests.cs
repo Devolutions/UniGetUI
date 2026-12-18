@@ -1375,6 +1375,41 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
+    public async Task ARuleEditedBeforeItIsTakenBackIsReportedAsLeftInThePolicy()
+    {
+        // The rule was written, then an administrator narrowed it before elevation was found
+        // prohibited: taking it back leaves it, and the user is told it is still in the policy.
+        PolicyDocument written = PolicyEditorMapper.ToDocument(
+            ElevatedUpdatesRule.WithRule(ElevatedUpdatesRule.CreatePolicy()),
+            revision: 2,
+            publishedAt: DateTimeOffset.Parse("2026-08-02T00:00:00Z"));
+        PolicyEditorDraftDocument edited = ElevatedUpdatesRule.WithRule(ElevatedUpdatesRule.CreatePolicy());
+        PolicyEditorDraftRule rule = edited.Rules.Single(candidate => candidate.Id == ElevatedUpdatesRule.RuleId);
+        rule.Match.PackageIdentifierMode = PackageIdentifierMode.Exact;
+        rule.Match.ExactPackageIdentifiers = ["Contoso.App"];
+        var harness = new Harness(
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            PolicyEditorTestFixtures.BuildMissingManagement(),
+            Active(edited));
+        var gate = new TaskCompletionSource();
+        harness.Write.Gate = gate.Task;
+        harness.Write.OutcomeForCall = call => call == 1
+            ? PolicyWriteOutcome.Success(PolicyEditorTestFixtures.BuildReplacementResponse(written))
+            : null;
+
+        Task<ElevatedUpdatesChangeOutcome> turningOn = harness.Setting.TurnOnAsync(CancellationToken.None);
+        harness.ElevationProhibited = true;
+        gate.SetResult();
+        ElevatedUpdatesChangeOutcome outcome = await turningOn;
+
+        Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
+        Assert.NotEqual(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
+        Assert.Contains("left it in the policy", outcome.Message, StringComparison.Ordinal);
+        Assert.Equal(1, harness.Write.CallCount);
+        Assert.False(harness.Delegation);
+    }
+
+    [Fact]
     public async Task ARuleThatCannotBeTakenBackOnceElevationIsProhibitedIsReported()
     {
         var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());

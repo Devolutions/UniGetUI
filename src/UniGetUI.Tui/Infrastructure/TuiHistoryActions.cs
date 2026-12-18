@@ -24,8 +24,7 @@ internal static class TuiHistoryActions
         => PackageKinds.Contains(record.Kind) && ResolveManager(record) is not null;
 
     public static bool CanRevert(OperationHistoryRecord record)
-        => PackageKinds.Contains(record.Kind) && record.Status == OperationHistoryRecord.StatusSucceeded
-                                              && ResolveManager(record) is not null;
+        => OperationHistoryRevert.RecordCanBeReverted(record) && ResolveManager(record) is not null;
 
     public static (bool AsAdmin, bool Interactive, bool SkipHash) GetRetryModes(OperationHistoryRecord record)
     {
@@ -75,30 +74,50 @@ internal static class TuiHistoryActions
         string name = DisplayName(record);
         switch (record.Kind)
         {
+            // Each acts on the copy at the recorded scope, as the desktop's revert does.
             case "install-package":
                 if (!await TuiPrompts.ConfirmAsync(CoreTools.Translate("Revert"), CoreTools.Translate("This will uninstall {0}. Continue?", name))) return;
-                Launch(new UninstallPackageOperation(new Package(name, record.PackageId, InstalledVersion(record), source, manager), LoadOptions(record)));
+                Launch(new UninstallPackageOperation(
+                    new Package(name, record.PackageId, InstalledVersion(record), source, manager, OperationHistoryRevert.RecordedScope(record)),
+                    OperationHistoryRevert.OptionsAtRecordedScope(record, manager)));
                 break;
             case "uninstall-package":
                 {
-                    var options = LoadOptions(record);
+                    var options = OperationHistoryRevert.InstallOptionsAtRecordedScope(record, manager);
                     if (record.VersionBefore.Length > 0) options.Version = record.VersionBefore;
-                    Launch(new InstallPackageOperation(new Package(name, record.PackageId, record.VersionBefore, source, manager), options));
+                    Launch(new InstallPackageOperation(
+                        new Package(name, record.PackageId, record.VersionBefore, source, manager, OperationHistoryRevert.RecordedScope(record)), options));
                     break;
                 }
             case "update-package":
                 {
                     if (!await TuiPrompts.ConfirmAsync(CoreTools.Translate("Revert"),
                             CoreTools.Translate("This will downgrade {0} to version {1}. Continue?", name, record.VersionBefore))) return;
-                    var uninstall = new UninstallPackageOperation(new Package(name, record.PackageId, InstalledVersion(record), source, manager), LoadOptions(record));
-                    var installOptions = LoadOptions(record);
-                    if (record.VersionBefore.Length > 0) installOptions.Version = record.VersionBefore;
-                    var install = new InstallPackageOperation(new Package(name, record.PackageId, record.VersionBefore, source, manager), installOptions, req: uninstall);
+                    var (uninstall, install) = BuildUpdateRevert(record, manager, source);
                     TuiOperationRegistry.Track(uninstall);
                     TuiOperationRegistry.Start(install);
                     break;
                 }
         }
+    }
+
+    /// <summary>
+    /// The downgrade that reverts an update: the copy at the recorded scope is uninstalled, then
+    /// the previous version installed there.
+    /// </summary>
+    internal static (UninstallPackageOperation Uninstall, InstallPackageOperation Install) BuildUpdateRevert(
+        OperationHistoryRecord record, IPackageManager manager, IManagerSource source)
+    {
+        string name = DisplayName(record);
+        var uninstall = new UninstallPackageOperation(
+            new Package(name, record.PackageId, InstalledVersion(record), source, manager, OperationHistoryRevert.RecordedScope(record)),
+            OperationHistoryRevert.OptionsAtRecordedScope(record, manager));
+        var installOptions = OperationHistoryRevert.InstallOptionsAtRecordedScope(record, manager);
+        if (record.VersionBefore.Length > 0) installOptions.Version = record.VersionBefore;
+        var install = new InstallPackageOperation(
+            new Package(name, record.PackageId, record.VersionBefore, source, manager, OperationHistoryRevert.RecordedScope(record)),
+            installOptions, req: uninstall);
+        return (uninstall, install);
     }
 
     private static AbstractOperation? BuildSameKind(OperationHistoryRecord record, IPackageManager manager, IManagerSource source, InstallOptions options)

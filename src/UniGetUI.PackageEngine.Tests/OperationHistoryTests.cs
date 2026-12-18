@@ -2,6 +2,7 @@ using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.Operations.History;
+using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
 using UniGetUI.PackageOperations;
@@ -525,7 +526,14 @@ public sealed class OperationHistoryTests : IDisposable
         package.OverridenOptions.Scope = PackageScope.User;
 
         using var update = new UpdatePackageOperation(package, new InstallOptions { InstallationScope = PackageScope.Global }, IgnoreParallelInstalls: true);
-        Assert.Equal(PackageScope.Global, OperationHistoryRecord.FromOperation(update, OperationHistoryRecord.StatusSucceeded).PackageScope);
+        OperationHistoryRecord updated = OperationHistoryRecord.FromOperation(update, OperationHistoryRecord.StatusSucceeded);
+        Assert.Equal(PackageScope.Global, updated.PackageScope);
+        // The copy for all users replaced a version the per-user row does not tell.
+        Assert.Equal("", updated.VersionBefore);
+        Assert.Equal("2.0.0", updated.VersionAfter);
+
+        using var sameScope = new UpdatePackageOperation(package, new InstallOptions { InstallationScope = PackageScope.User }, IgnoreParallelInstalls: true);
+        Assert.Equal("1.0.0", OperationHistoryRecord.FromOperation(sameScope, OperationHistoryRecord.StatusSucceeded).VersionBefore);
 
         // Uninstall-PSResource removes the copy where it was found.
         using var uninstall = new UninstallPackageOperation(package, new InstallOptions { InstallationScope = PackageScope.Global }, IgnoreParallelInstalls: true);
@@ -611,6 +619,39 @@ public sealed class OperationHistoryTests : IDisposable
 
         Assert.Equal("", record.VersionBefore);
         Assert.Equal("2.1.7", record.VersionAfter);
+    }
+
+    [Fact]
+    public void FromOperation_Install_RecordsNoVersionWhenThePackageVersionIsNotConcrete()
+    {
+        var manager = new PackageManagerBuilder().WithName("Scoop").Build();
+        var package = new UnpinnedPackage("Contoso Tool", "Contoso.Tool", "2.1.7", manager.DefaultSource, manager);
+
+        using var op = new InstallPackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+        var record = OperationHistoryRecord.FromOperation(op, OperationHistoryRecord.StatusSucceeded);
+
+        Assert.Equal("", record.VersionBefore);
+        Assert.Equal("", record.VersionAfter);
+    }
+
+    [Fact]
+    public void FromOperation_Install_StillRecordsAPinnedVersionForAPackageWithoutAConcreteOne()
+    {
+        var manager = new PackageManagerBuilder().WithName("Scoop").Build();
+        var package = new UnpinnedPackage("Contoso Tool", "Contoso.Tool", "2.1.7", manager.DefaultSource, manager);
+
+        using var op = new InstallPackageOperation(
+            package, new InstallOptions { Version = "3.0.3" }, IgnoreParallelInstalls: true);
+        var record = OperationHistoryRecord.FromOperation(op, OperationHistoryRecord.StatusSucceeded);
+
+        Assert.Equal("3.0.3", record.VersionAfter);
+    }
+
+    private sealed class UnpinnedPackage(
+        string name, string id, string version, IManagerSource source, IPackageManager manager)
+        : Package(name, id, version, source, manager)
+    {
+        public override bool HasConcreteVersion => false;
     }
 
     [Fact]

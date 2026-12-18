@@ -23,15 +23,16 @@ internal sealed class PowerShellPkgOperationHelper : BasePkgOperationHelper
             ? package.VersionString
             : null;
 
-    // A module version is a System.Version, with a pre-release label after a dash; a listed
-    // placeholder such as "Unknown" passes the character check but is not one.
+    // A module version is a System.Version, with a pre-release label after a dash, made of
+    // letters, digits and hyphens (3.0.0-beta-1); a listed placeholder such as "Unknown" passes
+    // the character check but is not one.
     private static bool IsModuleVersion(IPackage package)
     {
         if (!package.HasConcreteVersion || !CoreTools.IsValidPackageVersion(package.VersionString))
             return false;
         string[] parts = package.VersionString.Split('-', 2);
         return Version.TryParse(parts[0], out _)
-            && (parts.Length is 1 || (parts[1].Length > 0 && parts[1].All(char.IsAsciiLetterOrDigit)));
+            && (parts.Length is 1 || (parts[1].Length > 0 && parts[1].All(c => char.IsAsciiLetterOrDigit(c) || c == '-')));
     }
 
     // PowerShell binds an argument to any parameter whose name it starts, so -AllV and

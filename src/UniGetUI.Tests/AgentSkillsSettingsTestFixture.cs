@@ -417,6 +417,7 @@ internal sealed class AgentSkillsSettingsLocalManager : IPackageManager
     public bool IdentifiersAreQuotedOnCommandLine => true;
     public bool LastUpdatesListingFailed => false;
     public bool LastInstalledListingFailed => false;
+    public TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(60);
     public int? CompareVersions(string versionA, string versionB) => throw new NotSupportedException();
     public bool CanUpdateToExactVersion => false;
     public IPackage? ResolveSkippedMajorUpdate(IPackage update, UniGetUI.PackageEngine.Serializable.InstallOptions? options = null) => update;

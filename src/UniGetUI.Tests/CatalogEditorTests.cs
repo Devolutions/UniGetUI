@@ -677,6 +677,7 @@ public class CatalogEditorTests : IDisposable
         public bool IdentifiersAreQuotedOnCommandLine => true;
         public bool LastUpdatesListingFailed => false;
         public bool LastInstalledListingFailed => false;
+        public TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(60);
         public long InstalledPackagesGeneration => 0;
         public void InvalidateInstalledPackages() { }
         public int? CompareVersions(string versionA, string versionB) => throw new NotSupportedException();

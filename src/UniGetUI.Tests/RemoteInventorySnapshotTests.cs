@@ -49,6 +49,7 @@ public sealed class RemoteInventorySnapshotTests
         public bool LastInstalledListingFailed { get; set; }
         public bool InstalledListingTimesOut { get; set; }
         public bool InstalledListingSkipped { get; set; }
+        public TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(60);
         public IReadOnlyList<IPackage> ListInstalledPackages(out ListingFailureKind failure)
         {
             var packages = GetInstalledPackages();

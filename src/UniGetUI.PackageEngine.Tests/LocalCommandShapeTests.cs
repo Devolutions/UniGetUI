@@ -152,6 +152,32 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
+    public void AFolderReachedThroughALinkAboveItIsNotKnownToBeInside()
+    {
+        // A profile reached through a junction above it (C:\Profiles) may lead to a shared folder.
+        string root = Path.Join(Path.GetTempPath(), "UniGetUI-linked-profile-" + Guid.NewGuid().ToString("N"));
+        string target = Path.Join(root, "target");
+        string link = Path.Join(root, "profiles");
+        Directory.CreateDirectory(Path.Join(target, "home"));
+        try
+        {
+            string direct = Path.Join(target, "home");
+            Assert.True(LocalCommandShape.IsInFolder(Path.Join(direct, "tools"), direct));
+            if (!TryCreateDirectoryLink(link, target))
+                return;
+            string profile = Path.Join(link, "home");
+            Assert.False(LocalCommandShape.IsInFolder(Path.Join(profile, "tools"), profile));
+            Assert.False(LocalCommandShape.IsInFolder(profile, profile));
+        }
+        finally
+        {
+            if (Directory.Exists(link))
+                Directory.Delete(link);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void APathWithAParentComponentIsNotKnownToBeInside()
     {
         string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -386,6 +412,12 @@ public sealed class LocalCommandShapeTests
             Assert.True(BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
 
             File.WriteAllText(Path.Join(root, "package.json"), "{ \"workspaces\": [\"home\"] }");
+            Assert.False(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            Assert.False(BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            // The property name may be escaped, and a manifest that cannot be read may declare one.
+            File.WriteAllText(Path.Join(root, "package.json"), "{ \"work\\u0073paces\": [\"home\"] }");
+            Assert.False(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
+            File.WriteAllText(Path.Join(root, "package.json"), "{ \"name\": ");
             Assert.False(NpmPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
             Assert.False(BunPkgOperationHelper.LocalProjectIsTheUsers(profile, profile));
 

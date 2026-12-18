@@ -671,6 +671,43 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
     }
 
     [Test]
+    public async Task History_RevertsAtTheRecordedScope_AndNotAnUpdateWhosePreviousVersionIsUnknown()
+    {
+        await ResetAsync(TuiPageIds.History);
+        var manager = TuiEngine.FindManager("Winget")!;
+        var source = manager.SourcesHelper.Factory.GetSourceOrDefault("winget");
+        var record = new OperationHistoryRecord
+        {
+            Kind = "update-package",
+            Status = OperationHistoryRecord.StatusSucceeded,
+            ManagerName = manager.Id,
+            SourceName = "winget",
+            PackageId = "Contoso.Editor",
+            PackageName = "Contoso Editor",
+            VersionBefore = "4.1.0",
+            VersionAfter = "4.3.1",
+            PackageScope = PackageScope.Machine,
+            OptionsJson = new InstallOptions { InstallationScope = PackageScope.User }.AsJsonString(),
+        };
+        NAssert.That(TuiHistoryActions.CanRevert(record), Is.True);
+
+        var (uninstall, install) = TuiHistoryActions.BuildUpdateRevert(record, manager, source);
+        using (uninstall)
+        using (install)
+        {
+            NAssert.That(uninstall.Package.OverridenOptions.Scope, Is.EqualTo(PackageScope.Machine));
+            NAssert.That(install.Package.OverridenOptions.Scope, Is.EqualTo(PackageScope.Machine));
+            NAssert.That(install.Options.InstallationScope, Is.EqualTo(PackageScope.Machine));
+            NAssert.That(install.Options.Version, Is.EqualTo("4.1.0"));
+        }
+
+        // An update that acted on a copy at another scope than the listed one records no
+        // previous version: there is nothing to downgrade to.
+        record.VersionBefore = "";
+        NAssert.That(TuiHistoryActions.CanRevert(record), Is.False);
+    }
+
+    [Test]
     public async Task Help_AndGlobalShortcuts()
     {
         await ResetAsync(TuiPageIds.Discover);

@@ -34,9 +34,7 @@ internal static class OperationHistoryActionService
     /// at another scope than the listed one) has none to downgrade to.
     /// </summary>
     internal static bool RecordCanBeReverted(OperationHistoryRecord record)
-        => _packageKinds.Contains(record.Kind)
-           && record.Status == OperationHistoryRecord.StatusSucceeded
-           && (record.Kind != "update-package" || record.VersionBefore.Length > 0);
+        => OperationHistoryRevert.RecordCanBeReverted(record);
 
     public static async Task ReRunAsync(OperationHistoryRecord record)
     {
@@ -235,26 +233,7 @@ internal static class OperationHistoryActionService
             m => m.Id.Equals(record.ManagerName, StringComparison.OrdinalIgnoreCase));
 
     private static InstallOptions LoadOptions(OperationHistoryRecord record)
-    {
-        if (!string.IsNullOrWhiteSpace(record.OptionsJson))
-        {
-            try
-            {
-                var options = new InstallOptions();
-                if (JsonNode.Parse(record.OptionsJson) is { } node)
-                {
-                    options.LoadFromJson(node);
-                    return options;
-                }
-            }
-            catch (Exception ex)
-            {
-                Logger.Warn("Failed to load persisted install options; using defaults");
-                Logger.Warn(ex);
-            }
-        }
-        return new InstallOptions();
-    }
+        => OperationHistoryRevert.LoadOptions(record);
 
     private static string DisplayName(OperationHistoryRecord record)
         => string.IsNullOrEmpty(record.PackageName) ? record.PackageId : record.PackageName;
@@ -264,31 +243,13 @@ internal static class OperationHistoryActionService
     /// downgrade reinstalls it there.
     /// </summary>
     internal static OverridenInstallationOptions? RecordedScope(OperationHistoryRecord record) =>
-        string.IsNullOrEmpty(record.PackageScope) ? null : new(record.PackageScope);
+        OperationHistoryRevert.RecordedScope(record);
 
-    // An install takes the scope its options name before the package's for some managers
-    // (PowerShell): a reinstall names the recorded one in both.
     internal static InstallOptions InstallOptionsAtRecordedScope(OperationHistoryRecord record, IPackageManager manager)
-    {
-        var options = OptionsAtRecordedScope(record, manager);
-        if (!string.IsNullOrEmpty(record.PackageScope))
-            options.InstallationScope = record.PackageScope;
-        return options;
-    }
+        => OperationHistoryRevert.InstallOptionsAtRecordedScope(record, manager);
 
-    // A scope the saved custom arguments choose (PowerShell 7's -Scope) would win over the
-    // recorded one: a revert drops it, and keeps every other argument.
     internal static InstallOptions OptionsAtRecordedScope(OperationHistoryRecord record, IPackageManager manager)
-    {
-        var options = LoadOptions(record);
-        if (string.IsNullOrEmpty(record.PackageScope))
-            return options;
-        var helper = manager.OperationHelper;
-        options.CustomParameters_Install = [.. helper.WithoutScopeArguments(options.CustomParameters_Install)];
-        options.CustomParameters_Update = [.. helper.WithoutScopeArguments(options.CustomParameters_Update)];
-        options.CustomParameters_Uninstall = [.. helper.WithoutScopeArguments(options.CustomParameters_Uninstall)];
-        return options;
-    }
+        => OperationHistoryRevert.OptionsAtRecordedScope(record, manager);
 
     // The version a revert removes is the recorded one, never another copy found installed now: a
     // copy is not known to be the one the operation installed (an update made outside UniGetUI

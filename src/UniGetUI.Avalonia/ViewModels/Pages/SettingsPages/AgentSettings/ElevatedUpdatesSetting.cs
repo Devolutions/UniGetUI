@@ -247,9 +247,14 @@ public sealed class ElevatedUpdatesSetting
             // it was added is theirs, and stays.
             if (undo.Status == ElevatedUpdatesChangeStatus.Applied && undo.LeftRuleWithManagedId is false)
                 return new(ElevatedUpdatesChangeStatus.Failed, DescribeElevationProhibited());
-            why = undo.Status == ElevatedUpdatesChangeStatus.Applied
-                ? CoreTools.Translate("The policy rule {0} was changed by someone else, so UniGetUI left it in the policy.", ElevatedUpdatesRule.RuleId)
-                : undo.Message;
+            why = undo.Status switch
+            {
+                ElevatedUpdatesChangeStatus.Applied => CoreTools.Translate(
+                    "The policy rule {0} was changed by someone else, so UniGetUI left it in the policy.", ElevatedUpdatesRule.RuleId),
+                // A dismissed prompt says nothing of its own.
+                ElevatedUpdatesChangeStatus.Canceled => CoreTools.Translate("The elevation prompt was dismissed. No changes were saved."),
+                _ => undo.Message,
+            };
         }
         catch (Exception ex)
         {

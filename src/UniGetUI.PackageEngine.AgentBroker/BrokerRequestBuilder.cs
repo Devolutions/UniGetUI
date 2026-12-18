@@ -165,15 +165,6 @@ public static class BrokerRequestBuilder
     }
 
     /// <summary>
-    /// Whether the Agent advertises updates for a UniGetUI manager in its capabilities: one it
-    /// does not would refuse every update of that manager's packages, whatever its policy says.
-    /// </summary>
-    public static bool AdvertisesUpdate(CapabilitiesResponse capabilities, string managerName) =>
-        TryMapManagerName(managerName, out ManagerName mapped)
-        && capabilities.Managers?.Any(manager =>
-            manager.Manager == mapped && manager.Operations?.Contains(Operation.Update) is true) is true;
-
-    /// <summary>
     /// Maps UniGetUI manager names to the broker protocol canonical managers.
     /// PowerShell 5 and PowerShell 7 are modeled as separate managers.
     /// </summary>

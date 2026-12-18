@@ -1427,6 +1427,8 @@ public sealed class ElevatedUpdatesTests
         Assert.Equal(ElevatedUpdatesChangeStatus.Failed, outcome.Status);
         Assert.Contains(ElevatedUpdatesRule.RuleId, outcome.Message, StringComparison.Ordinal);
         Assert.NotEqual(ElevatedUpdatesSetting.DescribeElevationProhibited(), outcome.Message);
+        // The dismissed prompt that kept the rule is named, rather than nothing after the colon.
+        Assert.EndsWith(UniGetUI.Core.Tools.CoreTools.Translate("The elevation prompt was dismissed. No changes were saved."), outcome.Message, StringComparison.Ordinal);
         Assert.False(harness.Delegation);
     }
 

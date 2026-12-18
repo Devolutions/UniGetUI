@@ -73,39 +73,6 @@ public sealed class ElevatedUpdatesTipTests
     }
 
     [Fact]
-    public void OnlyAManagerWhoseUpdatesTheAgentAdvertisesIsUpdatedByIt()
-    {
-        var capabilities = new Devolutions.Now.Policy.Api.CapabilitiesResponse
-        {
-            ResponseKind = Devolutions.Now.Policy.Api.BrokerApi.CapabilitiesResponseKind,
-            ResponseVersion = Devolutions.Now.Policy.Api.BrokerApi.Version,
-            MaxRequestBodyBytes = 1_000_000,
-            Transports = [Devolutions.Now.Policy.Api.Transport.HttpNamedPipe],
-            Managers =
-            [
-                new Devolutions.Now.Policy.Api.ManagerCapability
-                {
-                    Manager = Devolutions.Now.Policy.Api.ManagerName.Npm,
-                    Operations = [Devolutions.Now.Policy.Api.Operation.Install, Devolutions.Now.Policy.Api.Operation.Update],
-                    Scopes = [Devolutions.Now.Policy.Api.Scope.User],
-                    Architectures = [Devolutions.Now.Policy.Api.Architecture.Neutral],
-                },
-                new Devolutions.Now.Policy.Api.ManagerCapability
-                {
-                    Manager = Devolutions.Now.Policy.Api.ManagerName.Pip,
-                    Operations = [Devolutions.Now.Policy.Api.Operation.Install],
-                    Scopes = [Devolutions.Now.Policy.Api.Scope.User],
-                    Architectures = [Devolutions.Now.Policy.Api.Architecture.Neutral],
-                },
-            ],
-        };
-
-        Assert.True(UniGetUI.PackageEngine.AgentBroker.BrokerRequestBuilder.AdvertisesUpdate(capabilities, Update().Manager.Name));
-        Assert.False(UniGetUI.PackageEngine.AgentBroker.BrokerRequestBuilder.AdvertisesUpdate(capabilities, PipUpdate().Manager.Name));
-        Assert.False(UniGetUI.PackageEngine.AgentBroker.BrokerRequestBuilder.AdvertisesUpdate(capabilities, DotNetUpdate().Manager.Name));
-    }
-
-    [Fact]
     public async Task AnActivePolicyIsAskedWhetherItDeniesTheUpdate()
     {
         var status = StatusWith(PolicyEditorTestFixtures.BuildActiveManagement());

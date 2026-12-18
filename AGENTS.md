@@ -669,8 +669,9 @@ turning it on.
   (`BrokerRequestBuilder.CapabilitiesAccept`: manager, operation, scope, architecture, custom
   parameters and location). The next update must also get
   the elevation this one succeeded with through the Agent (`NextUpdateGetsElevationThroughAgentAsync`):
-  its saved options or the manager ask for it, or the manager learned it during this run and learns
-  it again there, not a one-off "Update as administrator"; and the Agent must accept that elevated
+  its saved options or the manager ask for it (Chocolatey does when it cannot write to its folder,
+  on either route), not elevation learned during this run, since the Agent may not stream the output
+  that would tell the next update to retry elevated, nor a one-off "Update as administrator"; and the Agent must accept that elevated
   request (`BrokerRequestValidator`, which refuses elevation for Pip, npm and others). Updates that
   succeed while one is checked wait their turn (`TipCandidates`) and are checked after a check that
   rejects only its own package. The settings card and the

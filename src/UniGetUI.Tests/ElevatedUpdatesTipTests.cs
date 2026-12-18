@@ -313,8 +313,8 @@ public sealed class ElevatedUpdatesTipTests
         using var operation = new UpdatePackageOperation(
             DotNetUpdate(), new InstallOptions { RunAsAdministrator = true }, IgnoreParallelInstalls: true);
 
-        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions(), learnedByManager: false));
-        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }, learnedByManager: false));
+        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions()));
+        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }));
     }
 
     [Fact]
@@ -325,19 +325,21 @@ public sealed class ElevatedUpdatesTipTests
         using var operation = new UpdatePackageOperation(
             PipUpdate(), new InstallOptions { RunAsAdministrator = true }, IgnoreParallelInstalls: true);
 
-        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }, learnedByManager: false));
+        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions { RunAsAdministrator = true }));
     }
 
     [Fact]
-    public async Task ElevationTheManagerLearnedIsLearnedAgainOnTheAgentsRoute()
+    public async Task ElevationTheManagerLearnedDuringTheRunDoesNotCount()
     {
-        // Read when the update succeeded: a run built for the Agent that went local gives the
-        // learned elevation back once it ends, before the check.
+        // A retry after access was denied: the Agent may not stream the output that would tell
+        // the next update to retry elevated, so only a request that starts elevated counts.
         Package package = DotNetUpdate();
         using var operation = new UpdatePackageOperation(package, new InstallOptions(), IgnoreParallelInstalls: true);
+        package.OverridenOptions.RunAsAdministrator = true;
+        ElevatedUpdatesTip.TipCandidate candidate = ElevatedUpdatesTip.TipCandidate.Capture(operation);
+        package.OverridenOptions.RunAsAdministrator = null;
 
-        Assert.True(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions(), learnedByManager: true));
-        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(operation, new InstallOptions(), learnedByManager: false));
+        Assert.False(await ElevatedUpdatesTip.NextUpdateGetsElevationThroughAgentAsync(candidate.Operation, new InstallOptions()));
     }
 
     [Theory]

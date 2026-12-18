@@ -70,7 +70,8 @@ public static class ElevatedUpdatesRule
     /// The match excludes the rest, so such an update is left to the default decision (and so to
     /// the administrator prompt) instead of being denied by this rule; every constraint is off as
     /// well, as a second guard. Matching non-elevated updates too lets a manager that finds out
-    /// partway that it needs elevation (Chocolatey retries elevated after access denied) keep the
+    /// partway that it needs elevation (Chocolatey, in a folder it can write, retries elevated after
+    /// access denied) keep the
     /// Agent's route. The broker itself refuses an update of a package that is not installed.
     /// </summary>
     public static PolicyEditorDraftRule Create() => new()
@@ -113,7 +114,7 @@ public static class ElevatedUpdatesRule
         bool edited = policy.Rules.Any(rule => HasManagedId(rule) && !IsManagedRule(rule));
 
         // A Deny rule is not outranked by an Allow rule, whatever their order. One limited to
-        // standard requests counts too: Chocolatey's update starts unelevated, and never reaches
+        // standard requests counts too: Chocolatey's update, in a folder it can write, starts unelevated, and never reaches
         // its elevated retry when that first request is denied.
         if (policy.Rules.FirstOrDefault(rule =>
                 rule.Enabled && rule.Decision == Decision.Deny

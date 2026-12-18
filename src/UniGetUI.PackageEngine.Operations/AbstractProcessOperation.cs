@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using UniGetUI.Core.Data;
@@ -63,6 +64,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                 if (e.Data is null)
                     return;
                 string line = e.Data.Trim();
+                RecordProcessLine(line);
                 var lineType = LineType.StandardError;
                 if (line.Length < 6 || line.Contains("Waiting for another install..."))
                     lineType = LineType.ProgressIndicator;
@@ -75,6 +77,19 @@ public abstract class AbstractProcessOperation : AbstractOperation
     }
 
     private bool _requiresUACCache;
+
+    // What the last process itself printed, on either stream, without UniGetUI's own lines.
+    private readonly ConcurrentQueue<string> _processOutput = new();
+
+    /// <summary>The non-blank lines the last process printed, on either stream, in arrival order.</summary>
+    internal IReadOnlyList<string> LastProcessOutput => [.. _processOutput];
+
+    // The last process printed a line of its command's own, not only the elevator's: its command
+    // started. Set from the output and error readers alike.
+    private volatile bool _commandPrinted;
+
+    // This attempt's request for administrator rights was refused before its command started.
+    private bool _elevationRefusedBeforeStart;
 
     protected void RequestCachingOfUACPrompt()
     {
@@ -160,11 +175,15 @@ public abstract class AbstractProcessOperation : AbstractOperation
             return OperationVeredict.Failure;
         }
 
+        _elevationRefusedBeforeStart = false;
         if (_requiresUACCache)
         {
             _requiresUACCache = false;
             if (!await CoreTools.CacheUACForCurrentProcess(CancellationToken))
+            {
+                _elevationRefusedBeforeStart = true;
                 KeepElevatorFromPromptingAgain();
+            }
         }
 
         CancellationToken.ThrowIfCancellationRequested();
@@ -175,6 +194,9 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (process.StartInfo.FileName == CoreData.ElevatorPath)
             CoreTools.PrepareForegroundForElevation();
 
+        _processOutput.Clear();
+        _commandPrinted = false;
+        Interlocked.Exchange(ref _recordedSudoLines, 0);
         process.Start();
         if (CancellationToken.IsCancellationRequested)
         {
@@ -241,6 +263,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     }
 
                     string line = currentLine.ToString();
+                    RecordProcessLine(line);
                     NoteOutput(line);
                     Line(line, LineType.Information);
                     currentLine.Clear();
@@ -250,6 +273,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     if (currentLine.Length == 0)
                         continue;
                     lastStringBeforeLF = currentLine.ToString();
+                    RecordProcessLine(lastStringBeforeLF);
                     NoteOutput(lastStringBeforeLF);
                     Line(lastStringBeforeLF, LineType.ProgressIndicator);
                     currentLine.Clear();
@@ -259,11 +283,28 @@ public abstract class AbstractProcessOperation : AbstractOperation
                     currentLine.Append(c);
                 }
             }
+
+            // A last line without a newline is still a line the process printed: the elevator
+            // check counts them.
+            if (currentLine.Length > 0)
+            {
+                string line = currentLine.ToString();
+                RecordProcessLine(line);
+                Line(line, LineType.Information);
+            }
         }
         catch (OperationCanceledException) when (CancellationToken.IsCancellationRequested)
         {
+            // Text printed without a newline before the cancellation is still the command's own.
+            if (currentLine.Length > 0)
+            {
+                string line = currentLine.ToString();
+                RecordProcessLine(line);
+                Line(line, LineType.Information);
+            }
             await WaitForProcessExitAsync().ConfigureAwait(false);
             await StopWatchingForStallAsync().ConfigureAwait(false);
+            KeepExitCodeOfAStartedCommand();
             return OperationVeredict.Canceled;
         }
 
@@ -275,6 +316,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         {
             await WaitForProcessExitAsync().ConfigureAwait(false);
             await StopWatchingForStallAsync().ConfigureAwait(false);
+            KeepExitCodeOfAStartedCommand();
             return OperationVeredict.Canceled;
         }
 
@@ -315,6 +357,14 @@ public abstract class AbstractProcessOperation : AbstractOperation
         return await GetProcessVeredict(process.ExitCode, output);
     }
 
+    protected override void OnRunStarting()
+    {
+        // A run refused or canceled before its process starts ran nothing: the previous
+        // attempt's exit code must not describe it.
+        LastReturnCode = null;
+        base.OnRunStarting();
+    }
+
     private void CloseInputAfterBrokenPipe()
     {
         try
@@ -335,6 +385,141 @@ public abstract class AbstractProcessOperation : AbstractOperation
         if (disposing)
             DisposeProcess();
     }
+
+    /// <summary>
+    /// Whether the last process was the elevator (sudo or pkexec) refusing to run its command
+    /// because the user dismissed or failed its prompt, so nothing ran elevated although it
+    /// returned an exit code.
+    /// </summary>
+    protected bool ElevatorRefusedToRunTheCommand(int exitCode) =>
+        CoreData.ElevatorPath.Length > 0
+        && process.StartInfo.FileName == CoreData.ElevatorPath
+        && IsElevatorRefusal(Path.GetFileName(CoreData.ElevatorPath), exitCode, LastProcessOutput, _elevationRefusedBeforeStart, _commandPrinted);
+
+    // Only what the elevator classifier reads is kept: whether the process printed more than a
+    // few lines, and sudo's own lines. A long run's output, progress frames included, is not.
+    private const int MaxRecordedLines = MaxPkexecRefusalLines + 1;
+    private const int MaxRecordedSudoLines = 16;
+    private int _recordedSudoLines;
+
+    private void RecordProcessLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            return;
+
+        if (!IsElevatorLine(line))
+            _commandPrinted = true;
+
+        bool sudoLine = IsSudoLine(line);
+        if (_processOutput.Count < MaxRecordedLines)
+        {
+            _processOutput.Enqueue(line);
+            if (sudoLine)
+                Interlocked.Increment(ref _recordedSudoLines);
+        }
+        else if (sudoLine && Interlocked.Increment(ref _recordedSudoLines) <= MaxRecordedSudoLines)
+        {
+            _processOutput.Enqueue(line);
+        }
+    }
+
+    /// <summary>
+    /// pkexec reports a dismissed dialog with 126 and a refused or failed authentication with 127,
+    /// in place of its program's exit code, and prints its own error first, in English whatever
+    /// the user's language (pkexec translates none of them), then at most a notice that the
+    /// incident was reported. A command it did start passes its own exit code through, so a
+    /// 126 or 127 without that error is the command's. sudo exits with 1 and says why on a line it prefixes
+    /// with its own name, in the user's language: when this attempt's <c>sudo -v</c> was already
+    /// refused, any such line will do; otherwise only sudo's English password messages are
+    /// recognised, since a command sudo did run can also exit with 1.
+    /// </summary>
+    internal static bool IsElevatorRefusal(
+        string elevatorName,
+        int exitCode,
+        IReadOnlyList<string> output,
+        bool refusedBeforeStart,
+        bool commandPrinted = false) =>
+        elevatorName switch
+        {
+            "pkexec" => exitCode is 126 or 127
+                && output.Count(line => !string.IsNullOrWhiteSpace(line)) <= MaxPkexecRefusalLines
+                && output.FirstOrDefault(line => !string.IsNullOrWhiteSpace(line)) is { } first
+                && PkexecRefusalPrefixes.Any(prefix => first.StartsWith(prefix, StringComparison.Ordinal)),
+            // Once sudo -v was refused, sudo -n still runs a command a NOPASSWD rule allows: one
+            // that printed a line of its own ran, whatever sudo warned about first.
+            "sudo" => exitCode == 1
+                && (refusedBeforeStart
+                    ? !commandPrinted && output.Any(IsSudoLine)
+                    : output.Any(IsSudoAuthenticationFailure)),
+            _ => false,
+        };
+
+    private const int MaxPkexecRefusalLines = 2;
+
+    // pkexec's errors before it runs anything: dismissed, not authorized, no authentication agent,
+    // and a failed authorization check.
+    private static readonly string[] PkexecRefusalPrefixes =
+        ["Error executing command as another user: ", "Error checking for authorization "];
+
+    private static bool IsSudoLine(string line) => line.StartsWith("sudo: ", StringComparison.Ordinal);
+
+    // The notice pkexec prints after refusing a request it was not authorized to run.
+    private const string PkexecIncidentNotice = "This incident has been reported.";
+
+    /// <summary>
+    /// A line the elevator prints itself, rather than its command: sudo's messages and password
+    /// prompt, and pkexec's errors and the notice that follows its refusal.
+    /// </summary>
+    internal static bool IsElevatorLine(string line) =>
+        IsSudoLine(line)
+        || line.StartsWith("[sudo] ", StringComparison.Ordinal)
+        || PkexecRefusalPrefixes.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal))
+        || line.Trim() == PkexecIncidentNotice;
+
+    /// <summary>
+    /// A run canceled after its command printed something of its own keeps the exit code its
+    /// process ended with, so that the history says how that command ran. One canceled before
+    /// that, at the elevator's prompt for one, ran nothing as far as anyone can tell, and keeps none.
+    /// </summary>
+    private void KeepExitCodeOfAStartedCommand()
+    {
+        if (!_commandPrinted)
+            return;
+
+        try
+        {
+            if (process.HasExited)
+                LastReturnCode = process.ExitCode;
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    /// <summary>
+    /// sudo's own report of a password that was not given or not accepted ("sudo: no password
+    /// was provided", "sudo: a password is required", "sudo: 3 incorrect password attempts").
+    /// </summary>
+    internal static bool IsSudoAuthenticationFailure(string line)
+    {
+        // Only sudo's own refusals: a warning that merely mentions a password (a host named
+        // password-server it cannot resolve) lets the command run, and its failure is the command's.
+        string message = line.TrimEnd();
+        return IsSudoLine(message)
+            && (SudoAuthenticationFailures.Any(failure => message.StartsWith(failure, StringComparison.Ordinal))
+                || SudoIncorrectAttempts.IsMatch(message));
+    }
+
+    private static readonly string[] SudoAuthenticationFailures =
+    [
+        "sudo: no password was provided",
+        "sudo: a password is required",
+        "sudo: a terminal is required to read the password",
+        "sudo: no tty present and no askpass program specified",
+        "sudo: no askpass program specified",
+    ];
+
+    private static readonly System.Text.RegularExpressions.Regex SudoIncorrectAttempts = new(
+        @"^sudo: \d+ incorrect password attempts?$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     // The user just declined or failed sudo's prompt: -n makes sudo fail instead of asking again,
     // while commands the sudoers file allows without a password still run.

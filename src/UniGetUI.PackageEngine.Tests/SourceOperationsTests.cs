@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using UniGetUI.Core.Data;
 using UniGetUI.Core.SettingsEngine;
+using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
@@ -48,6 +49,7 @@ public sealed class SourceOperationsTests
         Assert.Equal("--cli source add community", startInfo.Arguments.Trim());
         Assert.NotNull(badges);
         Assert.False(badges!.AsAdministrator);
+        Assert.Equal(CoreTools.IsAdministrator(), operation.RanElevated);
     }
 
     [Fact]
@@ -82,6 +84,27 @@ public sealed class SourceOperationsTests
         Assert.Equal("\"C:\\tools\\sources.exe\" --cli source remove community", startInfo.Arguments);
         Assert.NotNull(badges);
         Assert.True(badges!.AsAdministrator);
+        // The history shows a source operation that ran through the elevator, as it does a package's.
+        Assert.True(operation.RanElevated);
+        Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "succeeded").RanElevated);
+
+        // 999 from the elevator is the dismissed prompt: nothing ran elevated.
+        operation.VeredictForTests(999);
+        Assert.True(operation.ElevationPromptDismissed);
+        Assert.True(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "canceled").ElevationPromptDismissed);
+        operation.VeredictForTests(0);
+        Assert.False(operation.ElevationPromptDismissed);
+        Assert.Null(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "succeeded").ElevationPromptDismissed);
+
+        // A retry refused or canceled before its command is prepared ran nothing elevated, and
+        // was not refused by the elevator.
+        operation.VeredictForTests(999);
+        operation.OnRunStartingForTests();
+        Assert.False(operation.RanElevated);
+        Assert.False(operation.ElevationPromptDismissed);
+        var refused = UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "canceled");
+        Assert.False(refused.RanElevated);
+        Assert.Null(refused.ElevationPromptDismissed);
     }
 
     private static IManagerSource CreateSource()
@@ -123,6 +146,10 @@ public sealed class SourceOperationsTests
     {
         public InspectableRemoveSourceOperation(IManagerSource source)
             : base(source) { }
+
+        public void VeredictForTests(int returnCode) => GetProcessVeredict(returnCode, ["done"]).GetAwaiter().GetResult();
+
+        public void OnRunStartingForTests() => OnRunStarting();
 
         public ProcessStartInfo PrepareProcessStartInfoForTests()
         {

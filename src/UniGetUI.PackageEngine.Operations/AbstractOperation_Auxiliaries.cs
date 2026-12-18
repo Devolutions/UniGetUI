@@ -77,12 +77,22 @@ public abstract partial class AbstractOperation
         public readonly bool SkipHashCheck;
         public readonly string? Scope;
 
-        public BadgeCollection(bool admin, bool interactive, bool skiphash, string? scope)
+        /// <summary>The Devolutions Agent runs the operation, so no UAC prompt is shown.</summary>
+        public readonly bool ThroughAgent;
+
+        public BadgeCollection(
+            bool admin,
+            bool interactive,
+            bool skiphash,
+            string? scope,
+            bool throughAgent = false
+        )
         {
             AsAdministrator = admin;
             Interactive = interactive;
             SkipHashCheck = skiphash;
             Scope = scope;
+            ThroughAgent = throughAgent;
         }
     }
 

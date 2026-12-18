@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Managers.InstallerFeeds;
+using UniGetUI.PackageEngine.Structs;
 
 namespace UniGetUI.PackageEngine.Managers.MacPkgManager.Internal;
 
@@ -42,6 +43,14 @@ internal sealed class PkgHelperMessage
     [JsonPropertyName("message")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Message { get; init; }
+
+    /// <summary>
+    /// On a result: whether the helper started the installer as root, whatever it returned. A
+    /// failure before it (a refused check) started nothing.
+    /// </summary>
+    [JsonPropertyName("installerStarted")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InstallerStarted { get; init; }
 }
 
 /// <summary>
@@ -160,6 +169,10 @@ internal static class PkgHelperClient
             log(text);
         if (message.Result is not null && message.Message is { Length: > 0 } explanation)
             log(explanation);
+        // The helper, and UniGetUI started as root behind the prompt, run as root: an installer
+        // they started ran elevated, even one that then failed.
+        if (message.Result is not null && message.InstallerStarted)
+            ManagedRunElevation.ReportElevated();
         return message.Result;
     }
 }

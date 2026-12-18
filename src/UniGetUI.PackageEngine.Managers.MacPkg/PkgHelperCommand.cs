@@ -352,8 +352,8 @@ public static class PkgHelperCommand
             foreach (string line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 log(line);
             return code == 0
-                ? new PkgHelperMessage { Result = PkgHelperMessage.Success, Message = $"{item.Id} {item.Version} is installed." }
-                : new PkgHelperMessage { Result = PkgHelperMessage.Failure, Message = $"The installer exited with code {code}." };
+                ? new PkgHelperMessage { Result = PkgHelperMessage.Success, Message = $"{item.Id} {item.Version} is installed.", InstallerStarted = true }
+                : new PkgHelperMessage { Result = PkgHelperMessage.Failure, Message = $"The installer exited with code {code}.", InstallerStarted = true };
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or HttpRequestException
             or UnauthorizedAccessException or System.Xml.XmlException)

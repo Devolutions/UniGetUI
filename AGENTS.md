@@ -97,9 +97,20 @@ source whose responses carry `X-Artifactory-Id` or `X-JFrog-Version`, or the
 `http://jfrog.com/xmlns/nuget/` namespace in their body (which survives a proxy that strips
 headers), therefore skips `GetUpdates()` after its first answer, and on later checks for an hour,
 and each installed package is looked up by id instead.
-On other servers, when every `GetUpdates()` batch comes back empty, one `includeAllVersions=true`
-request tells "nothing is newer" (still empty: stop there) from "this server ignores the
-request", which leads to the same lookup by id.
+On other servers, when the first `GetUpdates()` batch answers 404, 405, or 501 (such as Azure
+Artifacts V2, which does not implement `GetUpdates()`), update checking falls back to per-id
+lookup and remembers the source for an hour once `FindPackagesById()` responds over HTTP; if
+`FindPackagesById()` also fails or is unreachable, the failure is reported and the source is not
+remembered. When every `GetUpdates()` batch comes back empty with HTTP 200, one
+`includeAllVersions=true` request tells "nothing is newer" (still empty: stop there) from "this
+server ignores the request", which leads to the same lookup by id.
+
+For V2 substring search (`UseSubstringSearch`, used by Windows PowerShell), `Packages()` filters
+with `substringof('<lower>',tolower(Id))` (for case-insensitive matching on case-sensitive OData
+feeds such as Azure Artifacts V2) and `IsLatestVersion` / `IsAbsoluteLatestVersion` (without
+`eq true`, which Azure Artifacts V2 rejects with HTTP 400); if a feed still rejects the first
+`Packages()` request with 400, 404, 405, or 501, search falls back to `Search()` and remembers
+that source for an hour on success.
 
 That lookup runs for several packages at once (`NuGetV3Client.MaxConcurrentRequests`); a failure
 looking up one package is logged against that package alone, and once the feed cannot be reached
@@ -110,7 +121,7 @@ pre-releases) without `semVerLevel`, because Artifactory ignores `IsLatestVersio
 eligible version above the installed one wins, and `next` links are followed, so a server that
 ignores the filter costs pages, not a wrong answer. Paging stops at a link already fetched or a
 page that adds no version, since some servers answer a paged link with the first page again.
-When the filtered request lists nothing for the id, the full
+When the filtered request lists nothing for the id (or is rejected with 400/501), the full
 `FindPackagesById()?semVerLevel=2.0.0` listing is read instead. Versions published in 1900 are
 unlisted and skipped. Packages no version of which is listed are named in one log line per
 source with whether credentials were sent; a response whose entries cannot be read is logged with
@@ -397,11 +408,11 @@ uninstall's custom arguments select one, abbreviations such as `-AllV` included)
 and `--purge` (removing data) it adds; the user scope of .NET Tool, npm, Bun and Cargo, whose commands run
 for the current user with or without `--global`, except that one installing into a folder not known to be
 the user's (a tool path, .NET's global tools folder, Cargo root or its `bin` folder, vcpkg's root or its `installed` folder, or Bun's global package or executable folder, from its
-environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link,
+environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link (at any level, the folders above the profile included),
 the profile's own included, named with a `..` component as configured, before it is normalized, relative, or that cannot be read; a bunfig.toml holding a Unicode
 escape is not read) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
 chooses, a local npm or Bun project found in a parent of the profile, below a workspace root outside it (a
-`package.json` above it that declares `workspaces`, or cannot be read), or whose `node_modules` is not known to be
+`package.json` above it that declares `workspaces`, read as JSON, or cannot be read), or whose `node_modules` is not known to be
 the user's (as for a global package folder, whose packages go to its `node_modules`; a local npm command, and the local listings, pass `--no-global`, so that
 npm's own global setting cannot turn them global), and a local .NET tool manifest found there, or above the nearest one
 up to one marked `"isRoot": true`, since dotnet looks further up for a tool the nearest one does not list
@@ -561,7 +572,7 @@ too, since PowerShell installs at the scope they name before the package's. A re
 the scope the saved custom arguments choose (`WithoutScopeArguments`: PowerShell 7's `-Scope`),
 which would otherwise win over the recorded one. An update that acted on a copy at another scope
 than the listed one records no previous version, since the listed copy's is not the one it replaced, and
-cannot be reverted.
+cannot be reverted. The desktop and terminal interfaces share these rules (`OperationHistoryRevert`).
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went.
 

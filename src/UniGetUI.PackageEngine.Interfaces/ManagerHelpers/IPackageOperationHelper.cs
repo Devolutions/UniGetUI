@@ -189,7 +189,9 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
 
         /// <summary>
         /// Whether <paramref name="path"/> is inside <paramref name="folder"/> and reached through
-        /// no link from <paramref name="folder"/> down. Components that do not exist yet hold no link.
+        /// no link, <paramref name="folder"/> and every folder above it included: a profile reached
+        /// through a junction (C:\Profiles) may lead to a folder every user shares. Components that
+        /// do not exist yet hold no link.
         /// A path with a parent-directory component is not known to be: normalizing it would drop
         /// the link before it (<c>profile/link/..</c>), which the program given the path follows.
         /// Nor is a relative one: the package manager resolves it against its own working folder,
@@ -211,9 +213,7 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
                     && !full.StartsWith(root + Path.AltDirectorySeparatorChar, comparison))
                     return false;
 
-                for (string? current = full;
-                     current is not null && current.Length >= root.Length;
-                     current = Path.GetDirectoryName(current))
+                for (string? current = full; current is not null; current = Path.GetDirectoryName(current))
                 {
                     if (IsLink(current))
                         return false;
@@ -263,13 +263,23 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
             return true;
         }
 
+        // Read as JSON, so that an escaped property name counts; one that cannot be read, or is
+        // not an object, is taken for a workspace root.
         private static bool DeclaresWorkspaces(string manifest)
         {
             try
             {
-                return File.ReadAllText(manifest).Contains("\"workspaces\"", StringComparison.Ordinal);
+                using var document = System.Text.Json.JsonDocument.Parse(
+                    File.ReadAllText(manifest),
+                    new System.Text.Json.JsonDocumentOptions
+                    {
+                        CommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+                        AllowTrailingCommas = true,
+                    });
+                return document.RootElement.ValueKind is not System.Text.Json.JsonValueKind.Object
+                    || document.RootElement.TryGetProperty("workspaces", out _);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
             {
                 return true;
             }

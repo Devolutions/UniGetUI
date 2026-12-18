@@ -50,6 +50,24 @@ public sealed class LocalCommandShapeTests
     }
 
     [Fact]
+    public void AnUninstallNamesTheToolPathOrRootItsCommandPasses()
+    {
+        // The uninstall request names no location, so the command's --tool-path or --root is
+        // added to what the policy is asked about.
+        string root = OperatingSystem.IsWindows() ? "C:\\Tools\\Contoso" : "/opt/contoso";
+        var options = new InstallOptions { CustomInstallLocation = root };
+        var cargo = new Cargo();
+        var crate = new PackageBuilder().WithManager(cargo).WithId("ripgrep").WithVersion("14.0.0").Build();
+        var dotnet = new DotNet();
+        var tool = new PackageBuilder().WithManager(dotnet).WithId("contoso.tool").WithVersion("1.0.0").Build();
+
+        Assert.Equal(root, cargo.OperationHelper.DescribeLocalCommand(crate, options, OperationType.Uninstall)?.InstallLocation);
+        Assert.Equal(root, dotnet.OperationHelper.DescribeLocalCommand(tool, options, OperationType.Uninstall)?.InstallLocation);
+        Assert.Null(cargo.OperationHelper.DescribeLocalCommand(crate, new InstallOptions(), OperationType.Uninstall)?.InstallLocation);
+        Assert.Null(dotnet.OperationHelper.DescribeLocalCommand(tool, new InstallOptions(), OperationType.Uninstall)?.InstallLocation);
+    }
+
+    [Fact]
     public void ACargoRootOutsideTheUsersProfileIsAskedAboutAtEveryScope()
     {
         var manager = new Cargo();
@@ -299,6 +317,13 @@ public sealed class LocalCommandShapeTests
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"globalBinDir = '{shared}'"));
             // A mention this does not read leaves the folder unknown.
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"global\\u0044ir\" = '{shared}' # globalDir"));
+            Assert.False(IsTheUsers("[install.\"globalDir\"]" + Environment.NewLine + "path = 1"));
+            Assert.False(IsTheUsers("[\"globalDir\"]" + Environment.NewLine + "path = 1"));
+            // A mention in a comment or a value sets nothing, but a setting after one still counts.
+            Assert.True(IsTheUsers("# globalDir controls the install location" + Environment.NewLine + "cache = true"));
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + $"note = \"globalDir = '{shared}'\""));
+            Assert.True(IsTheUsers("[install]" + Environment.NewLine + "paths = ['globalDir', \"globalBinDir\"]"));
+            Assert.False(IsTheUsers("# globalDir" + Environment.NewLine + "[install]" + Environment.NewLine + $"globalDir = '{shared}' # globalDir"));
             // A key spelled with a Unicode escape, mentioned nowhere else.
             Assert.False(IsTheUsers("[install]" + Environment.NewLine + $"\"global\\u0044ir\" = '{shared}'"));
             // A parent folder spelled with Unicode escapes in a value.

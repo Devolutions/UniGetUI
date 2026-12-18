@@ -29,6 +29,10 @@ internal sealed class CargoPkgOperationHelper(Cargo cargo)
                 : null,
             Scope = usersRoot ? PackageScope.User : null,
             PassesNoScope = !usersRoot,
+            // An install's request carries the root already.
+            InstallLocation = operation is OperationType.Uninstall && options.CustomInstallLocation.Length > 0
+                ? options.CustomInstallLocation
+                : null,
         };
     }
 

@@ -119,11 +119,17 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             if (HasUnicodeEscape(text))
                 return false;
 
+            // A mention in a comment or in a string that is a value sets nothing.
+            if (TomlKeysOnly(text) is not var (withoutComments, keysOnly))
+                return false;
+
             // Every mention of either key must be one read with its value: anything else (a
             // multi-line string) leaves the folder unknown.
             var read = new HashSet<int>();
-            foreach (Match setting in GlobalDirSetting().Matches(text))
+            foreach (Match setting in GlobalDirSetting().Matches(withoutComments))
             {
+                if (keysOnly[setting.Groups["key"].Index] != withoutComments[setting.Groups["key"].Index])
+                    continue;
                 read.Add(setting.Groups["key"].Index);
                 string? value = setting.Groups["basic"].Success
                     ? DecodeBasicString(setting.Groups["basic"].Value)
@@ -137,7 +143,7 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
                         : LocalCommandShape.IsProjectInFolder(value, profile)))
                     return false;
             }
-            foreach (Match mention in GlobalDirMention().Matches(text))
+            foreach (Match mention in GlobalDirMention().Matches(keysOnly))
             {
                 if (!read.Contains(mention.Index))
                     return false;
@@ -207,6 +213,86 @@ internal sealed partial class BunPkgOperationHelper : BasePkgOperationHelper
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// A TOML document without its comments, and without its comments and the strings that are
+    /// not keys, each character replaced by a space so that positions are kept. A string is a key
+    /// when a '=' or '.' follows it, a '.' precedes it, or it is in a table header. Null when a
+    /// string is left open.
+    /// </summary>
+    internal static (string WithoutComments, string KeysOnly)? TomlKeysOnly(string text)
+    {
+        char[] withoutComments = text.ToCharArray();
+        char[] keysOnly = text.ToCharArray();
+        int i = 0;
+        while (i < text.Length)
+        {
+            char c = text[i];
+            if (c == '#')
+            {
+                int end = text.IndexOf('\n', i);
+                end = end < 0 ? text.Length : end;
+                Array.Fill(withoutComments, ' ', i, end - i);
+                Array.Fill(keysOnly, ' ', i, end - i);
+                i = end;
+            }
+            else if (c is '"' or '\'')
+            {
+                int end = TomlStringEnd(text, i);
+                if (end < 0)
+                    return null;
+                if (!IsTomlKey(text, i, end))
+                    Array.Fill(keysOnly, ' ', i, end - i);
+                i = end;
+            }
+            else
+            {
+                i++;
+            }
+        }
+        return (new string(withoutComments), new string(keysOnly));
+    }
+
+    // Where the string starting at start ends, past its closing delimiter, or -1 when it is left open.
+    private static int TomlStringEnd(string text, int start)
+    {
+        char quote = text[start];
+        string triple = new(quote, 3);
+        bool multiLine = string.CompareOrdinal(text, start, triple, 0, 3) == 0;
+        int i = start + (multiLine ? 3 : 1);
+        while (i < text.Length)
+        {
+            if (!multiLine && text[i] == '\n')
+                return -1;
+            if (quote == '"' && text[i] == '\\')
+            {
+                i += 2;
+                continue;
+            }
+            if (multiLine ? string.CompareOrdinal(text, i, triple, 0, 3) == 0 : text[i] == quote)
+                return multiLine ? PastTrailingQuotes(text, i + 3, quote) : i + 1;
+            i++;
+        }
+        return -1;
+    }
+
+    private static bool IsTomlKey(string text, int start, int end)
+    {
+        int after = end;
+        while (after < text.Length && text[after] is ' ' or '\t')
+            after++;
+        if (after < text.Length && text[after] is '=' or '.')
+            return true;
+        int before = start - 1;
+        while (before >= 0 && text[before] is ' ' or '\t')
+            before--;
+        if (before >= 0 && text[before] == '.')
+            return true;
+        // A table header: the line starts with '[' and holds no '=' before the string.
+        int lineStart = text.LastIndexOf('\n', Math.Max(start - 1, 0)) + 1;
+        string line = text[lineStart..start].TrimStart();
+        return line.StartsWith('[') && !line.Contains('=');
     }
 
     // Up to two more quotes right after a multi-line string's closing delimiter are still its own.

@@ -1408,6 +1408,17 @@ namespace UniGetUI.PackageEngine.Operations
                 changed = true;
             }
 
+            // An uninstall's request names no location, but its command may pass one (.NET Tool's
+            // tool path, Cargo's root), which a rule may name.
+            if (shape.InstallLocation is { Length: > 0 } location
+                && !string.Equals(location, request.Options.CustomInstallLocation, StringComparison.Ordinal))
+            {
+                if (BrokerRequestValidator.CheckInstallLocation(request.Manager, location) is { } issue)
+                    throw new BrokerRequestValidationException([issue]);
+                request.Options.CustomInstallLocation = location;
+                changed = true;
+            }
+
             if (shape.DropsArchitectureAndScope)
             {
                 if (request.Package.Architecture is not null)
@@ -3800,10 +3811,13 @@ namespace UniGetUI.PackageEngine.Operations
                 return Metadata.FailureMessage;
             }
 
-            // A step that keeps the local route runs its kill actions and pre-command before its
-            // first attempt: a policy denial, or elevation this account cannot approve, stops it
-            // before them. Each attempt is checked again.
-            if (KeepsLocalRoute && !RoutesThroughAgent && IsBrokerEligible(Package)
+            // A step that keeps the local route, or a run that goes here instead of through the
+            // Agent, runs its kill actions and pre-command before its first attempt: a policy
+            // denial, or elevation this account cannot approve, stops it before them. What the
+            // policy allowed may have changed while it was asked (another operation's overrides,
+            // a source added). Each attempt is checked again.
+            if (!RoutesThroughAgent
+                && (_runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package)))
                 && await LocalAttemptRefusalAsync() is { } localRefusal)
             {
                 Metadata.FailureTitle = localRefusal.Title;

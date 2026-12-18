@@ -125,6 +125,9 @@ namespace UniGetUI.PackageEngine
                 // WinGet already lists.
                 MicrosoftStore.WinGetInstalledRows = wait => WinGet.IsReady() ? WinGet.PeekInstalledRows(wait) : null;
                 MicrosoftStore.WinGetUpdateRows = wait => WinGet.IsReady() ? WinGet.PeekUpdateRows(wait) : null;
+                // Store apps no catalog claimed are listed by WinGet under their MSIX local
+                // identifier; show them under their Store Product ID instead.
+                WinGet.StoreProductIdForMsixId = MicrosoftStore.ResolveWinGetMsixProductId;
             }
 #else
             candidates.Insert(0, Homebrew);

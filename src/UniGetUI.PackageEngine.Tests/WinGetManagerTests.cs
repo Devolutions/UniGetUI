@@ -1716,6 +1716,59 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal(new ArpInstalledEntry(ArpHive.User, ArpView.Registry64, "SomeTool"), installed.InstalledEntry);
     }
 
+    private static ListResponse PingetUncorrelatedStoreAppResponse() =>
+        PingetCliHelper.DeserializeJson<ListResponse>(
+            """
+            {
+                "Matches": [
+                    {
+                        "Name": "AtomicClock",
+                        "Id": "MSIX\\49297T.Partl.AtomicClock_3.5.14.0_x64__jr9bq2af9farr",
+                        "LocalId": "MSIX\\49297T.Partl.AtomicClock_3.5.14.0_x64__jr9bq2af9farr",
+                        "InstalledVersion": "3.5.14.0",
+                        "AvailableVersion": null,
+                        "SourceName": null,
+                        "PackageFamilyNames": ["49297T.Partl.AtomicClock_jr9bq2af9farr"],
+                        "ProductCodes": [],
+                        "UpgradeCodes": []
+                    }
+                ],
+                "Warnings": [],
+                "Truncated": false
+            }
+            """);
+
+    [Fact]
+    public void PingetCliHelperShowsAnUncorrelatedStoreAppUnderItsProductId()
+    {
+        var manager = new WinGet();
+        manager.StoreProductIdForMsixId = _ => "9WZDNCRFJ0CF";
+        var helper = new PingetCliHelper(manager, @"C:\Program Files\UniGetUI\pinget.exe");
+        const string msixId = @"MSIX\49297T.Partl.AtomicClock_3.5.14.0_x64__jr9bq2af9farr";
+
+        Package installed = Assert.Single(helper.BuildInstalledPackages(PingetUncorrelatedStoreAppResponse()));
+
+        Assert.Equal("9WZDNCRFJ0CF", installed.Id);
+        Assert.Same(manager.GetLocalSource(msixId), installed.Source);
+        Assert.Equal(
+            new MsixInstalledEntry(
+                "49297T.Partl.AtomicClock_jr9bq2af9farr",
+                "49297T.Partl.AtomicClock_3.5.14.0_x64__jr9bq2af9farr"),
+            installed.InstalledEntry);
+        // The Product ID may select nothing for WinGet; the local identifier stays the fallback.
+        Assert.Equal(msixId, NativePackageHandler.GetLocalIdentifier(installed));
+    }
+
+    [Fact]
+    public void PingetCliHelperKeepsTheMsixIdentifierWhenNoProductIdIsKnown()
+    {
+        var helper = new PingetCliHelper(new WinGet(), @"C:\Program Files\UniGetUI\pinget.exe");
+
+        Package installed = Assert.Single(helper.BuildInstalledPackages(PingetUncorrelatedStoreAppResponse()));
+
+        Assert.Equal(@"MSIX\49297T.Partl.AtomicClock_3.5.14.0_x64__jr9bq2af9farr", installed.Id);
+    }
+
     [Theory]
     [InlineData(@"ARP\Machine\X64\Git_is1", ArpHive.Machine, ArpView.Registry64, "Git_is1")]
     [InlineData(@"ARP\User\X64\{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1", ArpHive.User, ArpView.Registry64, "{771FD6B0-FA20-440A-A002-3B3BAC16DC50}_is1")]

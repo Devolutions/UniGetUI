@@ -104,6 +104,27 @@ public sealed partial class MicrosoftStore : PackageManager, IPackagePriceProvid
     /// <summary>WinGet's latest update rows, under the same terms as <see cref="WinGetInstalledRows"/>.</summary>
     public Func<TimeSpan, IReadOnlyList<IPackage>?> WinGetUpdateRows { get; set; } = _ => null;
 
+    /// <summary>
+    /// The Microsoft Store Product ID of an app WinGet lists by its local <c>MSIX\...</c>
+    /// identifier, from the remembered identities or the Store catalog; null when the catalog has
+    /// none (or cannot be reached). Wired into WinGet by the Package Engine, so such apps are shown
+    /// under their Product ID rather than the raw local identifier.
+    /// </summary>
+    public string? ResolveWinGetMsixProductId(string wingetId)
+    {
+        if (MsixFamilyName(wingetId) is not { } familyName)
+            return null;
+
+        if (Identities.ProductIdForFamily(familyName) is { } productId)
+            return productId;
+
+        productId = Catalog.LookupProductId(familyName, ListingCancellationToken);
+        if (productId is not null)
+            Identities.RememberFamily(familyName, productId);
+
+        return productId;
+    }
+
     internal Func<LoggableTaskType, string[], (List<string> Output, string Error, int ExitCode)>? RunCommandOverride
     {
         get;

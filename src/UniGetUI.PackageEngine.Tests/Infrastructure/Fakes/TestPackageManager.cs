@@ -113,7 +113,7 @@ public sealed class TestPackageManager : PackageManager
 
     public TimeSpan ListingTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
-    protected override TimeSpan ListingTaskTimeout => ListingTimeout;
+    public override TimeSpan ListingTaskTimeout => ListingTimeout;
 
     public void SetFindPackages(Func<string, IReadOnlyList<Package>> findPackages)
     {

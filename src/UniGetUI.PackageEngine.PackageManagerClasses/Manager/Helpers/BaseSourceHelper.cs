@@ -11,8 +11,6 @@ namespace UniGetUI.PackageEngine.Classes.Manager.Providers
 {
     public abstract class BaseSourceHelper : IMultiSourceHelper
     {
-        private const int PackageListingTaskTimeout = 60;
-
         public ISourceFactory Factory { get; }
         protected IPackageManager Manager;
 
@@ -97,14 +95,14 @@ namespace UniGetUI.PackageEngine.Classes.Manager.Providers
             try
             {
                 var task = Task.Run(GetSources_UnSafe);
-                if (!task.Wait(TimeSpan.FromSeconds(PackageListingTaskTimeout)))
+                if (!task.Wait(Manager.ListingTaskTimeout))
                 {
                     if (!Settings.Get(Settings.K.DisableTimeoutOnPackageListingTasks))
                     {
                         CoreTools.FinalizeDangerousTask(task);
                         throw new TimeoutException(
-                            $"Task _getInstalledPackages for manager {Manager.Name} did not finish after "
-                                + $"{PackageListingTaskTimeout} seconds, aborting.  You may disable "
+                            $"Task _getSources for manager {Manager.Name} did not finish after "
+                                + $"{Manager.ListingTaskTimeout.TotalSeconds} seconds, aborting.  You may disable "
                                 + $"timeouts from UniGetUI Advanced Settings"
                         );
                     }

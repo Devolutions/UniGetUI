@@ -171,7 +171,18 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             callArguments = CallArguments;
         }
 
-        internal const string CallArguments = " -NoProfile -ExecutionPolicy Bypass -Command";
+        // -NonInteractive is required because a listing process whose stdin is a redirected pipe
+        // can be blocked forever by a confirmation prompt that nobody can answer, which then
+        // makes the listing time out and get killed with no output at all (issue #6015).
+        internal const string CallArguments = " -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command";
+
+        private const int PackageListingTaskTimeout = 180;
+
+        // Windows PowerShell 5.x can take over a minute to load PowerShellGet before a listing
+        // produces any output, and a process killed on timeout cannot write the module analysis
+        // cache that would speed up the next launch, so every subsequent listing pays the full
+        // cold-start cost again. Give these listings three minutes instead (issue #6015).
+        public override TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(PackageListingTaskTimeout);
 
         public override void PrepareProcessEnvironment(IDictionary<string, string?> environment)
         {

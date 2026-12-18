@@ -31,6 +31,8 @@ namespace UniGetUI.PackageEngine.Classes.Manager
         public Encoding OutputEncoding => Encoding.UTF8;
         public bool InstallerUrlFollowsPackageVersion => false;
 
+        public TimeSpan ListingTaskTimeout => TimeSpan.FromSeconds(60);
+
         public bool CommandLineIsShellInterpreted => false;
 
         public bool IdentifiersAreQuotedOnCommandLine => false;

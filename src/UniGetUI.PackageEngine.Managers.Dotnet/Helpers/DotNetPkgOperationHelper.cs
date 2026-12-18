@@ -33,7 +33,12 @@ internal sealed class DotNetPkgOperationHelper : BasePkgOperationHelper
                 ? !LocalCommandShape.IsInFolder(GlobalToolsFolder(profile, GetEnvironmentVariable), profile)
                 : !LocalManifestCheck(profile, profile);
         return operation is OperationType.Uninstall
-            ? new LocalCommandShape { Scope = sharedToolPath ? null : PackageScope.User, PassesNoScope = sharedToolPath }
+            ? new LocalCommandShape
+            {
+                Scope = sharedToolPath ? null : PackageScope.User,
+                PassesNoScope = sharedToolPath,
+                InstallLocation = options.CustomInstallLocation.Length > 0 ? options.CustomInstallLocation : null,
+            }
             : new LocalCommandShape
             {
                 AnySourceOf = token => ListSources(Manager, token),

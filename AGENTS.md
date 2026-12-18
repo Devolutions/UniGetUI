@@ -410,7 +410,7 @@ for the current user with or without `--global`, except that one installing into
 the user's (a tool path, .NET's global tools folder, Cargo root or its `bin` folder, vcpkg's root or its `installed` folder, or Bun's global package or executable folder, from its
 environment or the active global bunfig.toml's `globalDir` and `globalBinDir`, outside the profile, reached through a link (at any level, the folders above the profile included),
 the profile's own included, named with a `..` component as configured, before it is normalized, relative, or that cannot be read; a bunfig.toml holding a Unicode
-escape is not read) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
+escape is not read, and a mention in a comment or a string value is not a setting) is asked about at every scope, and so is npm's global prefix, whose location npm's configuration
 chooses, a local npm or Bun project found in a parent of the profile, below a workspace root outside it (a
 `package.json` above it that declares `workspaces`, read as JSON, or cannot be read), or whose `node_modules` is not known to be
 the user's (as for a global package folder, whose packages go to its `node_modules`; a local npm command, and the local listings, pass `--no-global`, so that
@@ -419,7 +419,8 @@ up to one marked `"isRoot": true`, since dotnet looks further up for a tool the 
 (with none, the two places an install would create one, neither reached through a link); Chocolatey's
 machine scope, for every verb; Pip's `--break-system-packages` retry, and
 its uninstall and any install or update without `--user`, which pass no scope; the version npm, Bun and Cargo pin, and the local name an npm
-alias uninstall selects. A command that passes no scope leaves it to the package manager, so it is
+alias uninstall selects; and the tool path or root a .NET Tool or Cargo uninstall passes, as its
+location (`LocalCommandShape.InstallLocation`), which the Agent's uninstall request does not name. A command that passes no scope leaves it to the package manager, so it is
 asked about with no scope and at each scope the request can name (Pip's machine scope is sent as
 none); an install or update that passes no architecture is asked about with none and as each
 architecture the manager may pick (`LocalCommandShape.ArchitecturesItMayPick`: x86, x64 and arm64,
@@ -571,7 +572,8 @@ request named, `AgentRequestScope`), and a revert that reinstalls names it in th
 too, since PowerShell installs at the scope they name before the package's. A revert also drops
 the scope the saved custom arguments choose (`WithoutScopeArguments`: PowerShell 7's `-Scope`),
 which would otherwise win over the recorded one. An update that acted on a copy at another scope
-than the listed one records no previous version, since the listed copy's is not the one it replaced, and
+than the listed one, or at the scope its options chose when the listed copy's scope is unknown,
+records no previous version, since the listed copy's may not be the one it replaced, and
 cannot be reverted. The desktop and terminal interfaces share these rules (`OperationHistoryRevert`).
 
 `PackageOperation.RanThroughAgent` tells which way the last attempt went. Once the route is

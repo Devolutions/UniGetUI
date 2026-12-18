@@ -141,11 +141,14 @@ public sealed class OperationHistoryRecord
                         ? pop.AgentRequestScope ?? pop.Package.OverridenOptions.Scope
                         : pop.Package.Manager.OperationHelper.OperatedScope(pop.Package, pop.Options, pop.Role);
                     // An update that acted on the copy at another scope than the listed one replaced
-                    // a version this does not know: a revert has none to go back to.
+                    // a version this does not know: a revert has none to go back to. So may one at
+                    // the scope the options chose when the listed copy's scope is unknown (an
+                    // Install-Module for all users of a module listed without one).
                     if (pop.Role is OperationType.Update
                         && record.PackageScope is { } operated
-                        && pop.Package.OverridenOptions.Scope is { } listed
-                        && !string.Equals(operated, listed, StringComparison.OrdinalIgnoreCase))
+                        && (pop.Package.OverridenOptions.Scope is { } listed
+                            ? !string.Equals(operated, listed, StringComparison.OrdinalIgnoreCase)
+                            : pop.Options.InstallationScope.Length > 0))
                         record.VersionBefore = "";
                     break;
                 case DownloadOperation dop:

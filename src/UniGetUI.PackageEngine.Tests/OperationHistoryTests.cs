@@ -535,6 +535,13 @@ public sealed class OperationHistoryTests : IDisposable
         using var sameScope = new UpdatePackageOperation(package, new InstallOptions { InstallationScope = PackageScope.User }, IgnoreParallelInstalls: true);
         Assert.Equal("1.0.0", OperationHistoryRecord.FromOperation(sameScope, OperationHistoryRecord.StatusSucceeded).VersionBefore);
 
+        // A row listed without a scope may be another copy than the one the options chose.
+        var unscoped = new PackageBuilder().WithManager(manager).WithId("Contoso.Other").WithVersion("1.0.0").WithNewVersion("2.0.0").Build();
+        using var chosen = new UpdatePackageOperation(unscoped, new InstallOptions { InstallationScope = PackageScope.Global }, IgnoreParallelInstalls: true);
+        Assert.Equal("", OperationHistoryRecord.FromOperation(chosen, OperationHistoryRecord.StatusSucceeded).VersionBefore);
+        using var unchosen = new UpdatePackageOperation(unscoped, new InstallOptions(), IgnoreParallelInstalls: true);
+        Assert.Equal("1.0.0", OperationHistoryRecord.FromOperation(unchosen, OperationHistoryRecord.StatusSucceeded).VersionBefore);
+
         // Uninstall-PSResource removes the copy where it was found.
         using var uninstall = new UninstallPackageOperation(package, new InstallOptions { InstallationScope = PackageScope.Global }, IgnoreParallelInstalls: true);
         Assert.Equal(PackageScope.User, OperationHistoryRecord.FromOperation(uninstall, OperationHistoryRecord.StatusSucceeded).PackageScope);

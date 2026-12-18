@@ -4944,6 +4944,82 @@ public sealed class PackageOperationsTests
     }
 
     [Fact]
+    public async Task TheInstallLocationTheLocalCommandPassesIsAskedAbout()
+    {
+        // A rule naming the folder an uninstall's command passes (.NET Tool's tool path, Cargo's
+        // root) applies to running it here, although the Agent's own request names none.
+        const string location = "C:\\Tools\\Contoso";
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request => request.Options?.CustomInstallLocation == location
+                ? RuleDenial("no-contoso-tools")
+                : DefaultDenial(),
+        };
+
+        var result = await RunBrokeredOperationAllowingLocalFallback(
+            transport,
+            userCanApproveElevation: true,
+            describe: _ => new LocalCommandShape { InstallLocation = location });
+
+        Assert.Contains(transport.EvaluatedRequests, request => request.Options?.CustomInstallLocation == location);
+        Assert.False(result.RanLocally);
+    }
+
+    [Fact]
+    public async Task ARequestChangedWhileTheRouteIsDecidedIsRefusedBeforeThePreOperations()
+    {
+        // What the command selects changes while the policy is asked about running it here: the
+        // run is refused before its kill actions and pre-command, not only at its first attempt.
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        bool changed = false;
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m,
+                    (_, _) => Task.CompletedTask,
+                    describe: _ => new LocalCommandShape { Version = changed ? "7.0.0" : "6.0.0" }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request =>
+            {
+                if (request.Package?.Version == "7.0.0")
+                    return RuleDenial("no-contoso-7");
+                if (request.Package?.Version == "6.0.0")
+                    changed = true;
+                return DefaultDenial();
+            },
+        };
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+
+            string? refusal = await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.True(changed);
+            Assert.False(operation.RanThroughAgent);
+            Assert.NotNull(refusal);
+            Assert.Contains(transport.EvaluatedRequests, request => request.Package?.Version == "7.0.0");
+        }
+        finally
+        {
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
+    [Fact]
     public async Task OverridesChangedRightAfterTheProbeAreNotTakenForWhatThePolicyAllowed()
     {
         // Another operation switches the package to its installed entry's identifier between the

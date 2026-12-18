@@ -150,6 +150,12 @@ namespace UniGetUI.PackageEngine.Interfaces.ManagerProviders
         /// <summary>The scope the command passes (a <see cref="PackageScope"/> value), when it passes one.</summary>
         public string? Scope { get; init; }
 
+        /// <summary>
+        /// The folder the command passes as its install location, when the request it is asked
+        /// about names none: an uninstall's .NET tool path or Cargo root.
+        /// </summary>
+        public string? InstallLocation { get; init; }
+
         /// <summary>Whether the command passes neither a scope nor an architecture.</summary>
         public bool DropsArchitectureAndScope { get; init; }
 

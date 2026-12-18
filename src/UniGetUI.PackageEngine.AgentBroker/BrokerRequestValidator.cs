@@ -488,7 +488,7 @@ public static partial class BrokerRequestValidator
     }
 
     /// <summary>Returns a localized explanation when the broker would reject the install location.</summary>
-    internal static string? CheckInstallLocation(ManagerName manager, string location)
+    public static string? CheckInstallLocation(ManagerName manager, string location)
     {
         if (!IsPlainLocalDrivePath(location))
         {

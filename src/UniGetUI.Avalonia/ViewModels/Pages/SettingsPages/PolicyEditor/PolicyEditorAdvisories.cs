@@ -305,6 +305,7 @@ internal static class PolicyEditorAdvisories
         rule.Match.SourceNames.Count == 0
         && rule.Match.PackageIdentifierMode == PackageIdentifierMode.Omitted;
 
-    private static bool IsUniversalPattern(string value) =>
+    /// <summary>Whether a package identifier pattern matches every identifier.</summary>
+    internal static bool IsUniversalPattern(string value) =>
         value.Trim() is "*" or "**";
 }

@@ -190,13 +190,11 @@ public sealed class ChocolateyManagerTests : IDisposable
         Assert.Null(package.OverridenOptions.RunAsAdministrator);
     }
 
-    [Theory]
-    [InlineData(Settings.K.ProhibitElevation)]
-    [InlineData(Settings.K.UseAgentBroker)]
-    public void UpFrontElevationIsSkippedWhenElevationIsProhibitedOrBrokered(Settings.K setting)
+    [Fact]
+    public void UpFrontElevationIsSkippedWhenElevationIsProhibited()
     {
         UseChocolateyRoot(CreateChocolateyRoot(withLib: true), _ => false);
-        Settings.Set(setting, true);
+        Settings.Set(Settings.K.ProhibitElevation, true);
         var manager = new Chocolatey();
         var package = new PackageBuilder().WithManager(manager).Build();
 
@@ -205,10 +203,13 @@ public sealed class ChocolateyManagerTests : IDisposable
         Assert.Null(package.OverridenOptions.RunAsAdministrator);
     }
 
-    [Fact]
-    public void UpFrontElevationFollowsTheRunRouteRatherThanTheSetting()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UpFrontElevationAppliesOnEitherRoute(bool throughAgent)
     {
-        // An operation the Agent would not take runs here with delegation still on.
+        // The Agent may not stream the output that tells an unelevated update access was denied,
+        // so its request starts elevated too.
         UseChocolateyRoot(CreateChocolateyRoot(withLib: true), _ => false);
         Settings.Set(Settings.K.UseAgentBroker, true);
         var manager = new Chocolatey();
@@ -216,11 +217,26 @@ public sealed class ChocolateyManagerTests : IDisposable
 
         Task.Run(() =>
         {
-            OperationRoute.Begin().Value = false;
+            OperationRoute.Begin().Value = throughAgent;
             manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Update);
         }).GetAwaiter().GetResult();
 
         Assert.True(package.OverridenOptions.RunAsAdministrator);
+    }
+
+    [Fact]
+    public async Task AnUpdateSentToTheAgentStartsElevatedWhenTheFolderNeedsIt()
+    {
+        string root = CreateChocolateyRoot(withLib: true);
+        bool writable = false;
+        UseChocolateyRoot(root, _ => writable);
+        var manager = new Chocolatey();
+        var package = new PackageBuilder().WithManager(manager).Build();
+
+        Assert.True(await UniGetUI.PackageEngine.Operations.PackageOperation.AgentUpdateStartsElevatedAsync(package, new InstallOptions()));
+        writable = true;
+        Assert.False(await UniGetUI.PackageEngine.Operations.PackageOperation.AgentUpdateStartsElevatedAsync(package, new InstallOptions()));
+        Assert.Null(package.OverridenOptions.RunAsAdministrator);
     }
 
     [Fact]

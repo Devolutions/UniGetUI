@@ -130,12 +130,11 @@ internal sealed partial class ChocolateyPkgOperationHelper : BasePkgOperationHel
             package.OverridenOptions.RunAsAdministrator is not null
             || options.RunAsAdministrator
             || Settings.Get(Settings.K.ProhibitElevation)
-            // The route of the running operation, which differs from the setting when an operation
-            // the Devolutions Agent will not take runs here instead.
-            || (OperationRoute.ThroughAgent
-                ?? (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager))
         )
             return;
+
+        // On either route: the Devolutions Agent then gets an elevated request from the start,
+        // since its retry after access was denied needs the output, which it may not stream.
 
         try
         {

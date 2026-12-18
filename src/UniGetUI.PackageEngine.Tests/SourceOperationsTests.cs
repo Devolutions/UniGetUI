@@ -95,6 +95,16 @@ public sealed class SourceOperationsTests
         operation.VeredictForTests(0);
         Assert.False(operation.ElevationPromptDismissed);
         Assert.Null(UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "succeeded").ElevationPromptDismissed);
+
+        // A retry refused or canceled before its command is prepared ran nothing elevated, and
+        // was not refused by the elevator.
+        operation.VeredictForTests(999);
+        operation.OnRunStartingForTests();
+        Assert.False(operation.RanElevated);
+        Assert.False(operation.ElevationPromptDismissed);
+        var refused = UniGetUI.PackageEngine.Operations.History.OperationHistoryRecord.FromOperation(operation, "canceled");
+        Assert.False(refused.RanElevated);
+        Assert.Null(refused.ElevationPromptDismissed);
     }
 
     private static IManagerSource CreateSource()
@@ -138,6 +148,8 @@ public sealed class SourceOperationsTests
             : base(source) { }
 
         public void VeredictForTests(int returnCode) => GetProcessVeredict(returnCode, ["done"]).GetAwaiter().GetResult();
+
+        public void OnRunStartingForTests() => OnRunStarting();
 
         public ProcessStartInfo PrepareProcessStartInfoForTests()
         {

@@ -3267,6 +3267,22 @@ public sealed class PackageOperationsTests
 
         Assert.False(operation.Options.RunAsAdministrator);
         Assert.True(operation.WillRunElevated);
+
+        // The next run, refused before its command is prepared, did not run elevated because
+        // this one did.
+        var overrides = package.OverridenOptions;
+        overrides.RunAsAdministrator = false;
+        package.OverridenOptions = overrides;
+        PackageOperation.ProcessElevationForTests = () => false;
+        try
+        {
+            operation.OnRunStartingForTests();
+            Assert.False(operation.WillRunElevated);
+        }
+        finally
+        {
+            PackageOperation.ProcessElevationForTests = null;
+        }
     }
 
     private static TestPackageManager CreateSlowProcessManager(
@@ -9687,6 +9703,8 @@ public sealed class PackageOperationsTests
             AbstractOperation? req = null
         )
             : base(package, options, ignoreParallelInstalls, req) { }
+
+        public void OnRunStartingForTests() => OnRunStarting();
 
         public ProcessStartInfo PrepareProcessStartInfoForTests()
         {

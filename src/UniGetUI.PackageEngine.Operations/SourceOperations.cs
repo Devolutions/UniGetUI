@@ -62,6 +62,15 @@ namespace UniGetUI.PackageEngine.Operations
         protected sealed override void PrepareProcessStartInfo() =>
             PrepareSourceProcessStartInfo(GetSourceParameters());
 
+        protected override void OnRunStarting()
+        {
+            // A run refused or canceled before its command is prepared ran nothing: the previous
+            // attempt's privileges and prompt must not describe it. Preparing it sets them.
+            RanElevated = false;
+            ElevationPromptDismissed = false;
+            base.OnRunStarting();
+        }
+
         protected override async Task<OperationVeredict> PerformOperation()
         {
             if (Source.Manager.IsReady() && Source.Manager.TryReloadMissingExecutable())

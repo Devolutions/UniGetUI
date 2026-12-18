@@ -551,7 +551,7 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 1 => true,
                 0 => false,
-                _ => CoreTools.IsAdministrator() || RequiresAdminRights(),
+                _ => ProcessIsElevated() || RequiresAdminRights(),
             };
 
         public static bool CanRetrySkippingIntegrityChecks(
@@ -1105,8 +1105,10 @@ namespace UniGetUI.PackageEngine.Operations
                 }
                 _overridesAtRunStart = Package.OverridenOptions;
             }
-            // A run canceled or refused before it reaches the Agent did not run through it.
+            // A run canceled or refused before it reaches the Agent did not run through it, nor
+            // with the privileges the last one prepared: its own preparation sets them.
             RanThroughAgent = false;
+            _ranElevated = -1;
             ElevationPromptDismissed = false;
             CompletedInProcess = false;
             _localCommandNeedsElevation = false;

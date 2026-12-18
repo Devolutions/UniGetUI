@@ -41,6 +41,37 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
         /// <summary>The update rows of the latest listing, under the same terms as <see cref="PeekInstalledRows"/>.</summary>
         public IReadOnlyList<IPackage>? PeekUpdateRows(TimeSpan wait) => _updateRows.Peek(wait);
 
+        /// <summary>
+        /// The Microsoft Store Product ID an uncorrelated <c>MSIX\...</c> identifier resolves to, or
+        /// null to keep the local identifier. Wired by the Package Engine from the Microsoft Store
+        /// manager, which owns the Store catalog and the persisted family-to-Product-ID map.
+        /// </summary>
+        public Func<string, string?> StoreProductIdForMsixId { get; set; } = _ => null;
+
+        /// <summary>
+        /// The identifier an installed row is shown under: for a Store app WinGet lists by its local
+        /// <c>MSIX\...</c> identifier alone (no catalog claimed it), its Store Product ID when one is
+        /// known; the identifier itself otherwise. Catalog-correlated rows keep their catalog
+        /// identifier. The local identifier stays on the row (installed entry, and the local
+        /// identifier operations fall back to), so it still selects the installed package.
+        /// </summary>
+        internal string ResolveMsixDisplayId(string id)
+        {
+            if (!id.StartsWith(@"MSIX\", StringComparison.OrdinalIgnoreCase))
+                return id;
+
+            try
+            {
+                string? productId = StoreProductIdForMsixId(id);
+                return string.IsNullOrWhiteSpace(productId) ? id : productId.Trim();
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn($"Could not resolve the Microsoft Store Product ID of {id}: {ex.Message}");
+                return id;
+            }
+        }
+
         protected override IEnumerable<ManagerMaintenanceAction> GetExtraMaintenanceActions()
         {
             if (!OperatingSystem.IsWindows())

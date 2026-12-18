@@ -184,10 +184,13 @@ internal sealed partial class WinGetCliHelper : IWinGetManagerHelper
                 if (versionUnknown)
                     version = WinGetPkgOperationHelper.GetLastInstalledVersion(id);
 
-                var package = new Package(name, id, version, newVersion, source, manager)
+                string displayId = manager.ResolveMsixDisplayId(id);
+                var package = new Package(name, displayId, version, newVersion, source, manager)
                 {
                     InstalledVersionIsUnverified = versionUnknown,
                 };
+                if (displayId != id)
+                    NativePackageHandler.AddLocalIdentifier(package, id);
                 // Skip one-shot suppression for unknown versions so the restored mark isn't cleared.
                 bool suppressed = versionUnknown
                     ? WinGetPkgOperationHelper.IsStuckUpgradeLoop(package)
@@ -290,14 +293,21 @@ internal sealed partial class WinGetCliHelper : IWinGetManagerHelper
                     InstalledEntry? installedEntry = sourceName.Length == 0 && !id.EndsWith('…')
                         ? WinGetInstalledEntry.FromLocalId(id)
                         : null;
-                    packages.Add(
-                        new Package(name, id, version, source, manager)
-                        {
-                            InstalledVersionIsUnverified = versionUnknown,
-                            InstalledEntry = installedEntry,
-                            InstallLocation = WinGetInstalledEntry.ReadInstallLocation(installedEntry),
-                        }
-                    );
+                    string displayId = manager.ResolveMsixDisplayId(id);
+                    var package = new Package(name, displayId, version, source, manager)
+                    {
+                        InstalledVersionIsUnverified = versionUnknown,
+                        InstalledEntry = installedEntry,
+                        InstallLocation = WinGetInstalledEntry.ReadInstallLocation(installedEntry),
+                    };
+                    if (displayId != id)
+                    {
+                        // Operations on the Product ID may select nothing; keep the local
+                        // identifier as their fallback, as the native listing does.
+                        NativePackageHandler.AddLocalIdentifier(package, id);
+                    }
+
+                    packages.Add(package);
                 }
                 catch (Exception e)
                 {

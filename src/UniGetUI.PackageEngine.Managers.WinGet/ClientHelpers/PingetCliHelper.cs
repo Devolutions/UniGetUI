@@ -68,9 +68,10 @@ internal sealed partial class PingetCliHelper : IWinGetManagerHelper
 
             // Restore the version we last upgraded to when WinGet reports it as unknown (#5158).
             bool versionUnknown = WinGetPkgOperationHelper.IsUnknownVersion(match.InstalledVersion);
+            string displayId = Manager.ResolveMsixDisplayId(match.Id);
             var package = new Package(
                 ResolveDisplayName(match),
-                match.Id,
+                displayId,
                 versionUnknown
                     ? WinGetPkgOperationHelper.GetLastInstalledVersion(match.Id)
                     : match.InstalledVersion,
@@ -81,6 +82,8 @@ internal sealed partial class PingetCliHelper : IWinGetManagerHelper
             {
                 InstalledVersionIsUnverified = versionUnknown,
             };
+            if (displayId != match.Id)
+                NativePackageHandler.AddLocalIdentifier(package, match.Id);
 
             // Skip one-shot suppression for unknown versions so the restored mark isn't cleared.
             if (versionUnknown || !WinGetPkgOperationHelper.ConsumeAlreadyUpgradedSuppression(package))
@@ -115,9 +118,14 @@ internal sealed partial class PingetCliHelper : IWinGetManagerHelper
             {
                 LocalWinGetSource? launcherGameSource = Manager.GetLauncherGameSource(match.LocalId);
                 string id = launcherGameSource is null ? match.Id : match.LocalId!;
-                return new Package(
+                // An uncorrelated Store row carries its MSIX local identifier as its ID; show it
+                // under its Store Product ID when one is known. The installed entry below keeps
+                // naming the MSIX package from the local identifier.
+                string displayId =
+                    launcherGameSource is null ? Manager.ResolveMsixDisplayId(id) : id;
+                var package = new Package(
                     ResolveDisplayName(match),
-                    id,
+                    displayId,
                     WinGetPkgOperationHelper.ResolveReportedInstalledVersion(id, match.InstalledVersion),
                     launcherGameSource ?? GetSource(match),
                     Manager
@@ -126,12 +134,15 @@ internal sealed partial class PingetCliHelper : IWinGetManagerHelper
                     InstalledVersionIsUnverified = WinGetPkgOperationHelper.IsUnknownVersion(
                         match.InstalledVersion
                     ),
-                    // An uncorrelated row carries its local identifier as its ID.
                     InstalledEntry = WinGetInstalledEntry.FromLocalId(
                         string.IsNullOrWhiteSpace(match.LocalId) ? match.Id : match.LocalId,
                         match.PackageFamilyNames),
                     InstallLocation = IPackage.NormalizeInstallLocation(match.InstallLocation),
                 };
+                if (displayId != id)
+                    NativePackageHandler.AddLocalIdentifier(package, id);
+
+                return package;
             })
             .ToArray();
     }

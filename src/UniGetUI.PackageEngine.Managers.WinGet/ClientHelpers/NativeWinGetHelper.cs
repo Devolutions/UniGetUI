@@ -1027,6 +1027,11 @@ internal sealed class NativeWinGetHelper : IWinGetManagerHelper
                     localIdentifier,
                     ReadMsixFamilyNames(localIdentifier, nativePackage.InstalledVersion)
                 );
+                // A Store app no catalog claimed is listed by its MSIX local identifier; show it
+                // under its Store Product ID when one is known. The local identifier stays
+                // registered below, so operations fall back to it when the Product ID selects
+                // nothing, and the installed entry keeps naming the MSIX package.
+                id = Manager.ResolveMsixDisplayId(id);
                 var UniGetUIPackage = new Package(
                     nativePackage.Name,
                     id,

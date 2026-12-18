@@ -1102,6 +1102,35 @@ public sealed class MicrosoftStoreManagerTests
     }
 
     [Fact]
+    public void WinGetMsixIdentifierResolvesToItsStoreProductId()
+    {
+        RunWithIsolatedSettings(() =>
+        {
+            // Asked of the catalog by family name, and remembered for the next listing.
+            var manager = CreateManager(_ => null, download: _ => CalculatorFamilyLookupPayload);
+            Assert.Equal(
+                "9WZDNCRFHVN5",
+                manager.ResolveWinGetMsixProductId(
+                    @"MSIX\Microsoft.WindowsCalculator_11.2607.0.0_x64__8wekyb3d8bbwe"));
+            Assert.Equal(
+                "9WZDNCRFHVN5",
+                manager.Identities.ProductIdForFamily("Microsoft.WindowsCalculator_8wekyb3d8bbwe"));
+
+            // A remembered identity answers without the catalog (this download would fail it).
+            var remembered = CreateManager(_ => null, download: _ => null);
+            remembered.Identities.RememberFamily("49297T.Partl.AtomicClock_jr9bq2af9farr", "9WZDNCRFJ0CF");
+            Assert.Equal(
+                "9WZDNCRFJ0CF",
+                remembered.ResolveWinGetMsixProductId(
+                    @"MSIX\49297T.Partl.AtomicClock_3.5.14.0_x64__jr9bq2af9farr"));
+
+            // Catalog identifiers and identifiers naming no MSIX package are not resolved.
+            Assert.Null(manager.ResolveWinGetMsixProductId("Microsoft.VisualStudioCode"));
+            Assert.Null(manager.ResolveWinGetMsixProductId(@"MSIX\NotAFullName"));
+        });
+    }
+
+    [Fact]
     public void UninstallRemovesTheMsixPackageAndRefusesWin32StoreApps()
     {
         RunWithIsolatedSettings(() =>

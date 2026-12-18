@@ -163,7 +163,9 @@ internal static class WinGetIconsHelper
 
     public static CacheableIcon? GetAppxPackageIcon(IPackage package)
     {
-        string appxId = package.Id.Replace("MSIX\\", "");
+        string? appxId = GetMsixFullName(package);
+        if (appxId is null)
+            return null;
         string globalPath = Path.Join(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             "WindowsApps",
@@ -243,15 +245,26 @@ internal static class WinGetIconsHelper
     private static long _msixBuiltAt = long.MinValue;
 
     /// <summary>
+    /// The MSIX package full name a row names: encoded in its Id, or — when the row is shown
+    /// under its Microsoft Store Product ID — in its installed entry.
+    /// </summary>
+    private static string? GetMsixFullName(IPackage package)
+    {
+        if (package.Id.StartsWith("MSIX\\", StringComparison.OrdinalIgnoreCase))
+            return package.Id["MSIX\\".Length..];
+
+        return (package.InstalledEntry as MsixInstalledEntry)?.PackageFullName;
+    }
+
+    /// <summary>
     /// Resolves an MSIX/Store package whose full name is encoded in the Id (Microsoft Store
     /// source). Cheap — no package enumeration.
     /// </summary>
     public static string? GetMsixLocationFromId(IPackage package)
     {
-        if (!package.Id.StartsWith("MSIX\\", StringComparison.OrdinalIgnoreCase))
+        var fullName = GetMsixFullName(package);
+        if (fullName is null)
             return null;
-
-        var fullName = package.Id["MSIX\\".Length..];
         foreach (
             var root in new[]
             {

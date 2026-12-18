@@ -1,6 +1,7 @@
 #if WINDOWS
 using System.Text;
 using UniGetUI.Core.Data;
+using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Managers.WingetManager;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Assertions;
@@ -208,6 +209,32 @@ public sealed class WinGetLocalizedTableMatrixTests : IDisposable
             PackageAssert.Matches(packages[2], "Vim", "Vim", "9.1");
             Assert.Same(manager.LocalPcSource, packages[2].Source);
         }
+    }
+
+    [Fact]
+    public void InstalledStoreAppWithoutCatalogIsShownUnderItsProductId()
+    {
+        var manager = new WinGet();
+        manager.StoreProductIdForMsixId = _ => "9WZDNCRFJ0CF";
+        const string msixId = @"MSIX\49297T.Partl.AtomicClock_3.5.14.0_x64__jr9bq2af9farr";
+
+        IReadOnlyList<Package> packages = WinGetCliHelper.ParseInstalledPackages(
+            manager,
+            Render([
+                ["Name", "Id", "Version", "Source"],
+                ["AtomicClock", msixId, "3.5.14.0", ""],
+            ]));
+
+        Package installed = Assert.Single(packages);
+        Assert.Equal("9WZDNCRFJ0CF", installed.Id);
+        Assert.Same(manager.GetLocalSource(msixId), installed.Source);
+        Assert.Equal(
+            new MsixInstalledEntry(
+                "49297T.Partl.AtomicClock_jr9bq2af9farr",
+                "49297T.Partl.AtomicClock_3.5.14.0_x64__jr9bq2af9farr"),
+            installed.InstalledEntry);
+        // The Product ID may select nothing for WinGet; the local identifier stays the fallback.
+        Assert.Equal(msixId, NativePackageHandler.GetLocalIdentifier(installed));
     }
 
     [Theory]

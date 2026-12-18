@@ -2,6 +2,7 @@
 using System.Diagnostics;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Classes.Manager.Providers;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
@@ -78,6 +79,22 @@ public sealed class PowerShellManagerTests
     }
 
     [Fact]
+    public async Task SourceListingKeepsNonAsciiRepositoryNames()
+    {
+        // Read as UTF-8, as the source helper reads it: the policy is asked about these names.
+        string command =
+            "function Get-PSRepository {"
+            + " [pscustomobject]@{Name='D\u00e9p\u00f4t-\u00c9quipe';SourceLocation='https://example.invalid/nuget'}"
+            + " };" + PowerShellSourceHelper.SourceListingCommand;
+
+        var result = await RunPreparedPowerShell(command, outputEncoding: System.Text.Encoding.UTF8);
+
+        Assert.Equal(0, result.ExitCode);
+        var helper = Assert.IsType<PowerShellSourceHelper>(new PowerShell().SourcesHelper);
+        Assert.Equal("D\u00e9p\u00f4t-\u00c9quipe", Assert.Single(helper.ParseSources(result.Output.Split('\n'))).Name);
+    }
+
+    [Fact]
     public async Task SourceListingReadsUriFromPowerShellGetThreeRepositoryObjects()
     {
         string command =
@@ -94,6 +111,42 @@ public sealed class PowerShellManagerTests
         var source = Assert.Single(helper.ParseSources(result.Output.Split('\n')));
         Assert.Equal("PSGallery", source.Name);
         Assert.Equal("https://www.powershellgallery.com/api/v2", source.Url.ToString());
+    }
+
+    [Fact]
+    public void ThePolicyIsAskedAboutEveryRepositoryEvenOneWhoseLocationIsNotAUrl()
+    {
+        // Update-Module may update from any registered repository, whatever its location says.
+        string[] table =
+        [
+            "Name       SourceLocation",
+            "----       --------------",
+            "PSGallery  https://www.powershellgallery.com/api/v2",
+            "Internal   not a url",
+        ];
+
+        Assert.Equal(
+            [
+                new LocalCommandSource("PSGallery", "https://www.powershellgallery.com/api/v2"),
+                new LocalCommandSource("Internal", "not a url"),
+            ],
+            PowerShellSourceHelper.ParseConfiguredSources(table));
+        // The sources shown keep only those with a location that is a URL.
+        var helper = Assert.IsType<PowerShellSourceHelper>(new PowerShell().SourcesHelper);
+        Assert.Equal("PSGallery", Assert.Single(helper.ParseSources(table)).Name);
+    }
+
+    [Fact]
+    public void ARepositoryWhoseNameCannotBeReadFailsThePolicyListing()
+    {
+        string[] table =
+        [
+            "Name                 SourceLocation",
+            "----                 --------------",
+            "                     https://example.invalid/nuget",
+        ];
+
+        Assert.Throws<InvalidDataException>(() => PowerShellSourceHelper.ParseConfiguredSources(table));
     }
 
     private sealed class TestPowerShell : PowerShell
@@ -234,7 +287,8 @@ public sealed class PowerShellManagerTests
 
     private static async Task<(int ExitCode, string Output, string Error)> RunPreparedPowerShell(
         string command,
-        bool inheritSystemTemp = false
+        bool inheritSystemTemp = false,
+        System.Text.Encoding? outputEncoding = null
     )
     {
         using var process = new Process
@@ -245,6 +299,7 @@ public sealed class PowerShellManagerTests
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true,
+                StandardOutputEncoding = outputEncoding,
             },
         };
         if (inheritSystemTemp)
@@ -789,6 +844,26 @@ public sealed class PowerShellManagerTests
                 "Devolutions.PowerShell\t1.0.0\tPSGallery",
             ],
             manager));
+
+    [Fact]
+    public void GetParameters_InstallHeldToTheAgentPolicyNamesItsRepository()
+    {
+        var manager = new PowerShell();
+        var package = BuildInstalledPackage(manager);
+
+        // Install-Module takes the module from any registered repository unless told: a run held
+        // to the policy installs from the one it was asked about. Run in its own flow, so the
+        // hold does not outlive the test.
+        IReadOnlyList<string> held = Task.Run(() =>
+        {
+            UniGetUI.PackageEngine.Structs.OperationRoute.BeginPolicyHold().Value = true;
+            return manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Install);
+        }).GetAwaiter().GetResult();
+        IReadOnlyList<string> plain = manager.OperationHelper.GetParameters(package, new InstallOptions(), OperationType.Install);
+
+        Assert.Contains("-Repository", held);
+        Assert.DoesNotContain("-Repository", plain);
+    }
 
     [Fact]
     public void GetParameters_InstallRespectsExplicitScope()

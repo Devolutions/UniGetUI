@@ -349,6 +349,7 @@ public abstract partial class AbstractOperation : IDisposable
     {
         try
         {
+            OnRunStarting();
             await MainThreadCore(cancellationSource).ConfigureAwait(false);
             completionSource.SetResult();
         }
@@ -609,7 +610,7 @@ public abstract partial class AbstractOperation : IDisposable
             return OperationVeredict.Failure;
         }
 
-        var preOps = new List<InnerOperation>(PreOperations);
+        var preOps = PreOperations.Where(RunsFixedPreOperation).ToList();
         preOps.AddRange(GetAttemptPreOperations());
         int i = 0,
             count = preOps.Count;
@@ -733,9 +734,11 @@ public abstract partial class AbstractOperation : IDisposable
             return result;
 
         // Process postoperations
+        var postOps = PostOperations.Where(RunsFixedPostOperation).ToList();
+        postOps.AddRange(GetRunPostOperations());
         i = 0;
-        count = PostOperations.Count;
-        foreach (var postReq in PostOperations)
+        count = postOps.Count;
+        foreach (var postReq in postOps)
         {
             i++;
             Line("--------------------------------", LineType.Information);
@@ -1023,9 +1026,24 @@ public abstract partial class AbstractOperation : IDisposable
     }
 
     protected virtual IReadOnlyList<InnerOperation> GetAttemptPreOperations() => [];
+
+    /// <summary>Post-operations that depend on how this run went, after the fixed ones.</summary>
+    protected virtual IReadOnlyList<InnerOperation> GetRunPostOperations() => [];
+
+    /// <summary>Whether this run runs one of the pre-operations planned when it was built.</summary>
+    protected virtual bool RunsFixedPreOperation(InnerOperation preOperation) => true;
+
+    /// <summary>Whether this run runs one of the post-operations planned when it was built.</summary>
+    protected virtual bool RunsFixedPostOperation(InnerOperation postOperation) => true;
     protected virtual Task<string?> RefusalBeforeStartAsync() => Task.FromResult<string?>(null);
     protected abstract Task<OperationVeredict> PerformOperation();
     public abstract Task<Uri> GetOperationIcon();
+
+    /// <summary>
+    /// Called when a run, first or retried, starts: before its cancellation and preflight
+    /// checks, in the flow the whole run continues in.
+    /// </summary>
+    protected virtual void OnRunStarting() { }
 
     protected virtual void OnRunCompleted() { }
 

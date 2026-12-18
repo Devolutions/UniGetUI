@@ -5,7 +5,9 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
 using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
 
 namespace UniGetUI.PackageEngine.Managers.ChocolateyManager;
@@ -84,6 +86,27 @@ internal sealed partial class ChocolateyPkgOperationHelper : BasePkgOperationHel
     public ChocolateyPkgOperationHelper(Chocolatey manager)
         : base(manager) { }
 
+    // choco install and upgrade search every configured source unless told, and an installed package's source is not recorded: the policy is asked about each configured source.
+    // Without --forcex86, choco picks the package's x64 or x86 installer itself; it has no arm64 one to ask about.
+    // Every verb acts on software installed for every user, and machine is the only scope the Agent runs Chocolatey at.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation) =>
+        operation is OperationType.Uninstall
+            ? new LocalCommandShape { Scope = PackageScope.Machine }
+            : new LocalCommandShape
+            {
+                AnySourceOf = token => ListSources(Manager, token),
+                PassesNoArchitecture = options.Architecture != Architecture.x86,
+                ArchitecturesItMayPick = [Architecture.x86, Architecture.x64],
+                Scope = PackageScope.Machine,
+            };
+
+    /// <summary>Lists the configured sources, as choco reports them; tests replace it.</summary>
+    internal static Func<IPackageManager, CancellationToken, IReadOnlyList<LocalCommandSource>> ListSources { get; set; } =
+        (manager, token) => ((ChocolateySourceHelper)manager.SourcesHelper).ListConfiguredSources(token);
+
     internal static Func<IPackageManager, string?> FindChocolateyRoot { get; set; } =
         manager =>
             Chocolatey.RootFolder(
@@ -107,7 +130,10 @@ internal sealed partial class ChocolateyPkgOperationHelper : BasePkgOperationHel
             package.OverridenOptions.RunAsAdministrator is not null
             || options.RunAsAdministrator
             || Settings.Get(Settings.K.ProhibitElevation)
-            || (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager)
+            // The route of the running operation, which differs from the setting when an operation
+            // the Devolutions Agent will not take runs here instead.
+            || (OperationRoute.ThroughAgent
+                ?? (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager))
         )
             return;
 

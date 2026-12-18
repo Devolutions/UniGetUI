@@ -101,18 +101,25 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
 
         private IReadOnlyDictionary<string, string> _pinnedInstalls = new Dictionary<string, string>();
 
-        internal static string GetPackageSpec(IPackage package)
+        internal static string GetPackageSpec(IPackage package) =>
+            NamesItsBucket(package)
+                ? RequireSafePackageSpec($"{package.Source.Name}/{package.Id}")
+                : RequireSafePackageSpec(package.Id);
+
+        /// <summary>
+        /// Whether the command names the package's bucket. A source that is a URL, a path, a
+        /// truncated name or a generated manifest is not, and Scoop installs the app from any
+        /// bucket that has it.
+        /// </summary>
+        internal static bool NamesItsBucket(IPackage package)
         {
             string sourceName = package.Source.Name;
-            if (
+            return !(
                 sourceName.Contains("...")
                 || sourceName.Contains(":\\")
                 || sourceName.StartsWith("http")
                 || sourceName == GeneratedManifestSource
-            )
-                return RequireSafePackageSpec(package.Id);
-
-            return RequireSafePackageSpec($"{sourceName}/{package.Id}");
+            );
         }
 
         internal static bool UpdatesPinnedInstalls(string scoopVersion)
@@ -155,6 +162,21 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             "removed",
             "removed,",
         ];
+
+        /// <summary>
+        /// <paramref name="callArguments"/>, run with the console's output encoding set to UTF-8
+        /// first, so that Windows PowerShell does not write redirected output in the OEM code page.
+        /// </summary>
+        internal static string WithUtf8Output(string callArguments)
+        {
+            const string command = "-Command ";
+            int at = callArguments.IndexOf(command, StringComparison.Ordinal);
+            return at < 0
+                ? callArguments
+                : callArguments.Insert(
+                    at + command.Length,
+                    "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}; ");
+        }
 
         internal const string UntruncatedTableOutput =
             " | Format-Table -AutoSize | Out-String -Width 4096";
@@ -513,6 +535,10 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
 
             return packages;
         }
+
+        /// <summary>The roots the Scoop this manager runs would use now.</summary>
+        internal ScoopRoots CurrentRoots() =>
+            ResolveRoots(_scoopScript, Environment.GetEnvironmentVariable, ReadFileIfExists, Environment.GetFolderPath);
 
         internal IReadOnlyList<Package> ParseInstalledPackages(IEnumerable<string> lines)
         {

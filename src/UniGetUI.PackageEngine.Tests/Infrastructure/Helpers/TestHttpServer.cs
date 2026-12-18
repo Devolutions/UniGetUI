@@ -39,8 +39,13 @@ internal sealed class TestHttpServer : IDisposable
                 _listener.Start();
                 break;
             }
-            catch (HttpListenerException) when (attempt < 5)
+            // Start also throws ArgumentException ("The handle is invalid") when binding its request
+            // queue to the thread pool fails, which happens now and then while many fixtures start
+            // and stop listeners at once. A listener that failed to start is not reused.
+            catch (Exception ex) when (ex is HttpListenerException or ArgumentException && attempt < 5)
             {
+                _listener.Close();
+                _listener = new HttpListener();
             }
         }
 

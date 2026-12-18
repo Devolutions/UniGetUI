@@ -4,7 +4,9 @@ using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
+using UniGetUI.PackageEngine.Structs;
 
 namespace UniGetUI.PackageEngine.Managers.PowerShell7Manager;
 
@@ -52,6 +54,12 @@ internal sealed partial class PowerShell7PkgOperationHelper : BasePkgOperationHe
 
         if (operation is not OperationType.Uninstall)
         {
+            // Without -Repository, Install-PSResource takes the module from any registered
+            // repository: a run held to the Agent's policy installs from the one it asked about.
+            if (OperationRoute.HeldToAgentPolicy && package.Source.Name.Length > 0)
+                parameters.AddRange(
+                    ["-Repository", Manager.Status.OperationCallArgs.Count is 0 ? QuoteForPowerShell(package.Source.Name) : package.Source.Name]);
+
             parameters.AddRange(["-TrustRepository", "-AcceptLicense"]);
 
             if (options.PreRelease)
@@ -72,6 +80,20 @@ internal sealed partial class PowerShell7PkgOperationHelper : BasePkgOperationHe
 
         return parameters;
     }
+
+    private static string QuoteForPowerShell(string value) => $"'{value.Replace("'", "''")}'";
+
+    // The scope the command passes, which can differ from the detected one the package carries.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation) =>
+        new() { Scope = TargetsAllUsers(package, options, operation) ? PackageScope.Machine : PackageScope.User };
+
+    // Every command passes a scope, which for installs and updates the options choose before the
+    // detected one.
+    public override string? OperatedScope(IPackage package, InstallOptions options, OperationType operation) =>
+        DescribeLocalCommand(package, options, operation)?.Scope;
 
     // Uninstall targets the scope the copy was detected in; otherwise the scope chosen in the
     // options dialog wins, falling back to the auto-detected install scope
@@ -101,6 +123,20 @@ internal sealed partial class PowerShell7PkgOperationHelper : BasePkgOperationHe
             ? argument.Split(':', 2)[1]
             : scopeIndex + 1 < customParameters.Count ? customParameters[scopeIndex + 1] : "";
         return value.Equals("AllUsers", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // -Scope:Value is one argument; -Scope Value two.
+    public override IReadOnlyList<string> WithoutScopeArguments(IReadOnlyList<string> customParameters)
+    {
+        var kept = new List<string>(customParameters.Count);
+        for (int i = 0; i < customParameters.Count; i++)
+        {
+            if (!IsScopeParameter(customParameters[i]))
+                kept.Add(customParameters[i]);
+            else if (!customParameters[i].Contains(':'))
+                i++;
+        }
+        return kept;
     }
 
     private static bool IsScopeParameter(string argument)

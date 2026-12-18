@@ -243,9 +243,13 @@ public sealed class ElevatedUpdatesSetting
         {
             // Not cancelled with the change: the rule is not to stay behind.
             ElevatedUpdatesChangeOutcome undo = await _policy.SetAllowedAsync(false, CancellationToken.None).ConfigureAwait(false);
-            if (undo.Status == ElevatedUpdatesChangeStatus.Applied)
+            // Taken back only when no rule with its id is left: one an administrator edited since
+            // it was added is theirs, and stays.
+            if (undo.Status == ElevatedUpdatesChangeStatus.Applied && undo.LeftRuleWithManagedId is false)
                 return new(ElevatedUpdatesChangeStatus.Failed, DescribeElevationProhibited());
-            why = undo.Message;
+            why = undo.Status == ElevatedUpdatesChangeStatus.Applied
+                ? CoreTools.Translate("The policy rule {0} was changed by someone else, so UniGetUI left it in the policy.", ElevatedUpdatesRule.RuleId)
+                : undo.Message;
         }
         catch (Exception ex)
         {

@@ -100,7 +100,7 @@
                             IsVisible="{Binding UpdatesBadgeVisible}"
                             HorizontalAlignment="Left"
                             VerticalAlignment="Top"
-                            Margin="26,5,-20,0">
+                            Margin="16,4,-8,0">
                         <TextBlock Text="{Binding UpdatesBadgeText}"
                                    FontSize="9"
                                    FontWeight="Bold"
@@ -190,7 +190,7 @@
                             IsVisible="{Binding GitRepositoriesBadgeVisible}"
                             HorizontalAlignment="Left"
                             VerticalAlignment="Top"
-                            Margin="26,5,-20,0">
+                            Margin="16,4,-8,0">
                         <TextBlock Text="{Binding GitRepositoriesBadgeText}"
                                    FontSize="9"
                                    FontWeight="Bold"
@@ -239,7 +239,7 @@
                             IsVisible="{Binding DriversBadgeVisible}"
                             HorizontalAlignment="Left"
                             VerticalAlignment="Top"
-                            Margin="26,5,-20,0">
+                            Margin="16,4,-8,0">
                         <TextBlock Text="{Binding DriversBadgeText}"
                                    FontSize="9"
                                    FontWeight="Bold"

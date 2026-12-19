@@ -10,13 +10,17 @@ public partial class NotificationsViewModel : ViewModelBase
     [ObservableProperty] private bool _isBackgroundModeEnabled;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPersistentUpdateNotificationsEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsOnlyNewUpdatesNotificationsEnabled))]
     private bool _isNotificationsEnabled;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsPersistentUpdateNotificationsEnabled))]
+    [NotifyPropertyChangedFor(nameof(IsOnlyNewUpdatesNotificationsEnabled))]
     private bool _isUpdatesNotificationsEnabled;
 
     public bool IsPersistentUpdateNotificationsEnabled => IsNotificationsEnabled && IsUpdatesNotificationsEnabled;
+
+    public bool IsOnlyNewUpdatesNotificationsEnabled => IsNotificationsEnabled && IsUpdatesNotificationsEnabled;
 
     /// <summary>True when closing the window quits UniGetUI, which turns notifications off.</summary>
     public bool IsSystemTrayWarningVisible => !IsBackgroundModeEnabled;

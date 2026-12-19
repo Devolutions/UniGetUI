@@ -354,6 +354,7 @@ internal sealed class SettingsPage : UserControl, ITuiPage
         Check("Enable UniGetUI notifications", Settings.K.DisableNotifications, inverted: true);
         Check("Show a summary notification when a batch of operations finishes", Settings.K.ShowOperationSummaryNotifications);
         Check("Show a notification when there are available updates", Settings.K.DisableUpdatesNotifications, inverted: true);
+        Check("Only notify about updates found since the last notification", Settings.K.NotifyOnlyAboutNewUpdates);
         Check("Show a silent notification when an operation is running", Settings.K.DisableProgressNotifications, inverted: true);
         Check("Show a notification when an operation fails", Settings.K.DisableErrorNotifications, inverted: true);
         Check("Show a notification when an operation finishes successfully", Settings.K.DisableSuccessNotifications, inverted: true);

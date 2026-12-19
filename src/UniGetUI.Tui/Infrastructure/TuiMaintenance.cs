@@ -347,6 +347,14 @@ internal static class TuiUpdatesPolicy
         if (Settings.AreUpdatesNotificationsDisabled()) return;
         var list = NotifiablePackages(packages);
         if (list.Count == 0) return;
+
+        var newUpdates = UpdateNotificationTracker.Instance.MarkAnnounced(list);
+        if (Settings.Get(Settings.K.NotifyOnlyAboutNewUpdates))
+        {
+            if (newUpdates.Count == 0) return;
+            list = newUpdates;
+        }
+
         TuiNotifications.Info(CoreTools.Translate("Updates available!"),
             list.Count == 1
                 ? CoreTools.Translate("{0} can be updated to version {1}", list[0].Name, list[0].NewVersionString)

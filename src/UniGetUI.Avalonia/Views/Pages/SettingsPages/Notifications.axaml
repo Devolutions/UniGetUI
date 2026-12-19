@@ -86,6 +86,13 @@
                                        CornerRadius="8"
                                        IsVisible="{Binding IsPersistentNotificationsSupported}"
                                        IsEnabled="{Binding IsPersistentUpdateNotificationsEnabled}"/>
+
+                <settings:CheckboxCard x:Name="OnlyNewUpdatesNotificationsCard"
+                                       SettingName="NotifyOnlyAboutNewUpdates"
+                                       Text="{t:Translate Only notify about updates found since the last notification}"
+                                       Margin="0,8,0,0"
+                                       CornerRadius="8"
+                                       IsEnabled="{Binding IsOnlyNewUpdatesNotificationsEnabled}"/>
             </StackPanel>
 
         </StackPanel>

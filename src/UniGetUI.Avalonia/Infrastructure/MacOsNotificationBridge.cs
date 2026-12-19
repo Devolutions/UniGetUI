@@ -8,6 +8,7 @@ using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.Interface.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageOperations;
 
 namespace UniGetUI.Avalonia.Infrastructure;
@@ -103,6 +104,18 @@ internal static partial class MacOsNotificationBridge
     public static void ShowUpdatesAvailableNotification(IReadOnlyList<IPackage> upgradable)
     {
         if (Settings.AreUpdatesNotificationsDisabled()) return;
+
+        var newUpdates = UpdateNotificationTracker.Instance.MarkAnnounced(upgradable);
+        if (Settings.Get(Settings.K.NotifyOnlyAboutNewUpdates))
+        {
+            if (newUpdates.Count == 0)
+            {
+                Logger.Debug("No update was found since the last updates notification, so none will be shown");
+                return;
+            }
+            upgradable = newUpdates;
+        }
+
         try
         {
             string title, message;

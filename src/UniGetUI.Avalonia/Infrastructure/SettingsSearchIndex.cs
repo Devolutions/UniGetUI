@@ -77,6 +77,7 @@ public static class SettingsSearchIndex
         new("Show a notification when an operation fails", ["error notification", "failure notification"], typeof(Notifications), "ErrorNotificationCard"),
         new("Show a notification when an operation finishes successfully", ["success notification"], typeof(Notifications), "SuccessNotificationCard"),
         new("Keep update notifications on screen until they are dismissed", ["persistent notification", "reminder", "dismiss"], typeof(Notifications), "PersistentUpdateNotificationsCard", WindowsOnly: true),
+        new("Only notify about updates found since the last notification", ["new updates", "repeated notification", "only new"], typeof(Notifications), "OnlyNewUpdatesNotificationsCard"),
         new("Notification preferences", ["notifications"], typeof(Notifications), null),
 
         // ── Updates ──────────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.Interface.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageOperations;
 
 namespace UniGetUI.Avalonia.Infrastructure;
@@ -142,10 +143,21 @@ internal static class WindowsAppNotificationBridge
         if (!OperatingSystem.IsWindows()) return;
         if (Settings.AreUpdatesNotificationsDisabled()) return;
 
-        bool sendNotification = upgradable.Any(p =>
+        var notifiable = upgradable.Where(p =>
             !Settings.GetDictionaryItem<string, bool>(
-                Settings.K.DisabledPackageManagerNotifications, p.Manager.Name));
-        if (!sendNotification) return;
+                Settings.K.DisabledPackageManagerNotifications, p.Manager.Name)).ToList();
+        if (notifiable.Count == 0) return;
+
+        var newUpdates = UpdateNotificationTracker.Instance.MarkAnnounced(notifiable);
+        if (Settings.Get(Settings.K.NotifyOnlyAboutNewUpdates))
+        {
+            if (newUpdates.Count == 0)
+            {
+                Logger.Debug("No update was found since the last updates notification, so none will be shown");
+                return;
+            }
+            upgradable = newUpdates;
+        }
 
         try
         {

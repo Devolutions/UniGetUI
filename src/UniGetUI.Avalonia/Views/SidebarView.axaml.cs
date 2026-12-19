@@ -817,7 +817,7 @@ public partial class SidebarView : BaseView<SidebarViewModel>, INavigationDropTa
             IsVisible = false,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(26, 5, -20, 0),
+            Margin = new Thickness(16, 4, -8, 0),
             Child = badgeText,
         };
         badge.Bind(Border.BackgroundProperty, this.GetResourceObservable("AccentFillColorDefaultBrush"));

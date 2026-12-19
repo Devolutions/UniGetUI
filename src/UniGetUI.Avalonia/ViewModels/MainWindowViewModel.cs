@@ -565,8 +565,11 @@ public partial class MainWindowViewModel : ViewModelBase
 
         if (UpgradablePackagesLoader.Instance is { } upgLoader)
         {
+            upgLoader.StartedLoading += (_, _) =>
+                Dispatcher.UIThread.Post(() => MainWindow.Instance?.UpdateSystemTrayStatus());
             upgLoader.FinishedLoading += (_, e) =>
             {
+                Dispatcher.UIThread.Post(() => MainWindow.Instance?.UpdateSystemTrayStatus());
                 // Extension update checks may fetch; a remote rescan only lists.
                 if (e.ListingOnly) return;
                 Dispatcher.UIThread.Post(() =>

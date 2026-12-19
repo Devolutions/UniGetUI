@@ -18,6 +18,7 @@ internal sealed class TrayService : IDisposable
 {
     private readonly TrayIcon _trayIcon;
     private readonly NativeMenuItem _restartComputerItem;
+    private readonly NativeMenuItem _checkForUpdatesItem;
     private string _lastIconUri = "";
 
     public TrayService(MainWindow owner)
@@ -32,10 +33,13 @@ internal sealed class TrayService : IDisposable
             _ = SystemRestartService.ConfirmAndRestartAsync(owner);
         });
 
+        _checkForUpdatesItem = new NativeMenuItem(CoreTools.Translate("Check for package updates"));
+        _checkForUpdatesItem.Click += (_, _) => Dispatcher.UIThread.Post(RequestUpdateCheck);
+
         _trayIcon = new TrayIcon
         {
             ToolTipText = "UniGetUI",
-            Menu = BuildMenu(owner, _restartComputerItem),
+            Menu = BuildMenu(owner, _restartComputerItem, _checkForUpdatesItem),
         };
 
         // macOS tints the menu bar from the wallpaper, not from the system appearance, so no theme
@@ -73,6 +77,8 @@ internal sealed class TrayService : IDisposable
                 o => o.Status is OperationStatus.Running or OperationStatus.InQueue);
 
             int updatesCount = UpgradablePackagesLoader.Instance?.Count() ?? 0;
+            bool checkingForUpdates = UpgradablePackagesLoader.Instance?.IsLoading == true;
+            _checkForUpdatesItem.IsEnabled = !checkingForUpdates;
 
             int rebootPendingCount = PendingRebootStore.PendingCount + RetryAfterRestartStore.Count;
             bool appRestartRequired = AvaloniaOperationRegistry.AppRestartRequired;
@@ -107,6 +113,11 @@ internal sealed class TrayService : IDisposable
                         "{0} packages are waiting for your computer to restart", rebootPendingCount),
                     _ => CoreTools.Translate("UniGetUI and your computer both need to be restarted"),
                 };
+            }
+            else if (checkingForUpdates)
+            {
+                status = "blue";
+                tooltip = CoreTools.Translate("We are checking for updates.");
             }
             else if (updatesCount > 0)
             {
@@ -180,7 +191,16 @@ internal sealed class TrayService : IDisposable
     private void OnPlatformColorValuesChanged(object? sender, PlatformColorValues e)
         => Dispatcher.UIThread.Post(UpdateStatus);
 
-    private static NativeMenu BuildMenu(MainWindow owner, NativeMenuItem restartComputerItem)
+    /// <summary>Starts a package update check from the tray without bringing the window forward.</summary>
+    internal static void RequestUpdateCheck()
+    {
+        if (UpgradablePackagesLoader.Instance is not { IsLoading: false } loader)
+            return;
+
+        _ = loader.ReloadPackages();
+    }
+
+    private static NativeMenu BuildMenu(MainWindow owner, NativeMenuItem restartComputerItem, NativeMenuItem checkForUpdatesItem)
     {
         var menu = new NativeMenu();
 
@@ -196,6 +216,7 @@ internal sealed class TrayService : IDisposable
         menu.Add(discover);
         menu.Add(updates);
         menu.Add(installed);
+        menu.Add(checkForUpdatesItem);
         menu.Add(restartComputerItem);
         menu.Add(new NativeMenuItemSeparator());
 

@@ -1,5 +1,6 @@
 using System.Text;
 using UniGetUI.Core.IconEngine;
+using UniGetUI.Core.Tools;
 using UniGetUI.Interface.Enums;
 using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Manager.Classes;
@@ -42,6 +43,15 @@ public sealed class RemotePackageManager : IPackageManager
     public IPackageDetailsHelper DetailsHelper { get; }
     public IPackageOperationHelper OperationHelper { get; }
     public IReadOnlyList<ManagerDependency> Dependencies { get; } = [];
+    public bool InstallerUrlFollowsPackageVersion => false;
+    public bool CommandLineIsShellInterpreted => false;
+    public bool IdentifiersAreQuotedOnCommandLine => true;
+    public bool CanUpdateToExactVersion => false;
+    public bool IsInitializing => false;
+    public bool ExpectsInstalledPackages => false;
+    public bool LastUpdatesListingFailed => false;
+    public bool LastInstalledListingFailed => false;
+    public long InstalledPackagesGeneration => 0;
 
     public bool IsSystemPackageManager => LinuxAgentless.SystemManagerIds.Contains(Id);
 
@@ -79,6 +89,7 @@ public sealed class RemotePackageManager : IPackageManager
             KnownSources = [source],
             DefaultSource = source,
         };
+        source.RefreshSourceNames();
     }
 
     private static string DisplayNameFor(string id) => id switch
@@ -103,9 +114,20 @@ public sealed class RemotePackageManager : IPackageManager
         _ => id,
     };
 
+    public int? CompareVersions(string versionA, string versionB)
+        => CoreTools.VersionStringToStruct(versionA).CompareTo(CoreTools.VersionStringToStruct(versionB));
+    public IPackage? ResolveSkippedMajorUpdate(IPackage update, InstallOptions? options = null) => update;
     public IReadOnlyList<IPackage> FindPackages(string query) => [];
+    public IReadOnlyList<IPackage> FindPackages(string query, out bool failed)
+    {
+        failed = false;
+        return [];
+    }
+    public ManagerHealthRecord GetHealthRecord() => new();
+    public IReadOnlyList<ManagerMaintenanceAction> GetMaintenanceActions() => [];
     public IReadOnlyList<IPackage> GetAvailableUpdates() => [];
     public IReadOnlyList<IPackage> GetInstalledPackages() => [];
+    public void InvalidateInstalledPackages() { }
     public void Initialize() { }
     public bool IsEnabled() => true;
     public bool IsReady() => true;
@@ -140,12 +162,33 @@ internal sealed class RemoteNoopOperationHelper : IPackageOperationHelper
 {
     public IReadOnlyList<string> GetParameters(IPackage package, InstallOptions options, OperationType operation)
         => [];
+    public IReadOnlyList<string> GetStandaloneParameters(IPackage package, InstallOptions options, OperationType operation)
+        => [];
     public OperationVeredict GetResult(
         IPackage package,
         OperationType operation,
         IReadOnlyList<string> processOutput,
-        int returnCode
+        int returnCode,
+        InstallOptions? options = null
     ) => returnCode == 0 ? OperationVeredict.Success : OperationVeredict.Failure;
 
     public void ApplyElevationRequirements(IPackage package, InstallOptions options, OperationType operation) { }
+    public void ApplyOperationOverrides(IPackage package, InstallOptions options, OperationType operation) { }
+    public string? GetFailureExplanation(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    ) => null;
+    public bool FailedOperationChangedPackage(
+        IPackage package,
+        OperationType operation,
+        IReadOnlyList<string> processOutput,
+        int returnCode,
+        InstallOptions? options = null
+    ) => false;
+    public string? GetReinstallRefusal(IPackage package, InstallOptions options) => null;
+    public bool UpdateWasRefusedByPublisher(IReadOnlyList<string> processOutput, int returnCode) => false;
+    public IReadOnlyList<PythonInterpreterChoice> ListPythonInterpreters() => [];
 }

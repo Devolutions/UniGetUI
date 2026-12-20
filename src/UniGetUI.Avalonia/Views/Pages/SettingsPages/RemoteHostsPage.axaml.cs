@@ -22,6 +22,9 @@ public sealed partial class RemoteHostsPage : UserControl, ISettingsPage
         DataContext = new RemoteHostsViewModel();
         InitializeComponent();
 
+        AttachedToVisualTree += (_, _) => VM.Attach();
+        DetachedFromVisualTree += (_, _) => VM.Detach();
+
         AddButton.Click += async (_, _) => await EditHostAsync(null);
         EditButton.Click += async (_, _) =>
         {

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using UniGetUI.Avalonia.ViewModels;
 using UniGetUI.PackageEngine.RemoteHosts;
@@ -7,7 +8,7 @@ namespace UniGetUI.Avalonia.ViewModels.Pages.SettingsPages;
 
 public partial class WslDistroItem : ObservableObject
 {
-    private bool _suppressEnabled;
+    private readonly bool _suppressEnabled;
 
     public string Name { get; }
     public string StatusText { get; }
@@ -43,27 +44,74 @@ public partial class RemoteHostsViewModel : ViewModelBase
     [ObservableProperty] private bool _isWslSectionVisible;
     [ObservableProperty] private bool _hasWslDistros;
 
+    private bool _subscribed;
+    private int _wslLoadGeneration;
+
     public RemoteHostsViewModel()
     {
-        Reload();
-        RemoteHostService.Instance.HostsChanged += (_, _) => Reload();
+        IsWslSectionVisible = OperatingSystem.IsWindows();
+        ReloadSshHosts();
+        _ = ReloadWslDistrosAsync();
+    }
+
+    public void Attach()
+    {
+        if (_subscribed)
+            return;
+        _subscribed = true;
+        RemoteHostService.Instance.HostsChanged += OnHostsChanged;
+        ReloadSshHosts();
+    }
+
+    public void Detach()
+    {
+        if (!_subscribed)
+            return;
+        _subscribed = false;
+        RemoteHostService.Instance.HostsChanged -= OnHostsChanged;
+    }
+
+    private void OnHostsChanged(object? sender, EventArgs e)
+    {
+        Dispatcher.UIThread.Post(ReloadSshHosts);
     }
 
     public void Reload()
     {
+        ReloadSshHosts();
+        _ = ReloadWslDistrosAsync();
+    }
+
+    private void ReloadSshHosts()
+    {
         Hosts.Clear();
         foreach (RemoteHost host in RemoteHostService.Instance.Hosts)
             Hosts.Add(host);
+    }
 
+    private async Task ReloadWslDistrosAsync()
+    {
         IsWslSectionVisible = OperatingSystem.IsWindows();
-        WslDistros.Clear();
-        if (IsWslSectionVisible)
+        if (!IsWslSectionVisible)
         {
-            HashSet<string> disabled = WslDistroCatalog.GetDisabledNames();
-            foreach (WslDistroInfo distro in WslDistroCatalog.ListInstalled())
-                WslDistros.Add(new WslDistroItem(distro, !disabled.Contains(distro.Name)));
+            WslDistros.Clear();
+            HasWslDistros = false;
+            return;
         }
 
-        HasWslDistros = WslDistros.Count > 0;
+        int generation = Interlocked.Increment(ref _wslLoadGeneration);
+        IReadOnlyList<WslDistroInfo> installed = await Task.Run(WslDistroCatalog.ListInstalled)
+            .ConfigureAwait(false);
+        HashSet<string> disabled = WslDistroCatalog.GetDisabledNames();
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            if (generation != Volatile.Read(ref _wslLoadGeneration))
+                return;
+            WslDistros.Clear();
+            foreach (WslDistroInfo distro in installed)
+                WslDistros.Add(new WslDistroItem(distro, !disabled.Contains(distro.Name)));
+            HasWslDistros = WslDistros.Count > 0;
+        });
     }
 }

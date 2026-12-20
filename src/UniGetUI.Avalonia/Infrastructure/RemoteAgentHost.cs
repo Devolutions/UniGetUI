@@ -79,23 +79,28 @@ internal static class RemoteAgentHost
     {
         List<IPackage> installed = [];
         List<IPackage> updates = [];
+        List<string> errors = [];
         foreach (IPackageManager manager in PEInterface.Managers)
         {
             if (!manager.IsReady())
                 continue;
             installed.AddRange(await Task.Run(manager.GetInstalledPackages).ConfigureAwait(false));
+            if (manager.LastInstalledListingFailed)
+                errors.Add($"{manager.DisplayName} could not list installed packages.");
             updates.AddRange(await Task.Run(manager.GetAvailableUpdates).ConfigureAwait(false));
+            if (manager.LastUpdatesListingFailed)
+                errors.Add($"{manager.DisplayName} could not check for updates.");
         }
 
         Dictionary<string, IPackage> updateMap = updates
-            .GroupBy(pkg => $"{pkg.Manager.Id}\\{pkg.Id}", StringComparer.OrdinalIgnoreCase)
+            .GroupBy(PackageIdentityKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
 
         List<RemoteInventoryPackageDto> packages = [];
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
         foreach (IPackage pkg in installed)
         {
-            string key = $"{pkg.Manager.Id}\\{pkg.Id}";
+            string key = PackageIdentityKey(pkg);
             seen.Add(key);
             if (updateMap.TryGetValue(key, out IPackage? update))
                 packages.Add(RemoteInventoryPackageFactory.ToDto(update));
@@ -105,7 +110,7 @@ internal static class RemoteAgentHost
 
         foreach (IPackage pkg in updates)
         {
-            string key = $"{pkg.Manager.Id}\\{pkg.Id}";
+            string key = PackageIdentityKey(pkg);
             if (seen.Add(key))
                 packages.Add(RemoteInventoryPackageFactory.ToDto(pkg));
         }
@@ -118,6 +123,7 @@ internal static class RemoteAgentHost
             HostDescription = Environment.MachineName,
             CanElevate = CoreTools.IsAdministrator(),
             Packages = packages,
+            Errors = errors,
         };
     }
 
@@ -156,9 +162,12 @@ internal static class RemoteAgentHost
             return new RemoteControlResponse { Ok = false, Message = "Missing --manager or --id." };
         }
 
-        IPackage? package = FindPackage(managerId, packageId);
+        options.TryGetValue("source", out string? source);
+        options.TryGetValue("scope", out string? scope);
+        options.TryGetValue("version", out string? version);
+        IPackage? package = FindPackage(role, managerId, packageId, source, scope, version, out string? findError);
         if (package is null)
-            return new RemoteControlResponse { Ok = false, Message = $"Package {packageId} was not found." };
+            return new RemoteControlResponse { Ok = false, Message = findError ?? $"Package {packageId} was not found." };
 
         InstallOptions opts = await InstallOptionsFactory.LoadApplicableAsync(package).ConfigureAwait(false);
         PackageOperation operation = role is OperationType.Update
@@ -177,29 +186,106 @@ internal static class RemoteAgentHost
     private static async Task<RemoteControlResponse> UpdateAllAsync()
     {
         RemoteControlResponse before = await InventoryAsync().ConfigureAwait(false);
+        List<string> failures = [.. before.Errors];
         foreach (RemoteInventoryPackageDto dto in before.Packages.Where(pkg => pkg.IsUpgradable))
         {
-            IPackage? package = FindPackage(dto.ManagerId, dto.Id);
+            IPackage? package = FindPackage(OperationType.Update, dto.ManagerId, dto.Id, dto.Source, dto.Scope, dto.Version, out string? findError);
             if (package is null)
+            {
+                failures.Add(findError ?? dto.Id);
                 continue;
+            }
             InstallOptions opts = await InstallOptionsFactory.LoadApplicableAsync(package).ConfigureAwait(false);
             var operation = new UpdatePackageOperation(package, opts, IgnoreParallelInstalls: true);
             await operation.MainThread().ConfigureAwait(false);
+            if (operation.Status != OperationStatus.Succeeded)
+                failures.Add(dto.Id);
         }
 
-        return await InventoryAsync().ConfigureAwait(false);
+        RemoteControlResponse after = await InventoryAsync().ConfigureAwait(false);
+        if (failures.Count > 0 || after.Errors.Count > 0)
+        {
+            after.Ok = false;
+            after.Message = failures.Count > 0
+                ? $"Failed to update: {string.Join(", ", failures)}."
+                : string.Join('\n', after.Errors);
+        }
+        return after;
     }
 
-    private static IPackage? FindPackage(string managerId, string packageId)
+    private static string PackageIdentityKey(IPackage pkg)
     {
+        string source = pkg.Manager.Capabilities.InstalledPackagesKeepTheirSource ? pkg.Source.Name : "";
+        return $"{pkg.Manager.Id}\0{source}\0{pkg.Id}\0{pkg.NormalizedReportedScope ?? ""}\0{pkg.VersionString}";
+    }
+
+    private static IPackage? FindPackage(
+        OperationType role,
+        string managerId,
+        string packageId,
+        string? source,
+        string? scope,
+        string? version,
+        out string? error
+    )
+    {
+        error = null;
         IPackageManager? manager = PEInterface.Managers.FirstOrDefault(
             item => item.Id.Equals(managerId, StringComparison.OrdinalIgnoreCase)
         );
         if (manager is null)
             return null;
 
-        return manager.GetAvailableUpdates().FirstOrDefault(pkg => pkg.Id.Equals(packageId, StringComparison.OrdinalIgnoreCase))
-            ?? manager.GetInstalledPackages().FirstOrDefault(pkg => pkg.Id.Equals(packageId, StringComparison.OrdinalIgnoreCase));
+        if (role is OperationType.Uninstall)
+        {
+            return MatchSinglePackage(
+                manager.GetInstalledPackages(),
+                packageId,
+                manager.Capabilities.InstalledPackagesKeepTheirSource ? source : null,
+                scope,
+                version,
+                out error
+            );
+        }
+
+        IPackage? matchedUpdate = MatchSinglePackage(manager.GetAvailableUpdates(), packageId, source, scope, version, out error);
+        if (matchedUpdate is not null || error is not null)
+            return matchedUpdate;
+
+        return MatchSinglePackage(
+            manager.GetInstalledPackages(),
+            packageId,
+            manager.Capabilities.InstalledPackagesKeepTheirSource ? source : null,
+            scope,
+            version,
+            out error
+        );
+    }
+
+    private static IPackage? MatchSinglePackage(
+        IReadOnlyList<IPackage> candidates,
+        string packageId,
+        string? source,
+        string? scope,
+        string? version,
+        out string? error
+    )
+    {
+        error = null;
+        string? normalizedScope = string.IsNullOrWhiteSpace(scope) ? null : IPackage.NormalizeReportedScope(scope);
+        List<IPackage> matches = candidates
+            .Where(pkg =>
+                pkg.Id.Equals(packageId, StringComparison.OrdinalIgnoreCase)
+                && (string.IsNullOrWhiteSpace(source) || pkg.Source.Name.Equals(source, StringComparison.OrdinalIgnoreCase))
+                && (normalizedScope is null || string.Equals(pkg.NormalizedReportedScope, normalizedScope, StringComparison.OrdinalIgnoreCase))
+                && (string.IsNullOrWhiteSpace(version) || pkg.VersionString.Equals(version, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        if (matches.Count == 1)
+            return matches[0];
+        if (matches.Count > 1)
+            error = $"Multiple installed copies matched {packageId}.";
+        return null;
     }
 
     private static void WriteResponse(RemoteControlResponse response)
@@ -223,11 +309,19 @@ internal static class RemoteAgentHost
         return -1;
     }
 
-    private static string GetVerb(IReadOnlyList<string> args)
+    internal static string GetVerb(IReadOnlyList<string> args)
     {
         bool seenRemote = false;
-        foreach (string arg in args)
+        for (int i = 0; i < args.Count; i++)
         {
+            string arg = args[i];
+            if (arg.StartsWith("--", StringComparison.Ordinal))
+            {
+                // Skip option values (e.g. "--protocol 1") so the option value is never mistaken for the verb.
+                if (i + 1 < args.Count && !args[i + 1].StartsWith('-'))
+                    i++;
+                continue;
+            }
             if (arg.StartsWith('-'))
                 continue;
             if (!seenRemote && arg.Equals("remote", StringComparison.OrdinalIgnoreCase))
@@ -241,15 +335,26 @@ internal static class RemoteAgentHost
         return "hello";
     }
 
-    private static Dictionary<string, string> ParseOptions(IReadOnlyList<string> args)
+    internal static Dictionary<string, string> ParseOptions(IReadOnlyList<string> args)
     {
         Dictionary<string, string> options = new(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < args.Count; i++)
         {
             if (!args[i].StartsWith("--", StringComparison.Ordinal) || i + 1 >= args.Count)
                 continue;
-            options[args[i][2..]] = args[i + 1];
+            string name = args[i][2..];
+            string value = args[i + 1];
             i++;
+
+            if (name.EndsWith("-b64", StringComparison.OrdinalIgnoreCase))
+            {
+                if (RemoteControlProtocol.TryDecodeBase64Url(value, out string decoded))
+                    options[name[..^4]] = decoded;
+            }
+            else
+            {
+                options[name] = value;
+            }
         }
         return options;
     }

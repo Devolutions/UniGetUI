@@ -134,6 +134,14 @@ public abstract partial class AbstractPackagesPage : UserControl,
         InitializeToolbarOverflow();
         ViewModel.FilteredPackages.SelectionStateChanged += (_, _) => ScheduleSelectionGatesRefresh();
         PackageList.SelectionChanged += (_, _) => ScheduleSelectionGatesRefresh();
+        ViewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(PackagesPageViewModel.IsMainActionEnabled)
+                or nameof(PackagesPageViewModel.IsRemoteHostSelected))
+            {
+                ScheduleSelectionGatesRefresh();
+            }
+        };
         ViewModel.FilteredPackagesRebuilding += SaveListSelection;
         ViewModel.FilteredPackagesRebuilt += RestoreListSelection;
         // Posted, so subclass predicates only run once their constructor has finished
@@ -486,8 +494,8 @@ public abstract partial class AbstractPackagesPage : UserControl,
     /// <summary>Gates the main button and its dropdown on at least one checked package.</summary>
     protected void EnableMainButtonWhenPackagesChecked()
     {
-        EnableWhen(MainToolbarButton, () => HasCheckedPackages);
-        EnableWhen(MainToolbarButtonDropdown, () => HasCheckedPackages);
+        EnableWhen(MainToolbarButton, () => ViewModel.IsMainActionEnabled && HasCheckedPackages);
+        EnableWhen(MainToolbarButtonDropdown, () => ViewModel.IsMainActionEnabled && HasCheckedPackages);
     }
 
     protected void RefreshSelectionGates()

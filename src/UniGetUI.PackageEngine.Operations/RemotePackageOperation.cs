@@ -14,12 +14,14 @@ public sealed class RemotePackageOperation : AbstractOperation
     public OperationType Role { get; }
 
     private readonly RemoteSshClient _client;
+    private readonly RemoteHostSession? _session;
 
     public RemotePackageOperation(
         IPackage package,
         RemoteHost host,
         OperationType role,
-        RemoteSshClient? client = null
+        RemoteSshClient? client = null,
+        RemoteHostSession? session = null
     )
         : base(queue_enabled: true)
     {
@@ -27,6 +29,7 @@ public sealed class RemotePackageOperation : AbstractOperation
         Host = host;
         Role = role;
         _client = client ?? RemoteSshClient.ForHost(host);
+        _session = session;
 
         string hostName = host.DisplayName;
         string verb = role switch
@@ -75,6 +78,13 @@ public sealed class RemotePackageOperation : AbstractOperation
             LineType.Information
         );
 
+        object lineLock = new();
+        void EmitProgress(string line)
+        {
+            lock (lineLock)
+                Line(line, LineType.Information);
+        }
+
         try
         {
             RemoteControlResponse response = Role switch
@@ -83,23 +93,41 @@ public sealed class RemotePackageOperation : AbstractOperation
                     Host,
                     Package.Manager.Id,
                     Package.Id,
-                    line => Line(line, LineType.Information),
-                    CancellationToken
+                    EmitProgress,
+                    CancellationToken,
+                    Package.Source.Name,
+                    Package.NormalizedReportedScope,
+                    Package.VersionString
                 ),
                 OperationType.Uninstall => await _client.UninstallAsync(
                     Host,
                     Package.Manager.Id,
                     Package.Id,
-                    line => Line(line, LineType.Information),
-                    CancellationToken
+                    EmitProgress,
+                    CancellationToken,
+                    Package.Source.Name,
+                    Package.NormalizedReportedScope,
+                    Package.VersionString
                 ),
                 _ => throw new InvalidOperationException($"Remote {Role} is not supported."),
             };
 
-            if (RemoteHostService.Instance.TryGetHost(Host.Id, out RemoteHost liveHost))
+            if (_session is not null)
+            {
+                if (RemoteHostService.Instance.IsCurrentSession(_session))
+                    _session.Apply(response);
+            }
+            else if (RemoteHostService.Instance.TryGetHost(Host.Id, out RemoteHost liveHost)
+                && liveHost.Destination == Host.Destination
+                && liveHost.Kind == Host.Kind)
+            {
                 RemoteHostService.Instance.GetSession(liveHost).Apply(response);
+            }
 
-            Package.SetTag(PackageTag.Default);
+            if (!response.Ok && !string.IsNullOrWhiteSpace(response.Message))
+                Line(response.Message, LineType.Error);
+
+            Package.SetTag(response.Ok ? PackageTag.Default : PackageTag.Failed);
             return response.Ok ? OperationVeredict.Success : OperationVeredict.Failure;
         }
         catch (OperationCanceledException)

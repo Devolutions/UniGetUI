@@ -7,7 +7,38 @@ public static class RemoteControlProtocol
 {
     public const int Version = 1;
     public const string LinuxInventoryMarker = "__UGUI_LINUX_V1__";
+    public const string LinuxInventoryEndMarker = "__UGUI_END__";
     public const string LinuxActionOkMarker = "__UGUI_LINUX_ACTION_OK__";
+
+    public static string EncodeBase64Url(string value)
+    {
+        return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+    }
+
+    public static bool TryDecodeBase64Url(string encoded, out string decoded)
+    {
+        decoded = "";
+        if (string.IsNullOrEmpty(encoded))
+            return true;
+
+        try
+        {
+            string padded = encoded.Replace('-', '+').Replace('_', '/');
+            int rem = padded.Length % 4;
+            if (rem == 2) padded += "==";
+            else if (rem == 3) padded += "=";
+            else if (rem == 1) return false;
+            decoded = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(padded));
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
 }
 
 public enum RemoteBackendKind
@@ -83,6 +114,9 @@ public sealed class RemoteInventoryPackageDto
 
     [JsonPropertyName("source")]
     public string Source { get; set; } = "";
+
+    [JsonPropertyName("scope")]
+    public string? Scope { get; set; }
 
     [JsonPropertyName("isUpgradable")]
     public bool IsUpgradable { get; set; }

@@ -155,7 +155,7 @@ namespace UniGetUI.PackageEngine.PackageClasses
             );
             NormalizedReportedScope = IPackage.NormalizeReportedScope(ReportedScope);
             _installedIdentityHash = ComputeInstalledIdentityHash(
-                Manager.Id,
+                $"{hostPrefix}{Manager.Id}",
                 Source.Name,
                 Id,
                 installed_version,

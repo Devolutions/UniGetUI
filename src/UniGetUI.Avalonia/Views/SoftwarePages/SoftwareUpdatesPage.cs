@@ -32,6 +32,10 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
     private MenuItem? _menuReleaseNotes;
     private IPackage? _releaseNotesPackage;
     private MenuItem? _menuManual;
+    private MenuItem? _menuUninstallThenUpdate;
+    private MenuItem? _menuIgnore;
+    private MenuItem? _menuSkipVersion;
+    private MenuItem? _menuPause;
 
     public SoftwareUpdatesPage() : base(new PackagesPageData
     {
@@ -39,6 +43,7 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         PageTitle = CoreTools.Translate("Software Updates"),
         IconName = "update",
         PageRole = OperationType.Update,
+        SupportsRemoteHosts = true,
         ShowsCustomOptions = true,
         Loader = UpgradablePackagesLoader.Instance ?? new UpgradablePackagesLoader([]),
         MegaQueryBlockEnabled = false,
@@ -56,10 +61,10 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         NoMatches_BackgroundText = CoreTools.Translate("No results were found matching the input criteria"),
     })
     {
-        ViewModel.PackagesLoaded += reason =>
+        ViewModel.LocalPackagesLoaded += listingOnly =>
         {
             // A remote rescan only lists; installing updates is left to the next ordinary check.
-            if (!ViewModel.LastLoadWasListingOnly) _ = WhenPackagesLoaded();
+            if (!listingOnly) _ = WhenPackagesLoaded();
         };
         if (UpgradablePackagesLoader.Instance is { } upgradableLoader)
         {
@@ -116,13 +121,16 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         ViewModel.AddToolbarSeparator();
         var ignoreButton = ViewModel.AddToolbarButton("pin", CoreTools.Translate("Ignore selected packages"), async () =>
         {
-            var packages = vm.FilteredPackages.GetCheckedPackages().ToList();
-            if (MainWindow.Instance is not { } window
+            var packages = vm.FilteredPackages.GetCheckedPackages()
+                .Where(pkg => pkg.RemoteHostId is null && !pkg.Source.IsVirtualManager)
+                .ToList();
+            if (packages.Count == 0
+                || MainWindow.Instance is not { } window
                 || !await IgnoreUpdatesConfirmationDialog.ConfirmAsync(window, packages)) return;
             foreach (var pkg in packages)
                 await UpgradablePackagesLoader.Instance.IgnoreUpdatesAsync(pkg);
         });
-        EnableWhen(ignoreButton, () => HasCheckedPackages);
+        EnableWhen(ignoreButton, () => !vm.IsRemoteHostSelected && HasCheckedPackages);
         ViewModel.AddToolbarButton("clipboard_list", CoreTools.Translate("Manage ignored updates"),
             () => vm.RequestManageIgnoredCommand.Execute(null));
         ViewModel.AddToolbarSeparator(subgroup: true);
@@ -187,12 +195,12 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         _menuDownloadInstaller.Click += (_, _) => _ = AvaloniaPackageOperationHelper.AskLocationAndDownloadAsync(
             SelectedItem, TEL_InstallReferral.ALREADY_INSTALLED);
 
-        var menuUninstallThenUpdate = new MenuItem
+        _menuUninstallThenUpdate = new MenuItem
         {
             Header = CoreTools.Translate("Uninstall package, then update it"),
             Icon = LoadMenuIcon("undelete"),
         };
-        menuUninstallThenUpdate.Click += (_, _) => _ = LaunchUninstallThenUpdate(SelectedItem);
+        _menuUninstallThenUpdate.Click += (_, _) => _ = LaunchUninstallThenUpdate(SelectedItem);
 
         var menuUninstall = new MenuItem
         {
@@ -201,32 +209,32 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         };
         menuUninstall.Click += (_, _) => _ = LaunchUninstallFromUpdates([SelectedItem!]);
 
-        var menuIgnore = new MenuItem
+        _menuIgnore = new MenuItem
         {
             Header = CoreTools.Translate("Ignore updates for this package"),
             Icon = LoadMenuIcon("pin"),
         };
-        menuIgnore.Click += (_, _) =>
+        _menuIgnore.Click += (_, _) =>
         {
             var pkg = SelectedItem;
-            if (pkg is null) return;
+            if (pkg is null || pkg.RemoteHostId is not null) return;
             _ = UpgradablePackagesLoader.Instance.IgnoreUpdatesAsync(pkg);
         };
 
-        var menuSkipVersion = new MenuItem
+        _menuSkipVersion = new MenuItem
         {
             Header = CoreTools.Translate("Skip this version"),
             Icon = LoadMenuIcon("skip"),
         };
-        menuSkipVersion.Click += (_, _) =>
+        _menuSkipVersion.Click += (_, _) =>
         {
             var pkg = SelectedItem;
-            if (pkg is null) return;
+            if (pkg is null || pkg.RemoteHostId is not null) return;
             _ = UpgradablePackagesLoader.Instance.IgnoreUpdatesAsync(pkg, pkg.NewVersionString);
         };
 
         // ── Pause updates submenu ──────────────────────────────────────────
-        var menuPause = new MenuItem
+        _menuPause = new MenuItem
         {
             Header = CoreTools.Translate("Pause updates for"),
             Icon = LoadMenuIcon("sandclock"),
@@ -248,10 +256,10 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
             item.Click += (_, _) =>
             {
                 var pkg = SelectedItem;
-                if (pkg is null) return;
+                if (pkg is null || pkg.RemoteHostId is not null) return;
                 _ = UpgradablePackagesLoader.Instance.IgnoreUpdatesAsync(pkg, "<" + t.GetDateFromNow());
             };
-            menuPause.Items.Add(item);
+            _menuPause.Items.Add(item);
         }
 
         var menuDetails = new MenuItem
@@ -280,12 +288,12 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         menu.Items.Add(_menuSkipHash);
         menu.Items.Add(_menuDownloadInstaller);
         menu.Items.Add(new Separator());
-        menu.Items.Add(menuUninstallThenUpdate);
+        menu.Items.Add(_menuUninstallThenUpdate);
         menu.Items.Add(menuUninstall);
         menu.Items.Add(new Separator());
-        menu.Items.Add(menuIgnore);
-        menu.Items.Add(menuSkipVersion);
-        menu.Items.Add(menuPause);
+        menu.Items.Add(_menuIgnore);
+        menu.Items.Add(_menuSkipVersion);
+        menu.Items.Add(_menuPause);
         menu.Items.Add(new Separator());
         menu.Items.Add(_menuReleaseNotes);
         menu.Items.Add(menuDetails);
@@ -304,12 +312,18 @@ public class SoftwareUpdatesPage : AbstractPackagesPage
         }
 
         var caps = package.Manager.Capabilities;
-        _menuAsAdmin.IsEnabled = caps.CanRunAsAdmin;
-        _menuInteractive.IsEnabled = caps.CanRunInteractively;
-        _menuSkipHash.IsEnabled = caps.CanSkipIntegrityChecks;
-        _menuDownloadInstaller.IsEnabled = caps.CanDownloadInstaller;
+        bool isLocal = package.RemoteHostId is null;
+        _menuManual.IsEnabled = isLocal;
+        _menuAsAdmin.IsEnabled = isLocal && caps.CanRunAsAdmin;
+        _menuInteractive.IsEnabled = isLocal && caps.CanRunInteractively;
+        _menuSkipHash.IsEnabled = isLocal && caps.CanSkipIntegrityChecks;
+        _menuDownloadInstaller.IsEnabled = isLocal && caps.CanDownloadInstaller;
         _menuOpenInstallLocation.IsEnabled =
-            package.Manager.DetailsHelper.GetInstallLocation(package) is not null;
+            isLocal && package.Manager.DetailsHelper.GetInstallLocation(package) is not null;
+        _menuUninstallThenUpdate?.IsEnabled = isLocal;
+        _menuIgnore?.IsEnabled = isLocal;
+        _menuSkipVersion?.IsEnabled = isLocal;
+        _menuPause?.IsEnabled = isLocal;
 
         _releaseNotesPackage = package;
         if (!caps.SupportsReleaseNotes)

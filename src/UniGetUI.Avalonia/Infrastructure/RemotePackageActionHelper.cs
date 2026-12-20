@@ -22,15 +22,23 @@ internal static class RemotePackageActionHelper
     {
         foreach (IPackage pkg in packages)
         {
-            if (pkg.RemoteHostId is Guid hostId
-                && RemoteHostService.Instance.TryGetHost(hostId, out RemoteHost host))
+            if (pkg.RemoteHostId is Guid hostId)
             {
+                RemoteHost? selected = RemoteHostService.Instance.SelectedHost;
+                if (selected is null || selected.Id != hostId)
+                    continue;
                 if (role is OperationType.Install)
                     continue;
                 if (!RemoteHostService.Instance.CanMutate(pkg))
                     continue;
 
-                var remoteOp = new RemotePackageOperation(pkg, host, role);
+                RemoteHostSession session = RemoteHostService.Instance.GetSession(selected);
+                bool belongsToCurrentSession = session.Installed.Any(item => ReferenceEquals(item, pkg))
+                    || session.Updates.Any(item => ReferenceEquals(item, pkg));
+                if (!belongsToCurrentSession)
+                    continue;
+
+                var remoteOp = new RemotePackageOperation(pkg, selected, role, session: session);
                 AttachTelemetry(remoteOp, pkg, role);
                 AvaloniaOperationRegistry.Add(remoteOp);
                 _ = remoteOp.MainThread();

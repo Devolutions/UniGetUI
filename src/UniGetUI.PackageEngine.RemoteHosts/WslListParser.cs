@@ -8,7 +8,7 @@ public sealed record WslDistroInfo(string Name, string State, int Version, bool 
 public static partial class WslListParser
 {
     [GeneratedRegex(
-        @"^\s*(?<default>\*)?\s*(?<name>\S+)\s+(?<state>\S+)\s+(?<version>\d+)\s*$",
+        @"^\s*(?<default>\*)?\s*(?<name>\S+)\s+(?<state>.+?)\s+(?<version>\d+)\s*$",
         RegexOptions.CultureInvariant
     )]
     private static partial Regex VerboseLineRegex();
@@ -60,7 +60,7 @@ public static partial class WslListParser
             int version = int.Parse(match.Groups["version"].Value, System.Globalization.CultureInfo.InvariantCulture);
             distros.Add(new WslDistroInfo(
                 name,
-                match.Groups["state"].Value,
+                match.Groups["state"].Value.Trim(),
                 version,
                 match.Groups["default"].Success
             ));
@@ -71,12 +71,11 @@ public static partial class WslListParser
 
     public static bool IsHelperDistro(string name)
     {
-        if (name.Equals("docker-desktop", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("docker-desktop-data", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return name.EndsWith("-data", StringComparison.OrdinalIgnoreCase);
+        return name.Equals("docker-desktop", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("docker-desktop-data", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("rancher-desktop", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("rancher-desktop-data", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("podman-data", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("podman-machine-", StringComparison.OrdinalIgnoreCase);
     }
 }

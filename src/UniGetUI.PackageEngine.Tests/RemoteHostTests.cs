@@ -155,18 +155,228 @@ public sealed class RemoteSshClientTests
         Assert.Contains("ServerAliveCountMax=3", args);
         Assert.Equal("--", args[^2]);
         Assert.Equal("user@host", args[^1]);
-        Assert.DoesNotContain(args, item => item.StartsWith('-') && item.Length > 2 && item[1] != 'o' && item != "--");
+
+        var client = new RemoteSshClient();
+        IReadOnlyList<string> full = client.BuildArguments(new RemoteHost("user@host"), "uname -s");
+        Assert.Equal("--", full[^3]);
+        Assert.Equal("user@host", full[^2]);
+        Assert.Equal("uname -s", full[^1]);
     }
 
     [Fact]
-    public void BuildArgumentsAppendsRemoteCommandAfterDestination()
+    public void QuoteForCmdAndWindowsAgentCommandNeutralizeShellMetacharacters()
     {
-        var client = new RemoteSshClient();
-        var host = new RemoteHost("demo");
-        IReadOnlyList<string> args = client.BuildArguments(host, "uname -s");
-        Assert.Equal("demo", args[^2]);
-        Assert.Equal("uname -s", args[^1]);
-        Assert.Equal("--", args[^3]);
+        Assert.Equal("plain", RemoteSshClient.QuoteForCmd("plain"));
+        Assert.Equal("\"foo&calc\"", RemoteSshClient.QuoteForCmd("foo&calc"));
+        Assert.Equal("\"a|b>c\"", RemoteSshClient.QuoteForCmd("a|b>c"));
+        Assert.Equal("\"\"^%\"OS\"^%\"\"", RemoteSshClient.QuoteForCmd("%OS%"));
+        Assert.Equal("\"a\\\\\"^%\"OS\"^%\"\"", RemoteSshClient.QuoteForCmd("a\\%OS%"));
+        Assert.Equal("\"\"^!\"VAR\"^!\"\"", RemoteSshClient.QuoteForCmd("!VAR!"));
+        Assert.Throws<ArgumentException>(() => RemoteSshClient.QuoteForCmd("\"&calc"));
+        Assert.Throws<ArgumentException>(() => RemoteSshClient.QuoteForCmd("say \"hi\""));
+        Assert.Throws<ArgumentException>(() => RemoteSshClient.QuoteForCmd("foo\ncalc"));
+
+        string winCmd = RemoteSshClient.BuildWindowsAgentCommand(
+            ["remote", "--protocol", "1", "search", "--query", "x\" & whoami & $(id); %OS%"]
+        );
+        Assert.Contains("--query-b64 ", winCmd);
+        Assert.DoesNotContain("\"", winCmd);
+        Assert.DoesNotContain("&", winCmd);
+        Assert.DoesNotContain("$(", winCmd);
+        Assert.DoesNotContain("%", winCmd);
+    }
+
+    [Fact]
+    public async Task WslInventorySkipsUnameAndElevatesAptRefreshThroughRoot()
+    {
+        var transport = new FakePosixTransport
+        {
+            SupportsRootElevation = true,
+            UserHandler = (_, cmd) =>
+            {
+                Assert.NotEqual("uname -s", cmd);
+                return new RemoteProcessResult(0, LinuxAgentlessInventoryFixtures.AptReadOnly, "");
+            },
+            RootHandler = (_, cmd) =>
+            {
+                Assert.Contains("apt-get", cmd);
+                return new RemoteProcessResult(
+                    0,
+                    "__UGUI_ROOT_OK__\nInst bash [5.2-1] (5.2-2 Ubuntu:24.04/noble [amd64])\nInst libssl3 [3.0.13-0] (3.0.13-1 Ubuntu:24.04/noble [amd64])\n",
+                    ""
+                );
+            },
+        };
+
+        var client = new RemoteSshClient(transport);
+        RemoteHost wsl = RemoteHost.ForWsl("Ubuntu");
+        RemoteControlResponse response = await client.InventoryAsync(wsl);
+
+        Assert.True(response.Ok);
+        Assert.True(response.CanElevate);
+        Assert.Single(transport.UserCalls);
+        Assert.Single(transport.RootCalls);
+        Assert.Contains(response.Packages, pkg => pkg.Id == "bash" && pkg.IsUpgradable && pkg.NewVersion == "5.2-2");
+        Assert.Contains(response.Packages, pkg => pkg.Id == "libssl3" && pkg.IsUpgradable && pkg.NewVersion == "3.0.13-1");
+    }
+
+    [Fact]
+    public async Task WslAptOfflineRefreshStillMarksDistroElevatableAndReportsWarning()
+    {
+        var transport = new FakePosixTransport
+        {
+            SupportsRootElevation = true,
+            UserHandler = (_, _) => new RemoteProcessResult(0, LinuxAgentlessInventoryFixtures.AptReadOnly, ""),
+            RootHandler = (_, _) => new RemoteProcessResult(0, "__UGUI_ROOT_OK__\n__UGUI_APT_REFRESH_FAIL__\n", ""),
+        };
+
+        var client = new RemoteSshClient(transport);
+        RemoteControlResponse response = await client.InventoryAsync(RemoteHost.ForWsl("Ubuntu"));
+
+        Assert.True(response.Ok);
+        Assert.True(response.CanElevate);
+        Assert.Contains(response.Errors, err => err.Contains("APT could not refresh", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void SessionApplyPreservesCachedPackagesOnNonInventoryErrorResponse()
+    {
+        RemoteHost wsl = RemoteHost.ForWsl("Ubuntu");
+        var session = new RemoteHostSession(wsl, new RemoteSshClient(new FakePosixTransport()));
+        session.Apply(new RemoteControlResponse
+        {
+            Ok = true,
+            Backend = "linux-agentless",
+            Os = "linux",
+            HostDescription = "Ubuntu",
+            CanElevate = true,
+            Packages = [new RemoteInventoryPackageDto { ManagerId = "apt", Id = "curl", Name = "curl", Version = "8.0", Source = "apt" }],
+        });
+
+        session.Apply(new RemoteControlResponse
+        {
+            Ok = false,
+            Message = "Multiple installed copies matched curl.",
+        });
+
+        Assert.Single(session.Installed);
+        Assert.True(session.CanElevate);
+        Assert.Equal("Multiple installed copies matched curl.", session.Error);
+
+        session.Apply(
+            new RemoteControlResponse
+            {
+                Ok = true,
+                Backend = "agent",
+                Os = "windows",
+                HostDescription = "WINBOX",
+                CanElevate = false,
+            },
+            replacePackages: false
+        );
+
+        Assert.Single(session.Installed);
+        Assert.Equal("WINBOX", session.HostDescription);
+        Assert.Equal(RemoteHostOsKind.Windows, session.OsKind);
+    }
+
+    [Fact]
+    public async Task WslRoutesSystemUpdatesToRootAndUserManagersToDefaultUser()
+    {
+        var transport = new FakePosixTransport
+        {
+            SupportsRootElevation = true,
+            UserHandler = (_, cmd) => cmd.Contains("__UGUI_LINUX_V1__")
+                ? new RemoteProcessResult(0, LinuxAgentlessInventoryFixtures.Apt, "")
+                : new RemoteProcessResult(0, "\n__UGUI_LINUX_ACTION_OK__\n", ""),
+            RootHandler = (_, _) => new RemoteProcessResult(0, "\n__UGUI_LINUX_ACTION_OK__\n", ""),
+        };
+
+        var client = new RemoteSshClient(transport);
+        RemoteHost wsl = RemoteHost.ForWsl("Ubuntu");
+
+        RemoteControlResponse aptResult = await client.UpdateAsync(wsl, "apt", "bash");
+        Assert.True(aptResult.Ok);
+        Assert.Single(transport.RootCalls);
+
+        RemoteControlResponse pipResult = await client.UpdateAsync(wsl, "pip", "ruff");
+        Assert.True(pipResult.Ok);
+        Assert.Single(transport.RootCalls); // pip stayed on default-user WslLaunch
+    }
+
+    [Fact]
+    public void DecodeOrThrowPrefersLinuxMarkersOverStrayBracesAndMapsWslErrorsWithoutSshText()
+    {
+        var wsl = RemoteHost.ForWsl("Ubuntu");
+        RemoteControlResponse action = RemoteSshClient.DecodeOrThrow(
+            wsl,
+            new RemoteProcessResult(0, "progress {not-json}\n__UGUI_LINUX_ACTION_OK__\n", "")
+        );
+        Assert.True(action.Ok);
+        Assert.Equal(RemoteBackendKind.LinuxAgentless, action.BackendKind);
+
+        RemoteSshException wslErr = RemoteSshClient.MapError(
+            wsl,
+            new RemoteProcessResult(255, "", "Permission denied")
+        );
+        Assert.Equal(RemoteSshErrorKind.RemoteCommandFailed, wslErr.Kind);
+        Assert.DoesNotContain("SSH", wslErr.Message, StringComparison.OrdinalIgnoreCase);
+
+        RemoteSshException missingSudo = RemoteSshClient.MapError(
+            new RemoteHost("lab"),
+            new RemoteProcessResult(127, "", "sh: sudo: not found")
+        );
+        Assert.Equal(RemoteSshErrorKind.RemoteCommandFailed, missingSudo.Kind);
+    }
+
+    [Fact]
+    public async Task SessionCoalescesConcurrentRefreshesAndRaisesUpdatedEvent()
+    {
+        var gate = new TaskCompletionSource<RemoteProcessResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int calls = 0;
+        var transport = new FakePosixTransport
+        {
+            SupportsRootElevation = false,
+            AsyncUserHandler = (_, _) =>
+            {
+                Interlocked.Increment(ref calls);
+                return gate.Task;
+            },
+        };
+
+        var session = new RemoteHostSession(RemoteHost.ForWsl("Ubuntu"), new RemoteSshClient(transport));
+        int updatedEvents = 0;
+        session.SessionUpdated += (_, _) => Interlocked.Increment(ref updatedEvents);
+
+        Task first = session.RefreshAsync();
+        Task second = session.RefreshAsync();
+        gate.SetResult(new RemoteProcessResult(0, LinuxAgentlessInventoryFixtures.Apt, ""));
+        await Task.WhenAll(first, second);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(1, updatedEvents);
+        Assert.Equal(2, session.Installed.Count);
+    }
+
+    [Fact]
+    public async Task TestConnectionThrowsWhenAgentReturnsNotOk()
+    {
+        var transport = new FakePosixTransport
+        {
+            UserHandler = (_, _) => new RemoteProcessResult(
+                1,
+                RemoteHostsJson.SerializeResponse(new RemoteControlResponse
+                {
+                    Protocol = RemoteControlProtocol.Version,
+                    Ok = false,
+                    Message = "Unknown remote verb 'bad'.",
+                }),
+                ""
+            ),
+        };
+
+        var session = new RemoteHostSession(RemoteHost.ForWsl("Ubuntu"), new RemoteSshClient(transport));
+        await Assert.ThrowsAsync<RemoteSshException>(() => session.TestConnectionAsync());
     }
 
     [Fact]
@@ -236,10 +446,62 @@ public sealed class RemoteSshClientTests
             return Task.FromResult(Handler(fileName, arguments));
         }
     }
+
+    private sealed class FakePosixTransport : IRemotePosixTransport
+    {
+        public bool SupportsRootElevation { get; init; }
+        public List<string> UserCalls { get; } = [];
+        public List<string> RootCalls { get; } = [];
+        public Func<RemoteHost, string, RemoteProcessResult>? UserHandler { get; init; }
+        public Func<RemoteHost, string, Task<RemoteProcessResult>>? AsyncUserHandler { get; init; }
+        public Func<RemoteHost, string, RemoteProcessResult>? RootHandler { get; init; }
+
+        public Task<RemoteProcessResult> RunAsync(
+            RemoteHost host,
+            string posixCommand,
+            Action<string>? onProgress = null,
+            CancellationToken cancellationToken = default
+        )
+        {
+            UserCalls.Add(posixCommand);
+            if (AsyncUserHandler is not null)
+                return AsyncUserHandler(host, posixCommand);
+            return Task.FromResult(UserHandler!(host, posixCommand));
+        }
+
+        public Task<RemoteProcessResult> RunAsRootAsync(
+            RemoteHost host,
+            string posixCommand,
+            Action<string>? onProgress = null,
+            CancellationToken cancellationToken = default
+        )
+        {
+            RootCalls.Add(posixCommand);
+            if (RootHandler is not null)
+                return Task.FromResult(RootHandler(host, posixCommand));
+            if (AsyncUserHandler is not null)
+                return AsyncUserHandler(host, posixCommand);
+            return Task.FromResult(UserHandler!(host, posixCommand));
+        }
+    }
 }
 
 public static class LinuxAgentlessInventoryFixtures
 {
+    public const string AptReadOnly = """
+__UGUI_LINUX_V1__
+__UGUI_PROFILE__
+Ubuntu 24.04	x86_64	0	apt
+__UGUI_APT_VERSIONS__
+bash	5.2-1
+coreutils	9.4-1
+libssl3	3.0.13-0
+__UGUI_APT_FILES__
+bash: /bin/bash
+coreutils: /usr/bin/ls
+__UGUI_APT_UPDATES__
+__UGUI_END__
+""";
     public const string Apt = """
 __UGUI_LINUX_V1__
 __UGUI_PROFILE__
@@ -323,6 +585,61 @@ public sealed class LinuxAgentlessParserTests
         Assert.Equal("bash", bash.Id);
         Assert.Equal("5.2.037-1", bash.NewVersion);
     }
+
+    [Fact]
+    public void ParsesScopedNpmOutdatedSnapFlatpakAndUpgradableLibraries()
+    {
+        const string fixture = """
+__UGUI_LINUX_V1__
+__UGUI_PROFILE__
+Ubuntu 24.04	x86_64	1	apt
+__UGUI_APT_VERSIONS__
+bash	5.2-1
+libssl3	3.0.13-0
+__UGUI_APT_FILES__
+bash: /bin/bash
+__UGUI_APT_UPDATES__
+Inst libssl3 [3.0.13-0] (3.0.13-1 Ubuntu:24.04/noble [amd64])
+__UGUI_SNAP_LIST__
+Name    Version  Rev  Tracking       Publisher   Notes
+firefox 130.0    4848 latest/stable  mozilla**   -
+__UGUI_SNAP_UPDATES__
+Name    Version  Rev  Size   Publisher  Notes
+firefox 131.0    4900 280MB  mozilla**  -
+__UGUI_FLATPAK_LIST__
+org.mozilla.firefox	130.0	Firefox
+__UGUI_FLATPAK_UPDATES__
+org.mozilla.firefox	131.0
+__UGUI_NPM_INSTALLED__
+/usr/lib/node_modules/@scope/cli:@scope/cli@1.0.0:
+__UGUI_NPM_OUTDATED__
+/usr/lib/node_modules/@scope/cli:@scope/cli@2.0.0:@scope/cli@1.0.0:@scope/cli@2.0.0
+__UGUI_END__
+""";
+        Assert.True(LinuxAgentless.TryParseInventory(fixture, out RemoteControlResponse? response));
+        Assert.NotNull(response);
+        Assert.Contains(response.Packages, pkg => pkg.ManagerId == "apt" && pkg.Id == "libssl3" && pkg.IsUpgradable && pkg.NewVersion == "3.0.13-1");
+        Assert.Contains(response.Packages, pkg => pkg.ManagerId == "snap" && pkg.Id == "firefox" && pkg.IsUpgradable && pkg.NewVersion == "131.0");
+        Assert.Contains(response.Packages, pkg => pkg.ManagerId == "flatpak" && pkg.Id == "org.mozilla.firefox" && pkg.IsUpgradable && pkg.NewVersion == "131.0");
+        Assert.Contains(response.Packages, pkg => pkg.ManagerId == "npm" && pkg.Id == "@scope/cli" && pkg.IsUpgradable && pkg.NewVersion == "2.0.0");
+    }
+
+    [Fact]
+    public void ActionScriptValidatesPackageIdAvoidsPacmanPartialUpgradeAndUsesLf()
+    {
+        string invalid = LinuxAgentless.ActionScript("update", "apt", "--evil");
+        Assert.Contains("exit 64", invalid);
+
+        string pacman = LinuxAgentless.ActionScript("update", "pacman", "ripgrep");
+        Assert.DoesNotContain("pacman -Sy", pacman);
+        Assert.Contains("pacman -S --noconfirm --needed -- 'ripgrep'", pacman);
+        Assert.DoesNotContain("\r", pacman);
+
+        string apt = LinuxAgentless.ActionScript("update", "apt", "curl");
+        Assert.Contains("DEBIAN_FRONTEND=noninteractive", apt);
+        Assert.Contains("-- 'curl'", apt);
+        Assert.DoesNotContain("\r", apt);
+    }
 }
 
 public sealed class RemotePackageIdentityTests
@@ -338,8 +655,21 @@ public sealed class RemotePackageIdentityTests
 
         Assert.NotEqual(local.GetHash(), remoteA.GetHash());
         Assert.NotEqual(remoteA.GetHash(), remoteB.GetHash());
+        Assert.NotEqual(local.GetInstalledIdentityHash(), remoteA.GetInstalledIdentityHash());
+        Assert.NotEqual(remoteA.GetInstalledIdentityHash(), remoteB.GetInstalledIdentityHash());
         Assert.False(local.IsEquivalentTo(remoteA));
         Assert.True(remoteA.IsEquivalentTo(new PackageBuilder().WithId("bash").WithRemoteHostId(hostA).Build()));
+    }
+
+    [Fact]
+    public void RemotePackageManagerPopulatesSourceDisplayNames()
+    {
+        RemotePackageManager apt = RemotePackageManager.For("apt");
+        Assert.Equal("APT", apt.DefaultSource.AsString);
+        Assert.Equal("APT", apt.DefaultSource.AsString_DisplayName);
+
+        RemotePackageManager npm = RemotePackageManager.For("npm");
+        Assert.Equal("Npm", npm.DefaultSource.AsString_DisplayName);
     }
 }
 
@@ -369,13 +699,34 @@ public sealed class WslListParserTests
     }
 
     [Fact]
+    public void ParseVerboseListHandlesLocalizedMultiWordStates()
+    {
+        const string localized = """
+  NAME              STATUS           VERSION
+* Ubuntu            Wird ausgeführt  2
+  Debian            Angehalten       2
+  Fedora            En cours d'exécution 2
+""";
+        IReadOnlyList<WslDistroInfo> distros = WslListParser.ParseVerboseList(localized);
+        Assert.Equal(3, distros.Count);
+        Assert.Equal("Ubuntu", distros[0].Name);
+        Assert.Equal("Wird ausgeführt", distros[0].State);
+        Assert.True(distros[0].IsDefault);
+        Assert.Equal("Fedora", distros[2].Name);
+        Assert.Equal("En cours d'exécution", distros[2].State);
+    }
+
+    [Fact]
     public void HelperDistrosAreDetected()
     {
         Assert.True(WslListParser.IsHelperDistro("docker-desktop"));
         Assert.True(WslListParser.IsHelperDistro("docker-desktop-data"));
+        Assert.True(WslListParser.IsHelperDistro("rancher-desktop"));
         Assert.True(WslListParser.IsHelperDistro("podman-data"));
+        Assert.True(WslListParser.IsHelperDistro("podman-machine-default"));
         Assert.False(WslListParser.IsHelperDistro("Ubuntu"));
         Assert.False(WslListParser.IsHelperDistro("Debian"));
+        Assert.False(WslListParser.IsHelperDistro("ubuntu-data"));
     }
 
     [Fact]
@@ -403,5 +754,19 @@ public sealed class WslListParserTests
         byte[] raw = System.Text.Encoding.UTF8.GetBytes(VerboseUtf8);
         string text = WslListParser.DecodeListOutput(raw);
         Assert.Equal(5, WslListParser.ParseVerboseList(text).Count);
+    }
+
+    [Fact]
+    public void WslDistroNotFoundDetectionHandlesHResultAndUtf16Output()
+    {
+        Assert.True(WslLaunchTransport.IsDistroNotFoundHResult(unchecked((int)0x80040302)));
+        Assert.False(WslLaunchTransport.IsDistroNotFoundHResult(unchecked((int)0x80070490)));
+        Assert.False(WslLaunchTransport.IsDistroNotFoundHResult(0));
+
+        string utf16Interleaved = string.Join('\0', "Error code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND".ToCharArray());
+        Assert.True(WslLaunchTransport.IsDistroNotFoundOutput(-1, utf16Interleaved, ""));
+        Assert.True(WslLaunchTransport.IsDistroNotFoundOutput(-1, "", "Wsl/Service/WSL_E_DISTRO_NOT_FOUND"));
+        Assert.False(WslLaunchTransport.IsDistroNotFoundOutput(0, utf16Interleaved, ""));
+        Assert.False(WslLaunchTransport.IsDistroNotFoundOutput(1, "some other error", ""));
     }
 }

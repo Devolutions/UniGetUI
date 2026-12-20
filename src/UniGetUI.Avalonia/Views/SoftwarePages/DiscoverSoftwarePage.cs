@@ -39,6 +39,7 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
         PageTitle = CoreTools.Translate("Discover Packages"),
         IconName = "DiscoverPackage",
         PageRole = OperationType.Install,
+        SupportsRemoteHosts = true,
         ShowsPrices = true,
         Loader = DiscoverablePackagesLoader.Instance ?? new DiscoverablePackagesLoader([]),
         MegaQueryBlockEnabled = true,
@@ -69,7 +70,7 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
         ToolTip.SetShowOnDisabled(button, true);
         void UpdateState()
         {
-            button.IsEnabled = document.CanEdit && document.Catalogs.Count > 0
+            button.IsEnabled = !vm.IsRemoteHostSelected && document.CanEdit && document.Catalogs.Count > 0
                 && vm.FilteredPackages.GetCheckedPackages().Count > 0;
             ToolTip.SetTip(button, !document.IsLoaded && document.Message.Length > 0
                 ? document.Message
@@ -80,6 +81,11 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
         document.PropertyChanged += (_, _) => UpdateState();
         document.Catalogs.CollectionChanged += (_, _) => UpdateState();
         vm.PackageCountUpdated += UpdateState;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PackagesPageViewModel.IsRemoteHostSelected))
+                UpdateState();
+        };
         UpdateState();
     }
 
@@ -230,7 +236,7 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
             () => _ = ShowDetailsForPackage(SelectedItem), showLabel: false), () => HasSelectedItem);
         ViewModel.AddToolbarSeparator(subgroup: true);
         EnableWhen(ViewModel.AddToolbarButton("add_to", CoreTools.Translate("Add selection to bundle"),
-            () => _ = ExportSelectionToBundleAsync(vm)), () => HasCheckedPackages);
+            () => _ = ExportSelectionToBundleAsync(vm)), () => !vm.IsRemoteHostSelected && HasCheckedPackages);
     }
 
     // ─── Context menu ─────────────────────────────────────────────────────────
@@ -355,7 +361,11 @@ public class DiscoverSoftwarePage : AbstractPackagesPage
 
     private static async Task ExportSelectionToBundleAsync(PackagesPageViewModel vm)
     {
-        var packages = vm.FilteredPackages.GetCheckedPackages();
+        var packages = vm.FilteredPackages.GetCheckedPackages()
+            .Where(pkg => pkg.RemoteHostId is null && !pkg.Source.IsVirtualManager)
+            .ToList();
+        if (packages.Count == 0)
+            return;
         GetMainWindow()?.Navigate(PageType.Bundles);
         if (PackageBundlesLoader.Instance is not null)
             await PackageBundlesLoader.Instance.AddPackagesAsync(packages);

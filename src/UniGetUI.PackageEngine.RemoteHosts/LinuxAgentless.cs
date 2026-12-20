@@ -8,15 +8,40 @@ public static class LinuxAgentless
     ];
 
     public static readonly HashSet<string> SystemManagerIds =
-        new(StringComparer.OrdinalIgnoreCase) { "apt", "dnf", "pacman", "snap", "flatpak" };
+        new(StringComparer.OrdinalIgnoreCase) { "apt", "dnf", "pacman", "snap" };
 
-    public const string InventoryScript = """
-export PATH="$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:$PATH"
+    private const string PosixPreamble = """
+_ugui_clean_path() {
+  if [ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]; then
+    _out=''
+    _old_ifs=$IFS
+    IFS=:
+    for _dir in $PATH; do
+      case "$_dir" in
+        /mnt/[a-zA-Z]|/mnt/[a-zA-Z]/*) ;;
+        '') ;;
+        *) _out="${_out:+$_out:}$_dir" ;;
+      esac
+    done
+    IFS=$_old_ifs
+    PATH="$_out"
+  fi
+  export PATH="$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin${PATH:+:$PATH}"
+}
+_ugui_clean_path
+run_root() {
+  if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi
+}
+""";
+
+    public const string InventoryScript = PosixPreamble + """
+
 printf '__UGUI_LINUX_V1__\n__UGUI_PROFILE__\n'
 pretty=Linux
 if [ -r /etc/os-release ]; then . /etc/os-release; pretty=${PRETTY_NAME:-${NAME:-Linux}}; fi
 pretty=$(printf '%s' "$pretty" | tr '\t\r\n' '   ')
-can_sudo=0; sudo -n true >/dev/null 2>&1 && can_sudo=1
+can_sudo=0
+if [ "$(id -u)" -eq 0 ] || sudo -n true >/dev/null 2>&1; then can_sudo=1; fi
 system_manager=''
 case " ${ID:-} ${ID_LIKE:-} " in
   *" debian "*|*" ubuntu "*) command -v apt-get >/dev/null 2>&1 && command -v dpkg-query >/dev/null 2>&1 && system_manager=apt ;;
@@ -31,12 +56,14 @@ if [ -z "$system_manager" ]; then
 fi
 printf '%s\t%s\t%s\t%s\n' "$pretty" "$(uname -m)" "$can_sudo" "$system_manager"
 if [ "$system_manager" = dnf ]; then
+  printf '__UGUI_RPM_PACKAGES__\n'
+  rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null || true
   printf '__UGUI_RPM_FILES__\n'
   rpm -qa --qf '[%{=NAME}\t%{=EPOCHNUM}:%{=VERSION}-%{=RELEASE}.%{=ARCH}\t%{FILEMODES:perms}\t%{FILENAMES}\n]' 2>/dev/null |
     awk -F '\t' '$3 ~ /x/ && $4 ~ /^\/(bin|sbin|usr\/bin|usr\/sbin|usr\/local\/bin|usr\/local\/sbin)\/[^\/]+$/'
   printf '__UGUI_SYSTEM_UPDATES__\n'
   if dnf -q makecache >/dev/null 2>&1; then
-    dnf -q repoquery --upgrades --qf '%{name}\t%{epoch}:%{version}-%{release}.%{arch}' 2>/dev/null || true
+    dnf -q repoquery --upgrades --qf '%{name}\t%{epoch}:%{version}-%{release}.%{arch}\n' 2>/dev/null || true
   else
     printf '__UGUI_ERRORS__\nDNF could not refresh repository metadata.\n'
   fi
@@ -50,7 +77,9 @@ if [ "$system_manager" = apt ]; then
     while IFS= read -r line; do path=${line#*: }; [ -f "$path" ] && [ -x "$path" ] && printf '%s\n' "$line"; done || true
   printf '__UGUI_APT_UPDATES__\n'
   refreshed=1
-  [ "$can_sudo" = 0 ] || sudo -n apt-get update >/dev/null 2>&1 || refreshed=0
+  if [ "$can_sudo" = 1 ]; then
+    DEBIAN_FRONTEND=noninteractive run_root apt-get -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=120 update >/dev/null 2>&1 || refreshed=0
+  fi
   LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst /' || true
   [ "$refreshed" = 1 ] || printf '__UGUI_ERRORS__\nAPT could not refresh repository metadata.\n'
 fi
@@ -65,10 +94,14 @@ fi
 if command -v snap >/dev/null 2>&1; then
   printf '__UGUI_SNAP_LIST__\n'
   snap list --unicode=never 2>/dev/null || true
+  printf '__UGUI_SNAP_UPDATES__\n'
+  snap refresh --list --unicode=never 2>/dev/null || true
 fi
 if command -v flatpak >/dev/null 2>&1; then
   printf '__UGUI_FLATPAK_LIST__\n'
   flatpak list --app --columns=application,version,name 2>/dev/null || true
+  printf '__UGUI_FLATPAK_UPDATES__\n'
+  flatpak remote-ls --updates --app --columns=application,version 2>/dev/null || true
 fi
 if command -v npm >/dev/null 2>&1; then
   printf '__UGUI_NPM_ROOT__\n'; npm root -g 2>/dev/null || true
@@ -85,38 +118,58 @@ fi
 printf '__UGUI_END__\n'
 """;
 
+    public static bool RequiresRootForAction(string action, string managerId)
+        => SystemManagerIds.Contains(managerId);
+
+    public static string NormalizeScript(string script)
+        => script.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
     public static string ActionScript(string action, string managerId, string packageId)
     {
+        if (string.IsNullOrWhiteSpace(packageId)
+            || packageId.StartsWith('-')
+            || packageId.IndexOfAny(['\0', '\r', '\n']) >= 0)
+        {
+            return "echo 'Invalid package identifier.' >&2; exit 64";
+        }
+
         string token = RemoteSshClient.ShellQuote(packageId);
         string command = (action, managerId.ToLowerInvariant()) switch
         {
-            ("update", "apt") => $"sudo -n apt-get update 1>&2 && sudo -n apt-get -y --only-upgrade install {token}",
-            ("uninstall", "apt") => $"sudo -n apt-get -y remove {token}",
-            ("update", "dnf") => $"sudo -n dnf -y upgrade {token}",
-            ("uninstall", "dnf") => $"sudo -n dnf -y remove {token}",
-            ("update", "pacman") => $"sudo -n pacman -Sy --noconfirm {token}",
-            ("uninstall", "pacman") => $"sudo -n pacman -R --noconfirm {token}",
-            ("update", "snap") => $"sudo -n snap refresh {token}",
-            ("uninstall", "snap") => $"sudo -n snap remove {token}",
-            ("update", "flatpak") => $"flatpak update -y {token}",
-            ("uninstall", "flatpak") => $"flatpak uninstall -y {token}",
+            ("update", "apt") =>
+                $"DEBIAN_FRONTEND=noninteractive run_root apt-get -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=120 update 1>&2\nDEBIAN_FRONTEND=noninteractive run_root apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --only-upgrade install -- {token}",
+            ("uninstall", "apt") =>
+                $"DEBIAN_FRONTEND=noninteractive run_root apt-get -y -o DPkg::Lock::Timeout=120 remove -- {token}",
+            ("update", "dnf") => $"run_root dnf -y upgrade -- {token}",
+            ("uninstall", "dnf") => $"run_root dnf -y remove -- {token}",
+            ("update", "pacman") => $"run_root pacman -S --noconfirm --needed -- {token}",
+            ("uninstall", "pacman") => $"run_root pacman -R --noconfirm -- {token}",
+            ("update", "snap") => $"run_root snap refresh -- {token}",
+            ("uninstall", "snap") => $"run_root snap remove -- {token}",
+            ("update", "flatpak") => $"flatpak update -y -- {token}",
+            ("uninstall", "flatpak") => $"flatpak uninstall -y -- {token}",
             ("update", "npm") =>
-                $"if [ -w \"$(npm root -g)\" ]; then npm install -g {RemoteSshClient.ShellQuote(packageId + "@latest")}; else sudo -n \"$(command -v npm)\" install -g {RemoteSshClient.ShellQuote(packageId + "@latest")}; fi",
+                $"if [ -w \"$(npm root -g)\" ]; then npm install -g -- {RemoteSshClient.ShellQuote(packageId + "@latest")}; else run_root \"$(command -v npm)\" install -g -- {RemoteSshClient.ShellQuote(packageId + "@latest")}; fi",
             ("uninstall", "npm") =>
-                $"if [ -w \"$(npm root -g)\" ]; then npm uninstall -g {token}; else sudo -n \"$(command -v npm)\" uninstall -g {token}; fi",
-            ("uninstall", "cargo") => $"cargo uninstall {token} --color always",
-            ("uninstall", "pip") => $"(pip3 uninstall -y {token} || pip uninstall -y {token})",
+                $"if [ -w \"$(npm root -g)\" ]; then npm uninstall -g -- {token}; else run_root \"$(command -v npm)\" uninstall -g -- {token}; fi",
+            ("update", "cargo") => $"cargo install -- {token}",
+            ("uninstall", "cargo") => $"cargo uninstall -- {token}",
+            ("update", "pip") => $"(pip3 install --upgrade -- {token} || pip install --upgrade -- {token})",
+            ("uninstall", "pip") => $"(pip3 uninstall -y -- {token} || pip uninstall -y -- {token})",
             _ => "echo 'This package action is not supported on Linux without UniGetUI.' >&2; exit 64",
         };
 
-        return "set -e; export PATH=\"$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:$PATH\"; "
-            + command
-            + " 1>&2; printf '\\n__UGUI_LINUX_ACTION_OK__\\n'";
+        return NormalizeScript(
+            "set -e\n"
+            + PosixPreamble + "\n"
+            + command + " 1>&2\n"
+            + "printf '\\n__UGUI_LINUX_ACTION_OK__\\n'\n"
+        );
     }
 
-    public const string UpdateAllScript = """
+    public const string UpdateAllScript = PosixPreamble + """
+
 set -e
-export PATH="$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin:$PATH"
 [ ! -r /etc/os-release ] || . /etc/os-release
 manager=''
 case " ${ID:-} ${ID_LIKE:-} " in
@@ -131,19 +184,38 @@ if [ -z "$manager" ]; then
   fi
 fi
 case "$manager" in
-  apt) sudo -n apt-get update 1>&2; sudo -n apt-get -y upgrade 1>&2 ;;
-  dnf) sudo -n dnf -y upgrade 1>&2 ;;
-  pacman) sudo -n pacman -Syu --noconfirm 1>&2 ;;
+  apt)
+    DEBIAN_FRONTEND=noninteractive run_root apt-get -o DPkg::Lock::Timeout=120 update 1>&2
+    DEBIAN_FRONTEND=noninteractive run_root apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade 1>&2
+    ;;
+  dnf) run_root dnf -y upgrade 1>&2 ;;
+  pacman) run_root pacman -Syu --noconfirm 1>&2 ;;
   *) echo 'No supported Linux system package manager was found.' >&2; exit 64 ;;
 esac
 printf '\n__UGUI_LINUX_ACTION_OK__\n'
 """;
 
+    public const string AptRootOkMarker = "__UGUI_ROOT_OK__";
+    public const string AptRefreshFailMarker = "__UGUI_APT_REFRESH_FAIL__";
+
+    public const string AptRootRefreshScript = """
+if [ "$(id -u)" -eq 0 ]; then
+  printf '__UGUI_ROOT_OK__\n'
+fi
+if ! DEBIAN_FRONTEND=noninteractive apt-get -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=120 update >/dev/null 2>&1; then
+  printf '__UGUI_APT_REFRESH_FAIL__\n'
+fi
+LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst /' || true
+""";
+
     public static bool TryParseInventory(string output, out RemoteControlResponse? response)
     {
         response = null;
-        if (!output.Contains(RemoteControlProtocol.LinuxInventoryMarker, StringComparison.Ordinal))
+        if (!output.Contains(RemoteControlProtocol.LinuxInventoryMarker, StringComparison.Ordinal)
+            || !output.Contains(RemoteControlProtocol.LinuxInventoryEndMarker, StringComparison.Ordinal))
+        {
             return false;
+        }
 
         Dictionary<string, string> sections = ParseSections(output);
         string[] profile = (sections.GetValueOrDefault("PROFILE") ?? "")
@@ -173,8 +245,8 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
         List<RemoteInventoryPackageDto> packages = [];
         if (systemManager is not null)
             packages.AddRange(ParseSystemPackages(systemManager, sections));
-        packages.AddRange(ParseSnap(sections.GetValueOrDefault("SNAP_LIST")));
-        packages.AddRange(ParseFlatpak(sections.GetValueOrDefault("FLATPAK_LIST")));
+        packages.AddRange(ParseSnap(sections.GetValueOrDefault("SNAP_LIST"), sections.GetValueOrDefault("SNAP_UPDATES")));
+        packages.AddRange(ParseFlatpak(sections.GetValueOrDefault("FLATPAK_LIST"), sections.GetValueOrDefault("FLATPAK_UPDATES")));
         packages.AddRange(ParseNpm(sections));
         packages.AddRange(ParsePip(sections.GetValueOrDefault("PIP_LIST")));
         packages.AddRange(ParseCargo(sections.GetValueOrDefault("CARGO")));
@@ -193,6 +265,45 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
             Errors = errors,
         };
         return true;
+    }
+
+    internal static void ApplyAptUpdates(RemoteControlResponse response, string aptUpdatesOutput, bool refreshSucceeded = true)
+    {
+        Dictionary<string, string> latest = ParseAptLatest(aptUpdatesOutput);
+        if (!refreshSucceeded && latest.Count == 0)
+            return;
+
+        Dictionary<string, RemoteInventoryPackageDto> existing = response.Packages
+            .Where(pkg => pkg.ManagerId.Equals("apt", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(pkg => pkg.Id, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+
+        List<RemoteInventoryPackageDto> updated = [];
+        foreach (RemoteInventoryPackageDto pkg in response.Packages)
+        {
+            if (pkg.ManagerId.Equals("apt", StringComparison.OrdinalIgnoreCase))
+            {
+                if (latest.TryGetValue(pkg.Id, out string? newVersion))
+                    updated.Add(ToDto("apt", pkg.Id, pkg.Version, newVersion, true, pkg.Name));
+                else if (refreshSucceeded)
+                    updated.Add(ToDto("apt", pkg.Id, pkg.Version, null, true, pkg.Name));
+                else
+                    updated.Add(pkg);
+            }
+            else
+            {
+                updated.Add(pkg);
+            }
+        }
+
+        // Also surface upgradable library packages that were not in the executable-owning list.
+        foreach ((string id, (string current, string next)) in ParseAptUpdatePairs(aptUpdatesOutput))
+        {
+            if (!existing.ContainsKey(id))
+                updated.Add(ToDto("apt", id, current, next, true));
+        }
+
+        response.Packages = updated;
     }
 
     internal static Dictionary<string, string> ParseSections(string output)
@@ -238,8 +349,9 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
 
     private static List<RemoteInventoryPackageDto> ParseRpm(string manager, Dictionary<string, string> sections)
     {
+        Dictionary<string, string> allVersions = TabMap(sections.GetValueOrDefault("RPM_PACKAGES"));
         Dictionary<string, string> latest = TabMap(sections.GetValueOrDefault("SYSTEM_UPDATES"));
-        Dictionary<string, (string Version, List<string> Paths)> native = [];
+        Dictionary<string, string> native = [];
         foreach (string line in Lines(sections.GetValueOrDefault("RPM_FILES")))
         {
             string[] fields = line.Split('\t');
@@ -248,13 +360,17 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
             string directory = Path.GetDirectoryName(fields[3])?.Replace('\\', '/') ?? "";
             if (!CommandDirectories.Contains(directory))
                 continue;
-            if (!native.TryGetValue(fields[0], out var entry))
-                entry = (fields[1], []);
-            entry.Paths.Add(fields[3]);
-            native[fields[0]] = entry;
+            native[fields[0]] = fields[1];
         }
 
-        return native.Select(pair => ToDto(manager, pair.Key, pair.Value.Version, latest.GetValueOrDefault(pair.Key), true)).ToList();
+        // Include upgradable library packages even if they own no executable in PATH.
+        foreach ((string id, _) in latest)
+        {
+            if (!native.ContainsKey(id) && allVersions.TryGetValue(id, out string? installedVersion))
+                native[id] = installedVersion;
+        }
+
+        return native.Select(pair => ToDto(manager, pair.Key, pair.Value, latest.GetValueOrDefault(pair.Key), true)).ToList();
     }
 
     private static List<RemoteInventoryPackageDto> ParseApt(Dictionary<string, string> sections)
@@ -278,6 +394,13 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
             }
         }
 
+        // Always include upgradable packages (such as security library updates) even without a /bin binary.
+        foreach (string upgradable in latest.Keys)
+        {
+            if (versions.ContainsKey(upgradable))
+                names.Add(upgradable);
+        }
+
         return names
             .Select(name => ToDto("apt", name, versions[name], latest.GetValueOrDefault(name), true))
             .ToList();
@@ -286,19 +409,35 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
     private static Dictionary<string, string> ParseAptLatest(string? output)
     {
         Dictionary<string, string> latest = [];
+        foreach ((string id, (_, string next)) in ParseAptUpdatePairs(output))
+            latest[id] = next;
+        return latest;
+    }
+
+    private static Dictionary<string, (string Current, string Next)> ParseAptUpdatePairs(string? output)
+    {
+        Dictionary<string, (string Current, string Next)> updates = [];
         foreach (string line in Lines(output))
         {
             string[] fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (fields.Length < 4 || fields[0] != "Inst")
                 continue;
-            int open = line.IndexOf('(');
-            if (open < 0)
+
+            int openParen = line.IndexOf('(');
+            if (openParen < 0)
                 continue;
-            string version = line[(open + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-            if (version.Length > 0)
-                latest[fields[1]] = version;
+
+            string current = "";
+            int openBracket = line.IndexOf('[');
+            int closeBracket = openBracket >= 0 ? line.IndexOf(']', openBracket + 1) : -1;
+            if (openBracket >= 0 && openBracket < openParen && closeBracket > openBracket + 1 && closeBracket < openParen)
+                current = line[(openBracket + 1)..closeBracket].Trim();
+
+            string next = line[(openParen + 1)..].Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            if (next.Length > 0)
+                updates[fields[1]] = (current, next);
         }
-        return latest;
+        return updates;
     }
 
     private static List<RemoteInventoryPackageDto> ParsePacman(Dictionary<string, string> sections)
@@ -316,26 +455,41 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
                 names.Add(fields[0]);
         }
 
+        foreach (string upgradable in latest.Keys)
+        {
+            if (versions.ContainsKey(upgradable))
+                names.Add(upgradable);
+        }
+
         return names
             .Select(name => ToDto("pacman", name, versions[name], latest.GetValueOrDefault(name), true))
             .ToList();
     }
 
-    private static List<RemoteInventoryPackageDto> ParseSnap(string? output)
+    private static List<RemoteInventoryPackageDto> ParseSnap(string? output, string? updatesOutput)
     {
+        Dictionary<string, string> latest = [];
+        foreach (string line in Lines(updatesOutput).Skip(1))
+        {
+            string[] fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length >= 2 && fields[0] is not ("Name" or "All"))
+                latest[fields[0]] = fields[1];
+        }
+
         List<RemoteInventoryPackageDto> packages = [];
         foreach (string line in Lines(output).Skip(1))
         {
             string[] fields = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (fields.Length < 2 || fields[0] is "Name" or "Notes")
                 continue;
-            packages.Add(ToDto("snap", fields[0], fields[1], null, true));
+            packages.Add(ToDto("snap", fields[0], fields[1], latest.GetValueOrDefault(fields[0]), true));
         }
         return packages;
     }
 
-    private static List<RemoteInventoryPackageDto> ParseFlatpak(string? output)
+    private static List<RemoteInventoryPackageDto> ParseFlatpak(string? output, string? updatesOutput)
     {
+        Dictionary<string, string> latest = TabMap(updatesOutput);
         List<RemoteInventoryPackageDto> packages = [];
         foreach (string line in Lines(output))
         {
@@ -343,7 +497,7 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
             if (fields.Length < 2 || fields[0] == "Application ID")
                 continue;
             string name = fields.Length > 2 && fields[2].Length > 0 ? fields[2] : fields[0];
-            packages.Add(ToDto("flatpak", fields[0], fields[1], null, true, name));
+            packages.Add(ToDto("flatpak", fields[0], fields[1], latest.GetValueOrDefault(fields[0]), false, name));
         }
         return packages;
     }
@@ -353,9 +507,22 @@ printf '\n__UGUI_LINUX_ACTION_OK__\n'
         Dictionary<string, string> latest = [];
         foreach (string line in Lines(sections.GetValueOrDefault("NPM_OUTDATED")))
         {
+            // parseable format: /path/to/pkg:wantedName@wantedVer:currentName@currentVer:latestName@latestVer
             string[] fields = line.Split(':', StringSplitOptions.RemoveEmptyEntries);
-            if (fields.Length >= 4)
-                latest[Path.GetFileName(fields[0].Trim())] = fields[3].Trim();
+            if (fields.Length < 4)
+                continue;
+            string latestField = fields[3].Trim();
+            int at = latestField.LastIndexOf('@');
+            if (at > 0 && at < latestField.Length - 1)
+            {
+                string pkgName = latestField[..at];
+                string latestVersion = latestField[(at + 1)..];
+                latest[pkgName] = latestVersion;
+            }
+            else if (fields[0].Trim().Length > 0)
+            {
+                latest[Path.GetFileName(fields[0].Trim())] = latestField;
+            }
         }
 
         List<RemoteInventoryPackageDto> packages = [];

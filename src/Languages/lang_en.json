@@ -3218,9 +3218,11 @@
   "Connecting to {0} over SSH…": "Connecting to {0} over SSH…",
   "Connecting to {0}…": "Connecting to {0}…",
   "WSL distributions": "WSL distributions",
-  "Installed WSL distros appear in the host picker. No SSH setup is required. Selecting a stopped distro starts it. Package actions run as the default WSL user and use passwordless sudo when available.": "Installed WSL distros appear in the host picker. No SSH setup is required. Selecting a stopped distro starts it. Package actions run as the default WSL user and use passwordless sudo when available.",
+  "Installed WSL distros appear in the host picker. No SSH setup is required. Selecting a stopped distro starts it. User packages run as the default WSL user and system package actions run as root inside WSL.": "Installed WSL distros appear in the host picker. No SSH setup is required. Selecting a stopped distro starts it. User packages run as the default WSL user and system package actions run as root inside WSL.",
   "No WSL distributions were found.": "No WSL distributions were found.",
-  "This WSL distro cannot elevate without a password. System packages are visible but read-only until passwordless sudo is available for the default WSL user.": "This WSL distro cannot elevate without a password. System packages are visible but read-only until passwordless sudo is available for the default WSL user.",
+  "This WSL distro could not run privileged actions. System packages are visible but read-only.": "This WSL distro could not run privileged actions. System packages are visible but read-only.",
+  "{0} on {1}": "{0} on {1}",
+  "{0} succeeded": "{0} succeeded",
   "{package} completed on {host}": "{package} completed on {host}",
   "{package} could not be processed on {host}": "{package} could not be processed on {host}"
 }

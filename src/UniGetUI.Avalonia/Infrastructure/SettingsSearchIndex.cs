@@ -133,7 +133,7 @@ public static class SettingsSearchIndex
         new("Package backup", ["backup"], typeof(Backup), null),
 
         // ── Remote hosts ─────────────────────────────────────────────────────
-        new("Remote hosts", ["ssh", "remote", "hosts"], typeof(RemoteHostsPage), null),
+        new("Remote hosts", ["ssh", "remote", "hosts", "wsl"], typeof(RemoteHostsPage), null),
 
         // ── Administrator ────────────────────────────────────────────────────
         new("Ask for administrator privileges once for each batch of operations", ["administrator", "admin rights", "elevation", "uac", "batch"], typeof(Administrator), "AdminElevationCard"),

@@ -60,7 +60,7 @@
                 <TextBlock Margin="44,0,44,12"
                            TextWrapping="Wrap"
                            Opacity="0.85"
-                           Text="{t:Translate Text='Installed WSL distros appear in the host picker. No SSH setup is required. Selecting a stopped distro starts it. Package actions run as the default WSL user and use passwordless sudo when available.'}"/>
+                           Text="{t:Translate Text='Installed WSL distros appear in the host picker. No SSH setup is required. Selecting a stopped distro starts it. User packages run as the default WSL user and system package actions run as root inside WSL.'}"/>
 
                 <TextBlock Margin="44,0,44,12"
                            TextWrapping="Wrap"

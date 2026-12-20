@@ -111,6 +111,97 @@ public sealed class TelemetryHandlerTests : IDisposable
     }
 
     [Fact]
+    public async Task InitializeAsync_NetworkFailure_LogsWarningWithoutHardCrash()
+    {
+        TelemetryHandler.Configure("telemetry-user", "telemetry-pass");
+        TelemetryHandler.TestSendAsyncOverride = _ =>
+            Task.FromException<HttpResponseMessage>(
+                new HttpRequestException("The SSL connection could not be established.")
+            );
+
+        long logStart = Logger.TotalLogged;
+        await TelemetryHandler.InitializeAsync();
+        LogEntry[] entries = Logger.GetLogsSince(logStart);
+
+        Assert.DoesNotContain(entries, e => e.Content.Contains("Hard crash"));
+        Assert.DoesNotContain(entries, e => e.Severity == LogEntry.SeverityLevel.Error);
+        Assert.Contains(
+            entries,
+            e =>
+                e.Severity == LogEntry.SeverityLevel.Warning
+                && e.Content.Contains("[Telemetry] Failed posting to unigetui_activity_events")
+        );
+        Assert.Contains(
+            entries,
+            e =>
+                e.Severity == LogEntry.SeverityLevel.Warning
+                && e.Content.Contains("The SSL connection could not be established.")
+        );
+
+        TelemetryHandler.TestSendAsyncOverride = _ =>
+            Task.FromException<HttpResponseMessage>(
+                new TaskCanceledException("The request timed out.")
+            );
+
+        long timeoutLogStart = Logger.TotalLogged;
+        await TelemetryHandler.InitializeAsync();
+        LogEntry[] timeoutEntries = Logger.GetLogsSince(timeoutLogStart);
+
+        Assert.DoesNotContain(timeoutEntries, e => e.Content.Contains("Hard crash"));
+        Assert.DoesNotContain(timeoutEntries, e => e.Severity == LogEntry.SeverityLevel.Error);
+        Assert.Contains(
+            timeoutEntries,
+            e =>
+                e.Severity == LogEntry.SeverityLevel.Warning
+                && e.Content.Contains("[Telemetry] Failed posting to unigetui_activity_events")
+        );
+        Assert.Contains(
+            timeoutEntries,
+            e =>
+                e.Severity == LogEntry.SeverityLevel.Warning
+                && e.Content.Contains("The request timed out.")
+        );
+    }
+
+    [Fact]
+    public async Task FlushPackageEventsAsync_NetworkFailure_LogsWarningWithoutHardCrash()
+    {
+        TelemetryHandler.Configure("telemetry-user", "telemetry-pass");
+        TelemetryHandler.TestSendAsyncOverride = _ =>
+            Task.FromException<HttpResponseMessage>(
+                new HttpRequestException("Connection reset by peer.")
+            );
+
+        var package = new Package(
+            "Telemetry Package",
+            "Telemetry.Package",
+            "1.0.0",
+            new NullSource("Telemetry Source"),
+            NullPackageManager.Instance
+        );
+        TelemetryHandler.UpdatePackage(package, TEL_OP_RESULT.SUCCESS);
+
+        long logStart = Logger.TotalLogged;
+        await TelemetryHandler.FlushPackageEventsAsync();
+        LogEntry[] entries = Logger.GetLogsSince(logStart);
+
+        Assert.DoesNotContain(entries, e => e.Content.Contains("Hard crash"));
+        Assert.DoesNotContain(entries, e => e.Severity == LogEntry.SeverityLevel.Error);
+        Assert.Contains(
+            entries,
+            e =>
+                e.Severity == LogEntry.SeverityLevel.Warning
+                && e.Content.Contains("[Telemetry] Failed posting bulk package events")
+        );
+        Assert.Contains(
+            entries,
+            e =>
+                e.Severity == LogEntry.SeverityLevel.Warning
+                && e.Content.Contains("Connection reset by peer.")
+        );
+    }
+
+    [Fact]
     public void ComputeActiveSettingsBitmask_IncludesDeterministicSettingsAndSpecialPaths()
     {
         Settings.Set(Settings.K.DisableAutoUpdateWingetUI, false);

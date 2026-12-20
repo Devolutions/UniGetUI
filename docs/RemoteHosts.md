@@ -27,10 +27,10 @@ Do **not** tunnel the [localhost IPC API](IPC.md). The remote agent is a one-sho
 
 On Windows, UniGetUI lists installed WSL distros (`wsl.exe --list --verbose`) and shows them in Settings → Remote hosts. Enable or disable which distros appear in the host picker. Helper VMs such as `docker-desktop` are omitted.
 
-Package commands run through `WslLaunch` (`wslapi.dll`) streaming `/bin/sh -s` over Windows pipes for stdin/stdout/stderr, with no SSH or stored keys. Listing distros uses `wsl.exe --list --verbose`, and privileged system-package actions (`apt`, `dnf`, `pacman`, `snap`) elevate cleanly via `wsl.exe -d <distro> -u root --exec /bin/sh -s` when the default WSL user does not have passwordless `sudo`.
+Package commands run through `wsl.exe` (`CreateNoWindow = true`, streaming `/bin/sh -s` over redirected pipes), with no SSH, stored keys, or flashing console windows. Listing distros uses `wsl.exe --list --verbose`, default-user commands run via `wsl.exe -d <distro> --cd ~ -- /bin/sh -s`, and privileged system-package actions (`apt`, `dnf`, `pacman`, `snap`) elevate via `wsl.exe -d <distro> -u root --cd ~ --exec /bin/sh -s` without requiring passwordless `sudo`.
 
 - Selecting a **Stopped** distro starts it. The first WSL 2 boot can take a little while.
-- User-space commands (`pip`, `cargo`, `npm`, `flatpak`) run as the distro's default user via `WslLaunch`, with Windows `/mnt/<drive>` host paths stripped from `PATH`.
+- User-space commands (`pip`, `cargo`, `npm`, `flatpak`) run as the distro's default user, with Windows `/mnt/<drive>` host paths stripped from `PATH`.
 - WSL destinations are always treated as Linux. A Windows UniGetUI agent inside the distro is not required.
 
 ## Elevation

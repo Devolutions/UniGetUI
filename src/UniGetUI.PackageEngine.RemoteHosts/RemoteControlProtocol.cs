@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace UniGetUI.PackageEngine.RemoteHosts;
 
@@ -142,19 +143,19 @@ internal sealed partial class RemoteHostsJsonContext : JsonSerializerContext;
 public static class RemoteHostsJson
 {
     public static string SerializeHosts(IReadOnlyList<RemoteHost> hosts)
-        => JsonSerializer.Serialize(hosts.ToList(), RemoteHostsJsonContext.Default.ListRemoteHost);
+        => Serialize(hosts.ToList(), RemoteHostsJsonContext.Default.ListRemoteHost);
 
     public static List<RemoteHost> DeserializeHosts(string json)
-        => JsonSerializer.Deserialize(json, RemoteHostsJsonContext.Default.ListRemoteHost) ?? [];
+        => Deserialize(json, RemoteHostsJsonContext.Default.ListRemoteHost) ?? [];
 
     public static string SerializeResponse(RemoteControlResponse response)
-        => JsonSerializer.Serialize(response, RemoteHostsJsonContext.Default.RemoteControlResponse);
+        => Serialize(response, RemoteHostsJsonContext.Default.RemoteControlResponse);
 
     public static RemoteControlResponse? DeserializeResponse(string json)
     {
         try
         {
-            return JsonSerializer.Deserialize(json, RemoteHostsJsonContext.Default.RemoteControlResponse);
+            return Deserialize(json, RemoteHostsJsonContext.Default.RemoteControlResponse);
         }
         catch (JsonException)
         {
@@ -163,8 +164,14 @@ public static class RemoteHostsJson
     }
 
     public static string SerializeStringList(List<string> values)
-        => JsonSerializer.Serialize(values, RemoteHostsJsonContext.Default.ListString);
+        => Serialize(values, RemoteHostsJsonContext.Default.ListString);
 
     public static List<string> DeserializeStringList(string json)
-        => JsonSerializer.Deserialize(json, RemoteHostsJsonContext.Default.ListString) ?? [];
+        => Deserialize(json, RemoteHostsJsonContext.Default.ListString) ?? [];
+
+    private static string Serialize<T>(T value, JsonTypeInfo<T> typeInfo)
+        => JsonSerializer.Serialize(value, typeInfo);
+
+    private static T? Deserialize<T>(string json, JsonTypeInfo<T> typeInfo)
+        => JsonSerializer.Deserialize(json, typeInfo);
 }

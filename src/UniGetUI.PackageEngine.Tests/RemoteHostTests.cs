@@ -757,11 +757,16 @@ public sealed class WslListParserTests
     }
 
     [Fact]
-    public void WslDistroNotFoundDetectionHandlesHResultAndUtf16Output()
+    public void WslArgumentsAndDistroNotFoundDetectionWorkForUserAndRoot()
     {
-        Assert.True(WslLaunchTransport.IsDistroNotFoundHResult(unchecked((int)0x80040302)));
-        Assert.False(WslLaunchTransport.IsDistroNotFoundHResult(unchecked((int)0x80070490)));
-        Assert.False(WslLaunchTransport.IsDistroNotFoundHResult(0));
+        Assert.Equal(
+            ["-d", "Ubuntu", "--cd", "~", "--", "/bin/sh", "-s"],
+            WslLaunchTransport.BuildWslArguments("Ubuntu", asRoot: false)
+        );
+        Assert.Equal(
+            ["-d", "Ubuntu", "-u", "root", "--cd", "~", "--exec", "/bin/sh", "-s"],
+            WslLaunchTransport.BuildWslArguments("Ubuntu", asRoot: true)
+        );
 
         string utf16Interleaved = string.Join('\0', "Error code: Wsl/Service/WSL_E_DISTRO_NOT_FOUND".ToCharArray());
         Assert.True(WslLaunchTransport.IsDistroNotFoundOutput(-1, utf16Interleaved, ""));

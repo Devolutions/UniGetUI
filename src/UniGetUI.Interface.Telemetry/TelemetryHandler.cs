@@ -298,6 +298,11 @@ public static class TelemetryHandler
             else
                 Logger.Warn($"[Telemetry] Bulk {fullIndex} returned {(int)response.StatusCode}");
         }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            Logger.Warn("[Telemetry] Failed posting bulk package events");
+            Logger.Warn(ex);
+        }
         catch (Exception ex)
         {
             Logger.Error("[Telemetry] Hard crash posting bulk package events");
@@ -374,6 +379,11 @@ public static class TelemetryHandler
                 Logger.Debug($"[Telemetry] Sent to {fullIndex}");
             else
                 Logger.Warn($"[Telemetry] {fullIndex} returned {(int)response.StatusCode}");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            Logger.Warn($"[Telemetry] Failed posting to {indexName}");
+            Logger.Warn(ex);
         }
         catch (Exception ex)
         {

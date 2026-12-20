@@ -219,6 +219,54 @@ public sealed class AgentSkillsLibraryTests : IDisposable
         Assert.Contains("does not contain a skill named 'missing'", error.Message, StringComparison.Ordinal);
     }
 
+    // Rovo CLI keeps its data in ~/.rovo; the Rovo Dev CLI it replaces (acli rovodev) uses ~/.rovodev
+    [Theory]
+    [InlineData(".rovo")]
+    [InlineData(".rovodev")]
+    public void RovoDevIsDetectedFromEitherRovoHome(string rovoHome)
+    {
+        var client = CreateLibraryManager();
+        Assert.False(RovoDev(client).IsDetected);
+
+        Directory.CreateDirectory(Path.Combine(_home, rovoHome));
+
+        Assert.True(RovoDev(client).IsDetected);
+    }
+
+    [Fact]
+    public void RovoDevGlobalSkillsGoToTheFolderBothRovoClisRead()
+    {
+        // Rovo CLI does not read ~/.rovodev/skills; it and acli rovodev both read ~/.agents/skills
+        Directory.CreateDirectory(Path.Combine(_home, ".rovo"));
+        var client = CreateLibraryManager();
+        string sharedSkills = Path.Combine(_home, ".agents", "skills");
+
+        var agent = RovoDev(client);
+        Assert.Equal(Path.GetFullPath(sharedSkills), Path.GetFullPath(agent.GlobalSkillsDirectory!));
+        Assert.Equal(".rovodev/skills", agent.ProjectSkillsDirectory);
+
+        var installation = client.Install(new Devolutions.AgentSkills.SkillInstallRequest
+        {
+            Source = _server.BaseUri.AbsoluteUri,
+            Skills = ["code-review"],
+            Agents = ["rovodev"],
+            Scope = Devolutions.AgentSkills.SkillScope.Global,
+        });
+        Assert.True(installation.Succeeded, Assert.Single(installation.Skills).Error);
+        Assert.True(File.Exists(Path.Combine(sharedSkills, "code-review", "SKILL.md")));
+        Assert.False(Directory.Exists(Path.Combine(_home, ".rovodev")));
+
+        var installed = Assert.Single(client.GetInstalledSkills(Devolutions.AgentSkills.SkillScope.Global));
+        Assert.Equal("code-review", installed.Name);
+        Assert.Contains("rovodev", installed.Agents);
+
+        Assert.True(client.Remove(["code-review"], Devolutions.AgentSkills.SkillScope.Global).Succeeded);
+        Assert.False(Directory.Exists(Path.Combine(sharedSkills, "code-review")));
+    }
+
+    private static Devolutions.AgentSkills.AgentInfo RovoDev(Devolutions.AgentSkills.SkillsManager client) =>
+        Assert.Single(client.GetAgents(), agent => agent.Id == "rovodev");
+
     private sealed class Output : IProgress<string>
     {
         public List<string> Lines { get; } = [];

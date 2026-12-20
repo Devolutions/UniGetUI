@@ -179,7 +179,8 @@ internal static class Agents
             new("qwen-code", "Qwen Code", ".qwen/skills", Hm(".qwen/skills")),
             new("replit", "Replit", ".agents/skills", Cfg("agents/skills"), ShowInUniversalList: false),
             new("reasonix", "Reasonix", ".reasonix/skills", Hm(".reasonix/skills")),
-            new("rovodev", "Rovo Dev", ".rovodev/skills", Hm(".rovodev/skills")),
+            // Rovo CLI does not read ~/.rovodev/skills; it and the Rovo Dev CLI both read ~/.agents/skills
+            new("rovodev", "Rovo Dev", ".rovodev/skills", Hm(".agents/skills")),
             new("roo", "Roo Code", ".roo/skills", Hm(".roo/skills")),
             new("sarvam-code", "Sarvam Code", ".agents/skills", Hm(".agents/skills"), ShowInUniversalPrompt: false),
             new("tabnine-cli", "Tabnine CLI", ".tabnine/agent/skills", Hm(".tabnine/agent/skills")),
@@ -276,7 +277,7 @@ internal static class Agents
             "qwen-code" => Exists(Hm(".qwen")),
             "replit" => Exists(CwdPath(".replit")),
             "reasonix" => Exists(Hm(".reasonix")),
-            "rovodev" => Exists(Hm(".rovodev")),
+            "rovodev" => Exists(Hm(".rovodev")) || Exists(Hm(".rovo")),
             "roo" => Exists(Hm(".roo")),
             "sarvam-code" => Exists(h.SarvamHome),
             "tabnine-cli" => Exists(Hm(".tabnine")),

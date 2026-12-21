@@ -30,7 +30,7 @@
   <ItemGroup>
     <!-- Only the AOT-safe YamlStream API is used. 17.0.1 is the floor (UniGetUI
          references it); NuGet picks the highest version in the graph. -->
-    <PackageReference Include="YamlDotNet" Version="17.0.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>

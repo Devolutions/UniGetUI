@@ -182,7 +182,25 @@ namespace UniGetUI.PackageEngine.Managers.DotNetManager
         }
 
         public override IReadOnlyList<string> FindCandidateExecutableFiles() =>
-            CoreTools.WhichMultiple(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+            PreferSdkInstallations(
+                CoreTools.WhichMultiple(OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet")
+            );
+
+        /// <summary>
+        /// Moves runtime-only installations, which cannot run "dotnet tool", after the other
+        /// candidates. On Windows the x86 runtime can come before the SDK in PATH. Such an
+        /// installation has a "host" folder but no "sdk" folder; anything else, such as a shim
+        /// or a symbolic link, keeps its place.
+        /// </summary>
+        internal static IReadOnlyList<string> PreferSdkInstallations(IEnumerable<string> candidates) =>
+            candidates.OrderBy(IsRuntimeOnlyInstallation).ToList();
+
+        private static bool IsRuntimeOnlyInstallation(string executable)
+        {
+            string root = Path.GetDirectoryName(executable) ?? "";
+            return Directory.Exists(Path.Join(root, "host"))
+                && !Directory.Exists(Path.Join(root, "sdk"));
+        }
 
         protected override void _loadManagerExecutableFile(
             out bool found,

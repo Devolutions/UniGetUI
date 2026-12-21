@@ -630,6 +630,36 @@ public sealed class DotNetManagerTests
     }
 
     [Fact]
+    public void RuntimeOnlyInstallationsAreTriedLast()
+    {
+        string root = Directory.CreateTempSubdirectory("unigetui-dotnet-").FullName;
+        string Installation(string name, params string[] folders)
+        {
+            string directory = Directory.CreateDirectory(Path.Join(root, name)).FullName;
+            foreach (string folder in folders)
+                Directory.CreateDirectory(Path.Join(directory, folder));
+            return Path.Join(directory, "dotnet.exe");
+        }
+
+        try
+        {
+            string runtimeOnly = Installation("x86", "host");
+            string shim = Installation("shim");
+            string sdk = Installation("x64", "host", "sdk");
+
+            Assert.Equal(
+                [shim, sdk, runtimeOnly],
+                DotNet.PreferSdkInstallations([runtimeOnly, shim, sdk])
+            );
+            Assert.Equal([sdk, shim], DotNet.PreferSdkInstallations([sdk, shim]));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void LocalFeedSearchOnlyListsDotNetTools()
     {
         using var feed = new LocalNuGetFeedBuilder();

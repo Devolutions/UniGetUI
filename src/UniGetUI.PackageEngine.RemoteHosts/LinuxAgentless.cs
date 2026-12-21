@@ -89,7 +89,25 @@ if [ "$system_manager" = pacman ]; then
   printf '__UGUI_PACMAN_FILES__\n'
   pacman -Ql 2>/dev/null | awk '$2 ~ /^\/(bin|sbin|usr\/bin|usr\/sbin|usr\/local\/bin|usr\/local\/sbin)\/[^\/]+$/ { print $1 "\t" $2 }' || true
   printf '__UGUI_PACMAN_UPDATES__\n'
-  pacman -Qu 2>/dev/null | awk '{ print $1 "\t" $4 }' || true
+  # pacman -Qu reads the local sync databases, which are stale until someone runs -Sy.
+  # Refresh a throwaway copy instead (what checkupdates does) so the real databases are
+  # never synced without an upgrade, which is how Arch partial upgrades happen.
+  pacman_note=''
+  if command -v checkupdates >/dev/null 2>&1; then
+    checkupdates 2>/dev/null | awk '{ print $1 "\t" $4 }' || true
+  elif [ "$can_sudo" = 1 ] && pacman_db=$(mktemp -d 2>/dev/null); then
+    ln -s /var/lib/pacman/local "$pacman_db/local"
+    if run_root pacman -Sy --dbpath "$pacman_db" --logfile /dev/null >/dev/null 2>&1; then
+      pacman -Qu --dbpath "$pacman_db" 2>/dev/null | awk '{ print $1 "\t" $4 }' || true
+    else
+      pacman_note='Pacman could not refresh repository metadata.'
+    fi
+    run_root rm -rf "$pacman_db" >/dev/null 2>&1 || true
+  else
+    pacman -Qu 2>/dev/null | awk '{ print $1 "\t" $4 }' || true
+    pacman_note='Pacman updates may be out of date: install pacman-contrib (checkupdates) or allow passwordless sudo.'
+  fi
+  [ -z "$pacman_note" ] || printf '__UGUI_ERRORS__\n%s\n' "$pacman_note"
 fi
 if command -v snap >/dev/null 2>&1; then
   printf '__UGUI_SNAP_LIST__\n'
@@ -142,7 +160,9 @@ printf '__UGUI_END__\n'
                 $"DEBIAN_FRONTEND=noninteractive run_root apt-get -y -o DPkg::Lock::Timeout=120 remove -- {token}",
             ("update", "dnf") => $"run_root dnf -y upgrade -- {token}",
             ("uninstall", "dnf") => $"run_root dnf -y remove -- {token}",
-            ("update", "pacman") => $"run_root pacman -S --noconfirm --needed -- {token}",
+            // Arch supports only whole-system upgrades: upgrading one package against newer
+            // libraries it does not pull in can break the system, so update the whole system.
+            ("update", "pacman") => $"run_root pacman -Syu --noconfirm --needed -- {token}",
             ("uninstall", "pacman") => $"run_root pacman -R --noconfirm -- {token}",
             ("update", "snap") => $"run_root snap refresh -- {token}",
             ("uninstall", "snap") => $"run_root snap remove -- {token}",

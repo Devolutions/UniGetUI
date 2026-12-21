@@ -630,10 +630,18 @@ __UGUI_END__
         string invalid = LinuxAgentless.ActionScript("update", "apt", "--evil");
         Assert.Contains("exit 64", invalid);
 
+        // A single-package pacman update must upgrade the whole system (-Syu); syncing or
+        // installing one package alone (-Sy or -S) is an unsupported partial upgrade on Arch.
         string pacman = LinuxAgentless.ActionScript("update", "pacman", "ripgrep");
-        Assert.DoesNotContain("pacman -Sy", pacman);
-        Assert.Contains("pacman -S --noconfirm --needed -- 'ripgrep'", pacman);
+        Assert.Contains("pacman -Syu --noconfirm --needed -- 'ripgrep'", pacman);
+        Assert.DoesNotContain("pacman -S ", pacman);
+        Assert.DoesNotContain("pacman -Sy ", pacman);
         Assert.DoesNotContain("\r", pacman);
+
+        // The update check refreshes a throwaway database, never the system one.
+        Assert.Contains("checkupdates", LinuxAgentless.InventoryScript);
+        Assert.Contains("pacman -Sy --dbpath \"$pacman_db\"", LinuxAgentless.InventoryScript);
+        Assert.DoesNotContain("pacman -Sy --noconfirm", LinuxAgentless.InventoryScript);
 
         string apt = LinuxAgentless.ActionScript("update", "apt", "curl");
         Assert.Contains("DEBIAN_FRONTEND=noninteractive", apt);

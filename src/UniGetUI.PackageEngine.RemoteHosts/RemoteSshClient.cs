@@ -439,8 +439,24 @@ public sealed class RemoteSshClient
             }
             else
             {
-                response = await RunPosixAsync(host, agentArguments, linuxScript, cancellationToken, onProgress)
+                string command = BuildPosixDispatchCommand(agentArguments, linuxScript);
+                RemoteProcessResult result = await _transport.RunScriptAsync(host, command, onProgress, cancellationToken)
                     .ConfigureAwait(false);
+
+                // A user-level manager whose packages belong to root here (npm installed by the
+                // distribution) asks for root; WSL can provide it without a password.
+                if (_transport.SupportsRootElevation
+                    && result.ExitCode != 0
+                    && (result.StdErr.Contains(LinuxAgentless.NeedsRootMarker, StringComparison.Ordinal)
+                        || result.StdOut.Contains(LinuxAgentless.NeedsRootMarker, StringComparison.Ordinal)))
+                {
+                    response = await RunLinuxScriptAsync(host, linuxScript, asRoot: true, cancellationToken, onProgress)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    response = DecodeOrThrow(host, result);
+                }
             }
         }
         else

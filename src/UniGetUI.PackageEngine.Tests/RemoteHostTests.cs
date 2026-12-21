@@ -310,6 +310,45 @@ public sealed class RemoteSshClientTests
     }
 
     [Fact]
+    public async Task WslRetriesAsRootWhenNpmGlobalPackagesBelongToRoot()
+    {
+        var transport = new FakePosixTransport
+        {
+            SupportsRootElevation = true,
+            UserHandler = (_, cmd) => cmd.Contains("__UGUI_LINUX_V1__")
+                ? new RemoteProcessResult(0, LinuxAgentlessInventoryFixtures.Apt, "")
+                : new RemoteProcessResult(77, "", LinuxAgentless.NeedsRootMarker + "\nGlobal npm packages here belong to root.\n"),
+            RootHandler = (_, _) => new RemoteProcessResult(0, "\n__UGUI_LINUX_ACTION_OK__\n", ""),
+        };
+
+        RemoteControlResponse result = await new RemoteSshClient(transport).UpdateAsync(RemoteHost.ForWsl("Ubuntu"), "npm", "prettier");
+        Assert.True(result.Ok);
+        string rootScript = Assert.Single(transport.RootCalls);
+        Assert.Contains("install -g -- 'prettier@latest'", rootScript);
+        Assert.DoesNotContain("command -v unigetui", rootScript);
+    }
+
+    [Fact]
+    public async Task SshSystemManagerActionsSkipTheAgentAndOtherActionsPreferIt()
+    {
+        var runner = new FakeRemoteProcessRunner
+        {
+            Handler = (_, arguments) => arguments[^1] == "uname -s"
+                ? new RemoteProcessResult(0, "Linux\n", "")
+                : new RemoteProcessResult(0, "\n__UGUI_LINUX_ACTION_OK__\n" + LinuxAgentlessInventoryFixtures.Apt, ""),
+        };
+        var client = new RemoteSshClient(runner, "ssh");
+
+        await client.UpdateAsync(new RemoteHost("lab"), "apt", "curl");
+        string aptScript = runner.Calls[1].StandardInput!;
+        Assert.DoesNotContain("command -v unigetui", aptScript);
+        Assert.Contains("apt-get", aptScript);
+
+        await client.UpdateAsync(new RemoteHost("lab"), "npm", "prettier");
+        Assert.Contains(runner.Calls, call => call.StandardInput?.Contains("command -v unigetui", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
     public void DecodeOrThrowPrefersLinuxMarkersOverStrayBracesAndMapsWslErrorsWithoutSshText()
     {
         var wsl = RemoteHost.ForWsl("Ubuntu");
@@ -777,9 +816,134 @@ __UGUI_END__
         Assert.DoesNotContain("pacman -Sy --noconfirm", LinuxAgentless.InventoryScript);
 
         string apt = LinuxAgentless.ActionScript("update", "apt", "curl");
-        Assert.Contains("DEBIAN_FRONTEND=noninteractive", apt);
+        // sudo resets the environment, so the variable must be passed through env.
+        Assert.Contains("run_root env DEBIAN_FRONTEND=noninteractive apt-get", apt);
         Assert.Contains("-- 'curl'", apt);
         Assert.DoesNotContain("\r", apt);
+    }
+
+    [Theory]
+    [InlineData("apt", "curl", true)]
+    [InlineData("apt", "libc6:amd64", true)]
+    [InlineData("apt", "g++-14", true)]
+    [InlineData("npm", "@scope/cli", true)]
+    [InlineData("npm", "prettier", true)]
+    [InlineData("flatpak", "org.mozilla.firefox", true)]
+    [InlineData("apt", "/tmp/evil.deb", false)]
+    [InlineData("dnf", "https://example.com/evil.rpm", false)]
+    [InlineData("apt", "curl=7.0", false)]
+    [InlineData("apt", "../evil", false)]
+    [InlineData("npm", "file:evil", false)]
+    [InlineData("npm", "scope/cli", false)]
+    [InlineData("npm", "@a/b/c", false)]
+    [InlineData("pip", "x y", false)]
+    [InlineData("apt", "-o", false)]
+    public void PackageIdsArePlainNames(string managerId, string packageId, bool valid)
+    {
+        Assert.Equal(valid, LinuxAgentless.IsSafePackageId(managerId, packageId));
+        if (!valid)
+            Assert.Contains("exit 64", LinuxAgentless.ActionScript("update", managerId, packageId));
+    }
+
+    [Fact]
+    public void UninstallsRefuseToRemoveDependentPackages()
+    {
+        string apt = LinuxAgentless.ActionScript("uninstall", "apt", "openssh-client");
+        Assert.Contains("apt-get -s remove -- 'openssh-client'", apt);
+        Assert.Contains("exit 65", apt);
+        Assert.True(apt.IndexOf("apt-get -s remove", StringComparison.Ordinal) < apt.IndexOf("apt-get -y", StringComparison.Ordinal));
+
+        foreach (string manager in new[] { "dnf", "zypper" })
+        {
+            string script = LinuxAgentless.ActionScript("uninstall", manager, "openssh");
+            Assert.Contains("run_root rpm -e --test -- 'openssh'", script);
+        }
+
+        Assert.Contains("run_root zypper --non-interactive update 'bash'", LinuxAgentless.ActionScript("update", "zypper", "bash"));
+        Assert.Contains("run_root apk upgrade 'musl'", LinuxAgentless.ActionScript("update", "apk", "musl"));
+        Assert.Contains("run_root apk del 'musl'", LinuxAgentless.ActionScript("uninstall", "apk", "musl"));
+        Assert.Contains("--user", LinuxAgentless.ActionScript("update", "pip", "ruff"));
+    }
+
+    [Fact]
+    public void ParsesZypperUpdatesInTheirOwnVersionFormat()
+    {
+        const string fixture = """
+__UGUI_LINUX_V1__
+__UGUI_PROFILE__
+openSUSE Tumbleweed	x86_64	1	zypper
+__UGUI_RPM_PACKAGES__
+bash	5.2.37-1.1
+libz1	1.3.1-1.1
+hidden	1.0-1.1
+__UGUI_RPM_FILES__
+bash	0:5.2.37-1.1.x86_64	-rwxr-xr-x	/usr/bin/bash
+__UGUI_SYSTEM_UPDATES__
+bash	5.2.37-2.1
+libz1	1.3.1-2.1
+__UGUI_END__
+""";
+        Assert.True(LinuxAgentless.TryParseInventory(fixture, out RemoteControlResponse? response));
+        Assert.NotNull(response);
+        Assert.True(response.Ok);
+        Assert.Equal("zypper", response.SystemPackageManager);
+        Assert.Contains(response.Packages, pkg => pkg.Id == "bash" && pkg.Version == "5.2.37-1.1" && pkg.NewVersion == "5.2.37-2.1");
+        Assert.Contains(response.Packages, pkg => pkg.Id == "libz1" && pkg.NewVersion == "1.3.1-2.1");
+        Assert.DoesNotContain(response.Packages, pkg => pkg.Id == "hidden");
+        Assert.All(response.Packages, pkg => Assert.Equal("zypper", pkg.ManagerId));
+    }
+
+    [Fact]
+    public void ParsesApkWorldPackagesAndUpdates()
+    {
+        const string fixture = """
+__UGUI_LINUX_V1__
+__UGUI_PROFILE__
+Alpine Linux v3.23	x86_64	0	apk
+__UGUI_APK_INSTALLED__
+musl-1.2.5-r10
+py3-pip-25.1-r0
+busybox-1.37.0-r18
+__UGUI_APK_WORLD__
+py3-pip>=25
+alpine-base
+__UGUI_APK_UPDATES__
+musl-1.2.5-r10	1.2.5-r11
+__UGUI_END__
+""";
+        Assert.True(LinuxAgentless.TryParseInventory(fixture, out RemoteControlResponse? response));
+        Assert.NotNull(response);
+        Assert.True(response.Ok);
+        Assert.Equal(2, response.Packages.Count);
+        Assert.Contains(response.Packages, pkg => pkg.Id == "py3-pip" && pkg.Version == "25.1-r0" && !pkg.IsUpgradable);
+        Assert.Contains(response.Packages, pkg => pkg.Id == "musl" && pkg.NewVersion == "1.2.5-r11");
+        Assert.Equal(("py3-pip", "25.1-r0"), LinuxAgentless.SplitApkNameVersion("py3-pip-25.1-r0"));
+        Assert.Null(LinuxAgentless.SplitApkNameVersion("noversion"));
+    }
+
+    [Fact]
+    public void UnsupportedSystemManagersAreReportedWithUserManagersStillListed()
+    {
+        const string fixture = """
+__UGUI_LINUX_V1__
+__UGUI_PROFILE__
+Fedora Linux 43 (Silverblue)	x86_64	0
+__UGUI_ERRORS__
+System packages are not listed: rpm-ostree is not supported yet.
+__UGUI_FLATPAK_LIST__
+org.mozilla.firefox	140.0	Firefox
+__UGUI_END__
+""";
+        Assert.True(LinuxAgentless.TryParseInventory(fixture, out RemoteControlResponse? response));
+        Assert.NotNull(response);
+        Assert.True(response.Ok);
+        Assert.Null(response.SystemPackageManager);
+        Assert.Contains(response.Errors, err => err.Contains("rpm-ostree", StringComparison.Ordinal));
+        Assert.Single(response.Packages, pkg => pkg.ManagerId == "flatpak");
+
+        Assert.Contains("rpm-ostree", LinuxAgentless.InventoryScript);
+        Assert.Contains("zypper", LinuxAgentless.UpdateAllScript);
+        Assert.Contains("apk upgrade", LinuxAgentless.UpdateAllScript);
     }
 }
 

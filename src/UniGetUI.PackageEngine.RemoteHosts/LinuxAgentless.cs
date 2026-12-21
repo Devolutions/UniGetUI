@@ -8,10 +8,14 @@ public static class LinuxAgentless
     ];
 
     public static readonly HashSet<string> SystemManagerIds =
-        new(StringComparer.OrdinalIgnoreCase) { "apt", "dnf", "pacman", "snap" };
+        new(StringComparer.OrdinalIgnoreCase) { "apt", "dnf", "zypper", "pacman", "apk", "snap" };
+
+    /// <summary>Printed by a script that needs root it cannot get; WSL then retries as root.</summary>
+    public const string NeedsRootMarker = "__UGUI_NEEDS_ROOT__";
 
     /// <summary>Sets PATH for scripts run on a remote host; shared by the agent lookup.</summary>
     public const string PathSetup = """
+_ugui_sys_path=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 _ugui_clean_path() {
   if [ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]; then
     _out=''
@@ -27,51 +31,120 @@ _ugui_clean_path() {
     IFS=$_old_ifs
     PATH="$_out"
   fi
-  export PATH="$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin${PATH:+:$PATH}"
+  # No login shell runs these scripts, so no profile has put per-user tool directories on PATH:
+  # rustup, Volta, Bun, pnpm, fnm, mise, asdf, pyenv, nvm and Homebrew are added here.
+  _ugui_nvm=''
+  _ugui_nvm_default=$(cat "$HOME/.nvm/alias/default" 2>/dev/null) || true
+  if [ -n "$_ugui_nvm_default" ] && [ -d "$HOME/.nvm/versions/node/$_ugui_nvm_default/bin" ]; then
+    _ugui_nvm="$HOME/.nvm/versions/node/$_ugui_nvm_default/bin"
+  else
+    for _dir in "$HOME"/.nvm/versions/node/v*/bin; do if [ -d "$_dir" ]; then _ugui_nvm=$_dir; fi; done
+  fi
+  export PATH="$HOME/.local/bin:$HOME/bin:$HOME/.cargo/bin:$HOME/.volta/bin:$HOME/.bun/bin:$HOME/.local/share/pnpm:$HOME/.local/share/fnm/aliases/default/bin:${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims:$HOME/.asdf/shims:$HOME/.pyenv/shims${_ugui_nvm:+:$_ugui_nvm}:$_ugui_sys_path${PATH:+:$PATH}:/home/linuxbrew/.linuxbrew/bin"
 }
 _ugui_clean_path
 """;
 
     private const string PosixPreamble = PathSetup + """
 
+# Runs a command as root. PATH starts with per-user directories, so sudo and the command are
+# looked up in system directories only.
 run_root() {
-  if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi
+  _ugui_name=$1
+  shift
+  case "$_ugui_name" in
+    /*) _ugui_cmd=$_ugui_name ;;
+    *) _ugui_cmd=$(PATH=$_ugui_sys_path; command -v "$_ugui_name") || { printf '%s: command not found\n' "$_ugui_name" >&2; return 127; } ;;
+  esac
+  if [ "$(id -u)" -eq 0 ]; then
+    "$_ugui_cmd" "$@"
+  else
+    _ugui_sudo=$(PATH=$_ugui_sys_path; command -v sudo) || { echo 'sudo is not installed.' >&2; return 127; }
+    "$_ugui_sudo" -n "$_ugui_cmd" "$@"
+  fi
+}
+# Finds the system package manager: apt, dnf, zypper, pacman or apk, or none. Sets
+# system_manager, and unsupported to the name of a package system that is not handled.
+_ugui_detect_manager() {
+  system_manager=''
+  unsupported=''
+  [ ! -r /etc/os-release ] || . /etc/os-release
+  if [ -e /run/ostree-booted ]; then
+    # Image-based systems (Fedora Atomic, Bazzite, ...) layer packages with rpm-ostree.
+    unsupported=rpm-ostree
+    return 0
+  fi
+  _family=
+  case " ${ID:-} ${ID_LIKE:-} " in
+    *" debian "*|*" ubuntu "*) _family=apt ;;
+    *" fedora "*|*" rhel "*|*" centos "*|*" amzn "*) _family=dnf ;;
+    *" suse "*|*" opensuse "*|*" sles "*) _family=zypper ;;
+    *" arch "*) _family=pacman ;;
+    *" alpine "*) _family=apk ;;
+  esac
+  # The distribution family decides first; then whichever manager is installed.
+  for _m in $_family dnf apt zypper pacman apk; do
+    case "$_m" in
+      apt) _tools="apt-get dpkg-query" ;;
+      dnf) _tools="dnf rpm" ;;
+      zypper) _tools="zypper rpm" ;;
+      *) _tools=$_m ;;
+    esac
+    _found=1
+    for _tool in $_tools; do
+      if ! command -v "$_tool" >/dev/null 2>&1; then _found=0; fi
+    done
+    if [ "$_found" = 1 ]; then system_manager=$_m; break; fi
+  done
+  if [ -z "$system_manager" ]; then
+    for _m in yum xbps-install emerge nix-env eopkg swupd slackpkg; do
+      if command -v "$_m" >/dev/null 2>&1; then unsupported=$_m; break; fi
+    done
+  fi
+  return 0
 }
 """;
 
     public const string InventoryScript = PosixPreamble + """
 
 printf '__UGUI_LINUX_V1__\n__UGUI_PROFILE__\n'
-pretty=Linux
-if [ -r /etc/os-release ]; then . /etc/os-release; pretty=${PRETTY_NAME:-${NAME:-Linux}}; fi
+_ugui_detect_manager
+pretty=${PRETTY_NAME:-${NAME:-Linux}}
 pretty=$(printf '%s' "$pretty" | tr '\t\r\n' '   ')
 can_sudo=0
-if [ "$(id -u)" -eq 0 ] || sudo -n true >/dev/null 2>&1; then can_sudo=1; fi
-system_manager=''
-case " ${ID:-} ${ID_LIKE:-} " in
-  *" debian "*|*" ubuntu "*) command -v apt-get >/dev/null 2>&1 && command -v dpkg-query >/dev/null 2>&1 && system_manager=apt ;;
-  *" fedora "*|*" rhel "*|*" centos "*|*" amzn "*) command -v dnf >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1 && system_manager=dnf ;;
-  *" arch "*) command -v pacman >/dev/null 2>&1 && system_manager=pacman ;;
-esac
-if [ -z "$system_manager" ]; then
-  if command -v dnf >/dev/null 2>&1 && command -v rpm >/dev/null 2>&1; then system_manager=dnf
-  elif command -v apt-get >/dev/null 2>&1 && command -v dpkg-query >/dev/null 2>&1; then system_manager=apt
-  elif command -v pacman >/dev/null 2>&1; then system_manager=pacman
-  fi
-fi
+if run_root true >/dev/null 2>&1; then can_sudo=1; fi
 printf '%s\t%s\t%s\t%s\n' "$pretty" "$(uname -m)" "$can_sudo" "$system_manager"
-if [ "$system_manager" = dnf ]; then
+[ -z "$unsupported" ] || printf '__UGUI_ERRORS__\nSystem packages are not listed: %s is not supported yet.\n' "$unsupported"
+if [ "$system_manager" = dnf ] || [ "$system_manager" = zypper ]; then
   printf '__UGUI_RPM_PACKAGES__\n'
-  rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null || true
+  if [ "$system_manager" = dnf ]; then
+    rpm -qa --qf '%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' 2>/dev/null || true
+  else
+    # zypper prints versions as [epoch:]version-release, so list installed ones the same way.
+    rpm -qa --qf '%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\n' 2>/dev/null || true
+  fi
   printf '__UGUI_RPM_FILES__\n'
   rpm -qa --qf '[%{=NAME}\t%{=EPOCHNUM}:%{=VERSION}-%{=RELEASE}.%{=ARCH}\t%{FILEMODES:perms}\t%{FILENAMES}\n]' 2>/dev/null |
     awk -F '\t' '$3 ~ /x/ && $4 ~ /^\/(bin|sbin|usr\/bin|usr\/sbin|usr\/local\/bin|usr\/local\/sbin)\/[^\/]+$/'
   printf '__UGUI_SYSTEM_UPDATES__\n'
+fi
+if [ "$system_manager" = dnf ]; then
+  # A literal tab: dnf5 releases before 5.4.9 print "\t" in --qf as is.
+  tab=$(printf '\t')
   if dnf -q makecache >/dev/null 2>&1; then
-    dnf -q repoquery --upgrades --qf '%{name}\t%{epoch}:%{version}-%{release}.%{arch}\n' 2>/dev/null || true
+    dnf -q repoquery --upgrades --qf "%{name}${tab}%{epoch}:%{version}-%{release}.%{arch}\n" 2>/dev/null || true
   else
     printf '__UGUI_ERRORS__\nDNF could not refresh repository metadata.\n'
   fi
+fi
+if [ "$system_manager" = zypper ]; then
+  zypper_note=''
+  if [ "$can_sudo" = 1 ]; then
+    run_root zypper --non-interactive --quiet refresh >/dev/null 2>&1 || zypper_note='Zypper could not refresh repository metadata.'
+  fi
+  LC_ALL=C zypper --non-interactive --quiet --no-refresh list-updates 2>/dev/null |
+    awk -F '|' 'NF >= 6 { for (i = 1; i <= NF; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i); if ($1 == "v") print $3 "\t" $5 }' || true
+  [ -z "$zypper_note" ] || printf '__UGUI_ERRORS__\n%s\n' "$zypper_note"
 fi
 if [ "$system_manager" = apt ]; then
   printf '__UGUI_APT_ARCH__\n'
@@ -85,7 +158,7 @@ if [ "$system_manager" = apt ]; then
   printf '__UGUI_APT_UPDATES__\n'
   refreshed=1
   if [ "$can_sudo" = 1 ]; then
-    DEBIAN_FRONTEND=noninteractive run_root apt-get -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=120 update >/dev/null 2>&1 || refreshed=0
+    run_root env DEBIAN_FRONTEND=noninteractive apt-get -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=120 update >/dev/null 2>&1 || refreshed=0
   fi
   LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst /' || true
   [ "$refreshed" = 1 ] || printf '__UGUI_ERRORS__\nAPT could not refresh repository metadata.\n'
@@ -116,26 +189,50 @@ if [ "$system_manager" = pacman ]; then
   fi
   [ -z "$pacman_note" ] || printf '__UGUI_ERRORS__\n%s\n' "$pacman_note"
 fi
+if [ "$system_manager" = apk ]; then
+  printf '__UGUI_APK_INSTALLED__\n'
+  apk info -v 2>/dev/null || true
+  printf '__UGUI_APK_WORLD__\n'
+  cat /etc/apk/world 2>/dev/null || true
+  printf '__UGUI_APK_UPDATES__\n'
+  apk_note=''
+  if [ "$can_sudo" = 1 ]; then
+    run_root apk update -q >/dev/null 2>&1 || apk_note='APK could not refresh repository metadata.'
+  fi
+  apk version -l '<' 2>/dev/null | awk '$2 == "<" { print $1 "\t" $3 }' || true
+  [ -z "$apk_note" ] || printf '__UGUI_ERRORS__\n%s\n' "$apk_note"
+fi
 if command -v snap >/dev/null 2>&1; then
-  printf '__UGUI_SNAP_LIST__\n'
-  snap list --unicode=never 2>/dev/null || true
-  printf '__UGUI_SNAP_UPDATES__\n'
-  snap refresh --list --unicode=never 2>/dev/null || true
+  if snap_list=$(LC_ALL=C snap list --unicode=never 2>/dev/null); then
+    printf '__UGUI_SNAP_LIST__\n%s\n' "$snap_list"
+    printf '__UGUI_SNAP_UPDATES__\n'
+    LC_ALL=C snap refresh --list --unicode=never 2>/dev/null || true
+  else
+    printf '__UGUI_ERRORS__\nSnap packages are not listed because snapd is not running.\n'
+  fi
 fi
 if command -v flatpak >/dev/null 2>&1; then
   printf '__UGUI_FLATPAK_LIST__\n'
-  flatpak list --app --columns=application,version,name 2>/dev/null || true
+  LC_ALL=C flatpak list --app --columns=application,version,name 2>/dev/null || true
   printf '__UGUI_FLATPAK_UPDATES__\n'
-  flatpak remote-ls --updates --app --columns=application,version 2>/dev/null || true
+  LC_ALL=C flatpak remote-ls --updates --app --columns=application,version 2>/dev/null || true
 fi
 if command -v npm >/dev/null 2>&1; then
   printf '__UGUI_NPM_ROOT__\n'; npm root -g 2>/dev/null || true
   printf '__UGUI_NPM_INSTALLED__\n'; npm ls -g --depth=0 --parseable --long 2>/dev/null || true
   printf '__UGUI_NPM_OUTDATED__\n'; npm outdated -g --parseable 2>/dev/null || true
 fi
-if command -v pip >/dev/null 2>&1 || command -v pip3 >/dev/null 2>&1; then
-  printf '__UGUI_PIP_LIST__\n'
-  (pip3 list --format=freeze 2>/dev/null || pip list --format=freeze 2>/dev/null) || true
+# A distribution that marks its Python EXTERNALLY-MANAGED (PEP 668) owns those packages and
+# pip refuses to change them, so pip is skipped there. The distribution's own Python lists only
+# per-user installs, so packages apt or dnf installed do not appear as pip packages.
+if command -v python3 >/dev/null 2>&1 && python3 -m pip --version >/dev/null 2>&1; then
+  if ! python3 -c 'import os, sys, sysconfig; sys.exit(0 if os.path.isfile(os.path.join(sysconfig.get_path("stdlib"), "EXTERNALLY-MANAGED")) else 1)' 2>/dev/null; then
+    printf '__UGUI_PIP_LIST__\n'
+    case "$(command -v python3)" in
+      /usr/bin/*|/bin/*) python3 -m pip list --user --format=freeze 2>/dev/null || true ;;
+      *) python3 -m pip list --format=freeze 2>/dev/null || true ;;
+    esac
+  fi
 fi
 if command -v cargo >/dev/null 2>&1; then
   printf '__UGUI_CARGO__\n'; cargo install --list --color never 2>/dev/null || true
@@ -149,40 +246,75 @@ printf '__UGUI_END__\n'
     public static string NormalizeScript(string script)
         => script.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 
-    public static string ActionScript(string action, string managerId, string packageId)
+    /// <summary>
+    /// Package ids come from the host's own listing, so a valid one is a plain name. Refusing
+    /// anything else keeps a path, URL or version spec from reaching a package manager that
+    /// runs as root: apt, dnf and zypper install local files, and npm installs paths and URLs.
+    /// </summary>
+    internal static bool IsSafePackageId(string managerId, string packageId)
     {
-        if (string.IsNullOrWhiteSpace(packageId)
-            || packageId.StartsWith('-')
-            || packageId.IndexOfAny(['\0', '\r', '\n']) >= 0)
+        if (string.IsNullOrWhiteSpace(packageId) || packageId.Length > 256 || packageId[0] is '-' or '.')
+            return false;
+
+        bool npm = managerId.Equals("npm", StringComparison.OrdinalIgnoreCase);
+        int slashes = 0;
+        foreach (char c in packageId)
         {
-            return "echo 'Invalid package identifier.' >&2; exit 64";
+            if (char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '+' or '-' or '@' or '~')
+                continue;
+            if (c == ':' && !npm)
+                continue;
+            if (c == '/' && npm)
+            {
+                slashes++;
+                continue;
+            }
+            return false;
         }
 
+        // npm names have at most a scope: @scope/name.
+        return slashes == 0 || (slashes == 1 && packageId[0] == '@');
+    }
+
+    public static string ActionScript(string action, string managerId, string packageId)
+    {
+        if (!IsSafePackageId(managerId, packageId))
+            return "echo 'Invalid package identifier.' >&2; exit 64";
+
         string token = RemoteSshClient.ShellQuote(packageId);
+        string latest = RemoteSshClient.ShellQuote(packageId + "@latest");
         string command = (action, managerId.ToLowerInvariant()) switch
         {
             ("update", "apt") =>
-                $"DEBIAN_FRONTEND=noninteractive run_root apt-get -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=120 update 1>&2\nDEBIAN_FRONTEND=noninteractive run_root apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --only-upgrade install -- {token}",
+                $"run_root env DEBIAN_FRONTEND=noninteractive apt-get -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=120 update 1>&2\n"
+                + $"run_root env DEBIAN_FRONTEND=noninteractive apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --only-upgrade install -- {token}",
             ("uninstall", "apt") =>
-                $"DEBIAN_FRONTEND=noninteractive run_root apt-get -y -o DPkg::Lock::Timeout=120 remove -- {token}",
+                AptRemovalGuard(token)
+                + $"run_root env DEBIAN_FRONTEND=noninteractive apt-get -y -o DPkg::Lock::Timeout=120 remove -- {token}",
             ("update", "dnf") => $"run_root dnf -y upgrade -- {token}",
-            ("uninstall", "dnf") => $"run_root dnf -y remove -- {token}",
+            ("uninstall", "dnf") => RpmRemovalGuard(token) + $"run_root dnf -y remove -- {token}",
+            ("update", "zypper") =>
+                $"run_root zypper --non-interactive refresh 1>&2 || true\nrun_root zypper --non-interactive update {token}",
+            ("uninstall", "zypper") => RpmRemovalGuard(token) + $"run_root zypper --non-interactive remove {token}",
             // Arch supports only whole-system upgrades: upgrading one package against newer
             // libraries it does not pull in can break the system, so update the whole system.
             ("update", "pacman") => $"run_root pacman -Syu --noconfirm --needed -- {token}",
+            // -R refuses to remove a package that others depend on.
             ("uninstall", "pacman") => $"run_root pacman -R --noconfirm -- {token}",
+            ("update", "apk") => $"run_root apk update -q 1>&2 || true\nrun_root apk upgrade {token}",
+            ("uninstall", "apk") => $"run_root apk del {token}",
             ("update", "snap") => $"run_root snap refresh -- {token}",
             ("uninstall", "snap") => $"run_root snap remove -- {token}",
             ("update", "flatpak") => $"flatpak update -y -- {token}",
             ("uninstall", "flatpak") => $"flatpak uninstall -y -- {token}",
-            ("update", "npm") =>
-                $"if [ -w \"$(npm root -g)\" ]; then npm install -g -- {RemoteSshClient.ShellQuote(packageId + "@latest")}; else run_root \"$(command -v npm)\" install -g -- {RemoteSshClient.ShellQuote(packageId + "@latest")}; fi",
-            ("uninstall", "npm") =>
-                $"if [ -w \"$(npm root -g)\" ]; then npm uninstall -g -- {token}; else run_root \"$(command -v npm)\" uninstall -g -- {token}; fi",
+            ("update", "npm") => NpmGlobalCommand($"install -g -- {latest}"),
+            ("uninstall", "npm") => NpmGlobalCommand($"uninstall -g -- {token}"),
             ("update", "cargo") => $"cargo install -- {token}",
             ("uninstall", "cargo") => $"cargo uninstall -- {token}",
-            ("update", "pip") => $"(pip3 install --upgrade -- {token} || pip install --upgrade -- {token})",
-            ("uninstall", "pip") => $"(pip3 uninstall -y -- {token} || pip uninstall -y -- {token})",
+            ("update", "pip") =>
+                "_ugui_user=''\ncase \"$(command -v python3)\" in /usr/bin/*|/bin/*) _ugui_user=--user ;; esac\n"
+                + $"python3 -m pip install --upgrade $_ugui_user -- {token}",
+            ("uninstall", "pip") => $"python3 -m pip uninstall -y -- {token}",
             _ => "echo 'This package action is not supported on Linux without UniGetUI.' >&2; exit 64",
         };
 
@@ -194,30 +326,77 @@ printf '__UGUI_END__\n'
         );
     }
 
+    // apt-get remove also removes every package that depends on the one named, which is how
+    // removing openssh-client takes openssh-server with it. Refuse when it would remove more.
+    private static string AptRemovalGuard(string token) => $$"""
+_ugui_removed=$(LC_ALL=C apt-get -s remove -- {{token}} 2>/dev/null | awk '/^Remv / { print $2 }')
+if [ "$(printf '%s\n' "$_ugui_removed" | grep -c .)" -gt 1 ]; then
+  printf 'Removing %s would also remove: %s\n' {{token}} "$(printf '%s ' $_ugui_removed)" >&2
+  echo 'Nothing was removed. Remove it from a terminal if that is intended.' >&2
+  exit 65
+fi
+
+""";
+
+    // dnf and zypper remove packages that depend on the one named too; rpm's test run fails
+    // when any installed package needs it.
+    private static string RpmRemovalGuard(string token) => $$"""
+if ! _ugui_rpm_test=$(run_root rpm -e --test -- {{token}} 2>&1); then
+  printf '%s\n' "$_ugui_rpm_test" >&2
+  echo 'Nothing was removed: other installed packages need it, or it could not be checked.' >&2
+  exit 65
+fi
+
+""";
+
+    // npm global packages belong to whoever owns the global root. When that is root, the npm
+    // binary run as root must not be one the user can change. WSL retries as root on the marker.
+    private static string NpmGlobalCommand(string arguments) => $$"""
+_ugui_npm=$(command -v npm) || { echo 'npm was not found.' >&2; exit 127; }
+if [ -w "$("$_ugui_npm" root -g)" ]; then
+  "$_ugui_npm" {{arguments}}
+elif ! run_root true >/dev/null 2>&1; then
+  echo '{{NeedsRootMarker}}' >&2
+  echo 'Global npm packages here belong to root, and sudo needs a password.' >&2
+  exit 77
+else
+  case "$_ugui_npm" in "$HOME"/*) echo 'Refusing to run an npm from the home directory as root.' >&2; exit 77 ;; esac
+  [ ! -w "$_ugui_npm" ] || { echo 'Refusing to run a writable npm as root.' >&2; exit 77; }
+  run_root "$_ugui_npm" {{arguments}}
+fi
+""";
+
     public const string UpdateAllScript = PosixPreamble + """
 
 set -e
-[ ! -r /etc/os-release ] || . /etc/os-release
-manager=''
-case " ${ID:-} ${ID_LIKE:-} " in
-  *" debian "*|*" ubuntu "*) manager=apt ;;
-  *" fedora "*|*" rhel "*|*" centos "*|*" amzn "*) manager=dnf ;;
-  *" arch "*) manager=pacman ;;
-esac
-if [ -z "$manager" ]; then
-  if command -v dnf >/dev/null 2>&1; then manager=dnf
-  elif command -v apt-get >/dev/null 2>&1; then manager=apt
-  elif command -v pacman >/dev/null 2>&1; then manager=pacman
-  fi
-fi
-case "$manager" in
+_ugui_detect_manager
+case "$system_manager" in
   apt)
-    DEBIAN_FRONTEND=noninteractive run_root apt-get -o DPkg::Lock::Timeout=120 update 1>&2
-    DEBIAN_FRONTEND=noninteractive run_root apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade 1>&2
+    run_root env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 update 1>&2
+    run_root env DEBIAN_FRONTEND=noninteractive apt-get -y -o DPkg::Lock::Timeout=120 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade 1>&2
     ;;
   dnf) run_root dnf -y upgrade 1>&2 ;;
+  zypper)
+    run_root zypper --non-interactive refresh 1>&2
+    # Rolling releases are upgraded with dist-upgrade; the others with update.
+    case "${ID:-}" in
+      opensuse-tumbleweed|opensuse-slowroll) run_root zypper --non-interactive dist-upgrade 1>&2 ;;
+      *) run_root zypper --non-interactive update 1>&2 ;;
+    esac
+    ;;
   pacman) run_root pacman -Syu --noconfirm 1>&2 ;;
-  *) echo 'No supported Linux system package manager was found.' >&2; exit 64 ;;
+  apk)
+    run_root apk update 1>&2
+    run_root apk upgrade 1>&2
+    ;;
+  *)
+    if [ -n "$unsupported" ]; then
+      echo "This system's package manager ($unsupported) is not supported yet." >&2
+    else
+      echo 'No supported Linux system package manager was found.' >&2
+    fi
+    exit 64
+    ;;
 esac
 printf '\n__UGUI_LINUX_ACTION_OK__\n'
 """;
@@ -254,22 +433,6 @@ dpkg --print-architecture 2>/dev/null || true
             : null;
         bool canElevate = profile.Length > 2 && profile[2] == "1";
         string? systemManager = profile.Length > 3 && profile[3].Length > 0 ? profile[3] : null;
-
-        if (systemManager is "apk" or "zypper")
-        {
-            response = new RemoteControlResponse
-            {
-                Protocol = RemoteControlProtocol.Version,
-                Ok = false,
-                Backend = "linux-agentless",
-                Os = "linux",
-                HostDescription = description,
-                CanElevate = canElevate,
-                SystemPackageManager = systemManager,
-                Errors = ["This Linux distribution's system package manager is not supported yet."],
-            };
-            return true;
-        }
 
         List<RemoteInventoryPackageDto> packages = [];
         if (systemManager is not null)
@@ -378,11 +541,67 @@ dpkg --print-architecture 2>/dev/null || true
     {
         return manager switch
         {
-            "dnf" => ParseRpm(manager, sections),
+            "dnf" or "zypper" => ParseRpm(manager, sections),
             "apt" => ParseApt(sections),
             "pacman" => ParsePacman(sections),
+            "apk" => ParseApk(sections),
             _ => [],
         };
+    }
+
+    /// <summary>
+    /// Alpine lists packages as name-version-rN. The packages shown are those the user asked
+    /// for (/etc/apk/world), plus any installed package with an update.
+    /// </summary>
+    private static List<RemoteInventoryPackageDto> ParseApk(Dictionary<string, string> sections)
+    {
+        Dictionary<string, string> installed = new(StringComparer.Ordinal);
+        foreach (string line in Lines(sections.GetValueOrDefault("APK_INSTALLED")))
+        {
+            if (SplitApkNameVersion(line.Trim()) is (string name, string version))
+                installed[name] = version;
+        }
+
+        Dictionary<string, string> latest = new(StringComparer.Ordinal);
+        foreach (string line in Lines(sections.GetValueOrDefault("APK_UPDATES")))
+        {
+            string[] fields = line.Split('\t');
+            if (fields.Length >= 2 && SplitApkNameVersion(fields[0].Trim()) is (string name, _) && fields[1].Trim().Length > 0)
+                latest[name] = fields[1].Trim();
+        }
+
+        HashSet<string> names = new(StringComparer.Ordinal);
+        foreach (string line in Lines(sections.GetValueOrDefault("APK_WORLD")))
+        {
+            // World entries can carry a version constraint (name>=1.2) or a repository tag (name@edge).
+            string entry = line.Trim();
+            int end = entry.IndexOfAny(['=', '<', '>', '~', '@']);
+            string name = end > 0 ? entry[..end] : entry;
+            if (installed.ContainsKey(name))
+                names.Add(name);
+        }
+
+        foreach (string name in latest.Keys)
+        {
+            if (installed.ContainsKey(name))
+                names.Add(name);
+        }
+
+        return names
+            .Select(name => ToDto("apk", name, installed[name], latest.GetValueOrDefault(name), true))
+            .ToList();
+    }
+
+    internal static (string Name, string Version)? SplitApkNameVersion(string value)
+    {
+        // apk versions never contain '-', so the last two '-' separate name, version and release.
+        int release = value.LastIndexOf('-');
+        if (release <= 0)
+            return null;
+        int version = value.LastIndexOf('-', release - 1);
+        if (version <= 0 || version == release - 1)
+            return null;
+        return (value[..version], value[(version + 1)..]);
     }
 
     private static List<RemoteInventoryPackageDto> ParseRpm(string manager, Dictionary<string, string> sections)
@@ -398,7 +617,8 @@ dpkg --print-architecture 2>/dev/null || true
             string directory = Path.GetDirectoryName(fields[3])?.Replace('\\', '/') ?? "";
             if (!CommandDirectories.Contains(directory))
                 continue;
-            native[fields[0]] = fields[1];
+            // The full listing has the version in the format the update check prints.
+            native[fields[0]] = allVersions.GetValueOrDefault(fields[0]) ?? fields[1];
         }
 
         // Include upgradable library packages even if they own no executable in PATH.

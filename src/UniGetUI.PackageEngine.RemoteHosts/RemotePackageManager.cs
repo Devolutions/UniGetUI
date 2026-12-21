@@ -96,6 +96,8 @@ public sealed class RemotePackageManager : IPackageManager
     {
         "apt" => "APT",
         "dnf" => "DNF",
+        "zypper" => "Zypper",
+        "apk" => "APK",
         "npm" => "Npm",
         "pip" => "Pip",
         "cargo" => "Cargo",

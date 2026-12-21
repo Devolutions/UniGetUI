@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -216,6 +217,10 @@ public sealed class GitRepositoriesTests : IDisposable
         Assert.Equal(GitBadgeKind.Unknown, GitStatusText.Kind(null));
     }
 
+    // Sizes are formatted in the user's regional format, so "2.0 MB" reads "2,0 MB" in Spanish.
+    private static string Localized(string text)
+        => text.Replace(".", CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator);
+
     [Fact]
     public void TheLineUnderTheBranchOnlyShowsWhatIsKnown()
     {
@@ -230,11 +235,11 @@ public sealed class GitRepositoriesTests : IDisposable
 
         item.CloneSize = 2L * 1024 * 1024;
         Assert.StartsWith("17 worktrees · Checked at ", item.DetailText);
-        Assert.Equal("2.0 MB", item.TotalSizeText);
-        Assert.Equal("2.0 MB on disk", item.SizeText);
+        Assert.Equal(Localized("2.0 MB"), item.TotalSizeText);
+        Assert.Equal(Localized("2.0 MB on disk"), item.SizeText);
         item.WorktreesSize = 3L * 1024 * 1024 * 1024;
         Assert.Equal(2L * 1024 * 1024 + 3L * 1024 * 1024 * 1024, item.TotalSize);
-        Assert.Equal("2.0 MB on disk, 3.0 GB in worktrees", item.SizeText);
+        Assert.Equal(Localized("2.0 MB on disk, 3.0 GB in worktrees"), item.SizeText);
         item.CloneSize = null;
         item.WorktreesSize = null;
         Assert.Null(item.TotalSize);
@@ -271,11 +276,11 @@ public sealed class GitRepositoriesTests : IDisposable
             window.UpdateLayout();
 
             TextBlock total = view.GetVisualDescendants().OfType<TextBlock>()
-                .Single(text => text.Text == "5.0 MB");
+                .Single(text => text.Text == Localized("5.0 MB"));
             TextBlock size = view.GetVisualDescendants().OfType<TextBlock>()
-                .Single(text => text.Text == "3.0 MB");
+                .Single(text => text.Text == Localized("3.0 MB"));
             Assert.True(total.IsEffectivelyVisible);
-            Assert.Equal("2.0 MB on disk, 3.0 MB in worktrees", ToolTip.GetTip(total));
+            Assert.Equal(Localized("2.0 MB on disk, 3.0 MB in worktrees"), ToolTip.GetTip(total));
             Assert.True(size.IsEffectivelyVisible);
             Assert.DoesNotContain("on disk", repository.DetailText);
 

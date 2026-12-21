@@ -80,6 +80,66 @@ public sealed class DirectorySizeTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Measure_SkipsSubfoldersItCannotList()
+    {
+        Write("a.txt", 100);
+        Write(Path.Combine("readable", "b.txt"), 2_000);
+        Write(Path.Combine("locked", "c.txt"), 5_000);
+        string locked = Path.Combine(_root, "locked");
+
+        SetListable(locked, false);
+        try
+        {
+            Assert.Equal(2_100, DirectorySize.Measure(_root));
+        }
+        finally
+        {
+            SetListable(locked, true);
+        }
+    }
+
+    [Fact]
+    public void Measure_FailsWhenTheFolderItselfCannotBeListed()
+    {
+        Write("a.txt", 100);
+
+        SetListable(_root, false);
+        try
+        {
+            Assert.Throws<UnauthorizedAccessException>(() => DirectorySize.Measure(_root));
+        }
+        finally
+        {
+            SetListable(_root, true);
+        }
+    }
+
+    private static void SetListable(string folder, bool listable)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(folder, listable
+                ? UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                : UnixFileMode.None);
+            return;
+        }
+
+        // *S-1-1-0 is the Everyone group, whatever the language of Windows calls it.
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "icacls.exe",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            ArgumentList = { folder, listable ? "/remove:d" : "/deny", listable ? "*S-1-1-0" : "*S-1-1-0:(RD)" },
+        });
+        Assert.NotNull(process);
+        string output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.True(process.ExitCode == 0, output);
+    }
+
     private void Write(string relativePath, int length)
     {
         string path = Path.Combine(_root, relativePath);

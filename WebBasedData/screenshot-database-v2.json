@@ -2338,8 +2338,15 @@
       ]
     },
     "antimicrox": {
-      "icon": "",
-      "images": []
+      "icon": "https://github.com/AntiMicroX/antimicrox/blob/master/src/images/antimicrox.png",
+      "images": [
+        "https://github.com/AntiMicroX/antimicrox/blob/master/other/appdata/screenshots/app_light.png",
+        "https://github.com/AntiMicroX/antimicrox/blob/master/other/appdata/screenshots/about.png",
+        "https://github.com/AntiMicroX/antimicrox/blob/master/other/appdata/screenshots/advanced.png",
+        "https://github.com/AntiMicroX/antimicrox/blob/master/other/appdata/screenshots/calibration.png",
+        "https://github.com/AntiMicroX/antimicrox/blob/master/other/appdata/screenshots/controllermapping.png",
+        "https://github.com/AntiMicroX/antimicrox/blob/master/other/appdata/screenshots/app_dark.png"
+      ]
     },
     "antimicroxportable": {
       "icon": "",
@@ -18859,11 +18866,24 @@
     },
     "hibit-startup-manager": {
       "icon": "https://www.hibitsoft.ir/images/Startup-Manager-icon.png",
-      "images": []
+      "images": [
+        "http://hibitsoft.ir/images/Startup/Screenshot-1.jpg",
+        "http://hibitsoft.ir/images/Startup/Screenshot-2.jpg",
+        "http://hibitsoft.ir/images/Startup/Screenshot-3.jpg",
+        "http://hibitsoft.ir/images/Startup/Screenshot-4.jpg",
+        "http://hibitsoft.ir/images/Startup/Screenshot-4.jpg",
+        "http://hibitsoft.ir/images/Startup/Screenshot-5.jpg"
+      ]
     },
     "hibit-system-information": {
       "icon": "https://www.hibitsoft.ir/images/System-Information-icon.png",
-      "images": []
+      "images": [
+        "http://hibitsoft.ir/images/Sysinfo/Screenshot-1.jpg",
+        "http://hibitsoft.ir/images/Sysinfo/Screenshot-2.jpg",
+        "http://hibitsoft.ir/images/Sysinfo/Screenshot-3.jpg",
+        "http://hibitsoft.ir/images/Sysinfo/Screenshot-4.jpg",
+        "http://hibitsoft.ir/images/Sysinfo/Screenshot-5.jpg"
+      ]
     },
     "hibit-uninstaller": {
       "icon": "https://www.hibitsoft.ir/images/Uninstaller-icon.png",
@@ -21601,7 +21621,7 @@
       "images": []
     },
     "k-litecodecpack-basic": {
-      "icon": "",
+      "icon": "https://codecguide.com/mpc_logo.png",
       "images": [
         "https://www.leawo.org/entips/wp-content/uploads/2020/09/Windows-Media-Player-codec-04.png"
       ]
@@ -29151,7 +29171,9 @@
     },
     "numpy": {
       "icon": "https://images.seeklogo.com/logo-png/39/1/numpy-logo-png_seeklogo-398690.png",
-      "images": []
+      "images": [
+        "https://github.com/numpy/numpy/blob/main/branding/logo/primary/numpylogo.png?raw=true"
+      ]
     },
     "nunit": {
       "icon": "",
@@ -29743,7 +29765,8 @@
     "onecommander": {
       "icon": "https://onecommander.com/images/apple-touch-icon-114x114.png",
       "images": [
-        "https://onecommander.com/images/OneCommander-Hero.png"
+        "https://www.onecommander.com/images/OneCommander-Hero.png",
+        "https://www.onecommander.com/images/One_Commander_V2_Screenshot_Dual_Pane.png"
       ]
     },
     "onecopy": {

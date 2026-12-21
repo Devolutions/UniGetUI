@@ -13,6 +13,7 @@ public enum RemoteSshErrorKind
     WslNotAvailable,
     WslDistroNotFound,
     WslLaunchFailed,
+    TimedOut,
 }
 
 public sealed class RemoteSshException : Exception
@@ -51,6 +52,8 @@ public sealed class RemoteSshException : Exception
                 string.IsNullOrWhiteSpace(detail)
                     ? $"Could not start a process in the WSL distribution {destination}."
                     : $"Could not start a process in the WSL distribution {destination}: {detail}",
+            RemoteSshErrorKind.TimedOut =>
+                $"{destination} did not finish the command in time, so it was stopped.",
             RemoteSshErrorKind.ConnectionFailed =>
                 string.IsNullOrWhiteSpace(detail)
                     ? $"Could not connect to {destination} over SSH."

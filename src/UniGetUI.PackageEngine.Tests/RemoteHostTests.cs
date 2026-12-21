@@ -153,6 +153,11 @@ public sealed class RemoteSshClientTests
         Assert.Contains("ConnectTimeout=10", args);
         Assert.Contains("ServerAliveInterval=5", args);
         Assert.Contains("ServerAliveCountMax=3", args);
+        Assert.Contains("ForwardAgent=no", args);
+        Assert.Contains("ForwardX11=no", args);
+        Assert.Contains("ClearAllForwardings=yes", args);
+        Assert.Contains("PermitLocalCommand=no", args);
+        Assert.Contains("RemoteCommand=none", args);
         Assert.Equal("--", args[^2]);
         Assert.Equal("user@host", args[^1]);
 
@@ -387,9 +392,81 @@ public sealed class RemoteSshClientTests
             "echo linux"
         );
         Assert.Contains("command -v unigetui", command);
+        Assert.Contains("/Applications/UniGetUI.app/Contents/MacOS/UniGetUI", command);
         Assert.Contains("'remote' '--protocol' '1' 'hello'", command);
         Assert.Contains("[ \"$(uname -s 2>/dev/null)\" = Linux ]", command);
         Assert.Contains("echo linux", command);
+        // Read whole before it runs, and the PATH cleanup comes before the agent lookup.
+        Assert.StartsWith("{\n", command);
+        Assert.EndsWith("\n}", command);
+        Assert.True(command.IndexOf("_ugui_clean_path\n", StringComparison.Ordinal) < command.IndexOf("command -v unigetui", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ExtractJsonResponseSkipsBracesPrintedByShellStartupFiles()
+    {
+        string json = RemoteHostsJson.SerializeResponse(new RemoteControlResponse
+        {
+            Protocol = RemoteControlProtocol.Version,
+            Ok = true,
+            Backend = "agent",
+            HostDescription = "lab",
+        });
+        RemoteControlResponse? parsed = RemoteSshClient.ExtractJsonResponse("Welcome {user}!\nquota: {ok}\n" + json + "\n");
+        Assert.NotNull(parsed);
+        Assert.Equal("lab", parsed.HostDescription);
+        Assert.Null(RemoteSshClient.ExtractJsonResponse("motd {not json}\n"));
+    }
+
+    [Fact]
+    public void FindOnPathSkipsRelativeEntries()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ugui-ssh-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "fake-ssh.exe"), "");
+            string path = string.Join(Path.PathSeparator, ".", "relative" + Path.DirectorySeparatorChar + "bin", dir);
+            Assert.Equal(Path.Combine(dir, "fake-ssh.exe"), RemoteSshClient.FindOnPath("fake-ssh.exe", path));
+            Assert.Null(RemoteSshClient.FindOnPath("fake-ssh.exe", "."));
+            if (OperatingSystem.IsWindows())
+                Assert.True(Path.IsPathFullyQualified(RemoteSshClient.ResolveSshExecutable()));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SshTransportStopsCommandsThatOutliveTheirTimeout()
+    {
+        var runner = new FakeRemoteProcessRunner
+        {
+            AsyncHandler = async (_, _, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                return new RemoteProcessResult(0, "", "");
+            },
+        };
+        var transport = new SshPosixTransport(runner, "ssh", TimeSpan.FromMilliseconds(50));
+        RemoteSshException ex = await Assert.ThrowsAsync<RemoteSshException>(
+            () => transport.RunAsync(new RemoteHost("lab"), "uname -s"));
+        Assert.Equal(RemoteSshErrorKind.TimedOut, ex.Kind);
+    }
+
+    [Fact]
+    public void OutputCollectorStopsAtItsLimit()
+    {
+        int limitHits = 0;
+        var collector = new RemoteOutputCollector(null, () => limitHits++, maxChars: 10);
+        collector.AppendStdOut("12345");
+        collector.AppendStdErr("1234567");
+        collector.AppendStdOut("more");
+        Assert.True(collector.LimitExceeded);
+        Assert.Equal(1, limitHits);
+        Assert.Equal("12345" + Environment.NewLine, collector.StdOut);
+        Assert.Equal("", collector.StdErr);
     }
 
     [Fact]
@@ -411,6 +488,15 @@ public sealed class RemoteSshClientTests
         Assert.Equal(RemoteBackendKind.LinuxAgentless, response.BackendKind);
         Assert.Contains(runner.Calls, call => call.Arguments.Contains("BatchMode=yes"));
         Assert.All(runner.Calls, call => Assert.Equal("ssh", call.FileName));
+        // One uname, then the script goes to sh on stdin: the login shell parses only "/bin/sh -s".
+        Assert.Equal(2, runner.Calls.Count);
+        Assert.Equal(SshPosixTransport.ScriptShellCommand, runner.Calls[1].Arguments[^1]);
+        Assert.Contains("__UGUI_LINUX_V1__", runner.Calls[1].StandardInput);
+        Assert.Null(runner.Calls[0].StandardInput);
+
+        // The OS is remembered: the next inventory needs no second uname.
+        await client.InventoryAsync(new RemoteHost("lab"));
+        Assert.Equal(3, runner.Calls.Count);
     }
 
     [Fact]
@@ -432,18 +518,22 @@ public sealed class RemoteSshClientTests
 
     private sealed class FakeRemoteProcessRunner : IRemoteProcessRunner
     {
-        public List<(string FileName, IReadOnlyList<string> Arguments)> Calls { get; } = [];
-        public required Func<string, IReadOnlyList<string>, RemoteProcessResult> Handler { get; init; }
+        public List<(string FileName, IReadOnlyList<string> Arguments, string? StandardInput)> Calls { get; } = [];
+        public Func<string, IReadOnlyList<string>, RemoteProcessResult>? Handler { get; init; }
+        public Func<string, IReadOnlyList<string>, CancellationToken, Task<RemoteProcessResult>>? AsyncHandler { get; init; }
 
         public Task<RemoteProcessResult> RunAsync(
             string fileName,
             IReadOnlyList<string> arguments,
             Action<string>? onOutput = null,
-            CancellationToken cancellationToken = default
+            CancellationToken cancellationToken = default,
+            string? standardInput = null
         )
         {
-            Calls.Add((fileName, arguments));
-            return Task.FromResult(Handler(fileName, arguments));
+            Calls.Add((fileName, arguments, standardInput));
+            if (AsyncHandler is not null)
+                return AsyncHandler(fileName, arguments, cancellationToken);
+            return Task.FromResult(Handler!(fileName, arguments));
         }
     }
 

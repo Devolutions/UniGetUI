@@ -19,6 +19,13 @@ public sealed class RemoteHostSession
 
     public event EventHandler? SessionUpdated;
 
+    /// <summary>
+    /// A refresh that takes longer than this is stopped and reported, so a host that stops
+    /// answering cannot leave the host loading until UniGetUI restarts. Refreshing repository
+    /// metadata on a slow mirror is the slowest step, so this is generous.
+    /// </summary>
+    public static readonly TimeSpan InventoryTimeout = TimeSpan.FromMinutes(10);
+
     private readonly RemoteSshClient _client;
     private readonly object _refreshLock = new();
     private Task? _inFlightRefresh;
@@ -55,10 +62,19 @@ public sealed class RemoteHostSession
         long startedVersion = Interlocked.Read(ref _snapshotVersion);
         IsLoading = true;
         Error = null;
+        using var timeout = new CancellationTokenSource(InventoryTimeout);
         try
         {
-            RemoteControlResponse response = await _client.InventoryAsync(Host, CancellationToken.None)
-                .ConfigureAwait(false);
+            RemoteControlResponse response;
+            try
+            {
+                response = await _client.InventoryAsync(Host, timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            {
+                throw new RemoteSshException(RemoteSshErrorKind.TimedOut, Host.Destination);
+            }
+
             if (Interlocked.Read(ref _snapshotVersion) == startedVersion)
                 Apply(response);
         }

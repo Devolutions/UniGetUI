@@ -67,8 +67,9 @@ public sealed class WslLaunchTransport : IRemotePosixTransport
             return ["-d", distroName, "-u", "root", "--cd", "~", "--exec", "/bin/sh", "-s"];
         }
 
-        // Default user keeps login PATH initialization (nvm, mise, cargo, etc.) while still
-        // executing /bin/sh -s so non-POSIX login shells (fish, csh, nushell) never parse the script.
+        // The default shell only starts /bin/sh -s, so non-POSIX shells (fish, csh, nushell) never
+        // parse the script. It is not a login shell and reads no profile: the script adds the usual
+        // per-user tool directories (cargo, Homebrew, nvm, Volta and others) to PATH itself.
         return ["-d", distroName, "--cd", "~", "--", "/bin/sh", "-s"];
     }
 
@@ -110,29 +111,17 @@ public sealed class WslLaunchTransport : IRemotePosixTransport
         process.StartInfo.StandardErrorEncoding = Encoding.UTF8;
         process.StartInfo.Environment["WSL_UTF8"] = "1";
 
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-        object outputLock = new();
+        var output = new RemoteOutputCollector(onProgress, () => Kill(process));
 
         process.OutputDataReceived += (_, e) =>
         {
-            if (e.Data is null)
-                return;
-            lock (outputLock)
-            {
-                stdout.AppendLine(e.Data);
-                onProgress?.Invoke(e.Data);
-            }
+            if (e.Data is not null)
+                output.AppendStdOut(e.Data);
         };
         process.ErrorDataReceived += (_, e) =>
         {
-            if (e.Data is null)
-                return;
-            lock (outputLock)
-            {
-                stderr.AppendLine(e.Data);
-                onProgress?.Invoke(e.Data);
-            }
+            if (e.Data is not null)
+                output.AppendStdErr(e.Data);
         };
 
         try
@@ -156,18 +145,7 @@ public sealed class WslLaunchTransport : IRemotePosixTransport
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeoutCts.CancelAfter(DefaultCommandTimeout);
 
-        using var registration = timeoutCts.Token.Register(() =>
-        {
-            try
-            {
-                if (!process.HasExited)
-                    process.Kill(entireProcessTree: true);
-            }
-            catch
-            {
-                // Process already exited.
-            }
-        });
+        using var registration = timeoutCts.Token.Register(() => Kill(process));
 
         try
         {
@@ -188,17 +166,33 @@ public sealed class WslLaunchTransport : IRemotePosixTransport
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new RemoteSshException(RemoteSshErrorKind.WslLaunchFailed, host.Destination, "The WSL command timed out.");
+            throw new RemoteSshException(RemoteSshErrorKind.TimedOut, host.Destination);
         }
 
-        string stdoutText = stdout.ToString();
-        string stderrText = stderr.ToString();
+        if (output.LimitExceeded)
+            throw new RemoteSshException(RemoteSshErrorKind.RemoteCommandFailed, host.Destination, new RemoteOutputLimitException().Message);
+
+        string stdoutText = output.StdOut;
+        string stderrText = output.StdErr;
         if (IsDistroNotFoundOutput(process.ExitCode, stdoutText, stderrText))
         {
             throw new RemoteSshException(RemoteSshErrorKind.WslDistroNotFound, host.Destination);
         }
 
         return new RemoteProcessResult(process.ExitCode, stdoutText, stderrText);
+    }
+
+    private static void Kill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+        }
+        catch
+        {
+            // Process already exited.
+        }
     }
 
     internal static string ResolveWslExecutable()

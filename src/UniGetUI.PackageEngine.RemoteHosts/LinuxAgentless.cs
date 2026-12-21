@@ -10,7 +10,8 @@ public static class LinuxAgentless
     public static readonly HashSet<string> SystemManagerIds =
         new(StringComparer.OrdinalIgnoreCase) { "apt", "dnf", "pacman", "snap" };
 
-    private const string PosixPreamble = """
+    /// <summary>Sets PATH for scripts run on a remote host; shared by the agent lookup.</summary>
+    public const string PathSetup = """
 _ugui_clean_path() {
   if [ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]; then
     _out=''
@@ -29,6 +30,10 @@ _ugui_clean_path() {
   export PATH="$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/usr/local/sbin:/usr/sbin${PATH:+:$PATH}"
 }
 _ugui_clean_path
+""";
+
+    private const string PosixPreamble = PathSetup + """
+
 run_root() {
   if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi
 }

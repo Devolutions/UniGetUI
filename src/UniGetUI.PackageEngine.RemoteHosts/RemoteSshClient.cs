@@ -26,8 +26,34 @@ public sealed class RemoteSshClient
         return new RemoteSshClient(runner);
     }
 
+    /// <summary>
+    /// Resolves the OpenSSH client to an absolute path. Starting a bare "ssh.exe" lets Windows
+    /// search the application and current directories before PATH, so a planted ssh.exe there
+    /// would receive every command; only absolute PATH entries are searched here.
+    /// </summary>
     public static string ResolveSshExecutable()
-        => OperatingSystem.IsWindows() ? "ssh.exe" : "ssh";
+    {
+        if (!OperatingSystem.IsWindows())
+            return FindOnPath("ssh") ?? "ssh";
+
+        return FindOnPath("ssh.exe")
+            ?? Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe");
+    }
+
+    internal static string? FindOnPath(string fileName, string? pathVariable = null)
+    {
+        string path = pathVariable ?? Environment.GetEnvironmentVariable("PATH") ?? "";
+        foreach (string entry in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string directory = entry.Trim('"');
+            if (!Path.IsPathFullyQualified(directory))
+                continue;
+            string candidate = Path.Combine(directory, fileName);
+            if (File.Exists(candidate))
+                return candidate;
+        }
+        return null;
+    }
 
     public static IReadOnlyList<string> BuildBaseArguments(string destination)
     {
@@ -39,6 +65,15 @@ public sealed class RemoteSshClient
             "-o", "ConnectTimeout=10",
             "-o", "ServerAliveInterval=5",
             "-o", "ServerAliveCountMax=3",
+            // Settings from ~/.ssh/config that make sense for an interactive login must not
+            // apply to unattended package commands: no agent, X11 or port forwarding, no tunnel,
+            // no local command, and no configured RemoteCommand replacing the one sent here.
+            "-o", "ForwardAgent=no",
+            "-o", "ForwardX11=no",
+            "-o", "ClearAllForwardings=yes",
+            "-o", "Tunnel=no",
+            "-o", "PermitLocalCommand=no",
+            "-o", "RemoteCommand=none",
             "--",
             destination,
         ];
@@ -50,17 +85,28 @@ public sealed class RemoteSshClient
     public IReadOnlyList<string> BuildArguments(RemoteHost host, string remoteCommand)
         => [.. BuildBaseArguments(host.Destination), remoteCommand];
 
+    /// <summary>
+    /// Builds the sh script that runs the UniGetUI agent when the host has one and the
+    /// agentless Linux script otherwise. Transports run it with sh, never the login shell.
+    /// </summary>
     public static string BuildPosixDispatchCommand(IReadOnlyList<string> agentArguments, string linuxScript)
     {
         string agentCommand = string.Join(" ", agentArguments.Select(ShellQuote));
         string normalizedScript = LinuxAgentless.NormalizeScript(linuxScript);
-        return "if command -v unigetui >/dev/null 2>&1; then exec unigetui "
-            + agentCommand
-            + "; elif command -v UniGetUI >/dev/null 2>&1; then exec UniGetUI "
-            + agentCommand
-            + "; elif [ \"$(uname -s 2>/dev/null)\" = Linux ]; then /bin/sh -c "
+        // The braces make sh read the whole script before running any of it, and every command
+        // reads /dev/null, so nothing it starts can consume the rest of the script from stdin.
+        // PATH loses the Windows directories WSL appends before the agent is looked up, so a
+        // root command in WSL never runs a unigetui file from a Windows drive.
+        return "{\n"
+            + LinuxAgentless.PathSetup + "\n"
+            + "for _ugui_agent in \"$(command -v unigetui 2>/dev/null)\" \"$(command -v UniGetUI 2>/dev/null)\""
+            + " /Applications/UniGetUI.app/Contents/MacOS/UniGetUI \"$HOME/Applications/UniGetUI.app/Contents/MacOS/UniGetUI\"; do\n"
+            + "  if [ -n \"$_ugui_agent\" ] && [ -x \"$_ugui_agent\" ]; then exec \"$_ugui_agent\" " + agentCommand + " </dev/null; fi\n"
+            + "done\n"
+            + "if [ \"$(uname -s 2>/dev/null)\" = Linux ]; then /bin/sh -c "
             + ShellQuote(normalizedScript)
-            + "; else echo 'UniGetUI is not installed on this host.' >&2; exit 127; fi";
+            + " </dev/null; else echo 'UniGetUI is not installed on this host.' >&2; exit 127; fi\n"
+            + "}";
     }
 
     public static string BuildWindowsAgentCommand(IReadOnlyList<string> agentArguments)
@@ -124,6 +170,34 @@ public sealed class RemoteSshClient
         return args;
     }
 
+    private string? _cachedOs;
+
+    /// <summary>
+    /// Returns what <c>uname -s</c> prints on the host, or "" when it fails, as it does on
+    /// Windows. A successful answer is kept for this client's lifetime, so an action costs one
+    /// SSH connection for the work instead of an extra one to identify the host each time.
+    /// </summary>
+    private async Task<string> DetectOsAsync(RemoteHost host, CancellationToken cancellationToken)
+    {
+        if (_cachedOs is not null)
+            return _cachedOs;
+
+        RemoteProcessResult uname = await RunRemoteAsync(host, "uname -s", cancellationToken).ConfigureAwait(false);
+        if (uname.ExitCode == 255)
+            throw MapError(host, uname);
+        if (uname.ExitCode != 0)
+            return "";
+
+        // Shell startup files can print before the command runs; uname's answer is the last line.
+        string os = uname.StdOut.Trim().Split('\n')[^1].Trim();
+        _cachedOs = os;
+        return os;
+    }
+
+    private static bool IsLinux(string os) => os.Equals("Linux", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDarwin(string os) => os.Equals("Darwin", StringComparison.OrdinalIgnoreCase);
+
     public async Task<RemoteControlResponse> ProbeAsync(
         RemoteHost host,
         CancellationToken cancellationToken = default
@@ -132,16 +206,13 @@ public sealed class RemoteSshClient
         if (host.Kind == RemoteHostKind.Wsl)
             return await InventoryAsync(host, cancellationToken).ConfigureAwait(false);
 
-        RemoteProcessResult uname = await RunRemoteAsync(host, "uname -s", cancellationToken).ConfigureAwait(false);
-        if (uname.ExitCode == 255)
-            throw MapError(host, uname);
-        string osToken = uname.StdOut.Trim();
-        if (uname.ExitCode == 0 && osToken.Equals("Linux", StringComparison.OrdinalIgnoreCase))
-        {
+        // A connection test identifies the host again, in case it changed.
+        _cachedOs = null;
+        string os = await DetectOsAsync(host, cancellationToken).ConfigureAwait(false);
+        if (IsLinux(os))
             return await InventoryAsync(host, cancellationToken).ConfigureAwait(false);
-        }
 
-        if (uname.ExitCode == 0 && osToken.Equals("Darwin", StringComparison.OrdinalIgnoreCase))
+        if (IsDarwin(os))
         {
             return await RunAgentOrThrowAsync(host, AgentArguments("hello"), LinuxAgentless.InventoryScript, cancellationToken)
                 .ConfigureAwait(false);
@@ -168,16 +239,14 @@ public sealed class RemoteSshClient
             return wslResponse;
         }
 
-        RemoteProcessResult uname = await RunRemoteAsync(host, "uname -s", cancellationToken).ConfigureAwait(false);
-        if (uname.ExitCode == 255)
-            throw MapError(host, uname);
-        if (uname.ExitCode == 0 && uname.StdOut.Trim().Equals("Linux", StringComparison.OrdinalIgnoreCase))
+        string os = await DetectOsAsync(host, cancellationToken).ConfigureAwait(false);
+        if (IsLinux(os))
         {
             return await RunPosixAsync(host, AgentArguments("inventory"), LinuxAgentless.InventoryScript, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        if (uname.ExitCode == 0 && uname.StdOut.Trim().Equals("Darwin", StringComparison.OrdinalIgnoreCase))
+        if (IsDarwin(os))
         {
             return await RunAgentOrThrowAsync(host, AgentArguments("inventory"), LinuxAgentless.InventoryScript, cancellationToken)
                 .ConfigureAwait(false);
@@ -198,11 +267,13 @@ public sealed class RemoteSshClient
         string? version = null
     )
     {
+        bool systemManager = LinuxAgentless.RequiresRootForAction("update", managerId);
         return await MutateAsync(
             host,
             AgentArguments("update", managerId, packageId, source, scope, version),
             LinuxAgentless.ActionScript("update", managerId, packageId),
-            requiresRootOnWsl: LinuxAgentless.RequiresRootForAction("update", managerId),
+            requiresRootOnWsl: systemManager,
+            agentlessOnLinux: systemManager,
             onProgress,
             cancellationToken
         ).ConfigureAwait(false);
@@ -219,11 +290,13 @@ public sealed class RemoteSshClient
         string? version = null
     )
     {
+        bool systemManager = LinuxAgentless.RequiresRootForAction("uninstall", managerId);
         return await MutateAsync(
             host,
             AgentArguments("uninstall", managerId, packageId, source, scope, version),
             LinuxAgentless.ActionScript("uninstall", managerId, packageId),
-            requiresRootOnWsl: LinuxAgentless.RequiresRootForAction("uninstall", managerId),
+            requiresRootOnWsl: systemManager,
+            agentlessOnLinux: systemManager,
             onProgress,
             cancellationToken
         ).ConfigureAwait(false);
@@ -240,6 +313,7 @@ public sealed class RemoteSshClient
             AgentArguments("update-all"),
             LinuxAgentless.UpdateAllScript,
             requiresRootOnWsl: true,
+            agentlessOnLinux: false,
             onProgress,
             cancellationToken
         ).ConfigureAwait(false);
@@ -252,20 +326,17 @@ public sealed class RemoteSshClient
     )
     {
         IReadOnlyList<string> args = ["remote", "--protocol", ProtocolVersion.ToString(), "search", "--query", query];
+        const string noAgentScript = "echo 'Remote search requires UniGetUI on this host.' >&2; exit 64";
         if (host.Kind == RemoteHostKind.Wsl)
         {
-            return await RunAgentOrThrowAsync(host, args, "echo 'Remote search requires UniGetUI on this host.' >&2; exit 64", cancellationToken)
+            return await RunAgentOrThrowAsync(host, args, noAgentScript, cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        RemoteProcessResult uname = await RunRemoteAsync(host, "uname -s", cancellationToken).ConfigureAwait(false);
-        if (uname.ExitCode == 255)
-            throw MapError(host, uname);
-        if (uname.ExitCode == 0 && (
-            uname.StdOut.Trim().Equals("Linux", StringComparison.OrdinalIgnoreCase)
-            || uname.StdOut.Trim().Equals("Darwin", StringComparison.OrdinalIgnoreCase)))
+        string os = await DetectOsAsync(host, cancellationToken).ConfigureAwait(false);
+        if (IsLinux(os) || IsDarwin(os))
         {
-            return await RunAgentOrThrowAsync(host, args, "echo 'Remote search requires UniGetUI on this host.' >&2; exit 64", cancellationToken)
+            return await RunAgentOrThrowAsync(host, args, noAgentScript, cancellationToken)
                 .ConfigureAwait(false);
         }
 
@@ -338,11 +409,16 @@ public sealed class RemoteSshClient
         }
     }
 
+    /// <param name="requiresRootOnWsl">Run as root in WSL, which needs no password there.</param>
+    /// <param name="agentlessOnLinux">Run the Linux script even where UniGetUI is installed.
+    /// System package managers need root; the script gets it with sudo -n (or wsl -u root),
+    /// which the agent's own operations cannot do in a non-interactive session.</param>
     private async Task<RemoteControlResponse> MutateAsync(
         RemoteHost host,
         IReadOnlyList<string> agentArguments,
         string linuxScript,
         bool requiresRootOnWsl,
+        bool agentlessOnLinux,
         Action<string>? onProgress,
         CancellationToken cancellationToken
     )
@@ -350,7 +426,13 @@ public sealed class RemoteSshClient
         RemoteControlResponse response;
         if (host.Kind == RemoteHostKind.Wsl)
         {
-            if (requiresRootOnWsl && _transport.SupportsRootElevation)
+            bool asRoot = requiresRootOnWsl && _transport.SupportsRootElevation;
+            if (agentlessOnLinux)
+            {
+                response = await RunLinuxScriptAsync(host, linuxScript, asRoot, cancellationToken, onProgress)
+                    .ConfigureAwait(false);
+            }
+            else if (asRoot)
             {
                 response = await RunPosixAsRootAsync(host, agentArguments, linuxScript, cancellationToken, onProgress)
                     .ConfigureAwait(false);
@@ -363,15 +445,14 @@ public sealed class RemoteSshClient
         }
         else
         {
-            RemoteProcessResult uname = await RunRemoteAsync(host, "uname -s", cancellationToken).ConfigureAwait(false);
-            if (uname.ExitCode == 255)
-                throw MapError(host, uname);
-            if (uname.ExitCode == 0 && uname.StdOut.Trim().Equals("Linux", StringComparison.OrdinalIgnoreCase))
+            string os = await DetectOsAsync(host, cancellationToken).ConfigureAwait(false);
+            if (IsLinux(os))
             {
-                response = await RunPosixAsync(host, agentArguments, linuxScript, cancellationToken, onProgress)
-                    .ConfigureAwait(false);
+                response = agentlessOnLinux
+                    ? await RunLinuxScriptAsync(host, linuxScript, asRoot: false, cancellationToken, onProgress).ConfigureAwait(false)
+                    : await RunPosixAsync(host, agentArguments, linuxScript, cancellationToken, onProgress).ConfigureAwait(false);
             }
-            else if (uname.ExitCode == 0 && uname.StdOut.Trim().Equals("Darwin", StringComparison.OrdinalIgnoreCase))
+            else if (IsDarwin(os))
             {
                 response = await RunAgentOrThrowAsync(host, agentArguments, linuxScript, cancellationToken, onProgress)
                     .ConfigureAwait(false);
@@ -417,7 +498,7 @@ public sealed class RemoteSshClient
     )
     {
         string command = BuildPosixDispatchCommand(agentArguments, linuxScript);
-        RemoteProcessResult result = await RunRemoteAsync(host, command, cancellationToken, onProgress).ConfigureAwait(false);
+        RemoteProcessResult result = await _transport.RunScriptAsync(host, command, onProgress, cancellationToken).ConfigureAwait(false);
         return DecodeOrThrow(host, result);
     }
 
@@ -434,6 +515,23 @@ public sealed class RemoteSshClient
         return DecodeOrThrow(host, result);
     }
 
+    private async Task<RemoteControlResponse> RunLinuxScriptAsync(
+        RemoteHost host,
+        string linuxScript,
+        bool asRoot,
+        CancellationToken cancellationToken,
+        Action<string>? onProgress = null
+    )
+    {
+        // Parsed whole before it runs and fed /dev/null, so no command it starts reads the
+        // rest of the script from stdin.
+        string script = "{\n" + LinuxAgentless.NormalizeScript(linuxScript) + "\n} </dev/null";
+        RemoteProcessResult result = asRoot
+            ? await _transport.RunAsRootAsync(host, script, onProgress, cancellationToken).ConfigureAwait(false)
+            : await _transport.RunScriptAsync(host, script, onProgress, cancellationToken).ConfigureAwait(false);
+        return DecodeOrThrow(host, result);
+    }
+
     private async Task<RemoteControlResponse> RunAgentOrThrowAsync(
         RemoteHost host,
         IReadOnlyList<string> agentArguments,
@@ -443,7 +541,7 @@ public sealed class RemoteSshClient
     )
     {
         string command = BuildPosixDispatchCommand(agentArguments, linuxScript);
-        RemoteProcessResult result = await RunRemoteAsync(host, command, cancellationToken, onProgress).ConfigureAwait(false);
+        RemoteProcessResult result = await _transport.RunScriptAsync(host, command, onProgress, cancellationToken).ConfigureAwait(false);
         RemoteControlResponse response = DecodeOrThrow(host, result);
         if (response.BackendKind == RemoteBackendKind.LinuxAgentless)
             throw new RemoteSshException(RemoteSshErrorKind.MissingRemoteAgent, host.Destination);
@@ -494,17 +592,31 @@ public sealed class RemoteSshClient
     internal static RemoteControlResponse? ExtractJsonResponse(string stdout)
     {
         string trimmed = stdout.Trim();
-        int start = trimmed.IndexOf('{');
         int end = trimmed.LastIndexOf('}');
-        if (start < 0 || end <= start)
+        if (end < 0)
             return null;
 
+        // Shell startup files can print text, braces included, before the agent's JSON. Try
+        // each line that opens an object, starting from the last one.
+        for (int start = trimmed.LastIndexOf('{', end); start >= 0; start = start == 0 ? -1 : trimmed.LastIndexOf('{', start - 1))
+        {
+            if (start > 0 && trimmed[start - 1] is not ('\n' or '\r'))
+                continue;
+
+            RemoteControlResponse? parsed = TryDeserializeResponse(trimmed[start..(end + 1)]);
+            if (parsed is not null)
+                return parsed;
+        }
+
+        return null;
+    }
+
+    private static RemoteControlResponse? TryDeserializeResponse(string json)
+    {
         try
         {
-            RemoteControlResponse? parsed = RemoteHostsJson.DeserializeResponse(trimmed[start..(end + 1)]);
-            if (parsed is null || parsed.Protocol <= 0)
-                return null;
-            return parsed;
+            RemoteControlResponse? parsed = RemoteHostsJson.DeserializeResponse(json);
+            return parsed is null || parsed.Protocol <= 0 ? null : parsed;
         }
         catch (JsonException)
         {

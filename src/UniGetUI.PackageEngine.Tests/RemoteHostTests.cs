@@ -566,6 +566,49 @@ public sealed class LinuxAgentlessParserTests
     }
 
     [Fact]
+    public void MatchesAptUpdatesForMultiArchPackagesThatDpkgQualifies()
+    {
+        // dpkg-query prints Multi-Arch: same packages as name:arch; apt-get -s prints native ones bare.
+        const string fixture = """
+__UGUI_LINUX_V1__
+__UGUI_PROFILE__
+Ubuntu 24.04	x86_64	1	apt
+__UGUI_APT_ARCH__
+amd64
+__UGUI_APT_VERSIONS__
+libc6:amd64	2.39-0ubuntu8.3
+libc6:i386	2.39-0ubuntu8.3
+nano	7.2-2
+__UGUI_APT_FILES__
+nano: /usr/bin/nano
+__UGUI_APT_UPDATES__
+Inst libc6 [2.39-0ubuntu8.3] (2.39-0ubuntu8.4 Ubuntu:24.04/noble-updates [amd64])
+Inst libc6:i386 [2.39-0ubuntu8.3] (2.39-0ubuntu8.4 Ubuntu:24.04/noble-updates [i386])
+Inst nano [7.2-2] (7.2-3 Ubuntu:24.04/noble-updates [amd64])
+__UGUI_END__
+""";
+        Assert.True(LinuxAgentless.TryParseInventory(fixture, out RemoteControlResponse? response));
+        Assert.NotNull(response);
+        Assert.Contains(response.Packages, pkg => pkg.Id == "libc6:amd64" && pkg.NewVersion == "2.39-0ubuntu8.4");
+        Assert.Contains(response.Packages, pkg => pkg.Id == "libc6:i386" && pkg.NewVersion == "2.39-0ubuntu8.4");
+        Assert.Contains(response.Packages, pkg => pkg.Id == "nano" && pkg.NewVersion == "7.2-3");
+        Assert.Equal(3, response.Packages.Count);
+
+        // The WSL root refresh path re-keys the same way and does not add a bare duplicate.
+        response.Packages = [.. response.Packages.Select(pkg => new RemoteInventoryPackageDto
+        {
+            ManagerId = pkg.ManagerId, Id = pkg.Id, Name = pkg.Name, Version = pkg.Version, Source = pkg.Source,
+        })];
+        LinuxAgentless.ApplyAptUpdates(
+            response,
+            "__UGUI_ROOT_OK__\nInst libc6 [2.39-0ubuntu8.3] (2.39-0ubuntu8.5 Ubuntu:24.04/noble-security [amd64])\n__UGUI_APT_ARCH__\namd64\n"
+        );
+        Assert.Equal(3, response.Packages.Count);
+        Assert.Contains(response.Packages, pkg => pkg.Id == "libc6:amd64" && pkg.NewVersion == "2.39-0ubuntu8.5");
+        Assert.DoesNotContain(response.Packages, pkg => pkg.Id == "libc6");
+    }
+
+    [Fact]
     public void ParsesDnfExecutablePackagesAndReadOnlyElevation()
     {
         Assert.True(LinuxAgentless.TryParseInventory(LinuxAgentlessInventoryFixtures.Dnf, out RemoteControlResponse? response));

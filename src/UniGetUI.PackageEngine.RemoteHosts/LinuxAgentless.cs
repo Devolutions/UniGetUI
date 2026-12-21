@@ -69,6 +69,8 @@ if [ "$system_manager" = dnf ]; then
   fi
 fi
 if [ "$system_manager" = apt ]; then
+  printf '__UGUI_APT_ARCH__\n'
+  dpkg --print-architecture 2>/dev/null || true
   printf '__UGUI_APT_VERSIONS__\n'
   dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Abbrev}\n' 2>/dev/null |
     awk -F '\t' '$3 ~ /^ii/ { print $1 "\t" $2 }'
@@ -226,6 +228,8 @@ if ! DEBIAN_FRONTEND=noninteractive apt-get -o APT::Update::Error-Mode=any -o DP
   printf '__UGUI_APT_REFRESH_FAIL__\n'
 fi
 LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst /' || true
+printf '__UGUI_APT_ARCH__\n'
+dpkg --print-architecture 2>/dev/null || true
 """;
 
     public static bool TryParseInventory(string output, out RemoteControlResponse? response)
@@ -289,14 +293,26 @@ LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst /' |
 
     internal static void ApplyAptUpdates(RemoteControlResponse response, string aptUpdatesOutput, bool refreshSucceeded = true)
     {
-        Dictionary<string, string> latest = ParseAptLatest(aptUpdatesOutput);
-        if (!refreshSucceeded && latest.Count == 0)
+        Dictionary<string, (string Current, string Next)> pairs = ParseAptUpdatePairs(aptUpdatesOutput);
+        if (!refreshSucceeded && pairs.Count == 0)
             return;
 
-        Dictionary<string, RemoteInventoryPackageDto> existing = response.Packages
+        HashSet<string> existing = response.Packages
             .Where(pkg => pkg.ManagerId.Equals("apt", StringComparison.OrdinalIgnoreCase))
-            .GroupBy(pkg => pkg.Id, StringComparer.Ordinal)
-            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            .Select(pkg => pkg.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        string? nativeArch = AptNativeArchitecture(ParseSections(aptUpdatesOutput).GetValueOrDefault("APT_ARCH"));
+
+        Dictionary<string, string> latest = new(StringComparer.Ordinal);
+        List<(string Id, string Current, string Next)> unmatched = [];
+        foreach ((string name, (string current, string next)) in pairs)
+        {
+            string? id = MatchAptName(name, existing, nativeArch);
+            if (id is not null)
+                latest[id] = next;
+            else
+                unmatched.Add((name, current, next));
+        }
 
         List<RemoteInventoryPackageDto> updated = [];
         foreach (RemoteInventoryPackageDto pkg in response.Packages)
@@ -317,11 +333,8 @@ LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst /' |
         }
 
         // Also surface upgradable library packages that were not in the executable-owning list.
-        foreach ((string id, (string current, string next)) in ParseAptUpdatePairs(aptUpdatesOutput))
-        {
-            if (!existing.ContainsKey(id))
-                updated.Add(ToDto("apt", id, current, next, true));
-        }
+        foreach ((string id, string current, string next) in unmatched)
+            updated.Add(ToDto("apt", id, current, next, true));
 
         response.Packages = updated;
     }
@@ -396,7 +409,11 @@ LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst /' |
     private static List<RemoteInventoryPackageDto> ParseApt(Dictionary<string, string> sections)
     {
         Dictionary<string, string> versions = TabMap(sections.GetValueOrDefault("APT_VERSIONS"));
-        Dictionary<string, string> latest = ParseAptLatest(sections.GetValueOrDefault("APT_UPDATES"));
+        Dictionary<string, string> latest = MatchAptNames(
+            ParseAptLatest(sections.GetValueOrDefault("APT_UPDATES")),
+            versions.Keys,
+            AptNativeArchitecture(sections.GetValueOrDefault("APT_ARCH"))
+        );
         HashSet<string> names = [];
         foreach (string line in Lines(sections.GetValueOrDefault("APT_FILES")))
         {
@@ -424,6 +441,52 @@ LC_ALL=C apt-get -s -o Debug::NoLocking=1 upgrade 2>/dev/null | awk '/^Inst /' |
         return names
             .Select(name => ToDto("apt", name, versions[name], latest.GetValueOrDefault(name), true))
             .ToList();
+    }
+
+    private static string? AptNativeArchitecture(string? section)
+        => Lines(section).Select(static line => line.Trim()).FirstOrDefault(static line => line.Length > 0);
+
+    /// <summary>
+    /// dpkg-query names Multi-Arch: same packages with their architecture (libc6:amd64), while
+    /// apt-get prints native-architecture packages bare (Inst libc6). Re-key apt's names to the
+    /// installed ids so those updates, which include core libraries, are not dropped.
+    /// </summary>
+    internal static Dictionary<string, string> MatchAptNames(
+        Dictionary<string, string> aptNames,
+        IEnumerable<string> installedIds,
+        string? nativeArch
+    )
+    {
+        HashSet<string> installed = new(installedIds, StringComparer.Ordinal);
+        Dictionary<string, string> matched = new(StringComparer.Ordinal);
+        foreach ((string name, string value) in aptNames)
+        {
+            string? id = MatchAptName(name, installed, nativeArch);
+            if (id is not null)
+                matched[id] = value;
+        }
+        return matched;
+    }
+
+    private static string? MatchAptName(string name, HashSet<string> installed, string? nativeArch)
+    {
+        if (installed.Contains(name))
+            return name;
+
+        int colon = name.IndexOf(':');
+        if (colon > 0)
+        {
+            // apt qualified it but dpkg did not (a Multi-Arch: foreign or allowed package).
+            string bare = name[..colon];
+            return installed.Contains(bare) ? bare : null;
+        }
+
+        if (!string.IsNullOrEmpty(nativeArch) && installed.Contains(name + ":" + nativeArch))
+            return name + ":" + nativeArch;
+
+        string prefix = name + ":";
+        List<string> candidates = installed.Where(id => id.StartsWith(prefix, StringComparison.Ordinal)).Take(2).ToList();
+        return candidates.Count == 1 ? candidates[0] : null;
     }
 
     private static Dictionary<string, string> ParseAptLatest(string? output)

@@ -144,6 +144,7 @@ public partial class SettingsBasePage : UserControl, IInnerNavigationPage, IEnte
         if (t == typeof(Operations)) return new Operations();
         if (t == typeof(Administrator)) return new Administrator();
         if (t == typeof(AgentPolicyInspector)) return new AgentPolicyInspector();
+        if (t == typeof(RemoteHostsPage)) return new RemoteHostsPage();
         return null;
     }
 

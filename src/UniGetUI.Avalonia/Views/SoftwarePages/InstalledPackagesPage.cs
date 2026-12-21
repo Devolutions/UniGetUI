@@ -46,6 +46,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
         PageTitle = CoreTools.Translate("Installed Packages"),
         IconName = "InstalledPackages",
         PageRole = OperationType.Uninstall,
+        SupportsRemoteHosts = true,
         ShowsCustomOptions = true,
         Loader = InstalledPackagesLoader.Instance ?? new InstalledPackagesLoader([]),
         MegaQueryBlockEnabled = false,
@@ -63,7 +64,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
         NoMatches_BackgroundText = CoreTools.Translate("No results were found matching the input criteria"),
     })
     {
-        ViewModel.PackagesLoaded += reason =>
+        ViewModel.LocalPackagesLoaded += listingOnly =>
         {
             if (!_hasBackedUp)
             {
@@ -110,24 +111,24 @@ public class InstalledPackagesPage : AbstractPackagesPage
         ViewModel.AddToolbarSeparator();
         var ignoreButton = ViewModel.AddToolbarButton("pin", CoreTools.Translate("Ignore selected packages"), async () =>
         {
-            var packages = vm.FilteredPackages.GetCheckedPackages().ToList();
-            if (MainWindow.Instance is not { } window
+            var packages = vm.FilteredPackages.GetCheckedPackages()
+                .Where(pkg => pkg.RemoteHostId is null && !pkg.Source.IsVirtualManager)
+                .ToList();
+            if (packages.Count == 0
+                || MainWindow.Instance is not { } window
                 || !await IgnoreUpdatesConfirmationDialog.ConfirmAsync(window, packages)) return;
             foreach (var pkg in packages)
             {
-                if (!pkg.Source.IsVirtualManager)
-                {
-                    UpgradablePackagesLoader.Instance.Remove(pkg);
-                    await pkg.AddToIgnoredUpdatesAsync();
-                }
+                UpgradablePackagesLoader.Instance.Remove(pkg);
+                await pkg.AddToIgnoredUpdatesAsync();
             }
         });
-        EnableWhen(ignoreButton, () => HasCheckedPackages);
+        EnableWhen(ignoreButton, () => !vm.IsRemoteHostSelected && HasCheckedPackages);
         ViewModel.AddToolbarButton("clipboard_list", CoreTools.Translate("Manage ignored updates"),
             () => vm.RequestManageIgnoredCommand.Execute(null));
         ViewModel.AddToolbarSeparator(subgroup: true);
         EnableWhen(ViewModel.AddToolbarButton("add_to", CoreTools.Translate("Add selection to bundle"),
-            () => _ = ExportSelectionToBundleAsync(vm)), () => HasCheckedPackages);
+            () => _ = ExportSelectionToBundleAsync(vm)), () => !vm.IsRemoteHostSelected && HasCheckedPackages);
         ViewModel.AddToolbarButton("save_as", CoreTools.Translate("Export to CSV"),
             () => _ = ExportPackagesToCsvAsync());
     }
@@ -276,12 +277,13 @@ public class InstalledPackagesPage : AbstractPackagesPage
         }
 
         bool isLocal = package.Source.IsVirtualManager;
+        bool isRemote = package.RemoteHostId is not null;
         var caps = package.Manager.Capabilities;
 
         _menuManual.IsEnabled = !isLocal;
-        _menuAsAdmin.IsEnabled = caps.CanRunAsAdmin;
-        _menuInteractive.IsEnabled = caps.CanRunInteractively;
-        _menuRemoveData.IsEnabled = caps.CanRemoveDataOnUninstall;
+        _menuAsAdmin.IsEnabled = !isRemote && caps.CanRunAsAdmin;
+        _menuInteractive.IsEnabled = !isRemote && caps.CanRunInteractively;
+        _menuRemoveData.IsEnabled = !isRemote && caps.CanRemoveDataOnUninstall;
 
         // The installed entry knows no target version; its upgradable counterpart does,
         // and is null whenever no update is pending for the package.
@@ -302,6 +304,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
         _menuOpenInstallLocation.IsEnabled =
             package.Manager.DetailsHelper.GetInstallLocation(package) is not null;
 
+        _menuIgnoreUpdates.IsEnabled = false;
         // Async ignore-state toggle label — fire and forget is fine here
         _ = UpdateIgnoreMenuItemAsync(package);
     }
@@ -357,7 +360,11 @@ public class InstalledPackagesPage : AbstractPackagesPage
 
     private static async Task ExportSelectionToBundleAsync(PackagesPageViewModel vm)
     {
-        var packages = vm.FilteredPackages.GetCheckedPackages();
+        var packages = vm.FilteredPackages.GetCheckedPackages()
+            .Where(pkg => pkg.RemoteHostId is null && !pkg.Source.IsVirtualManager)
+            .ToList();
+        if (packages.Count == 0)
+            return;
         GetMainWindow()?.Navigate(PageType.Bundles);
         if (PackageBundlesLoader.Instance is not null)
             await PackageBundlesLoader.Instance.AddPackagesAsync(packages);
@@ -402,7 +409,18 @@ public class InstalledPackagesPage : AbstractPackagesPage
         var list = ExcludeNonUninstallable(packages);
         if (list.Count == 0) return;
 
-        foreach (var pkg in list)
+        var remotePackages = list.Where(pkg => pkg.RemoteHostId is not null).ToList();
+        if (remotePackages.Count > 0)
+        {
+            await RemotePackageActionHelper.LaunchAsync(
+                remotePackages,
+                OperationType.Uninstall,
+                elevated: elevated,
+                interactive: interactive,
+                remove_data: remove_data);
+        }
+
+        foreach (var pkg in list.Where(pkg => pkg.RemoteHostId is null))
         {
             var opts = await InstallOptionsFactory.LoadApplicableAsync(
                 pkg, elevated: elevated, interactive: interactive, remove_data: remove_data);
@@ -432,7 +450,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
 
     private static async Task LaunchReinstall(IPackage? package)
     {
-        if (package is null || package.Source.IsVirtualManager) return;
+        if (package is null || package.Source.IsVirtualManager || package.RemoteHostId is not null) return;
         var opts = await InstallOptionsFactory.LoadApplicableAsync(package);
         if (PackageOperation.HasPendingOperation(package, OperationType.Install)) return;
         var op = new InstallPackageOperation(package, opts);
@@ -444,7 +462,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
 
     private static async Task LaunchUninstallThenReinstall(IPackage? package)
     {
-        if (package is null || package.Source.IsVirtualManager) return;
+        if (package is null || package.Source.IsVirtualManager || package.RemoteHostId is not null) return;
         var uninstallOpts = await InstallOptionsFactory.LoadApplicableAsync(package);
         var reinstallOpts = await InstallOptionsFactory.LoadApplicableAsync(package);
         if (PackageOperation.HasPendingOperation(package, OperationType.Install)) return;
@@ -462,7 +480,7 @@ public class InstalledPackagesPage : AbstractPackagesPage
 
     private static async Task ToggleIgnoreUpdatesAsync(IPackage? package)
     {
-        if (package is null || package.Source.IsVirtualManager) return;
+        if (package is null || package.Source.IsVirtualManager || package.RemoteHostId is not null) return;
         if (await package.HasUpdatesIgnoredAsync())
         {
             await package.RemoveFromIgnoredUpdatesAsync();

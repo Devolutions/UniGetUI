@@ -91,6 +91,7 @@ namespace UniGetUI.PackageEngine.PackageClasses
         /// IPackageManager is guaranteed to be PackageManager, but C# doesn't allow covariant attributes
         /// </summary>
         public IPackageManager Manager { get; }
+        public Guid? RemoteHostId { get; }
         public string NewVersionString { get; }
         public virtual bool IsUpgradable { get; }
 
@@ -103,9 +104,10 @@ namespace UniGetUI.PackageEngine.PackageClasses
             string version,
             IManagerSource source,
             IPackageManager manager,
-            OverridenInstallationOptions? options = null
+            OverridenInstallationOptions? options = null,
+            Guid? remoteHostId = null
         )
-            : this(name, id, version, version, source, manager, options)
+            : this(name, id, version, version, source, manager, options, remoteHostId)
         {
             IsUpgradable = false;
         }
@@ -120,7 +122,8 @@ namespace UniGetUI.PackageEngine.PackageClasses
             string new_version,
             IManagerSource source,
             IPackageManager manager,
-            OverridenInstallationOptions? options = null
+            OverridenInstallationOptions? options = null,
+            Guid? remoteHostId = null
         )
         {
             Name = name;
@@ -131,6 +134,7 @@ namespace UniGetUI.PackageEngine.PackageClasses
             NormalizedNewVersion = CoreTools.VersionStringToStruct(new_version);
             Source = source;
             Manager = manager;
+            RemoteHostId = remoteHostId;
 
             IsUpgradable = true;
             Tag = PackageTag.Default;
@@ -142,15 +146,16 @@ namespace UniGetUI.PackageEngine.PackageClasses
 
             _overridenOptions = options ?? _overridenOptions;
             ReportedScope = options?.Scope;
+            string hostPrefix = remoteHostId is Guid hostId ? $"{hostId}\\" : "";
             _hash = CoreTools.HashStringAsLong(
-                $"{Manager.Name}\\{Source.AsString_DisplayName}\\{Id}"
+                $"{hostPrefix}{Manager.Name}\\{Source.AsString_DisplayName}\\{Id}"
             );
             _versionedHash = CoreTools.HashStringAsLong(
-                $"{Manager.Name}\\{Source.AsString_DisplayName}\\{Id}\\{installed_version}"
+                $"{hostPrefix}{Manager.Name}\\{Source.AsString_DisplayName}\\{Id}\\{installed_version}"
             );
             NormalizedReportedScope = IPackage.NormalizeReportedScope(ReportedScope);
             _installedIdentityHash = ComputeInstalledIdentityHash(
-                Manager.Id,
+                $"{hostPrefix}{Manager.Id}",
                 Source.Name,
                 Id,
                 installed_version,

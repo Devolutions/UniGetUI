@@ -1,4 +1,5 @@
 using NUnit.Framework;
+using UniGetUI.Core.SettingsEngine;
 using UniGetUI.Tui.FakeData;
 using UniGetUI.Tui.Infrastructure;
 
@@ -20,6 +21,9 @@ public sealed class FakeDataSetUp
         Sandbox = Path.Join(Path.GetTempPath(), "UniGetUI-TUI-Tests", Guid.NewGuid().ToString("N"));
         Environment.SetEnvironmentVariable(FakePackageManagerProcess.StepDelayVariable, "15");
         FakeDataEnvironment.Activate(Sandbox);
+        // The sandbox starts without a PreferredLanguage, so the translator would follow the display
+        // language, and these tests assert English text.
+        Settings.SetValue(Settings.K.PreferredLanguage, "en");
         TuiBootstrapper.Initialize();
     }
 

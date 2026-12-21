@@ -12,7 +12,17 @@ public static class RemoteHostStore
             string json = Settings.GetValue(Settings.K.RemoteHosts);
             if (string.IsNullOrWhiteSpace(json))
                 return [];
-            return RemoteHostsJson.DeserializeHosts(json);
+            // The settings file can be edited by hand: a destination that would not pass the
+            // editor's validation (one starting with '-' would reach ssh as an option) is dropped.
+            List<RemoteHost> hosts = [];
+            foreach (RemoteHost host in RemoteHostsJson.DeserializeHosts(json))
+            {
+                if (RemoteHost.IsValidDestination(host.Destination))
+                    hosts.Add(host);
+                else
+                    Logger.Warn("Ignoring a saved remote host with an invalid destination");
+            }
+            return hosts;
         }
         catch (Exception ex)
         {

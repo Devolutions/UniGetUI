@@ -38,6 +38,13 @@ internal static class RemoteAgentHost
             }
 
             string verb = GetVerb(args);
+            // A connection test needs no package manager, so it answers before loading them.
+            if (verb == "hello")
+            {
+                WriteResponse(BuildHello());
+                return 0;
+            }
+
             ProcessEnvironmentConfigurator.PrepareForCurrentPlatform();
             PEInterface.LoadLoaders();
             await Task.Run(PEInterface.LoadManagers).ConfigureAwait(false);
@@ -63,6 +70,46 @@ internal static class RemoteAgentHost
         }
     }
 
+    private static bool? _canElevate;
+
+    /// <summary>
+    /// Whether system packages can be changed. On Linux, system package manager actions run the
+    /// agentless script, which elevates with sudo -n, so passwordless sudo counts as well.
+    /// </summary>
+    private static bool CanElevate()
+    {
+        if (_canElevate is bool known)
+            return known;
+
+        bool result = CoreTools.IsAdministrator();
+        if (!result && OperatingSystem.IsLinux())
+        {
+            try
+            {
+                using var sudo = new System.Diagnostics.Process();
+                sudo.StartInfo.FileName = File.Exists("/usr/bin/sudo") ? "/usr/bin/sudo" : "/bin/sudo";
+                sudo.StartInfo.ArgumentList.Add("-n");
+                sudo.StartInfo.ArgumentList.Add("true");
+                sudo.StartInfo.UseShellExecute = false;
+                sudo.StartInfo.RedirectStandardInput = true;
+                sudo.StartInfo.RedirectStandardOutput = true;
+                sudo.StartInfo.RedirectStandardError = true;
+                sudo.Start();
+                sudo.StandardInput.Close();
+                result = sudo.WaitForExit(5000) && sudo.ExitCode == 0;
+                if (!sudo.HasExited)
+                    sudo.Kill();
+            }
+            catch (Exception)
+            {
+                result = false;
+            }
+        }
+
+        _canElevate = result;
+        return result;
+    }
+
     private static RemoteControlResponse BuildHello()
     {
         return new RemoteControlResponse
@@ -71,7 +118,7 @@ internal static class RemoteAgentHost
             Backend = "agent",
             Os = CurrentOs(),
             HostDescription = $"{Environment.MachineName} ({RuntimeInformation.OSDescription})",
-            CanElevate = CoreTools.IsAdministrator(),
+            CanElevate = CanElevate(),
         };
     }
 
@@ -121,7 +168,7 @@ internal static class RemoteAgentHost
             Backend = "agent",
             Os = CurrentOs(),
             HostDescription = Environment.MachineName,
-            CanElevate = CoreTools.IsAdministrator(),
+            CanElevate = CanElevate(),
             Packages = packages,
             Errors = errors,
         };
@@ -146,7 +193,7 @@ internal static class RemoteAgentHost
             Ok = true,
             Backend = "agent",
             Os = CurrentOs(),
-            CanElevate = CoreTools.IsAdministrator(),
+            CanElevate = CanElevate(),
             Packages = packages,
         };
     }

@@ -440,6 +440,12 @@ anew for it, so a configuration file created since counts. A rule denying any of
 Agent's route; a list that cannot be read, takes too long, or names a Chocolatey source whose name
 cannot be told from its location (rather than nuget.org alone, or nothing) means the policy
 cannot be asked; a listing that takes too long is cancelled, which stops the process it runs.
+A Cargo install or update is likewise asked about with every registry its configuration may take
+the crate from instead of crates.io (`CargoConfiguration.ConfiguredReplacements`: `registry.default`,
+`CARGO_REGISTRY_DEFAULT` and every `replace-with`, in the files `cargo install` reads: those of
+`.cargo` in Cargo's home folder and each folder above it, and the home folder's own), by the name the
+configuration gives it, since the Agent takes no URL for Cargo; a configuration that includes other
+files, gives crates.io another location, or sets `CARGO_SOURCE_*` variables cannot be asked about.
 Programs a retry closes first are asked about as kill actions, and the request the Agent would get
 is checked with them, so one it refuses (Cargo's) never runs here merely because the Agent is
 away; one whose executable is unknown, which would be closed by its process id, cannot be asked
@@ -497,7 +503,10 @@ mappings apply).
 
 The route is decided once per run, before any pre-operation (`ResolveRouteAsync`, called from
 `RefusalBeforeStartAsync`), by asking the Agent without running anything
-(`/v1/package-operations/evaluate`). Everything the route changes follows from that one decision:
+(`/v1/package-operations/evaluate`). The persisted environment is read again before the decision,
+and again before the check that precedes the pre-operations, since it can change what the local
+command selects (`CARGO_HOME`, `CARGO_REGISTRY_DEFAULT`). Everything the route changes follows from
+that one decision:
 
 - An operation built for the Agent leaves kill/pre/post actions and uninstall-previous to it, and
   never reinstalls on update. It also builds those local actions, which `GetAttemptPreOperations`

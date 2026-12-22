@@ -33,6 +33,10 @@ internal sealed class CargoPkgOperationHelper(Cargo cargo)
             InstallLocation = operation is OperationType.Uninstall && options.CustomInstallLocation.Length > 0
                 ? options.CustomInstallLocation
                 : null,
+            // Cargo's configuration may take the package from another registry than the one named.
+            AnySourceOf = operation is OperationType.Uninstall
+                ? null
+                : _ => CargoConfiguration.ConfiguredReplacements(package.Source.Name == cargo.DefaultSource.Name),
         };
     }
 

@@ -5019,6 +5019,72 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APersistedVariableChangedBeforeTheRunIsReadBeforeThePreOperations(bool whileThePolicyIsAsked)
+    {
+        // What the command selects comes from a persisted variable (SCOOP) changed since UniGetUI
+        // last read it: the policy is asked about its new value before the kill actions and
+        // pre-command, whether it changed before the route was decided or meanwhile.
+        if (!OperatingSystem.IsWindows())
+            return;
+        string name = $"UNIGETUI_TEST_{Guid.NewGuid():N}";
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        void ChangeVariable() => Environment.SetEnvironmentVariable(name, "7.0.0", EnvironmentVariableTarget.User);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m,
+                    (_, _) => Task.CompletedTask,
+                    describe: _ => new LocalCommandShape { Version = Environment.GetEnvironmentVariable(name) ?? "6.0.0" }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request =>
+            {
+                if (request.Package?.Version == "7.0.0")
+                    return RuleDenial("no-contoso-7");
+                if (whileThePolicyIsAsked && request.Package?.Version == "6.0.0")
+                    ChangeVariable();
+                return DefaultDenial();
+            },
+        };
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        PersistedEnvironment.TEST_ResetBaseline();
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            if (!whileThePolicyIsAsked)
+                ChangeVariable();
+
+            string? refusal = await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Contains(transport.EvaluatedRequests, request => request.Package?.Version == "7.0.0");
+            // Known when the route is decided, the rule keeps the Agent's route, which leaves the
+            // actions to it; found out later, it refuses the run.
+            Assert.Equal(whileThePolicyIsAsked, refusal is not null);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, null, EnvironmentVariableTarget.User);
+            Environment.SetEnvironmentVariable(name, null, EnvironmentVariableTarget.Process);
+            PersistedEnvironment.TEST_ResetBaseline();
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
     [Fact]
     public async Task OverridesChangedRightAfterTheProbeAreNotTakenForWhatThePolicyAllowed()
     {

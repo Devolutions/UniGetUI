@@ -3796,7 +3796,10 @@ namespace UniGetUI.PackageEngine.Operations
             if (RefusalBeforeStart() is { } refusal)
                 return refusal;
 
-            // Before the pre-operations, which depend on it.
+            // Before the pre-operations, which depend on it. What the command selects is read from
+            // the environment (SCOOP, CARGO_HOME), refreshed as it is before each attempt, so that
+            // the policy is not asked about folders or sources that changed since.
+            RefreshEnvironmentThePolicyDependsOn();
             await ResolveRouteAsync();
 
             // The Agent closes programs by their executable: one chosen to close whose executable
@@ -3815,14 +3818,17 @@ namespace UniGetUI.PackageEngine.Operations
             // Agent, runs its kill actions and pre-command before its first attempt: a policy
             // denial, or elevation this account cannot approve, stops it before them. What the
             // policy allowed may have changed while it was asked (another operation's overrides,
-            // a source added). Each attempt is checked again.
+            // a source added, the environment). Each attempt is checked again.
             if (!RoutesThroughAgent
-                && (_runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package)))
-                && await LocalAttemptRefusalAsync() is { } localRefusal)
+                && (_runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package))))
             {
-                Metadata.FailureTitle = localRefusal.Title;
-                Metadata.FailureMessage = localRefusal.Message;
-                return localRefusal.Message;
+                RefreshEnvironmentThePolicyDependsOn();
+                if (await LocalAttemptRefusalAsync() is { } localRefusal)
+                {
+                    Metadata.FailureTitle = localRefusal.Title;
+                    Metadata.FailureMessage = localRefusal.Message;
+                    return localRefusal.Message;
+                }
             }
 
             bool uninstallIsScheduled = Role is OperationType.Update
@@ -3865,6 +3871,12 @@ namespace UniGetUI.PackageEngine.Operations
             if (reinstallRefusal is not null)
                 Metadata.FailureMessage = reinstallRefusal;
             return reinstallRefusal;
+        }
+
+        private void RefreshEnvironmentThePolicyDependsOn()
+        {
+            if (IsBrokerEligible(Package))
+                RefreshPersistedEnvironment();
         }
 
         internal static Task<string?> GetReinstallCheck(IPackage package, InstallOptions options)

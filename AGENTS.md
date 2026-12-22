@@ -585,7 +585,36 @@ than the listed one, or at the scope its options chose when the listed copy's sc
 records no previous version, since the listed copy's may not be the one it replaced, and
 cannot be reverted. The desktop and terminal interfaces share these rules (`OperationHistoryRevert`).
 
-`PackageOperation.RanThroughAgent` tells which way the last attempt went.
+`PackageOperation.RanThroughAgent` tells which way the last attempt went. Once the route is
+decided, before the pre-operations, the badges are raised again for either route, since asking the
+Agent applies the manager's elevation requirements: an operation the Agent runs raises them with
+`BadgeCollection.ThroughAgent`, so its card shows the Agent instead of the UAC shield, and the
+history keeps `OperationHistoryRecord.RanThroughAgent`, shown beside the status as an icon and in its
+tooltip and screen-reader name. A queued
+card shows only the elevation the manager's helpers requested; one that runs here also shows what
+the route decision found building its command (Scoop's global scope) and this process's own; for
+a manager the Agent supports, that command is built for the badge even when the Agent's route was
+not asked about it (delegation off). The
+history says an operation ran with administrator privileges only when it did run here: a process
+reported an exit code (a canceled one only once its command printed a line of its own, not
+the elevator's, pkexec's notice that the incident was reported included), or the manager's own installer code ran it (`CompletedInProcess`: it
+succeeded, or started its installer, even one that then failed), reporting through
+`ManagedRunElevation` whether it started anything elevated (an MSI through
+`runas`, or an Inno or Burn installer whose per-machine entry it changed, wrote again or registered
+in the other registry view, which `ArpEntry.LastWritten` and the entry's hive and view tell; on
+macOS, a root command behind the administrator prompt that wrote `PkgInstaller.RootCommandStarted`
+before failing, or a root helper's result saying `installerStarted`). A canceled record with exit code 999 is a dismissed prompt, even one written before
+`ElevationPromptDismissed` existed. Source operations record the same: whether they ran through the
+elevator, and whether its prompt was dismissed or refused. pkexec passes a command's own exit code
+through, so its 126 or 127 counts as a refusal only with pkexec's own error, which it prints in
+English whatever the language. The badge's probe of the local command
+works on a copy of the package's overrides that only its flow sees (`IsolatedOverrides`), so a
+build that waits for a WinGet catalog holds no lock, and the badge never waits for that lock: when
+another operation holds it, the badge shows what it last read under it, and before any such read
+keeps what it shows. Both front-ends take the history record when the run ends
+(`RunEnded`), before a retry can change the operation, and write it on a worker;
+`OperationHistoryStore.Add` keeps the records in timestamp order and drops the oldest, since a run
+may be saved after one taken later.
 
 The administrator settings page groups the Agent under one section (`DevolutionsAgentSection`),
 whose main switch is **Update installed apps without administrator prompts**

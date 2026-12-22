@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using UniGetUI.PackageEngine.Interfaces;
 
@@ -15,9 +16,10 @@ internal sealed record ArpEntry(
     bool Hidden,
     IReadOnlyList<string> BundleUpgradeCodes,
     ArpInstalledEntry? Location = null,
-    string? InstallLocation = null);
+    string? InstallLocation = null,
+    long? LastWritten = null);
 
-internal static class ArpEntries
+internal static partial class ArpEntries
 {
     private const string UninstallKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
@@ -75,7 +77,8 @@ internal static class ArpEntries
                             _ => [],
                         },
                         Evidence(hive, view, name),
-                        IPackage.NormalizeInstallLocation(Text(key, "InstallLocation"))));
+                        IPackage.NormalizeInstallLocation(Text(key, "InstallLocation")),
+                        LastWriteTime(key)));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -85,6 +88,19 @@ internal static class ArpEntries
         }
         return entries;
     }
+
+    /// <summary>
+    /// When the key was last written, as a FILETIME: an installer that registers itself again
+    /// rewrites its entry, even when its version, name and scope stay the same.
+    /// </summary>
+    private static long? LastWriteTime(RegistryKey key) =>
+        RegQueryInfoKey(key.Handle, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, out long written) == 0 ? written : null;
+
+    [LibraryImport("advapi32.dll", EntryPoint = "RegQueryInfoKeyW")]
+    private static partial int RegQueryInfoKey(
+        Microsoft.Win32.SafeHandles.SafeRegistryHandle key, nint className, nint classNameLength, nint reserved,
+        nint subKeys, nint maxSubKeyLength, nint maxClassLength, nint values, nint maxValueNameLength,
+        nint maxValueLength, nint securityDescriptorLength, out long lastWriteTime);
 
     private static string? Text(RegistryKey key, string name) =>
         key.GetValue(name) is string value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : null;

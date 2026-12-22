@@ -9,7 +9,9 @@ using UniGetUI.PackageEngine.Classes.Manager;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.PackageClasses;
+using UniGetUI.PackageEngine.Structs;
 using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
 using InstallOptions = UniGetUI.PackageEngine.Serializable.InstallOptions;
 
@@ -36,6 +38,35 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         return GetIdNamePiece(package);
     }
 
+    // The local identifier retry selects the installed entry, without scope or architecture.
+    // Without --scope or --architecture, WinGet picks the installer itself, at either scope and
+    // for any architecture the machine runs.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        string? localIdentifier = operation is not OperationType.Install ? GetSelectedLocalIdentifier(package) : null;
+        bool drops = DropsArchAndScope(package, operation);
+        bool noScope = GetEffectiveScope(package, options, operation) is null;
+        // Only installs and updates pass an architecture.
+        bool noArchitecture = operation is not OperationType.Uninstall
+            && GetEffectiveArchitecture(package, options, operation: operation) is null;
+        return localIdentifier is null && !drops && !noScope && !noArchitecture
+            ? null
+            : new LocalCommandShape
+            {
+                PackageId = localIdentifier,
+                DropsArchitectureAndScope = drops,
+                PassesNoScope = noScope,
+                PassesNoArchitecture = noArchitecture,
+                // Without --architecture, WinGet may also pick a neutral installer.
+                ArchitecturesItMayPick = noArchitecture || drops ? WinGetPicks : null,
+            };
+    }
+
+    private static readonly string[] WinGetPicks = [Architecture.x86, Architecture.x64, Architecture.arm64, "neutral"];
+
     private static string? GetSelectedLocalIdentifier(IPackage package) =>
         package.OverridenOptions.WinGet_UseLocalIdentifier ? GetFallbackIdentifier(package) : null;
 
@@ -44,8 +75,11 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         || (package.RequiresReinstallToUpdate && operation is not OperationType.Uninstall)
         || (operation is not OperationType.Install && GetSelectedLocalIdentifier(package) is not null);
 
+    // The route the running operation took, which differs from the setting when an operation
+    // the Devolutions Agent will not take runs here instead.
     private static bool OperationIsBrokered(IPackage package) =>
-        Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager;
+        OperationRoute.ThroughAgent
+        ?? (Settings.Get(Settings.K.UseAgentBroker) && !package.Source.IsVirtualManager);
 
     private static string? GetFallbackIdentifier(IPackage package)
     {
@@ -248,17 +282,9 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
                 parameters.AddRange(["--architecture", architecture]);
             }
 
-            if (!standalone)
-            {
-                _pendingInstallerTrust.AddOrUpdate(
-                    package,
-                    new PendingInstallerTrust(
-                        GetRequestedVersion(package, options, operation),
-                        GetEffectiveScope(package, options, operation),
-                        GetEffectiveArchitecture(package, options, operation: operation)
-                    )
-                );
-            }
+            // A probe's command never runs: what an attempt that does run trusts is its own.
+            if (!standalone && !OperationRoute.Probing)
+                NotePendingInstallerTrust(package, options, operation);
         }
 
         ApplyInstallerElevationRequirements(package, options, operation);
@@ -520,12 +546,21 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
 
         try
         {
+            // With delegation on, a run here instead of through the Agent needs elevation for the
+            // links whether or not this account can approve it: one that cannot then keeps the
+            // Agent's verdict, rather than running unelevated and losing the command aliases.
+            Func<bool> canElevate =
+                OperationRoute.ThroughAgent is false
+                && Settings.Get(Settings.K.UseAgentBroker)
+                && !package.Source.IsVirtualManager
+                    ? () => true
+                    : CanElevateAsCurrentAccount;
             if (
                 !PortableUpdateNeedsElevation(
                     portableEntry,
                     FindPortableLinksDirectory,
                     CanCreateSymlinksIn,
-                    CanElevateAsCurrentAccount
+                    canElevate
                 )
             )
                 return;
@@ -546,7 +581,8 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
                     + "aliases are kept"
             );
             package.OverridenOptions.RunAsAdministrator = true;
-            _portableLinkElevations.AddOrUpdate(package, portableEntry!);
+            if (!OperationRoute.Probing)
+                _portableLinkElevations.AddOrUpdate(package, portableEntry!);
         }
         catch (Exception ex)
         {
@@ -933,6 +969,24 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
     }
 
     internal sealed record PendingInstallerTrust(string Version, string? Scope, string? Architecture);
+
+    private void NotePendingInstallerTrust(IPackage package, InstallOptions options, OperationType operation) =>
+        _pendingInstallerTrust.AddOrUpdate(
+            package,
+            new PendingInstallerTrust(
+                GetRequestedVersion(package, options, operation),
+                GetEffectiveScope(package, options, operation),
+                GetEffectiveArchitecture(package, options, operation: operation)
+            )
+        );
+
+    // An attempt the Agent runs builds no command here: its installer trust is kept as one run
+    // here would keep it, for the result to record.
+    public override void PrepareAgentAttempt(IPackage package, InstallOptions options, OperationType operation)
+    {
+        if (operation is not OperationType.Uninstall)
+            NotePendingInstallerTrust(package, options, operation);
+    }
 
     private static readonly ConditionalWeakTable<IPackage, PendingInstallerTrust> _pendingInstallerTrust = new();
 

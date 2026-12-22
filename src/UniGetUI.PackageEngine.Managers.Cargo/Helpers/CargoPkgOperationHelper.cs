@@ -10,6 +10,55 @@ namespace UniGetUI.PackageEngine.Managers.CargoManager;
 internal sealed class CargoPkgOperationHelper(Cargo cargo)
     : BasePkgOperationHelper(cargo), IManagedPackageOperationHelper
 {
+    // Cargo pins the listed version when the options choose none. Every verb runs for the current
+    // user: user scope, the only one the Agent runs Cargo at. A root outside the user's profile
+    // (chosen, or configured through CARGO_INSTALL_ROOT or install.root), reached through a link,
+    // whose bin folder, where the executables go, is a link, or that cannot be read, may be shared
+    // with every user: it is asked about at every scope.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        // Read once: the configuration may change between two reads.
+        bool usersRoot = RootIsTheUsers(options, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        return new()
+        {
+            Version = operation is not OperationType.Uninstall && RequestedVersion(package, options, operation) is { Length: > 0 } version
+                ? version
+                : null,
+            Scope = usersRoot ? PackageScope.User : null,
+            PassesNoScope = !usersRoot,
+            // An install's request carries the root already.
+            InstallLocation = operation is OperationType.Uninstall && options.CustomInstallLocation.Length > 0
+                ? options.CustomInstallLocation
+                : null,
+            // Cargo's configuration may take the package from another registry than the one named.
+            AnySourceOf = operation is OperationType.Uninstall
+                ? null
+                : _ => CargoConfiguration.ConfiguredReplacements(package.Source.Name == cargo.DefaultSource.Name),
+        };
+    }
+
+    internal static bool RootIsTheUsers(InstallOptions options, string profile)
+    {
+        try
+        {
+            // Both as it is given to Cargo and once normalized: a '..' after a link is not the user's.
+            // Its bin folder too, which may link elsewhere even when the root does not.
+            var (root, configured) = CargoConfiguration.ResolveRoot(
+                options.CustomInstallLocation.Length > 0 ? options.CustomInstallLocation : null);
+            return LocalCommandShape.IsInFolder(configured, profile)
+                && LocalCommandShape.IsInFolder(root, profile)
+                && LocalCommandShape.IsInFolder(Path.Join(root, "bin"), profile);
+        }
+        catch (Exception)
+        {
+            // A configuration that cannot be read names no root known to be the user's.
+            return false;
+        }
+    }
+
     internal static string RequestedVersion(IPackage package, InstallOptions options, OperationType operation) =>
         options.Version.Length > 0 ? options.Version
         : operation == OperationType.Update && package.IsUpgradable ? package.NewVersionString

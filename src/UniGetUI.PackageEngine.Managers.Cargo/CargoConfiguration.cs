@@ -1,6 +1,8 @@
+using System.Collections;
 using Tomlyn;
 using Tomlyn.Model;
 using Tomlyn.Serialization;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 
 namespace UniGetUI.PackageEngine.Managers.CargoManager;
 
@@ -9,9 +11,15 @@ internal static class CargoConfiguration
     internal static string WorkingDirectory =>
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    internal static string Home =>
-        Path.GetFullPath(Environment.GetEnvironmentVariable("CARGO_HOME")
-            is { Length: > 0 } home ? home : Path.Join(WorkingDirectory, ".cargo"), WorkingDirectory);
+    internal static string Home => Path.GetFullPath(HomeSetting, WorkingDirectory);
+
+    private static string HomeSetting =>
+        Environment.GetEnvironmentVariable("CARGO_HOME") is { Length: > 0 } home ? home : Path.Join(WorkingDirectory, ".cargo");
+
+    // As configured, not normalized: a '..' after a link stays visible to the checks. A path
+    // rooted but not fully qualified is kept as is, and is not known to be the user's.
+    private static string Against(string path, string baseDirectory) =>
+        Path.IsPathRooted(path) ? path : Path.Join(baseDirectory, path);
 
     internal static TomlTable ReadConfiguration()
     {
@@ -24,12 +32,21 @@ internal static class CargoConfiguration
         TomlSerializer.Deserialize(text, CargoTomlContext.Default.TomlTable)
         ?? throw new InvalidDataException("Cargo TOML document was empty.");
 
-    internal static string GetRoot(string? explicitRoot = null)
+    internal static string GetRoot(string? explicitRoot = null) => ResolveRoot(explicitRoot).Root;
+
+    /// <summary>
+    /// The install root, and the path it was configured as, joined to the folder a relative one
+    /// is read against but not normalized: Cargo is given that path, and follows a link that a
+    /// '..' after it would hide once normalized.
+    /// </summary>
+    internal static (string Root, string Configured) ResolveRoot(string? explicitRoot = null)
     {
         if (!string.IsNullOrWhiteSpace(explicitRoot))
-            return Path.GetFullPath(explicitRoot, WorkingDirectory);
+            return (Path.GetFullPath(explicitRoot, WorkingDirectory), Against(explicitRoot, WorkingDirectory));
         if (Environment.GetEnvironmentVariable("CARGO_INSTALL_ROOT") is { Length: > 0 } root)
-            return Path.GetFullPath(root, WorkingDirectory);
+            return (Path.GetFullPath(root, WorkingDirectory), Against(root, WorkingDirectory));
+        string configuredHome = Against(HomeSetting, WorkingDirectory);
+        string home = Home;
         var configuration = ReadConfiguration();
         if (configuration.TryGetValue("install", out object? installValue))
         {
@@ -39,10 +56,11 @@ internal static class CargoConfiguration
             {
                 if (configured is not string { Length: > 0 } configuredRoot)
                     throw new InvalidDataException("Cargo install.root configuration must be a nonempty path.");
-                return Path.GetFullPath(configuredRoot, Path.GetDirectoryName(Home) ?? Home);
+                return (Path.GetFullPath(configuredRoot, Path.GetDirectoryName(home) ?? home),
+                    Against(configuredRoot, Path.GetDirectoryName(configuredHome) ?? configuredHome));
             }
         }
-        return Home;
+        return (home, configuredHome);
     }
 
     internal static TomlTable? Table(TomlTable table, string key) =>
@@ -110,6 +128,87 @@ internal static class CargoConfiguration
         }
         return false;
     }
+
+    private static readonly string[] SourceLocationKeys = ["registry", "local-registry", "directory", "git"];
+
+    // Cargo's own name for crates.io, which the request already names.
+    private const string CratesIo = "crates-io";
+
+    /// <summary>
+    /// The registries and sources that 'cargo install' may take a crates.io package from instead:
+    /// the default registry (<paramref name="usesDefaultRegistry"/>, for a command that names no
+    /// source) and every source replacement, by the names the configuration gives them. A
+    /// replacement is listed whatever source it replaces, since replacements chain. Throws when the
+    /// configuration cannot be read, or moves crates.io somewhere no name tells.
+    /// </summary>
+    internal static IReadOnlyList<LocalCommandSource> ConfiguredReplacements(bool usesDefaultRegistry)
+    {
+        List<string> names = [];
+        if (usesDefaultRegistry && Environment.GetEnvironmentVariable("CARGO_REGISTRY_DEFAULT") is { Length: > 0 } fromEnvironment)
+            names.Add(fromEnvironment);
+        // Cargo applies these to the sources its files define.
+        if (Environment.GetEnvironmentVariables().Keys.Cast<string>()
+                .FirstOrDefault(name => name.StartsWith("CARGO_SOURCE_", StringComparison.OrdinalIgnoreCase)) is { } variable)
+            throw new InvalidDataException($"The environment variable {variable} changes Cargo's sources.");
+
+        foreach (string path in InstallConfigurationFiles())
+        {
+            TomlTable configuration = Parse(File.ReadAllText(path));
+            if (configuration.ContainsKey("include"))
+                throw new InvalidDataException($"The Cargo configuration {path} includes other files.");
+
+            if (usesDefaultRegistry && RequiredTable(configuration, "registry", path) is { } registry
+                && registry.TryGetValue("default", out object? defaultRegistry))
+                names.Add(RequiredName(defaultRegistry, "registry.default", path));
+
+            if (RequiredTable(configuration, "source", path) is not { } sources)
+                continue;
+            foreach (string name in sources.Keys)
+            {
+                TomlTable source = RequiredTable(sources, name, path)!;
+                if (source.TryGetValue("replace-with", out object? replacement))
+                    names.Add(RequiredName(replacement, $"source.{name}.replace-with", path));
+                if (name == CratesIo && SourceLocationKeys.Any(source.ContainsKey))
+                    throw new InvalidDataException($"The Cargo configuration {path} gives crates.io another location.");
+            }
+        }
+        return [.. names.Where(name => name != CratesIo).Distinct(StringComparer.Ordinal)
+            .Select(name => new LocalCommandSource(name, null))];
+    }
+
+    internal static string? TopFolderForTests { get; set; }
+
+    // 'cargo install' reads its configuration from its home folder: the .cargo folder of that
+    // folder and of every folder above it, then the home folder itself.
+    private static IEnumerable<string> InstallConfigurationFiles()
+    {
+        string home = Home;
+        List<string> folders = [];
+        for (string? current = home; current is not null; current = Path.GetDirectoryName(current))
+        {
+            folders.Add(Path.Join(current, ".cargo"));
+            if (current == TopFolderForTests)
+                break;
+        }
+        folders.Add(home);
+        foreach (string folder in folders.Distinct(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+        {
+            string legacy = Path.Join(folder, "config");
+            string path = File.Exists(legacy) ? legacy : Path.Join(folder, "config.toml");
+            if (File.Exists(path))
+                yield return path;
+        }
+    }
+
+    private static TomlTable? RequiredTable(TomlTable table, string key, string path) =>
+        !table.TryGetValue(key, out object? value) ? null
+        : value as TomlTable
+            ?? throw new InvalidDataException($"'{key}' in the Cargo configuration {path} must be a table.");
+
+    private static string RequiredName(object? value, string key, string path) =>
+        value is string { Length: > 0 } name ? name
+        : throw new InvalidDataException($"'{key}' in the Cargo configuration {path} must be a name.");
 
     internal static void RequireRegularPath(string path)
     {

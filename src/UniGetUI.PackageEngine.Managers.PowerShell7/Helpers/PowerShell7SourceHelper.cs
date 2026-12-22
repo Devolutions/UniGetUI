@@ -62,7 +62,8 @@ namespace UniGetUI.PackageEngine.Managers.PowerShell7Manager
                     FileName = Manager.Status.ExecutablePath,
                     Arguments =
                         Manager.Status.ExecutableCallArgs
-                        + " \"if (Get-Command Get-PSResourceRepository -ErrorAction SilentlyContinue)"
+                        + " \"try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {};"
+                        + " if (Get-Command Get-PSResourceRepository -ErrorAction SilentlyContinue)"
                         + " { Get-PSResourceRepository | Format-Table -Property Name,Uri"
                         + ManagerTable.UntruncatedTableTail
                         + " } else { Get-PSRepository | Format-Table -Property"

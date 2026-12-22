@@ -2,6 +2,7 @@ using UniGetUI.Core.SettingsEngine;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces;
+using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Serializable;
 using Architecture = UniGetUI.PackageEngine.Enums.Architecture;
 
@@ -11,6 +12,65 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
 {
     public ScoopPkgOperationHelper(Scoop manager)
         : base(manager) { }
+
+    // Without --global, Scoop works in its user root, for the current user only when that root
+    // is the user's: SCOOP or root_path may name a shared folder, which is then asked about at
+    // every scope, as is a root that cannot be told. Without --arch, Scoop picks the build, which
+    // an update always leaves to it. --force (a pinned update) and --purge (removing data on
+    // uninstall) are added by this helper, not by the options the Agent request carries.
+    public override LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation)
+    {
+        bool global = PassesGlobal(package, options);
+        bool usersRoot = !global && FindUserRoot((Scoop)Manager) is { } root
+            && UserRootIsTheUsers(root, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        return new()
+        {
+            Scope = global ? PackageScope.Machine : usersRoot ? PackageScope.User : null,
+            PassesNoScope = !global && !usersRoot,
+            // An install naming no bucket takes the app from any configured bucket that has it.
+            AnySourceOf = operation is OperationType.Install && !Scoop.NamesItsBucket(package)
+                ? token => ListSources(Manager, token)
+                : null,
+            PassesNoArchitecture = operation is OperationType.Update
+                || (operation is OperationType.Install && ArchArgument(options.Architecture) is null),
+            AddedArguments = operation switch
+            {
+                OperationType.Update when ((Scoop)Manager).IsPinnedInstall(package) => ["--force"],
+                OperationType.Uninstall when options.RemoveDataOnUninstall => ["--purge"],
+                _ => [],
+            },
+        };
+    }
+
+    /// <summary>Lists the configured buckets; tests replace it.</summary>
+    internal static Func<IPackageManager, CancellationToken, IReadOnlyList<LocalCommandSource>> ListSources { get; set; } =
+        (manager, token) => ((ScoopSourceHelper)manager.SourcesHelper).ListConfiguredSources(token);
+
+    /// <summary>Finds the user root Scoop works in without --global, null when it cannot be told; tests replace it.</summary>
+    internal static Func<Scoop, string?> FindUserRoot { get; set; } = scoop => scoop.CurrentRoots().User;
+
+    /// <summary>
+    /// Whether a Scoop user root, and the folders its commands change (apps, shims, persist), are
+    /// inside <paramref name="profile"/>, reached through no link.
+    /// </summary>
+    internal static bool UserRootIsTheUsers(string root, string profile) =>
+        LocalCommandShape.IsInFolder(root, profile)
+        && new[] { "apps", "shims", "persist" }.All(folder => LocalCommandShape.IsInFolder(Path.Join(root, folder), profile));
+
+    private static bool PassesGlobal(IPackage package, InstallOptions options) =>
+        package.OverridenOptions.Scope == PackageScope.Global
+        || (package.OverridenOptions.Scope is null && options.InstallationScope == PackageScope.Global);
+
+    private static string? ArchArgument(string? architecture) => architecture switch
+    {
+        Architecture.x64 => "64bit",
+        Architecture.x86 => "32bit",
+        Architecture.arm64 => "arm64",
+        _ => null,
+    };
 
     protected override IReadOnlyList<string> _getOperationParameters(
         IPackage package,
@@ -37,13 +97,7 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
         if (operation is OperationType.Update && ((Scoop)Manager).IsPinnedInstall(package))
             parameters.Add("--force");
 
-        if (
-            package.OverridenOptions.Scope == PackageScope.Global
-            || (
-                package.OverridenOptions.Scope is null
-                && options.InstallationScope == PackageScope.Global
-            )
-        )
+        if (PassesGlobal(package, options))
         {
             // Scoop requires admin rights to install global packages
             package.OverridenOptions.RunAsAdministrator = true;
@@ -70,18 +124,8 @@ internal sealed class ScoopPkgOperationHelper : BasePkgOperationHelper
                 parameters.Add("--skip-hash-check");
         }
 
-        if (operation is OperationType.Install)
-        {
-            parameters.AddRange(
-                options.Architecture switch
-                {
-                    Architecture.x64 => ["--arch", "64bit"],
-                    Architecture.x86 => ["--arch", "32bit"],
-                    Architecture.arm64 => ["--arch", "arm64"],
-                    _ => [],
-                }
-            );
-        }
+        if (operation is OperationType.Install && ArchArgument(options.Architecture) is { } architecture)
+            parameters.AddRange(["--arch", architecture]);
 
         return parameters;
     }

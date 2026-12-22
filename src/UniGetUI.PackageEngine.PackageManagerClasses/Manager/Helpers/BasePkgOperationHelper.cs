@@ -207,4 +207,18 @@ public abstract class BasePkgOperationHelper : IPackageOperationHelper
     /// SupportsCustomPythonInterpreters is set override this to return what they installed with.
     /// </summary>
     public virtual PythonInterpreterOptions? GetLastUsedPythonOptions(IPackage package) => null;
+
+    public virtual LocalCommandShape? DescribeLocalCommand(
+        IPackage package,
+        InstallOptions options,
+        OperationType operation
+    ) => null;
+
+    public virtual string? OperatedScope(IPackage package, InstallOptions options, OperationType operation) =>
+        package.OverridenOptions.Scope;
+
+    public virtual IReadOnlyList<string> WithoutScopeArguments(IReadOnlyList<string> customParameters) =>
+        customParameters;
+
+    public virtual void PrepareAgentAttempt(IPackage package, InstallOptions options, OperationType operation) { }
 }

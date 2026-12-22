@@ -496,6 +496,7 @@ public sealed class NpmManagerTests
             [
                 "install",
                 "eslint-v9@npm:eslint@10.6.0",
+                "--no-global",
             ],
             parameters
         );
@@ -522,9 +523,21 @@ public sealed class NpmManagerTests
             [
                 "install",
                 "babel-core-legacy@npm:@babel/core@7.28.0",
+                "--no-global",
             ],
             parameters
         );
+    }
+
+    [Theory]
+    [InlineData(PackageScope.Local, " outdated --json --no-global")]
+    [InlineData(PackageScope.Global, " outdated --json --global")]
+    public void LocalListingsTurnGlobalModeOff(string scope, string arguments)
+    {
+        // An npmrc setting global=true would otherwise list global packages as local ones, and
+        // an operation on such a row, which passes --no-global, would act on the local project.
+        Assert.Equal(arguments, Npm.ListingArguments("outdated --json", scope));
+        Assert.EndsWith(scope == PackageScope.Global ? " --global" : " --no-global", Npm.ListingArguments("list --json --long", scope));
     }
 
     [Fact]
@@ -540,7 +553,7 @@ public sealed class NpmManagerTests
 
         var parameters = manager.OperationHelper.GetParameters(package, options, OperationType.Uninstall);
 
-        Assert.Equal(["uninstall", "eslint-v9"], parameters);
+        Assert.Equal(["uninstall", "eslint-v9", "--no-global"], parameters);
     }
 
     [Fact]
@@ -560,7 +573,7 @@ public sealed class NpmManagerTests
         var parameters = manager.OperationHelper.GetParameters(package, options, OperationType.Update);
 
         Assert.Equal(
-            ["install", "contoso-tool@2.0.0"],
+            ["install", "contoso-tool@2.0.0", "--no-global"],
             parameters
         );
     }

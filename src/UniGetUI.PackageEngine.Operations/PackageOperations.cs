@@ -3126,48 +3126,23 @@ namespace UniGetUI.PackageEngine.Operations
             }
         }
 
-        /// <summary>The rule identifier the broker reports for a request it refused before evaluating any rule.</summary>
-        internal const string BrokerValidationFailureRuleId = "<validation-failure>";
-
-        /// <summary>The most versions <see cref="AgentPolicyDeniesElevatedUpdateAsync"/> asks about besides none.</summary>
-        internal const int MaxVersionsAskedAbout = 16;
-
         /// <summary>
         /// Whether a rule of the Devolutions Agent policy explicitly denies updating this package
         /// elevated, as the request that update would send. Nothing runs: the Agent only evaluates
         /// it. The default decision does not count, since a rule allowing elevated updates outranks
         /// it. Throws when the request cannot be built or the Agent cannot be asked.
         /// </summary>
-        /// <param name="versionsToAskAbout">
-        /// Versions the next update might install that a rule limited to versions names (its exact
-        /// versions, its range's bounds): a request without a version matches no such rule, so it
-        /// is asked about with each of them too.
-        /// </param>
+        /// <remarks>
+        /// The version a later update installs is unknown, so the request names none. The Agent
+        /// matches such a request with every Deny rule limited to versions, whichever they are.
+        /// </remarks>
         public static async Task<bool> AgentPolicyDeniesElevatedUpdateAsync(
             IPackage package,
             InstallOptions options,
-            CancellationToken cancellationToken,
-            IReadOnlyCollection<string>? versionsToAskAbout = null)
+            CancellationToken cancellationToken)
         {
             (PackageOperationRequest request, options) = BuildNextUpdateRequest(package, options);
-            // A later update installs a later version, which is unknown: asked about with no
-            // version, which a rule limited to versions never matches, and with each version such
-            // a rule names, so that one denying, say, every 3.x release counts. A version this
-            // package's request could not carry (another manager's syntax) cannot be its next one.
-            string[] named =
-            [
-                .. (versionsToAskAbout ?? [])
-                    .Where(version => !string.IsNullOrWhiteSpace(version))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Where(version => BrokerRequestValidator.CanNameVersion(package, version)),
-            ];
-            // Asking about only some of them could miss the one rule that denies the update.
-            if (named.Length > MaxVersionsAskedAbout)
-            {
-                Logger.Warn($"[ElevatedUpdates] Too many versions limit Deny rules that may apply to {package.Id} ({named.Length}): its update is taken as denied");
-                return true;
-            }
-            string?[] versions = [null, .. named];
+            request.Package.Version = null;
             // An update that starts unelevated (Chocolatey) is retried elevated: both are asked.
             bool startsElevated = await AgentUpdateStartsElevatedAsync(package, options);
             bool[] elevations = startsElevated ? [true] : [false, true];
@@ -3175,17 +3150,9 @@ namespace UniGetUI.PackageEngine.Operations
             {
                 using var client = CreateBrokerClient(requestedElevation: elevated);
                 await client.GetCapabilities(cancellationToken);
-                foreach (string? version in versions)
-                {
-                    request.Package.Version = version;
-                    BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
-                    // A version the Agent refuses to read was only a sample: no rule decided it.
-                    if (version is not null
-                        && string.Equals(decision.RuleId, BrokerValidationFailureRuleId, StringComparison.Ordinal))
-                        continue;
-                    if (decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision))
-                        return true;
-                }
+                BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
+                if (decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision))
+                    return true;
             }
             return false;
         }
@@ -3995,7 +3962,10 @@ namespace UniGetUI.PackageEngine.Operations
             if (RefusalBeforeStart() is { } refusal)
                 return refusal;
 
-            // Before the pre-operations, which depend on it.
+            // Before the pre-operations, which depend on it. What the command selects is read from
+            // the environment (SCOOP, CARGO_HOME), refreshed as it is before each attempt, so that
+            // the policy is not asked about folders or sources that changed since.
+            RefreshEnvironmentThePolicyDependsOn();
             await ResolveRouteAsync();
 
             // The Agent closes programs by their executable: one chosen to close whose executable
@@ -4014,14 +3984,17 @@ namespace UniGetUI.PackageEngine.Operations
             // Agent, runs its kill actions and pre-command before its first attempt: a policy
             // denial, or elevation this account cannot approve, stops it before them. What the
             // policy allowed may have changed while it was asked (another operation's overrides,
-            // a source added). Each attempt is checked again.
+            // a source added, the environment). Each attempt is checked again.
             if (!RoutesThroughAgent
-                && (_runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package)))
-                && await LocalAttemptRefusalAsync() is { } localRefusal)
+                && (_runsHereInsteadOfAgent || (KeepsLocalRoute && IsBrokerEligible(Package))))
             {
-                Metadata.FailureTitle = localRefusal.Title;
-                Metadata.FailureMessage = localRefusal.Message;
-                return localRefusal.Message;
+                RefreshEnvironmentThePolicyDependsOn();
+                if (await LocalAttemptRefusalAsync() is { } localRefusal)
+                {
+                    Metadata.FailureTitle = localRefusal.Title;
+                    Metadata.FailureMessage = localRefusal.Message;
+                    return localRefusal.Message;
+                }
             }
 
             bool uninstallIsScheduled = Role is OperationType.Update
@@ -4064,6 +4037,12 @@ namespace UniGetUI.PackageEngine.Operations
             if (reinstallRefusal is not null)
                 Metadata.FailureMessage = reinstallRefusal;
             return reinstallRefusal;
+        }
+
+        private void RefreshEnvironmentThePolicyDependsOn()
+        {
+            if (IsBrokerEligible(Package))
+                RefreshPersistedEnvironment();
         }
 
         internal static Task<string?> GetReinstallCheck(IPackage package, InstallOptions options)

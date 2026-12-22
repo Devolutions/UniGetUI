@@ -5739,6 +5739,72 @@ public sealed class PackageOperationsTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APersistedVariableChangedBeforeTheRunIsReadBeforeThePreOperations(bool whileThePolicyIsAsked)
+    {
+        // What the command selects comes from a persisted variable (SCOOP) changed since UniGetUI
+        // last read it: the policy is asked about its new value before the kill actions and
+        // pre-command, whether it changed before the route was decided or meanwhile.
+        if (!OperatingSystem.IsWindows())
+            return;
+        string name = $"UNIGETUI_TEST_{Guid.NewGuid():N}";
+        bool originalUseBroker = Settings.Get(Settings.K.UseAgentBroker);
+        void ChangeVariable() => Environment.SetEnvironmentVariable(name, "7.0.0", EnvironmentVariableTarget.User);
+        var manager = new PackageManagerBuilder()
+            .WithName("Chocolatey")
+            .ConfigureManager(m =>
+            {
+                m.ExecutablePath = "C:\\test-tools\\choco.exe";
+                m.SetOperationHelper(new ControlledManagedOperationHelper(
+                    m,
+                    (_, _) => Task.CompletedTask,
+                    describe: _ => new LocalCommandShape { Version = Environment.GetEnvironmentVariable(name) ?? "6.0.0" }));
+            })
+            .Build();
+        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
+        var transport = new ScriptedBrokerTransport
+        {
+            Decide = request =>
+            {
+                if (request.Package?.Version == "7.0.0")
+                    return RuleDenial("no-contoso-7");
+                if (whileThePolicyIsAsked && request.Package?.Version == "6.0.0")
+                    ChangeVariable();
+                return DefaultDenial();
+            },
+        };
+        PackageOperation.BrokerTransportFactory = () => transport;
+        PackageOperation.BrokerUnreachableDiagnosis = _ => Task.FromResult(BrokerUnreachableCause.Unknown);
+        PackageOperation.LocalElevationAvailability = () => true;
+        Settings.Set(Settings.K.UseAgentBroker, true);
+        PersistedEnvironment.TEST_ResetBaseline();
+        try
+        {
+            using var operation = new BrokerProbingInstallPackageOperation(package, new InstallOptions());
+            if (!whileThePolicyIsAsked)
+                ChangeVariable();
+
+            string? refusal = await operation.InvokeRefusalBeforeStartForTests().WaitAsync(TimeSpan.FromSeconds(30));
+
+            Assert.Contains(transport.EvaluatedRequests, request => request.Package?.Version == "7.0.0");
+            // Known when the route is decided, the rule keeps the Agent's route, which leaves the
+            // actions to it; found out later, it refuses the run.
+            Assert.Equal(whileThePolicyIsAsked, refusal is not null);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(name, null, EnvironmentVariableTarget.User);
+            Environment.SetEnvironmentVariable(name, null, EnvironmentVariableTarget.Process);
+            PersistedEnvironment.TEST_ResetBaseline();
+            Settings.Set(Settings.K.UseAgentBroker, originalUseBroker);
+            PackageOperation.BrokerTransportFactory = null;
+            PackageOperation.BrokerUnreachableDiagnosis = null;
+            PackageOperation.LocalElevationAvailability = null;
+        }
+    }
+
     [Fact]
     public async Task OverridesChangedRightAfterTheProbeAreNotTakenForWhatThePolicyAllowed()
     {
@@ -7065,80 +7131,6 @@ public sealed class PackageOperationsTests
             var request = Assert.Single(transport.EvaluatedRequests);
             Assert.Equal(BrokerApiElevation.Elevated, request.Client?.RequestedElevation);
             Assert.DoesNotContain("/v1/package-operations/execute", transport.RequestedPaths);
-        }
-        finally
-        {
-            PackageOperation.BrokerTransportFactory = null;
-        }
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ARuleLimitedToVersionsIsAskedAboutWithTheVersionsItNames(bool versionsGiven)
-    {
-        // A request without a version matches no rule limited to versions (3.x here).
-        var transport = new ScriptedBrokerTransport
-        {
-            Decide = request => request.Package.Version == "3.0.0" ? RuleDenial("no-3x") : null,
-        };
-        var manager = new PackageManagerBuilder()
-            .WithName("Chocolatey")
-            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
-            .Build();
-        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
-        PackageOperation.BrokerTransportFactory = () => transport;
-        try
-        {
-            Assert.Equal(versionsGiven, await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
-                package,
-                new InstallOptions { RunAsAdministrator = true },
-                CancellationToken.None,
-                versionsGiven ? ["3.0.0", "4.0.0"] : null));
-            Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version is null);
-        }
-        finally
-        {
-            PackageOperation.BrokerTransportFactory = null;
-        }
-    }
-
-    [Fact]
-    public async Task VersionsTheRequestCannotCarryAreNotAskedAndTooManyCountAsDenied()
-    {
-        // Another manager's syntax (Pip's epoch) cannot be this package's next version, and a
-        // sample the Agent refuses to read was decided by no rule.
-        var transport = new ScriptedBrokerTransport
-        {
-            Decide = request => request.Package.Version switch
-            {
-                "1!2.0" => RuleDenial("pip-epoch"),
-                "5.0.0" => new BrokerApiDecisionInfo { Decision = BrokerApiDecision.Deny, RuleId = "<validation-failure>" },
-                _ => null,
-            },
-        };
-        var manager = new PackageManagerBuilder()
-            .WithName("Chocolatey")
-            .ConfigureManager(m => m.ExecutablePath = "C:\\test-tools\\choco.exe")
-            .Build();
-        var package = new PackageBuilder().WithManager(manager).WithId("Contoso.Test").Build();
-        PackageOperation.BrokerTransportFactory = () => transport;
-        try
-        {
-            var options = new InstallOptions { RunAsAdministrator = true };
-            Assert.False(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
-                package, options, CancellationToken.None, ["1!2.0", "5.0.0"]));
-            Assert.DoesNotContain(transport.EvaluatedRequests, request => request.Package.Version == "1!2.0");
-            Assert.Contains(transport.EvaluatedRequests, request => request.Package.Version == "5.0.0");
-
-            // Asking about only some of them could miss the rule that denies the update.
-            int asked = transport.EvaluatedRequests.Count;
-            Assert.True(await PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
-                package,
-                options,
-                CancellationToken.None,
-                [.. Enumerable.Range(1, PackageOperation.MaxVersionsAskedAbout + 1).Select(major => $"{major}.0.0")]));
-            Assert.Equal(asked, transport.EvaluatedRequests.Count);
         }
         finally
         {

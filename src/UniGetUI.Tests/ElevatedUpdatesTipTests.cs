@@ -121,19 +121,6 @@ public sealed class ElevatedUpdatesTipTests
     }
 
     [Fact]
-    public void TheVersionAnUpdateInstalledIsReadFromTheOptionsItRanWith()
-    {
-        // Options changed after the update succeeded, while its check waits for the Agent, would
-        // leave out a Deny rule for the version it installed.
-        using var operation = new UpdatePackageOperation(PipUpdate(), new InstallOptions { Version = "1.5", VersionIsExplicit = true }, IgnoreParallelInstalls: true);
-        var candidate = ElevatedUpdatesTip.TipCandidate.Capture(operation);
-
-        operation.Options.Version = "9.0";
-
-        Assert.Equal("1.5", candidate.UpdatedTo);
-    }
-
-    [Fact]
     public async Task TheCheckRunsInTheBackgroundAndNothingItThrowsReachesTheUpdate()
     {
         using var operation = new UpdatePackageOperation(Update(), new InstallOptions(), IgnoreParallelInstalls: true);

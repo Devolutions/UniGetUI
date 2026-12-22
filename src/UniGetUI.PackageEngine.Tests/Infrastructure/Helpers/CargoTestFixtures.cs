@@ -28,9 +28,20 @@ internal sealed class CargoTestSandbox : IDisposable
 
     internal IDisposable IsolateEnvironment() => new CargoTestEnvironment(
         ("CARGO_HOME", PathFor("home")), ("CARGO_INSTALL_ROOT", null), ("CARGO_BUILD_TARGET", null),
-        ("RUSTFLAGS", null), ("CARGO_BUILD_RUSTFLAGS", null), ("CARGO_ENCODED_RUSTFLAGS", null));
+        ("RUSTFLAGS", null), ("CARGO_BUILD_RUSTFLAGS", null), ("CARGO_ENCODED_RUSTFLAGS", null),
+        ("CARGO_REGISTRY_DEFAULT", null));
+
+    // The sandbox is inside the user's profile, whose own .cargo folder is above it.
+    internal IDisposable IsolateConfigurationSearch() => new ConfigurationSearch(Root);
 
     public void Dispose() => Directory.Delete(Root, recursive: true);
+
+    private sealed class ConfigurationSearch : IDisposable
+    {
+        internal ConfigurationSearch(string root) => CargoConfiguration.TopFolderForTests = root;
+
+        public void Dispose() => CargoConfiguration.TopFolderForTests = null;
+    }
 }
 
 internal sealed class CargoTestEnvironment : IDisposable

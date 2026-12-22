@@ -102,7 +102,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
             if (generation == Interlocked.Read(ref _refreshGeneration))
             {
                 StatusTitle = CoreTools.Translate("Devolutions Agent could not report its package policy");
-                StatusDetail = ex.Message;
+                StatusDetail = SanitizeMessage(ex);
                 CanChangeElevatedUpdates = false;
                 CanRemoveHiddenRule = false;
                 // A switch the user just flipped would otherwise keep showing what they asked for,
@@ -230,7 +230,7 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         {
             Logger.Error("[ElevatedUpdates] Could not change the elevated updates setting");
             Logger.Error(ex);
-            ElevatedUpdatesError = CoreTools.Translate("The package policy could not be changed: {0}", ex.Message);
+            ElevatedUpdatesError = CoreTools.Translate("The package policy could not be changed: {0}", SanitizeMessage(ex));
             HasElevatedUpdatesError = true;
         }
         finally
@@ -298,6 +298,10 @@ public partial class DevolutionsAgentSectionViewModel : ViewModelBase
         ElevatedUpdatesNote = DescribeNote(status);
         HasElevatedUpdatesNote = ElevatedUpdatesNote.Length > 0;
     }
+
+    // What the Agent answered may end up in an exception's message.
+    private static string SanitizeMessage(Exception ex) =>
+        PolicyFindingPresentation.SanitizeAgentText(ex.Message, BrokerPolicyManagementLimits.MaxSanitizedTextLength);
 
     internal static (string Title, string Detail) DescribeStatus(ElevatedUpdatesStatus status)
     {

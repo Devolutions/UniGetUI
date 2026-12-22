@@ -425,6 +425,51 @@ public class BrokerRequestBuilderTests
             ClientVersion = "0.0.0-tests",
         });
 
+    [Fact]
+    public void CapabilitiesMustCoverTheScopeArchitectureAndOptionsTheRequestNames()
+    {
+        CapabilitiesResponse capabilities = new()
+        {
+            Managers =
+            [
+                new ManagerCapability
+                {
+                    Manager = ManagerName.Pip,
+                    Operations = [Operation.Update],
+                    Scopes = [Scope.User],
+                    Architectures = [Architecture.Neutral],
+                },
+            ],
+        };
+        static PackageOperationRequest Request(
+            Action<PackageOperationRequest>? change = null,
+            Operation operation = Operation.Update,
+            ManagerName manager = ManagerName.Pip)
+        {
+            var request = new PackageOperationRequest
+            {
+                RequestId = "capabilities-test",
+                CreatedAt = DateTimeOffset.UtcNow,
+                Operation = operation,
+                Manager = manager,
+                Source = new RequestSource { Name = "pypi" },
+                Package = new RequestPackage { Id = "requests" },
+                Options = new RequestOptions(),
+            };
+            change?.Invoke(request);
+            return request;
+        }
+
+        Assert.True(BrokerRequestBuilder.CapabilitiesAccept(capabilities, Request()));
+        Assert.True(BrokerRequestBuilder.CapabilitiesAccept(capabilities, Request(r => r.Options.Scope = Scope.User)));
+        Assert.False(BrokerRequestBuilder.CapabilitiesAccept(capabilities, Request(r => r.Options.Scope = Scope.Machine)));
+        Assert.False(BrokerRequestBuilder.CapabilitiesAccept(capabilities, Request(r => r.Package.Architecture = Architecture.X64)));
+        Assert.False(BrokerRequestBuilder.CapabilitiesAccept(capabilities, Request(r => r.Options.CustomParameters = ["--pre"])));
+        Assert.False(BrokerRequestBuilder.CapabilitiesAccept(capabilities, Request(r => r.Options.CustomInstallLocation = "C:\\Tools")));
+        Assert.False(BrokerRequestBuilder.CapabilitiesAccept(capabilities, Request(operation: Operation.Install)));
+        Assert.False(BrokerRequestBuilder.CapabilitiesAccept(capabilities, Request(manager: ManagerName.Npm)));
+    }
+
     private sealed class PipCapabilityTransport : IBrokerTransport
     {
         public Transport Kind => Transport.HttpNamedPipe;

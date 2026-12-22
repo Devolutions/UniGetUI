@@ -128,6 +128,15 @@ namespace UniGetUI.PackageEngine.Operations
         private bool _failedBecauseFileInUse;
         private IReadOnlyList<LockingProcess> _lockingProcessesToClose = [];
         public bool FailedBecauseUpdateNotSupported { get; private set; }
+
+        /// <summary>
+        /// Whether the last attempt closed programs first, as a "close the app and retry" chose:
+        /// held here rather than in <see cref="InstallOptions.KillBeforeOperation"/> when it ran here.
+        /// </summary>
+        public bool ClosedProgramsFirst =>
+            _closeRunningAppProcessNames.Count > 0
+            || _lockingProcessesToClose.Count > 0
+            || _brokerKillBeforeOperationAdded.Count > 0;
         protected bool FailureChangedPackage { get; private set; }
         internal bool FailedBecauseWindowsInstallerBusy { get; private set; }
         internal bool WaitsForWindowsInstallerBeforeNextAttempt { get; private set; }
@@ -220,6 +229,19 @@ namespace UniGetUI.PackageEngine.Operations
         private static readonly ConditionalWeakTable<IPackage, Lock> OverridesLocks = new();
 
         private Lock OverridesLock => OverridesLocks.GetValue(Package, _ => new Lock());
+
+        /// <summary>
+        /// Reads the package's overrides under the lock helper calls and the route decision's
+        /// probe hold while they change them, for a moment, and give them back.
+        /// </summary>
+        public T ReadOverrides<T>(Func<OverridenInstallationOptions, T> read)
+        {
+            lock (OverridesLock)
+                return read(Package.OverridenOptions);
+        }
+
+        /// <summary>For tests: the lock <see cref="ReadOverrides"/> takes for a package.</summary>
+        internal static Lock OverridesLockForTests(IPackage package) => OverridesLocks.GetValue(package, _ => new Lock());
 
         // The package override fields this run's own helper calls changed, with what they left.
         private OwnOverrides? _ownOverrides;
@@ -2858,6 +2880,130 @@ namespace UniGetUI.PackageEngine.Operations
                 owner.Line(line, lineType);
                 capturedOutput.Add(line);
             }
+        }
+
+        /// <summary>
+        /// Whether the Agent's capabilities cover this package's next update as it would send it
+        /// (<see cref="BrokerRequestBuilder.CapabilitiesAccept"/>): its scope and architecture
+        /// included, which the Agent checks before any policy. False when that request cannot be built.
+        /// </summary>
+        public static async Task<bool> AgentAcceptsNextUpdateAsync(
+            IPackage package, InstallOptions options, CancellationToken cancellationToken)
+        {
+            PackageOperationRequest request;
+            try
+            {
+                (request, _) = BuildNextUpdateRequest(package, options);
+            }
+            catch (BrokerRequestValidationException)
+            {
+                return false;
+            }
+            using var client = CreateBrokerClient(requestedElevation: false);
+            return BrokerRequestBuilder.CapabilitiesAccept(await client.GetCapabilities(cancellationToken), request);
+        }
+
+        /// <summary>
+        /// The request this package's next update would send: built as that update would, not
+        /// with what a retry of the last run left in the overrides (WinGet's retry without scope
+        /// and architecture omits the scope a rule may deny), and with what the manager changes
+        /// in the options of every update (WinGet's architecture for a package named for one), on
+        /// a copy.
+        /// </summary>
+        private static (PackageOperationRequest Request, InstallOptions Options) BuildNextUpdateRequest(
+            IPackage package, InstallOptions options)
+        {
+            options = options.Copy();
+            lock (OverridesLocks.GetValue(package, _ => new Lock()))
+            {
+                OverridenInstallationOptions before = package.OverridenOptions;
+                try
+                {
+                    package.OverridenOptions = WithoutRetryState(before);
+                    package.Manager.OperationHelper.ApplyOperationOverrides(package, options, OperationType.Update);
+                    return (BrokerRequestBuilder.Build(
+                        package,
+                        options,
+                        OperationType.Update,
+                        GetBrokerInstallLocation(package, options, OperationType.Update)), options);
+                }
+                finally
+                {
+                    package.OverridenOptions = before;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Whether a rule of the Devolutions Agent policy explicitly denies updating this package
+        /// elevated, as the request that update would send. Nothing runs: the Agent only evaluates
+        /// it. The default decision does not count, since a rule allowing elevated updates outranks
+        /// it. Throws when the request cannot be built or the Agent cannot be asked.
+        /// </summary>
+        /// <remarks>
+        /// The version a later update installs is unknown, so the request names none. The Agent
+        /// matches such a request with every Deny rule limited to versions, whichever they are.
+        /// </remarks>
+        public static async Task<bool> AgentPolicyDeniesElevatedUpdateAsync(
+            IPackage package,
+            InstallOptions options,
+            CancellationToken cancellationToken)
+        {
+            (PackageOperationRequest request, options) = BuildNextUpdateRequest(package, options);
+            request.Package.Version = null;
+            // An update that starts unelevated (Chocolatey) is retried elevated: both are asked.
+            bool startsElevated = await AgentUpdateStartsElevatedAsync(package, options);
+            bool[] elevations = startsElevated ? [true] : [false, true];
+            foreach (bool elevated in elevations)
+            {
+                using var client = CreateBrokerClient(requestedElevation: elevated);
+                await client.GetCapabilities(cancellationToken);
+                BrokerDecisionInfo decision = (await client.Evaluate(request, cancellationToken)).Decision;
+                if (decision.Decision != BrokerDecision.Allow && !IsDefaultDecision(decision))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Whether an update sent to the Agent starts elevated: as the saved options ask, or as the
+        /// manager requires on the Agent's route (WinGet's machine-scope installers), but not for an
+        /// elevation a run here learned (Chocolatey's retry after access was denied). The package's
+        /// overrides are as they were afterwards.
+        /// </summary>
+        public static Task<bool> AgentUpdateStartsElevatedAsync(IPackage package, InstallOptions options) =>
+            // In a flow of its own, so the Agent's route it sets reaches no caller.
+            Task.Run(() =>
+            {
+                lock (OverridesLocks.GetValue(package, _ => new Lock()))
+                {
+                    OverridenInstallationOptions before = package.OverridenOptions;
+                    try
+                    {
+                        package.OverridenOptions = WithoutRetryState(before);
+                        OperationRoute.Begin().Value = true;
+                        package.Manager.OperationHelper.ApplyElevationRequirements(package, options, OperationType.Update);
+                        return BrokerRequestValidator.RequestsElevation(package, options);
+                    }
+                    finally
+                    {
+                        package.OverridenOptions = before;
+                    }
+                }
+            });
+
+        /// <summary>
+        /// The overrides a fresh update sent to the Agent starts from: without what a retry of a run
+        /// here learned (elevation, -AllowClobber, WinGet's local identifier and its retry without
+        /// scope and architecture), as a run built for the Agent gives them back when it ends.
+        /// </summary>
+        private static OverridenInstallationOptions WithoutRetryState(OverridenInstallationOptions overrides)
+        {
+            overrides.RunAsAdministrator = null;
+            overrides.PowerShell_AllowClobber = false;
+            overrides.WinGet_UseLocalIdentifier = false;
+            overrides.WinGet_DropArchAndScope = false;
+            return overrides;
         }
 
         private static BrokerClient CreateBrokerClient(bool requestedElevation) =>

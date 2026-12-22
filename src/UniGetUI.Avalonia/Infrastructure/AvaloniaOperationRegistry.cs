@@ -48,6 +48,7 @@ public static class AvaloniaOperationRegistry
     public static void Add(AbstractOperation op)
     {
         IpcOperationApi.Track(op);
+        ElevatedUpdatesTip.Watch(op);
         var vm = new OperationViewModel(op);
 
         Dispatcher.UIThread.Post(() =>

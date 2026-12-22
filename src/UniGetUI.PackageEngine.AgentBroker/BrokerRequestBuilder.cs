@@ -144,6 +144,27 @@ public static class BrokerRequestBuilder
         TryMapManagerName(managerName, out _);
 
     /// <summary>
+    /// Whether the Agent's capabilities cover <paramref name="request"/> as built: its manager and
+    /// operation, and the scope, architecture, custom parameters and install location it names.
+    /// The Agent refuses any other before a policy is consulted.
+    /// </summary>
+    public static bool CapabilitiesAccept(CapabilitiesResponse capabilities, PackageOperationRequest request)
+    {
+        ManagerCapability? manager = capabilities.Managers?.FirstOrDefault(candidate => candidate.Manager == request.Manager);
+        if (manager is null || manager.Operations?.Contains(request.Operation) is not true)
+            return false;
+        if (request.Options?.Scope is { } scope && manager.Scopes?.Contains(scope) is not true)
+            return false;
+        if (request.Package?.Architecture is { } architecture && manager.Architectures?.Contains(architecture) is not true)
+            return false;
+        if (request.Options?.CustomParameters is { Count: > 0 } && !manager.SupportsCustomParameters)
+            return false;
+        if (!string.IsNullOrEmpty(request.Options?.CustomInstallLocation) && !manager.SupportsCustomInstallLocation)
+            return false;
+        return true;
+    }
+
+    /// <summary>
     /// Maps UniGetUI manager names to the broker protocol canonical managers.
     /// PowerShell 5 and PowerShell 7 are modeled as separate managers.
     /// </summary>
@@ -198,7 +219,7 @@ public static class BrokerRequestBuilder
         return candidate;
     }
 
-    internal static bool TryMapManagerName(string managerName, out ManagerName mapped)
+    public static bool TryMapManagerName(string managerName, out ManagerName mapped)
     {
         ManagerName? result = managerName.ToLowerInvariant() switch
         {

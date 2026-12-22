@@ -136,6 +136,8 @@ public static class SettingsSearchIndex
         new("Ask for administrator privileges once for each batch of operations", ["administrator", "admin rights", "elevation", "uac", "batch"], typeof(Administrator), "AdminElevationCard"),
         new("Ask only once for administrator privileges", ["admin once", "cache admin rights"], typeof(Administrator), "CacheAdminOnceCard"),
         new("Prohibit any kind of Elevation via UniGetUI Elevator or GSudo", ["prohibit elevation", "no elevation"], typeof(Administrator), "ProhibitElevationCard"),
+        new("Update installed apps without administrator prompts", ["devolutions agent", "uac", "elevated updates", "administrator prompt", "no uac"], typeof(Administrator), "ElevatedUpdatesCard", WindowsOnly: true),
+        new("Delegate package operations to the Devolutions Agent broker", ["devolutions agent", "package broker", "delegate"], typeof(Administrator), "UseAgentBrokerCard", WindowsOnly: true),
         new("Inspect active package broker policy", ["policy", "package broker", "devolutions agent", "rules", "enforcement"], typeof(AgentPolicyInspector), null, WindowsOnly: true),
         new("Policy management", ["policy management", "policy state", "active", "missing", "invalid", "configured path"], typeof(AgentPolicyInspector), "PolicyManagementHeading", WindowsOnly: true),
         new("Edit the active policy", ["edit policy", "policy editor"], typeof(AgentPolicyInspector), "EditPolicyButton", WindowsOnly: true),

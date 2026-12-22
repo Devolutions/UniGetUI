@@ -666,16 +666,9 @@ turning it on.
   Agent has a policy. No rule of the policy may deny that package's elevated update
   (`AgentPolicyDeniesElevatedUpdateAsync`), asked about as the next update would send it: without
   what a retry of the last run left in the overrides, and with what the manager changes in its
-  options (`ApplyOperationOverrides`, such as WinGet's architecture), with no version and with each
-  version a Deny rule limited to versions names (`ElevatedUpdatesRule.VersionsDenyRulesName`: its
-  exact versions newer than the one the update installed or that the manager cannot compare with
-  it, the bounds of a range unless its upper bound's numbers are below the installed version's
-  (the policy orders ranges as semantic versions, so 1.0.0-2 may fall in a range ending at
-  1.0.0 after WinGet installed 1.0.0-1), and the release of a pre-release lower bound when the range
-  excludes pre-releases), since a request without a version matches no such rule. Rules naming only
-  other managers or other exact identifiers are left out, so are versions that package's request
-  could not carry (`BrokerRequestValidator.CanNameVersion`), and a sample the Agent refuses to read
-  decides nothing; more versions than it asks about (`MaxVersionsAskedAbout`) count as a denial.
+  options (`ApplyOperationOverrides`, such as WinGet's architecture), and with no version, since
+  the one it will install is unknown: the Agent matches such a request with every Deny rule limited
+  to versions, whichever they are, so a policy with one that applies to the package gets no tip.
   Whatever the policy, the Agent's capabilities must cover that next update as it would be sent
   (`BrokerRequestBuilder.CapabilitiesAccept`: manager, operation, scope, architecture, custom
   parameters and location). The next update must also get

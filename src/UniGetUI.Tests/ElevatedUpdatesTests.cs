@@ -783,141 +783,30 @@ public sealed class ElevatedUpdatesTests
     }
 
     [Fact]
-    public void DenyRulesLimitedToVersionsNameTheVersionsToAskAbout()
+    public async Task AFailureMessageIsShownBoundedAndWithoutControlCharacters()
     {
-        PolicyEditorDraftDocument policy = Draft();
-        static PolicyEditorDraftRule Rule(string id, Decision decision, Action<PolicyEditorDraftMatch> match, bool enabled = true)
-        {
-            PolicyEditorDraftRule rule = ElevatedUpdatesRule.Create();
-            rule.Id = id;
-            rule.Decision = decision;
-            rule.Enabled = enabled;
-            rule.Match = new PolicyEditorDraftMatch();
-            match(rule.Match);
-            return rule;
-        }
-        policy.Rules.Add(Rule("exact", Decision.Deny, m => { m.VersionMode = PackageVersionMode.Exact; m.ExactVersions = ["1.2.3"]; }));
-        policy.Rules.Add(Rule("range", Decision.Deny, m => { m.VersionMode = PackageVersionMode.Range; m.VersionRange = new() { MinVersion = "3.0.0", MaxVersion = "4.0.0" }; }));
-        policy.Rules.Add(Rule("below", Decision.Deny, m => { m.VersionMode = PackageVersionMode.Range; m.VersionRange = new() { MaxVersion = "2.0.0" }; }));
-        policy.Rules.Add(Rule("allow", Decision.Allow, m => { m.VersionMode = PackageVersionMode.Exact; m.ExactVersions = ["9.0.0"]; }));
-        policy.Rules.Add(Rule("off", Decision.Deny, m => { m.VersionMode = PackageVersionMode.Exact; m.ExactVersions = ["8.0.0"]; }, enabled: false));
-        policy.Rules.Add(Rule("installs", Decision.Deny, m => { m.Operations = [Operation.Install]; m.VersionMode = PackageVersionMode.Exact; m.ExactVersions = ["7.0.0"]; }));
+        var harness = new Harness(PolicyEditorTestFixtures.BuildMissingManagement());
+        var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var viewModel = new DevolutionsAgentSectionViewModel(
+            harness.Setting,
+            () => harness.Delegation,
+            value => harness.Delegation = value,
+            (_, _) => announced.TrySetResult());
+        await viewModel.RefreshAsync();
+        harness.Management.Failure = new InvalidOperationException("broken\r\n\u001b[31m" + new string('x', 5000));
 
-        Assert.Equal(["1.2.3", "3.0.0", "4.0.0", "0.0.0", "2.0.0"], ElevatedUpdatesRule.VersionsDenyRulesName(policy));
-        Assert.Empty(ElevatedUpdatesRule.VersionsDenyRulesName(null));
+        await viewModel.RefreshAsync();
 
-        // A range excluding pre-releases denies its lower bound's release, not the bound itself.
-        policy.Rules.Add(Rule("beta", Decision.Deny, m => { m.VersionMode = PackageVersionMode.Range; m.VersionRange = new() { MinVersion = "5.0.0-beta" }; }));
-        policy.Rules.Add(Rule("beta-included", Decision.Deny, m => { m.VersionMode = PackageVersionMode.Range; m.VersionRange = new() { MinVersion = "6.0.0-rc", IncludePrerelease = true }; }));
-        // Rules for other managers or other packages cannot deny this one.
-        policy.Rules.Add(Rule("pip", Decision.Deny, m => { m.Managers = [ManagerName.Pip]; m.VersionMode = PackageVersionMode.Exact; m.ExactVersions = ["1!2.0"]; }));
-        policy.Rules.Add(Rule("chocolatey", Decision.Deny, m => { m.Managers = [ManagerName.Chocolatey]; m.VersionMode = PackageVersionMode.Exact; m.ExactVersions = ["10.0.0"]; }));
-        policy.Rules.Add(Rule("other-package", Decision.Deny, m =>
-        {
-            m.PackageIdentifierMode = PackageIdentifierMode.Exact;
-            m.ExactPackageIdentifiers = ["Other.App"];
-            m.VersionMode = PackageVersionMode.Exact;
-            m.ExactVersions = ["11.0.0"];
-        }));
-        policy.Rules.Add(Rule("this-package", Decision.Deny, m =>
-        {
-            m.PackageIdentifierMode = PackageIdentifierMode.Exact;
-            m.ExactPackageIdentifiers = ["contoso.app"];
-            m.VersionMode = PackageVersionMode.Exact;
-            m.ExactVersions = ["12.0.0"];
-        }));
+        Assert.StartsWith("broken[31mxxx", viewModel.StatusDetail, StringComparison.Ordinal);
+        Assert.Equal(BrokerPolicyManagementLimits.MaxSanitizedTextLength, viewModel.StatusDetail.Length);
 
-        Assert.Equal(
-            ["1.2.3", "3.0.0", "4.0.0", "0.0.0", "2.0.0", "5.0.0-beta", "5.0.0", "6.0.0-rc", "10.0.0", "12.0.0"],
-            ElevatedUpdatesRule.VersionsDenyRulesName(policy, "Chocolatey", "Contoso.App"));
-        Assert.Contains("1!2.0", ElevatedUpdatesRule.VersionsDenyRulesName(policy));
-    }
+        // So is the reason a change failed.
+        viewModel.ElevatedUpdatesEnabled = true;
+        await announced.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-    [Fact]
-    public void ExactDenyVersionsNoNewerThanTheUpdateAreLeftOut()
-    {
-        // After an update to 3.0.0, a future update installs a newer version: an exact Deny for
-        // 1.0.0 or 3.0.0 denies none of them. A version the manager cannot compare, and a range's
-        // bounds, are still asked about.
-        PolicyEditorDraftDocument policy = Draft();
-        PolicyEditorDraftRule exact = ElevatedUpdatesRule.Create();
-        exact.Id = "exact";
-        exact.Decision = Decision.Deny;
-        exact.Match = new PolicyEditorDraftMatch { VersionMode = PackageVersionMode.Exact, ExactVersions = ["1.0.0", "3.0.0", "4.0.0", "nightly"] };
-        PolicyEditorDraftRule range = ElevatedUpdatesRule.Create();
-        range.Id = "range";
-        range.Decision = Decision.Deny;
-        range.Match = new PolicyEditorDraftMatch { VersionMode = PackageVersionMode.Range, VersionRange = new() { MinVersion = "1.0.0" } };
-        policy.Rules.Add(exact);
-        policy.Rules.Add(range);
-        static int? Compare(string a, string b) =>
-            System.Version.TryParse(a, out var x) && System.Version.TryParse(b, out var y) ? x.CompareTo(y) : null;
-
-        Assert.Equal(["4.0.0", "nightly", "1.0.0"],
-            ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "3.0.0", compareVersions: Compare));
-        Assert.Equal(["1.0.0", "3.0.0", "4.0.0", "nightly"],
-            ElevatedUpdatesRule.VersionsDenyRulesName(policy, compareVersions: Compare));
-    }
-
-    [Fact]
-    public void DenyRangesEndingNoLaterThanTheUpdateAreLeftOut()
-    {
-        // After an update to 3.0.0, a range up to 2.0.0 matches no later update. One up to 3.0.0
-        // still may, since the policy orders it as semantic versions (3.0.0-1, a later revision,
-        // is below 3.0.0 there). A range reaching past it, one whose upper bound cannot be
-        // compared, and one open above still count.
-        PolicyEditorDraftDocument policy = Draft();
-        foreach ((string id, string min, string? max) in new[]
-        {
-            ("old", "1.0.0", "2.0.0"), ("ending-at", "2.5.0", "3.0.0"), ("past", "2.6.0", "4.0.0"),
-            ("unknown", "2.7.0", "nightly"), ("open", "2.8.0", (string?)null),
-        })
-        {
-            PolicyEditorDraftRule range = ElevatedUpdatesRule.Create();
-            range.Id = id;
-            range.Decision = Decision.Deny;
-            range.Match = new PolicyEditorDraftMatch { VersionMode = PackageVersionMode.Range, VersionRange = new() { MinVersion = min, MaxVersion = max } };
-            policy.Rules.Add(range);
-        }
-        // A manager's comparison is never given a missing bound.
-        static int? Compare(string a, string b)
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(a);
-            return System.Version.TryParse(a, out var x) && System.Version.TryParse(b, out var y) ? x.CompareTo(y) : null;
-        }
-
-        Assert.Equal(["2.5.0", "3.0.0", "2.6.0", "4.0.0", "2.7.0", "nightly", "2.8.0"],
-            ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "3.0.0", compareVersions: Compare));
-        Assert.Contains("2.0.0", ElevatedUpdatesRule.VersionsDenyRulesName(policy, compareVersions: Compare));
-    }
-
-    [Fact]
-    public void ADenyRangeEndingAtTheSameNumbersIsKeptForALaterRevision()
-    {
-        // WinGet installed 1.0.0-1, a revision it finds newer than 1.0.0. A range up to 1.0.0 that
-        // includes pre-releases still covers 1.0.0-2 under the policy's ordering.
-        PolicyEditorDraftDocument policy = Draft();
-        PolicyEditorDraftRule range = ElevatedUpdatesRule.Create();
-        range.Id = "range";
-        range.Decision = Decision.Deny;
-        range.Match = new PolicyEditorDraftMatch
-        {
-            VersionMode = PackageVersionMode.Range,
-            VersionRange = new() { MinVersion = "0.9.0", MaxVersion = "1.0.0", IncludePrerelease = true },
-        };
-        policy.Rules.Add(range);
-        static int? RevisionsAreNewer(string a, string b) => (a, b) switch
-        {
-            ("1.0.0", "1.0.0-1") => -1,
-            ("1.0.0-1", "1.0.0") => 1,
-            _ => string.CompareOrdinal(a, b),
-        };
-
-        Assert.Equal(["0.9.0", "1.0.0"],
-            ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "1.0.0-1", compareVersions: RevisionsAreNewer));
-        // After 1.0.1-1, though, no later version can fall in it.
-        Assert.Empty(
-            ElevatedUpdatesRule.VersionsDenyRulesName(policy, updatedTo: "1.0.1-1", compareVersions: RevisionsAreNewer));
+        Assert.True(viewModel.HasElevatedUpdatesError);
+        Assert.DoesNotContain(viewModel.ElevatedUpdatesError, char.IsControl);
+        Assert.InRange(viewModel.ElevatedUpdatesError.Length, 1, BrokerPolicyManagementLimits.MaxSanitizedTextLength + 100);
     }
 
     [Fact]

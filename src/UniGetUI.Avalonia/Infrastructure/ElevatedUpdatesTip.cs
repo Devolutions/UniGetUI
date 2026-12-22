@@ -60,10 +60,6 @@ internal static class ElevatedUpdatesTip
                 retriedAsOnlyHereCan,
                 operation.Options.Copy());
         }
-
-        /// <summary>The version the update installed, read from the options it ran with.</summary>
-        public string UpdatedTo =>
-            UpdateVersionPin.HonoredUpdateVersion(Operation.Package, Options) ?? Operation.Package.NewVersionString;
     }
 
     /// <summary>
@@ -210,17 +206,7 @@ internal static class ElevatedUpdatesTip
             TipOffer offer = await MayOfferAsync(
                 status,
                 () => PackageOperation.AgentAcceptsNextUpdateAsync(operation.Package, saved, CancellationToken.None),
-                () => PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(
-                    operation.Package,
-                    saved,
-                    CancellationToken.None,
-                    ElevatedUpdatesRule.VersionsDenyRulesName(
-                        status.Snapshot?.Policy is { } policy ? PolicyEditorMapper.ToDraft(policy) : null,
-                        operation.Package.Manager.Name,
-                        operation.Package.Id,
-                        // A Deny for a version no newer than the one just installed denies no future update.
-                        candidate.UpdatedTo,
-                        operation.Package.Manager.CompareVersions)));
+                () => PackageOperation.AgentPolicyDeniesElevatedUpdateAsync(operation.Package, saved, CancellationToken.None));
             if (offer is TipOffer.NotNow)
             {
                 LookAgainLater();

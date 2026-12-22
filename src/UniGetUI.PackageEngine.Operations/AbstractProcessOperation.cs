@@ -431,7 +431,8 @@ public abstract class AbstractProcessOperation : AbstractOperation
     /// 126 or 127 without that error is the command's. sudo exits with 1 and says why on a line it prefixes
     /// with its own name, in the user's language: when this attempt's <c>sudo -v</c> was already
     /// refused, any such line will do; otherwise only sudo's English password messages are
-    /// recognised, since a command sudo did run can also exit with 1.
+    /// recognised, since a command sudo did run can also exit with 1. Either way, a command that
+    /// printed a line of its own ran: a sudo it called itself may have failed the same way.
     /// </summary>
     internal static bool IsElevatorRefusal(
         string elevatorName,
@@ -448,9 +449,8 @@ public abstract class AbstractProcessOperation : AbstractOperation
             // Once sudo -v was refused, sudo -n still runs a command a NOPASSWD rule allows: one
             // that printed a line of its own ran, whatever sudo warned about first.
             "sudo" => exitCode == 1
-                && (refusedBeforeStart
-                    ? !commandPrinted && output.Any(IsSudoLine)
-                    : output.Any(IsSudoAuthenticationFailure)),
+                && !commandPrinted
+                && output.Any(refusedBeforeStart ? IsSudoLine : IsSudoAuthenticationFailure),
             _ => false,
         };
 
@@ -463,16 +463,30 @@ public abstract class AbstractProcessOperation : AbstractOperation
 
     private static bool IsSudoLine(string line) => line.StartsWith("sudo: ", StringComparison.Ordinal);
 
+    // What sudo prints around its password prompt without its own name.
+    private static readonly HashSet<string> SudoPromptLines = new(StringComparer.Ordinal)
+    {
+        "Sorry, try again.",
+        "We trust you have received the usual lecture from the local System",
+        "Administrator. It usually boils down to these three things:",
+        "#1) Respect the privacy of others.",
+        "#2) Think before you type.",
+        "#3) With great power comes great responsibility.",
+        "For security reasons, the password you type will not be visible.",
+    };
+
     // The notice pkexec prints after refusing a request it was not authorized to run.
     private const string PkexecIncidentNotice = "This incident has been reported.";
 
     /// <summary>
-    /// A line the elevator prints itself, rather than its command: sudo's messages and password
-    /// prompt, and pkexec's errors and the notice that follows its refusal.
+    /// A line the elevator prints itself, rather than its command: sudo's messages, password
+    /// prompt, answer to a wrong password and first-use lecture (in English, as its password
+    /// messages are recognised), and pkexec's errors and the notice that follows its refusal.
     /// </summary>
     internal static bool IsElevatorLine(string line) =>
         IsSudoLine(line)
         || line.StartsWith("[sudo] ", StringComparison.Ordinal)
+        || SudoPromptLines.Contains(line.Trim())
         || PkexecRefusalPrefixes.Any(prefix => line.StartsWith(prefix, StringComparison.Ordinal))
         || line.Trim() == PkexecIncidentNotice;
 

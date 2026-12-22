@@ -694,6 +694,11 @@ public sealed class PackageOperationsTests
         Assert.True(AbstractProcessOperation.IsElevatorLine("This incident has been reported."));
         Assert.False(AbstractProcessOperation.IsElevatorLine("This incident has been reported. Details follow"));
         Assert.False(AbstractProcessOperation.IsElevatorLine("Reading package lists..."));
+        // A wrong password, and what sudo says the first time it asks for one.
+        Assert.True(AbstractProcessOperation.IsElevatorLine("Sorry, try again."));
+        Assert.True(AbstractProcessOperation.IsElevatorLine("    #1) Respect the privacy of others."));
+        Assert.True(AbstractProcessOperation.IsElevatorLine("For security reasons, the password you type will not be visible."));
+        Assert.False(AbstractProcessOperation.IsElevatorLine("Sorry, try again. The mirror is busy"));
     }
 
     [Fact]
@@ -1140,6 +1145,20 @@ public sealed class PackageOperationsTests
             1,
             ["sudo: unable to resolve host build-01: Name or service not known", "E: Unable to locate package contoso"],
             refusedBeforeStart: true,
+            commandPrinted: commandPrinted));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void ASudoTheCommandCalledItselfIsNotTheElevatorRefusing(bool commandPrinted, bool refused)
+    {
+        // A package's install script may call sudo, whose failure reads the same and gives 1 too.
+        Assert.Equal(refused, AbstractProcessOperation.IsElevatorRefusal(
+            "sudo",
+            1,
+            ["Unpacking contoso...", "sudo: a terminal is required to read the password", "sudo: a password is required"],
+            refusedBeforeStart: false,
             commandPrinted: commandPrinted));
     }
 

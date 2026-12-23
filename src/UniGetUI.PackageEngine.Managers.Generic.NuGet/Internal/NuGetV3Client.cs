@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Web;
 using System.Xml.Linq;
@@ -57,10 +58,19 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
             Uri? feed,
             out string content,
             out bool notFound
+        ) => TryDownloadString(url, feed, out content, out notFound, out _);
+
+        internal static bool TryDownloadString(
+            Uri url,
+            Uri? feed,
+            out string content,
+            out bool notFound,
+            out HttpStatusCode statusCode
         )
         {
             content = string.Empty;
             notFound = false;
+            statusCode = 0;
 
             try
             {
@@ -74,6 +84,7 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
                 if (!response.IsSuccessStatusCode)
                 {
                     notFound = response.StatusCode is System.Net.HttpStatusCode.NotFound;
+                    statusCode = response.StatusCode;
                     Logger.Debug(
                         $"NuGet V3 request to Url={url} failed with status code {response.StatusCode}"
                     );

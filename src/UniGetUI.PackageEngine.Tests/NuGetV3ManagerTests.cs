@@ -153,6 +153,43 @@ public sealed class NuGetV3ManagerTests
         );
     }
 
+    // Issue #6046: a source whose service index answers 401/403 - e.g. an Azure Artifacts
+    // feed in an OAuth-only tenant - requires credentials UniGetUI cannot supply. Failing
+    // the whole manager for it made the .NET Tool manager unusable there, so the source is
+    // skipped with a warning instead: no updates from it, but the manager stays healthy.
+    [Fact]
+    public void GetAvailableUpdatesV3SkipsAFeedWhoseServiceIndexRequiresAuthentication()
+    {
+        using var feed = new UpdateFeed { ServiceIndexStatusCode = 401 };
+        var manager = feed.CreateManager();
+        var source = manager.Properties.DefaultSource;
+
+        var updates = manager.GetAvailableUpdatesV3(
+            source,
+            [new PackageBuilderFor(manager, source).Build("Contoso.Tool", "1.0.0")],
+            false,
+            feed.Logger(manager),
+            out int errors
+        );
+
+        Assert.NotNull(updates);
+        Assert.Empty(updates);
+        Assert.Equal(0, errors);
+    }
+
+    [Fact]
+    public void FindPackagesV3SkipsAFeedWhoseServiceIndexRequiresAuthentication()
+    {
+        using var feed = new UpdateFeed { ServiceIndexStatusCode = 401 };
+        var manager = feed.CreateManager();
+        var source = manager.Properties.DefaultSource;
+
+        var packages = manager.FindPackagesV3(source, "contoso", false, feed.Logger(manager));
+
+        Assert.NotNull(packages);
+        Assert.Empty(packages);
+    }
+
     [Fact]
     public void GetAvailableUpdatesV3KeepsOtherPackagesWhenOneFeedLookupFails()
     {

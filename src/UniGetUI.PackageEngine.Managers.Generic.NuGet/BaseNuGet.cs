@@ -443,6 +443,15 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             NuGetV3ServiceIndex? index = NuGetV3ServiceIndex.Resolve(source);
             if (index is null)
             {
+                if (NuGetV3ServiceIndex.IsAuthBlocked(source))
+                {
+                    logger.Log(
+                        $"Source {source.Name} requires authentication that cannot be supplied, "
+                            + $"so it is skipped for this search on manager {Name}"
+                    );
+                    return [];
+                }
+
                 logger.Error(
                     $"Could not resolve the NuGet V3 service index for source {source.Name} "
                         + $"at Url={source.Url} on manager {Name}"
@@ -1330,6 +1339,15 @@ namespace UniGetUI.PackageEngine.Managers.PowerShellManager
             NuGetV3ServiceIndex? index = NuGetV3ServiceIndex.Resolve(source);
             if (index is null)
             {
+                if (NuGetV3ServiceIndex.IsAuthBlocked(source))
+                {
+                    logger.Log(
+                        $"Source {source.Name} requires authentication that cannot be supplied, "
+                            + $"so it is skipped for this update check on manager {Name}"
+                    );
+                    return [];
+                }
+
                 logger.Error(
                     $"Could not resolve the NuGet V3 service index for source {source.Name} "
                         + $"at Url={source.Url} on manager {Name}"

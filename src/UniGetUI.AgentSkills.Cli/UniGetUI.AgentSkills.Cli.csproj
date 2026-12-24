@@ -23,7 +23,7 @@
   <ItemGroup>
     <!-- The CLI command implementation is invoked in-process by UniGetUI. -->
     <ProjectReference Include="..\UniGetUI.AgentSkills\UniGetUI.AgentSkills.csproj" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
 </Project>

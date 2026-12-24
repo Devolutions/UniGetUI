@@ -32,6 +32,24 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
             return new Uri(source.Url + "/blob/master/bucket/" + package.Id + ".json");
         }
 
+        // A redirected child console prints through the OEM code page (GBK on zh_CN among
+        // others), so a manifest description holding non-ASCII text reaches the UTF-8 decode
+        // in GetDetails_UnSafe as mojibake, and selecting the garbled text crashes Avalonia's
+        // SelectableTextBlock. The preamble is the same one the PowerShell managers put ahead
+        // of their own commands, and the script runs behind it through -Command because a
+        // -File invocation offers no slot for it.
+        internal const string Utf8ConsolePreamble =
+            "try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {};";
+
+        internal static string BuildCatArguments(string scoopScript, string packageId) =>
+            "-NoProfile -ExecutionPolicy Bypass -Command \""
+            + Utf8ConsolePreamble
+            + " & '"
+            + scoopScript.Replace("'", "''")
+            + "' cat "
+            + packageId
+            + "\"";
+
         protected override void GetDetails_UnSafe(IPackageDetails details)
         {
             try
@@ -57,7 +75,15 @@ namespace UniGetUI.PackageEngine.Managers.ScoopManager
                 CreateNoWindow = true,
                 StandardOutputEncoding = System.Text.Encoding.UTF8,
             };
-            Manager.Status.ApplyArguments(startInfo, "cat", packageId);
+            var (scriptFound, scoopScript) = Manager.GetExecutableFile();
+            if (scriptFound)
+            {
+                startInfo.Arguments = BuildCatArguments(scoopScript, packageId);
+            }
+            else
+            {
+                Manager.Status.ApplyArguments(startInfo, "cat", packageId);
+            }
 
             using Process p = new() { StartInfo = startInfo };
 

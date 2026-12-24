@@ -1180,5 +1180,65 @@ public sealed class ScoopManagerTests : IDisposable
         manager.Status = ScoopListingStatus(17, "broken bucket", "3.0");
         Assert.Throws<InvalidOperationException>(manager.ListInstalled);
     }
+
+    [Fact]
+    public void CatArgumentsCarryTheUtf8PreambleAndQuoteTheScoopScript()
+    {
+        string arguments = ScoopPkgDetailsHelper.BuildCatArguments(
+            @"C:\Program Files\scoop\shims\scoop.ps1",
+            "mi-connect"
+        );
+
+        Assert.StartsWith("-NoProfile -ExecutionPolicy Bypass -Command \"", arguments);
+        Assert.EndsWith("\"", arguments);
+        Assert.Contains(ScoopPkgDetailsHelper.Utf8ConsolePreamble, arguments);
+        Assert.Contains(
+            "& 'C:\\Program Files\\scoop\\shims\\scoop.ps1' cat mi-connect",
+            arguments
+        );
+
+        // A single quote inside the script path must be doubled, not left to break the command.
+        string quoted = ScoopPkgDetailsHelper.BuildCatArguments(
+            @"C:\odd's scoop\scoop.ps1",
+            "mi-connect"
+        );
+        Assert.Contains("& 'C:\\odd''s scoop\\scoop.ps1' cat mi-connect", quoted);
+    }
+
+    [Fact]
+    public void CatArgumentsMakeARedirectedWindowsPowerShellConsolePrintUtf8()
+    {
+        // The script file carries a BOM so that Windows PowerShell decodes the non-ASCII
+        // literal itself; what is under test is the console side: with the preamble the
+        // redirected child prints UTF-8, without it the OEM code page (GBK on zh_CN among
+        // others) would garble these characters beyond what cp1252-style decoding could fix.
+        string scriptPath = Path.Combine(_testRoot, "scoop.ps1");
+        const string description = "你好 — Ω — ẞ";
+        File.WriteAllText(
+            scriptPath,
+            "Write-Output '" + description + "'",
+            new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true)
+        );
+
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+        };
+        startInfo.Arguments = ScoopPkgDetailsHelper.BuildCatArguments(scriptPath, "mi-connect");
+
+        using Process p = new() { StartInfo = startInfo };
+        p.Start();
+        p.StandardInput.Close();
+        string stdout = p.StandardOutput.ReadToEnd();
+        p.WaitForExit(30000);
+
+        Assert.Equal(description, stdout.TrimEnd('\r', '\n'));
+    }
 }
 #endif

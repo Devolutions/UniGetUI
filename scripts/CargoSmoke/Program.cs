@@ -75,21 +75,10 @@ try
         dl_path = "/crates/unigetui-smoke/1.0.0/download",
         bin_names = ["smoke"],
     };
-    var manifest = new CargoManifest
-    {
-        crate = new CargoManifestCrate
-        {
-            name = "unigetui-smoke",
-            max_stable_version = "1.0.0",
-            max_version = "1.0.0",
-            newest_version = "1.0.0",
-        },
-        versions = [version],
-    };
     CargoHttp.TestHandlerFactory = () => new FixtureHandler(sourceArchive, binaryArchive);
     using CargoHttp http = new();
     CargoBinaryPlan plan = await new CargoBinaryResolver(http).ResolveAsync(
-        "unigetui-smoke", "1.0.0", target, manifest, Console.WriteLine, CancellationToken.None)
+        "unigetui-smoke", version, target, Console.WriteLine, CancellationToken.None)
         ?? throw new InvalidOperationException("Published binary resolution unexpectedly selected fallback.");
     CargoBinaryResolver.VerifyDownload(binaryArchive, plan);
     CargoMinisignature binstall = CargoMinisign.Parse("RWQVYzYOmS4CWLZCzyO32DYwvS5lkcOZfoWGvrk/82/3tGcjJTcJzZQK", """

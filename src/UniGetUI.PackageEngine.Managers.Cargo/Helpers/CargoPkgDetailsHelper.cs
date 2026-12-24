@@ -1,4 +1,6 @@
+using System.Net;
 using UniGetUI.Core.IconEngine;
+using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
 using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
@@ -18,9 +20,13 @@ internal sealed class CargoPkgDetailsHelper(Cargo manager) : BasePkgDetailsHelpe
 
         Uri manifestUrl;
         CargoManifest manifest;
+        CargoManifestVersion? versionData;
         try
         {
             (manifestUrl, manifest) = CratesIOClient.GetManifest(details.Package.Id);
+            versionData = GetVersionData(details.Package.Id, details.Package.HasConcreteVersion
+                ? details.Package.VersionString
+                : manifest.crate.max_stable_version ?? manifest.crate.newest_version);
         }
         catch (Exception ex)
         {
@@ -45,11 +51,6 @@ internal sealed class CargoPkgDetailsHelper(Cargo manager) : BasePkgDetailsHelpe
         var categories = manifest.categories?.Select(c => c.category) ?? [];
         details.Tags = [.. keywords, .. categories];
 
-        var versionData = details.Package.HasConcreteVersion
-            ? manifest.versions.FirstOrDefault(v => v.num == details.Package.VersionString)
-            : manifest.versions.FirstOrDefault(v => v.num == manifest.crate.max_stable_version)
-                ?? manifest.versions.FirstOrDefault(v => v.num == manifest.crate.newest_version);
-
         if (versionData is not null)
         {
             details.Version = versionData.num;
@@ -63,16 +64,40 @@ internal sealed class CargoPkgDetailsHelper(Cargo manager) : BasePkgDetailsHelpe
             details.Publisher = versionData.published_by?.name;
         }
 
-        var datedVersion = details.Package.IsUpgradable
-            ? manifest.versions.FirstOrDefault(v => v.num == details.Package.NewVersionString)
-            : versionData;
-        details.UpdateDate = datedVersion?.created_at;
+        details.UpdateDate = details.Package.IsUpgradable
+            ? GetPublishDate(details.Package.Id, details.Package.NewVersionString, logger)
+            : versionData?.created_at;
 
         // TODO: most packages are hosted on Github; see if there's a way to use the repository
         // info to extract release notes
 
         logger.Close(0);
         return;
+    }
+
+    private static CargoManifestVersion? GetVersionData(string packageId, string version)
+    {
+        try
+        {
+            return CratesIOClient.GetManifestVersion(packageId, version);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
+        {
+            return null; // The crate's own details are still worth showing.
+        }
+    }
+
+    private static string? GetPublishDate(string packageId, string version, INativeTaskLogger logger)
+    {
+        try
+        {
+            return CratesIOClient.GetIndexVersions(packageId).FirstOrDefault(v => v.vers == version)?.pubtime;
+        }
+        catch (Exception ex)
+        {
+            logger.Error(ex); // Only the date is missing: keep the details that did load.
+            return null;
+        }
     }
 
     protected override CacheableIcon? GetIcon_UnSafe(IPackage package)
@@ -99,8 +124,13 @@ internal sealed class CargoPkgDetailsHelper(Cargo manager) : BasePkgDetailsHelpe
         );
         try
         {
-            var (_, manifest) = CratesIOClient.GetManifest(package.Id);
-            var versions = manifest.versions.Select((v) => v.num).ToArray();
+            var versions = CratesIOClient.GetIndexVersions(package.Id)
+                .Select(v => v.vers)
+                .OrderByDescending(v =>
+                {
+                    SemanticVersion.TryParse(v, out var parsed);
+                    return parsed;
+                }).ToArray();
             logger.Close(0);
             return versions;
         }

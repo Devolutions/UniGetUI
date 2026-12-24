@@ -34,10 +34,21 @@ public partial class Settings
     public static bool AreProgressNotificationsDisabled() =>
         AreNotificationsDisabled() || Get(K.DisableProgressNotifications);
 
-    public static Uri? GetProxyUrl()
+    // Taken once, before UniGetUI sets HTTP_PROXY for its own process: .NET looks at that variable
+    // first when it creates the default proxy, and would then report UniGetUI's own setting.
+    private static readonly IWebProxy SystemProxy = HttpClient.DefaultProxy;
+    private static readonly Uri ProxyProbeUrl = new("https://github.com/");
+
+    public static Uri? GetProxyUrl() => GetProxyUrl(SystemProxy);
+
+    internal static Uri? GetProxyUrl(IWebProxy systemProxy)
     {
         if (!Get(K.EnableProxy))
             return null;
+
+        // The system can choose a proxy per address; one that every request goes through is asked for here
+        if (Get(K.UseSystemProxy))
+            return systemProxy.IsBypassed(ProxyProbeUrl) ? null : systemProxy.GetProxy(ProxyProbeUrl);
 
         string plainUrl = GetValue(K.ProxyURL);
         Uri.TryCreate(plainUrl, UriKind.RelativeOrAbsolute, out Uri? var);

@@ -187,6 +187,7 @@ public static partial class Settings
         SkillsNotionCliVersion,
         SkillsShDiscoveryEnabled,
         DisableLinuxDesktopEntry,
+        UseSystemProxy,
 
         Test1,
         Test2,
@@ -204,6 +205,7 @@ public static partial class Settings
         {
             K.EnableProxy => "EnableProxy",
             K.EnableProxyAuth => "EnableProxyAuth",
+            K.UseSystemProxy => "UseSystemProxy",
             K.DisableWaitForInternetConnection => "DisableWaitForInternetConnection",
             K.IconDataBaseURL => "IconDataBaseURL",
             K.DisableLangAutoUpdater => "DisableLangAutoUpdater",

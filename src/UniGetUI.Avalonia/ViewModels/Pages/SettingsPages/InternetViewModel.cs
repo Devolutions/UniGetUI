@@ -22,11 +22,13 @@ public partial class InternetViewModel : ViewModelBase
     private ProgressBar? _savingIndicator;
 
     [ObservableProperty] private bool _isProxyEnabled;
+    [ObservableProperty] private bool _isCustomProxyUrlEnabled;
     [ObservableProperty] private bool _isProxyAuthEnabled;
 
     public InternetViewModel()
     {
         _isProxyEnabled = CoreSettings.Get(CoreSettings.K.EnableProxy);
+        _isCustomProxyUrlEnabled = _isProxyEnabled && !CoreSettings.Get(CoreSettings.K.UseSystemProxy);
         _isProxyAuthEnabled = CoreSettings.Get(CoreSettings.K.EnableProxyAuth);
     }
 
@@ -190,6 +192,7 @@ public partial class InternetViewModel : ViewModelBase
     private void RefreshProxyEnabled()
     {
         IsProxyEnabled = CoreSettings.Get(CoreSettings.K.EnableProxy);
+        IsCustomProxyUrlEnabled = IsProxyEnabled && !CoreSettings.Get(CoreSettings.K.UseSystemProxy);
         ApplyProxyToProcess();
     }
 

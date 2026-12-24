@@ -25,6 +25,14 @@
                                    StateChangedCommand="{Binding RefreshProxyEnabledCommand}"
                                    CornerRadius="8,8,0,0"/>
 
+            <settings:CheckboxCard x:Name="SystemProxyCard"
+                                   SettingName="UseSystemProxy"
+                                   Text="{t:Translate Use the system proxy settings}"
+                                   StateChangedCommand="{Binding RefreshProxyEnabledCommand}"
+                                   CornerRadius="0"
+                                   BorderThickness="1,0,1,1"
+                                   IsEnabled="{Binding IsProxyEnabled}"/>
+
             <settings:TextboxCard x:Name="ProxyURLCard"
                                   SettingName="ProxyURL"
                                   Text="{t:Translate Proxy URL}"
@@ -32,7 +40,7 @@
                                   ValueChangedCommand="{Binding ApplyProxyCommand}"
                                   CornerRadius="0,0,8,8"
                                   BorderThickness="1,0,1,1"
-                                  IsEnabled="{Binding IsProxyEnabled}"/>
+                                  IsEnabled="{Binding IsCustomProxyUrlEnabled}"/>
 
             <Border Height="16"/>
 

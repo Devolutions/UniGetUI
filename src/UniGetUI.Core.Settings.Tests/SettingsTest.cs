@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using UniGetUI.Core.Data;
 
@@ -487,6 +488,29 @@ namespace UniGetUI.Core.SettingsEngine.Tests
             );
 
             Settings.ResetSettings();
+        }
+
+        [Fact]
+        public void GetProxyUrlUsesTheSystemProxyOnlyWhenAsked()
+        {
+            var systemProxy = new WebProxy("http://system.example:3128");
+            Settings.SetValue(Settings.K.ProxyURL, "http://custom.example:8080");
+            try
+            {
+                Settings.Set(Settings.K.UseSystemProxy, true);
+                Assert.Null(Settings.GetProxyUrl(systemProxy));
+
+                Settings.Set(Settings.K.EnableProxy, true);
+                Assert.Equal(new Uri("http://system.example:3128"), Settings.GetProxyUrl(systemProxy));
+                Assert.Null(Settings.GetProxyUrl(new WebProxy()));
+
+                Settings.Set(Settings.K.UseSystemProxy, false);
+                Assert.Equal(new Uri("http://custom.example:8080"), Settings.GetProxyUrl(systemProxy));
+            }
+            finally
+            {
+                Settings.ResetSettings();
+            }
         }
 
         [Fact]

@@ -40,6 +40,7 @@ namespace UniGetUI.Core.Data
         }
         public const string VersionName = "1.0.0.0"; // Do not modify this line, use file scripts/set-version.ps1
         public const int BuildNumber = 106; // Do not modify this line, use file scripts/set-version.ps1
+        public const string BuildDate = ""; // Do not modify this line, use file scripts/set-version.ps1
 
         public const string UserAgentString =
             $"UniGetUI/{VersionName} (https://devolutions.net/unigetui; unigetui@devolutions.net)";

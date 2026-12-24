@@ -72,6 +72,7 @@ function Set-LinesByPrefix {
 Set-LinesByPrefix -FilePath (Join-Path $RepoRoot "src" "UniGetUI.Core.Data" "CoreData.cs") -Replacements @{
     'public const string VersionName =' = "        public const string VersionName = `"$Version`"; // Do not modify this line, use file scripts/set-version.ps1"
     'public const int BuildNumber ='    = "        public const int BuildNumber = $BuildNumber; // Do not modify this line, use file scripts/set-version.ps1"
+    'public const string BuildDate ='   = "        public const string BuildDate = `"$([DateTime]::UtcNow.ToString('yyyy-MM-dd'))`"; // Do not modify this line, use file scripts/set-version.ps1"
 }
 
 # --- SharedAssemblyInfo.cs ---

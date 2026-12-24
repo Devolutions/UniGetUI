@@ -16,6 +16,7 @@ public sealed partial class CheckboxButtonCard : SettingsCard
     public TextBlock _textblock;
     public Button Button;
     private readonly TextBlock _stateLabel;
+    private readonly TextBlock _infoLabel;
     private static readonly string EnabledLabel = CoreTools.Translate("Enabled");
     private static readonly string DisabledLabel = CoreTools.Translate("Disabled");
     private bool IS_INVERTED;
@@ -59,6 +60,18 @@ public sealed partial class CheckboxButtonCard : SettingsCard
         }
     }
 
+    /// <summary>
+    /// An optional line of information shown between the checkbox text and the button.
+    /// </summary>
+    public string InfoText
+    {
+        set
+        {
+            _infoLabel.Text = value;
+            _infoLabel.IsVisible = value.Length > 0;
+        }
+    }
+
     private bool _buttonAlwaysOn;
     public bool ButtonAlwaysOn
     {
@@ -96,6 +109,14 @@ public sealed partial class CheckboxButtonCard : SettingsCard
             TextWrapping = TextWrapping.Wrap,
             FontSize = 14,
         };
+        _infoLabel = new TextBlock
+        {
+            Margin = new Thickness(2, 4, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Opacity = 0.7,
+            IsVisible = false,
+        };
         IS_INVERTED = false;
         AutomationProperties.SetAccessibilityView(Button, AccessibilityView.Control);
 
@@ -108,7 +129,11 @@ public sealed partial class CheckboxButtonCard : SettingsCard
             Children = { _stateLabel, _checkbox },
         };
         Header = _textblock;
-        Description = Button;
+        Description = new StackPanel
+        {
+            Orientation = Orientation.Vertical,
+            Children = { _infoLabel, Button },
+        };
 
         _checkbox.IsCheckedChanged += (_, _) =>
         {

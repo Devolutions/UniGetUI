@@ -1,9 +1,11 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using UniGetUI.Avalonia.Infrastructure;
 using UniGetUI.Avalonia.ViewModels.Pages.SettingsPages;
 using UniGetUI.Avalonia.Views.Controls;
+using UniGetUI.Core.Data;
 using UniGetUI.Core.Language;
 using UniGetUI.Core.Tools;
 using CoreSettings = global::UniGetUI.Core.SettingsEngine.Settings;
@@ -48,6 +50,7 @@ public sealed partial class General : UserControl, ISettingsPage
         LanguageSelector.ValueChanged += (s, e) => RestartRequired?.Invoke(s, e);
         LanguageSelector.Description = BuildTranslatorDescription();
 
+        GeneralUpdaterCard.InfoText = BuildInstalledVersionText();
         GeneralUpdaterCard.Click += (_, _) =>
             _ = AvaloniaAutoUpdater.CheckAndInstallUpdatesAsync(autoLaunch: false, manualCheck: true);
         bool backgroundInstallNeedsElevation = AvaloniaAutoUpdater.BackgroundInstallNeedsElevation();
@@ -71,6 +74,16 @@ public sealed partial class General : UserControl, ISettingsPage
                 _ = AvaloniaAutoUpdater.CheckAndInstallUpdatesAsync(autoLaunch: false, manualCheck: false);
             }
         };
+    }
+
+    private static string BuildInstalledVersionText()
+    {
+        string text = CoreTools.Translate("Installed version: {0}", CoreData.VersionName);
+        // Only release builds are stamped with a date (see scripts/set-version.ps1)
+        if (DateTime.TryParseExact(CoreData.BuildDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out DateTime buildDate))
+            text += " · " + CoreTools.Translate("Build date: {0}", buildDate.ToShortDateString());
+        return text;
     }
 
     private static StackPanel BuildTranslatorDescription()

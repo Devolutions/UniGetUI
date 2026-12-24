@@ -12,7 +12,7 @@ public sealed class CargoBinaryResolverTests
     private const string AssetName = "fixture-tool-1.2.3-x86_64-pc-windows-msvc.zip";
     private const string AssetUrl = "https://github.com/publisher/tool/releases/download/v1.2.3/" + AssetName;
 
-    private static CargoManifest Source(CargoTestHttpFixture fixture, string metadata = "",
+    private static CargoManifestVersion Source(CargoTestHttpFixture fixture, string metadata = "",
         string name = CargoTestData.Id, string version = CargoTestData.Version)
     {
         byte[] source = CargoTestData.Tar(true,
@@ -24,13 +24,13 @@ public sealed class CargoBinaryResolverTests
                 {metadata}
                 """)));
         fixture.Bytes(CargoTestData.SourceUrl, source);
-        return CargoTestData.Manifest(CargoTestData.VersionInfo(checksum: CargoTestData.Hash(source)[7..]));
+        return CargoTestData.VersionInfo(checksum: CargoTestData.Hash(source)[7..]);
     }
 
-    private static Task<CargoBinaryPlan?> Resolve(CargoHttp http, CargoManifest manifest, List<string>? log = null,
+    private static Task<CargoBinaryPlan?> Resolve(CargoHttp http, CargoManifestVersion selected, List<string>? log = null,
         string target = CargoTestData.Target, CancellationToken cancellationToken = default) =>
-        new CargoBinaryResolver(http).ResolveAsync(CargoTestData.Id, CargoTestData.Version, target,
-            manifest, message => log?.Add(message), cancellationToken);
+        new CargoBinaryResolver(http).ResolveAsync(CargoTestData.Id, selected, target,
+            message => log?.Add(message), cancellationToken);
 
     [Fact]
     public async Task ExplicitPublisherMetadataUsesVerifiedSourceAndSeparateBinaryChecksum()
@@ -54,7 +54,7 @@ public sealed class CargoBinaryResolverTests
         Assert.Equal("zip", plan.Format);
         Assert.Equal("release/{bin}{binary-ext}", plan.BinaryPath);
         Assert.Equal(CargoTestData.Hash(binary), plan.Hash);
-        Assert.NotEqual("sha256:" + manifest.versions[0].checksum, plan.Hash);
+        Assert.NotEqual("sha256:" + manifest.checksum, plan.Hash);
         Assert.Equal([CargoTestData.SourceUrl, CargoTestData.BinaryUrl + ".sha256"],
             fixture.Requests.Select(u => u.AbsoluteUri));
         Assert.Equal(CargoTestData.Executable(),
@@ -235,7 +235,7 @@ public sealed class CargoBinaryResolverTests
     {
         using var fixture = new CargoTestHttpFixture();
         var manifest = Source(fixture);
-        manifest = manifest with { versions = [manifest.versions[0] with { checksum = new string('0', 64) }] };
+        manifest = manifest with { checksum = new string('0', 64) };
         using var http = new CargoHttp();
         List<string> log = [];
         Assert.Contains("published checksum", (await Assert.ThrowsAsync<InvalidDataException>(() =>
@@ -437,7 +437,7 @@ public sealed class CargoBinaryResolverTests
     {
         using var fixture = new CargoTestHttpFixture();
         using var http = new CargoHttp();
-        var manifest = CargoTestData.Manifest(CargoTestData.VersionInfo(binaries: []));
+        var manifest = CargoTestData.VersionInfo(binaries: []);
         List<string> log = [];
         Assert.Null(await Resolve(http, manifest, log, target: "i686-pc-windows-msvc"));
         Assert.Contains("host target", Assert.Single(log));

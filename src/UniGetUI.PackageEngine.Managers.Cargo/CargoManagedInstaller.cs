@@ -62,30 +62,32 @@ internal static class CargoManagedInstaller
             log("Cargo did not report a supported host target; using source compilation.");
             return null;
         }
-        CargoManifest manifest = await CratesIOClient.GetManifestAsync(package.Id, cancellationToken);
+        IReadOnlyList<CargoIndexVersion> published = await CratesIOClient.GetIndexVersionsAsync(package.Id, cancellationToken);
         string version = CargoPkgOperationHelper.RequestedVersion(package, options, operation);
         if (version.Length == 0)
         {
-            CargoManifestVersion? latest = manifest.versions
-                .Where(v => !v.yanked && SemanticVersion.TryParse(v.num, out var parsed)
+            CargoIndexVersion? latest = published
+                .Where(v => !v.yanked && SemanticVersion.TryParse(v.vers, out var parsed)
                     && (options.PreRelease || !parsed.IsPreRelease))
                 .OrderByDescending(v =>
                 {
-                    SemanticVersion.TryParse(v.num, out var parsed);
+                    SemanticVersion.TryParse(v.vers, out var parsed);
                     return parsed;
                 }).FirstOrDefault();
-            version = latest?.num ?? throw new InvalidDataException("No installable Cargo package version was found.");
+            version = latest?.vers ?? throw new InvalidDataException("No installable Cargo package version was found.");
         }
-        if (!manifest.versions.Any(v => v.num == version && !v.yanked))
+        if (!published.Any(v => v.vers == version && !v.yanked))
         {
             log("The requested Cargo version requires Cargo's own version resolution.");
             return null;
         }
         options.Version = version;
+        CargoManifestVersion selected = await CratesIOClient.GetManifestVersionAsync(
+            package.Id, version, cancellationToken);
         if (operation == OperationType.Update)
         {
             var preserved = await CargoInstallTracker.GetBuildArgumentsAsync(root, package.Id,
-                cancellationToken, target, manifest.versions.Single(v => v.num == version).bin_names);
+                cancellationToken, target, selected.bin_names);
             if (preserved.Count > 0)
             {
                 options.CustomParameters_Update.AddRange(preserved);
@@ -98,7 +100,7 @@ internal static class CargoManagedInstaller
         try
         {
             plan = await new CargoBinaryResolver(http).ResolveAsync(
-                package.Id, version, target, manifest, log, cancellationToken);
+                package.Id, selected, target, log, cancellationToken);
         }
         catch (HttpRequestException ex) when (ex.StatusCode is null or HttpStatusCode.NotFound
             or HttpStatusCode.Gone or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests

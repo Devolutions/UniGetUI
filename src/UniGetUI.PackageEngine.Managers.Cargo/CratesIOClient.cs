@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Text;
+using System.Text.Json;
 using UniGetUI.Core.Data;
+using UniGetUI.Core.Logging;
 using UniGetUI.Core.Tools;
 
 namespace UniGetUI.PackageEngine.Managers.CargoManager;
@@ -9,7 +12,6 @@ internal sealed record CargoManifest
 {
     public CargoManifestCategory[]? categories { get; init; }
     public required CargoManifestCrate crate { get; init; }
-    public required CargoManifestVersion[] versions { get; init; }
 }
 
 internal sealed record CargoManifestCategory
@@ -49,6 +51,14 @@ internal sealed record CargoManifestVersion
     public bool yanked { get; init; }
 }
 
+/// <summary>One release as the sparse index lists it.</summary>
+internal sealed record CargoIndexVersion
+{
+    public required string vers { get; init; }
+    public bool yanked { get; init; }
+    public string? pubtime { get; init; }
+}
+
 internal sealed record CargoManifestVersionWrapper
 {
     public required CargoManifestVersion version { get; init; }
@@ -64,32 +74,109 @@ internal sealed class CargoManifestPublisher
 internal sealed class CratesIOClient
 {
     public const string ApiUrl = "https://crates.io/api/v1";
+    public const string IndexUrl = "https://index.crates.io";
     internal static string? TEST_ApiUrlOverride { private get; set; }
+    internal static string? TEST_IndexUrlOverride { private get; set; }
+    private static readonly TimeSpan CacheLifetime = TimeSpan.FromMinutes(5);
     private static readonly ConcurrentDictionary<string, (DateTime Time, string Json)> Cache = new();
+    private static readonly ConcurrentDictionary<string, CachedIndex> IndexCache = new();
 
-    internal static void InvalidateCache() => Cache.Clear();
+    private sealed record CachedIndex(DateTime Time, string? ETag, IReadOnlyList<CargoIndexVersion> Versions);
 
-    internal static async Task<CargoManifest> GetManifestAsync(string packageId,
-        CancellationToken cancellationToken)
+    internal static void InvalidateCache()
     {
-        var manifest = await FetchAsync<CargoManifest>(
-            new Uri($"{GetApiUrl()}/crates/{Uri.EscapeDataString(packageId)}"), cancellationToken);
-        if (manifest.crate is null || manifest.versions is null)
-            throw new NullResponseException($"Null response for Cargo package {packageId}");
-        return manifest;
+        Cache.Clear();
+        // Index entries only become stale: their ETag still saves downloading an unchanged file again.
+        foreach (var (key, entry) in IndexCache)
+            IndexCache.TryUpdate(key, entry with { Time = DateTime.MinValue }, entry);
     }
 
-    internal static CargoManifestVersion? SelectUpdate(CargoManifest manifest, string installed)
+    internal static string GetIndexPath(string packageId)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(packageId);
+        string name = packageId.ToLowerInvariant();
+        string path = name.Length switch
+        {
+            1 => $"1/{name}",
+            2 => $"2/{name}",
+            3 => $"3/{name[..1]}/{name}",
+            _ => $"{name[..2]}/{name[2..4]}/{name}",
+        };
+        return string.Join('/', path.Split('/').Select(Uri.EscapeDataString));
+    }
+
+    internal static IReadOnlyList<CargoIndexVersion> GetIndexVersions(string packageId)
+        => GetIndexVersionsAsync(packageId, CancellationToken.None).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Every published version, yanked ones included, in the order of the sparse index that Cargo
+    /// itself reads. Unlike the web API, the index has no request rate limit.
+    /// </summary>
+    internal static async Task<IReadOnlyList<CargoIndexVersion>> GetIndexVersionsAsync(string packageId,
+        CancellationToken cancellationToken)
+    {
+        Uri url = new($"{TEST_IndexUrlOverride ?? IndexUrl}/{GetIndexPath(packageId)}");
+        string key = url.AbsoluteUri;
+        if (IndexCache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.Time < CacheLifetime)
+            return cached.Versions;
+        using HttpClient client = CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (cached?.ETag is { } etag)
+            request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+        using HttpResponseMessage response = await client.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (cached is not null && response.StatusCode is HttpStatusCode.NotModified)
+        {
+            IndexCache[key] = cached with { Time = DateTime.UtcNow };
+            return cached.Versions;
+        }
+        response.EnsureSuccessStatusCode();
+        using MemoryStream body = await ReadBodyAsync(response, CargoHttp.IndexLimit, cancellationToken);
+        var versions = ParseIndex(body.GetBuffer().AsSpan(0, (int)body.Length));
+        if (versions.Count == 0)
+            throw new NullResponseException($"The crates.io index lists no versions for Cargo package {packageId}");
+        if (IndexCache.Count >= 512)
+            IndexCache.Clear();
+        IndexCache[key] = new(DateTime.UtcNow, response.Headers.ETag?.ToString(), versions);
+        return versions;
+    }
+
+    private static List<CargoIndexVersion> ParseIndex(ReadOnlySpan<byte> index)
+    {
+        List<CargoIndexVersion> versions = [];
+        int unreadable = 0;
+        foreach (Range range in index.Split((byte)'\n'))
+        {
+            ReadOnlySpan<byte> line = index[range].Trim(" \t\r"u8);
+            if (line.IsEmpty)
+                continue;
+            try
+            {
+                if (CargoJson.Deserialize<CargoIndexVersion>(line) is { vers: not null } version)
+                    versions.Add(version);
+            }
+            catch (JsonException)
+            {
+                // Like Cargo, skip an entry this version cannot read and keep the others.
+                unreadable++;
+            }
+        }
+        if (unreadable > 0)
+            Logger.Warn($"Skipped {unreadable} unreadable crates.io index entries.");
+        return versions;
+    }
+
+    internal static CargoIndexVersion? SelectUpdate(IEnumerable<CargoIndexVersion> versions, string installed)
     {
         if (!SemanticVersion.TryParse(installed, out var current))
             throw new InvalidDataException($"Invalid installed Cargo version: {installed}");
-        return manifest.versions
+        return versions
             .Where(version => !version.yanked
-                && SemanticVersion.TryParse(version.num, out var parsed)
+                && SemanticVersion.TryParse(version.vers, out var parsed)
                 && !parsed.IsPreRelease && parsed.CompareTo(current) > 0)
             .OrderByDescending(version =>
             {
-                SemanticVersion.TryParse(version.num, out var parsed);
+                SemanticVersion.TryParse(version.vers, out var parsed);
                 return parsed;
             })
             .FirstOrDefault();
@@ -98,7 +185,8 @@ internal sealed class CratesIOClient
     public static Tuple<Uri, CargoManifest> GetManifest(string packageId)
     {
         var manifestUrl = new Uri($"{GetApiUrl()}/crates/{packageId}");
-        var manifest = Fetch<CargoManifest>(manifestUrl);
+        // Without 'include' the API stops returning keywords and categories on 2027-02-01.
+        var manifest = Fetch<CargoManifest>(new Uri($"{manifestUrl}?include=keywords,categories"));
         if (manifest.crate is null)
         {
             throw new NullResponseException($"Null response for package {packageId}");
@@ -107,9 +195,14 @@ internal sealed class CratesIOClient
     }
 
     public static CargoManifestVersion GetManifestVersion(string packageId, string version)
+        => GetManifestVersionAsync(packageId, version, CancellationToken.None).GetAwaiter().GetResult();
+
+    internal static async Task<CargoManifestVersion> GetManifestVersionAsync(string packageId, string version,
+        CancellationToken cancellationToken)
     {
-        var manifestUrl = new Uri($"{GetApiUrl()}/crates/{packageId}/{version}");
-        var manifest = Fetch<CargoManifestVersionWrapper>(manifestUrl);
+        var manifestUrl = new Uri(
+            $"{GetApiUrl()}/crates/{Uri.EscapeDataString(packageId)}/{Uri.EscapeDataString(version)}");
+        var manifest = await FetchAsync<CargoManifestVersionWrapper>(manifestUrl, cancellationToken);
         if (manifest.version is null)
         {
             throw new NullResponseException($"Null response for package {packageId}");
@@ -125,27 +218,17 @@ internal sealed class CratesIOClient
     private static async Task<T> FetchAsync<T>(Uri url, CancellationToken cancellationToken)
     {
         string key = url.AbsoluteUri;
-        if (Cache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.Time < TimeSpan.FromMinutes(5))
+        if (Cache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.Time < CacheLifetime)
             return CargoJson.Deserialize<T>(cached.Json)
                 ?? throw new NullResponseException($"Null cached response for {url}");
         await CargoHttp.PaceApiAsync(cancellationToken);
-        using HttpClient client = new(CoreTools.GenericHttpClientParameters);
-        client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
+        using HttpClient client = CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         using HttpResponseMessage response = await client.SendAsync(
             request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
-        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using MemoryStream output = new();
-        byte[] buffer = new byte[8192];
-        int read;
-        while ((read = await stream.ReadAsync(buffer, cancellationToken)) != 0)
-        {
-            if (output.Length + read > CargoHttp.ManifestLimit)
-                throw new InvalidDataException($"Cargo API response exceeds the allowed size: {url}");
-            output.Write(buffer, 0, read);
-        }
-        string manifestStr = Encoding.UTF8.GetString(output.ToArray());
+        using MemoryStream body = await ReadBodyAsync(response, CargoHttp.ManifestLimit, cancellationToken);
+        string manifestStr = Encoding.UTF8.GetString(body.ToArray());
 
         var manifest =
             CargoJson.Deserialize<T>(manifestStr)
@@ -154,6 +237,30 @@ internal sealed class CratesIOClient
             Cache.Clear();
         Cache[key] = (DateTime.UtcNow, manifestStr);
         return manifest;
+    }
+
+    private static HttpClient CreateClient()
+    {
+        HttpClient client = new(CoreTools.GenericHttpClientParameters);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(CoreData.UserAgentString);
+        return client;
+    }
+
+    private static async Task<MemoryStream> ReadBodyAsync(HttpResponseMessage response, int limit,
+        CancellationToken cancellationToken)
+    {
+        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        MemoryStream output = new();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(buffer, cancellationToken)) != 0)
+        {
+            if (output.Length + read > limit)
+                throw new InvalidDataException(
+                    $"Cargo response exceeds the allowed size: {response.RequestMessage?.RequestUri}");
+            output.Write(buffer, 0, read);
+        }
+        return output;
     }
 }
 

@@ -6,6 +6,7 @@ using UniGetUI.PackageEngine.Classes.Manager.ManagerHelpers;
 using UniGetUI.PackageEngine.Enums;
 using UniGetUI.PackageEngine.Interfaces.ManagerProviders;
 using UniGetUI.PackageEngine.Managers.CargoManager;
+using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.Serializable;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Builders;
 using UniGetUI.PackageEngine.Tests.Infrastructure.Helpers;
@@ -239,57 +240,91 @@ public sealed class CargoManagedInstallerTests
         else
             fixture.Bytes(CargoTestData.BinaryUrl,
                 scenario == "mismatched-binary" ? [.. binary, 1] : binary);
-        using var api = new TestHttpServer(_ => (200, $$"""
-            {"crate":{"name":"fixture-tool","max_stable_version":"1.2.3","max_version":"1.2.3","newest_version":"1.2.3"},
-             "versions":[{"num":"1.2.3","checksum":"{{CargoTestData.Hash(source)[7..]}}",
-               "dl_path":"/download","bin_names":["tool"],"yanked":false}]}
-            """, "application/json"));
-        CratesIOClient.TEST_ApiUrlOverride = api.BaseUri.AbsoluteUri.TrimEnd('/') + "/api/v1";
-        CratesIOClient.InvalidateCache();
-        try
+        using var registry = new CargoTestRegistry();
+        registry.Index(CargoTestData.Id, CargoTestRegistry.IndexLine(CargoTestData.Version));
+        registry.Version(CargoTestData.Id, CargoTestData.Version, CargoTestData.Hash(source)[7..],
+            "\"bin_names\":[\"tool\"],");
+        var options = new InstallOptions { CustomInstallLocation = sandbox.PathFor("root") };
+        var package = new PackageBuilder().WithManager(manager).WithId(CargoTestData.Id)
+            .WithVersion(CargoTestData.Version).Build();
+        List<string> log = [];
+        List<OperationProgress> progress = [];
+        Task<OperationVeredict?> Run() =>
+            CargoManagedInstaller.TryPerformAsync(manager, package, options, OperationType.Install,
+                log.Add, progress.Add, processIsElevated: false, default);
+        if (scenario == "mismatched-binary")
+            Assert.Contains("published checksum", (await Assert.ThrowsAsync<InvalidDataException>(Run)).Message);
+        else if (scenario == "tampered-signature")
+            Assert.Contains("publisher signature", (await Assert.ThrowsAsync<InvalidDataException>(Run)).Message);
+        else if (scenario is "verified" or "signed")
         {
-            var options = new InstallOptions { CustomInstallLocation = sandbox.PathFor("root") };
-            var package = new PackageBuilder().WithManager(manager).WithId(CargoTestData.Id)
-                .WithVersion(CargoTestData.Version).Build();
-            List<string> log = [];
-            List<OperationProgress> progress = [];
-            Task<OperationVeredict?> Run() =>
-                CargoManagedInstaller.TryPerformAsync(manager, package, options, OperationType.Install,
-                    log.Add, progress.Add, processIsElevated: false, default);
-            if (scenario == "mismatched-binary")
-                Assert.Contains("published checksum", (await Assert.ThrowsAsync<InvalidDataException>(Run)).Message);
-            else if (scenario == "tampered-signature")
-                Assert.Contains("publisher signature", (await Assert.ThrowsAsync<InvalidDataException>(Run)).Message);
-            else if (scenario is "verified" or "signed")
-            {
-                Assert.Equal(OperationVeredict.Success, await Run());
-                Assert.Equal(executable, File.ReadAllBytes(sandbox.PathFor("root/bin/" + binaryName)));
-                Assert.Contains(progress, p => p.Stage == OperationProgressStage.Installing);
-                Assert.Contains(progress, p => p.Stage == OperationProgressStage.Downloading);
-                if (scenario == "signed")
-                    Assert.Contains("Verified the publisher signature of fixture-tool 1.2.3: gh=publisher/tool", log);
-            }
-            else
-            {
-                Assert.Null(await Run());
-                Assert.Contains(log, line => line.Contains("Cargo", StringComparison.Ordinal));
-            }
-            Assert.Equal("1.2.3", options.Version);
-            Assert.Equal(["install", CargoTestData.Id, "--version", UniGetUI.Core.Tools.CoreTools.EscapeCommandLineArgument("1.2.3"),
-                "--locked", "--root", UniGetUI.Core.Tools.CoreTools.EscapeCommandLineArgument(options.CustomInstallLocation)],
-                manager.OperationHelper.GetParameters(package, options, OperationType.Install));
-            if (scenario is not ("verified" or "signed"))
-            {
-                Assert.False(File.Exists(sandbox.PathFor("root/bin/" + binaryName)));
-                Assert.False(File.Exists(sandbox.PathFor("root/.crates.toml")));
-                Assert.False(File.Exists(sandbox.PathFor("root/.crates2.json")));
-            }
-            Assert.Equal(["/api/v1/crates/fixture-tool"], api.RequestPaths);
+            Assert.Equal(OperationVeredict.Success, await Run());
+            Assert.Equal(executable, File.ReadAllBytes(sandbox.PathFor("root/bin/" + binaryName)));
+            Assert.Contains(progress, p => p.Stage == OperationProgressStage.Installing);
+            Assert.Contains(progress, p => p.Stage == OperationProgressStage.Downloading);
+            if (scenario == "signed")
+                Assert.Contains("Verified the publisher signature of fixture-tool 1.2.3: gh=publisher/tool", log);
         }
-        finally
+        else
         {
-            CratesIOClient.TEST_ApiUrlOverride = null;
-            CratesIOClient.InvalidateCache();
+            Assert.Null(await Run());
+            Assert.Contains(log, line => line.Contains("Cargo", StringComparison.Ordinal));
         }
+        Assert.Equal("1.2.3", options.Version);
+        Assert.Equal(["install", CargoTestData.Id, "--version", UniGetUI.Core.Tools.CoreTools.EscapeCommandLineArgument("1.2.3"),
+            "--locked", "--root", UniGetUI.Core.Tools.CoreTools.EscapeCommandLineArgument(options.CustomInstallLocation)],
+            manager.OperationHelper.GetParameters(package, options, OperationType.Install));
+        if (scenario is not ("verified" or "signed"))
+        {
+            Assert.False(File.Exists(sandbox.PathFor("root/bin/" + binaryName)));
+            Assert.False(File.Exists(sandbox.PathFor("root/.crates.toml")));
+            Assert.False(File.Exists(sandbox.PathFor("root/.crates2.json")));
+        }
+        Assert.Equal([CargoTestRegistry.IndexPath(CargoTestData.Id),
+            CargoTestRegistry.VersionPath(CargoTestData.Id, CargoTestData.Version)], registry.RequestPaths);
+    }
+
+    [Theory]
+    [InlineData("", false, "1.3.0")]
+    [InlineData("", true, "2.0.0-beta.1")]
+    [InlineData("1.4.0", false, null)]
+    [InlineData("9.9.9", false, null)]
+    public async Task VersionsAreChosenFromTheIndexAndYankedOrUnknownOnesAreLeftToCargo(
+        string requested, bool preRelease, string? expected)
+    {
+        using var sandbox = new CargoTestSandbox();
+        using var environment = sandbox.IsolateEnvironment();
+        using var fixture = new CargoTestHttpFixture();
+        using var registry = new CargoTestRegistry();
+        registry.Index(CargoTestData.Id, CargoTestRegistry.IndexLine("1.2.3"), CargoTestRegistry.IndexLine("1.3.0"),
+            CargoTestRegistry.IndexLine("1.2.4"), CargoTestRegistry.IndexLine("2.0.0-beta.1"),
+            CargoTestRegistry.IndexLine("1.4.0", yanked: true));
+        if (expected is not null)
+            registry.Version(CargoTestData.Id, expected);
+        var manager = new Cargo
+        {
+            Status = new ManagerStatus { Found = true, ExecutablePath = "cargo", ExecutableCallArgs = "" },
+        };
+        var options = new InstallOptions
+        {
+            CustomInstallLocation = sandbox.PathFor("root"),
+            Version = requested,
+            PreRelease = preRelease,
+        };
+        var package = new UnversionedPackage(manager);
+        List<string> log = [];
+
+        Assert.Null(await CargoManagedInstaller.TryPerformAsync(manager, package, options, OperationType.Install,
+            log.Add, _ => { }, processIsElevated: false, default));
+
+        Assert.Equal(expected ?? requested, options.Version);
+        Assert.Contains(expected is null ? "Cargo's own version resolution" : "no known executable names", Assert.Single(log));
+        Assert.Empty(fixture.Requests);
+    }
+
+    private sealed class UnversionedPackage(Cargo manager)
+        : Package(CargoTestData.Id, CargoTestData.Id, "Latest", manager.DefaultSource, manager)
+    {
+        public override bool HasConcreteVersion => false;
     }
 }

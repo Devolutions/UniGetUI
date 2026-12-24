@@ -12,6 +12,9 @@ internal static class CargoJson
         return JsonSerializer.Deserialize(json, GetTypeInfo<T>());
     }
 
+    public static T? Deserialize<T>(ReadOnlySpan<byte> utf8Json) =>
+        JsonSerializer.Deserialize(utf8Json, GetTypeInfo<T>());
+
     public static byte[] SerializeToUtf8Bytes<T>(T value) =>
         JsonSerializer.SerializeToUtf8Bytes(value, GetTypeInfo<T>());
 
@@ -27,6 +30,7 @@ internal static class CargoJson
 [JsonSourceGenerationOptions(AllowTrailingCommas = true, WriteIndented = true)]
 [JsonSerializable(typeof(CargoManifest))]
 [JsonSerializable(typeof(CargoManifestVersionWrapper))]
+[JsonSerializable(typeof(CargoIndexVersion))]
 [JsonSerializable(typeof(CargoRelease))]
 [JsonSerializable(typeof(CargoTransactionJournal))]
 [JsonSerializable(typeof(JsonObject))]

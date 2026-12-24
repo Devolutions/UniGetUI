@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Text.Json;
 using UniGetUI.Core.Logging;
 using UniGetUI.PackageEngine.Interfaces;
@@ -32,6 +33,8 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
 
         private static readonly ConcurrentDictionary<string, NuGetV3ServiceIndex> ResolvedIndexes =
             new();
+
+        private static readonly ConcurrentDictionary<string, bool> AuthBlockedIndexes = new();
 
         public Uri ServiceIndexUrl { get; }
         public Uri? SearchQueryService { get; }
@@ -81,9 +84,27 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
 
             NuGetV3ServiceIndex? resolved = Fetch(serviceIndexUrl);
             if (resolved is not null)
+            {
                 ResolvedIndexes[key] = resolved;
+                AuthBlockedIndexes.TryRemove(key, out _);
+            }
 
             return resolved;
+        }
+
+        /// <summary>
+        /// Whether the last attempt to load this source's service index was rejected with
+        /// HTTP 401 or 403, i.e. the feed requires credentials UniGetUI cannot supply.
+        /// Such a source is skipped with a warning instead of failing the whole listing.
+        /// </summary>
+        public static bool IsAuthBlocked(IManagerSource? source) =>
+            GetServiceIndexUrl(source) is { } serviceIndexUrl
+            && AuthBlockedIndexes.ContainsKey(NormalizeCacheKey(serviceIndexUrl));
+
+        internal static void ClearCache()
+        {
+            ResolvedIndexes.Clear();
+            AuthBlockedIndexes.Clear();
         }
 
         private static string NormalizeCacheKey(Uri serviceIndexUrl) =>
@@ -91,13 +112,35 @@ namespace UniGetUI.PackageEngine.Managers.Generic.NuGet.Internal
             + $"{serviceIndexUrl.Authority.ToLowerInvariant()}"
             + serviceIndexUrl.AbsolutePath.TrimEnd('/');
 
-        internal static void ClearCache() => ResolvedIndexes.Clear();
-
         private static NuGetV3ServiceIndex? Fetch(Uri serviceIndexUrl)
         {
-            if (!NuGetV3Client.TryDownloadString(serviceIndexUrl, serviceIndexUrl, out string content, out _))
+            if (
+                !NuGetV3Client.TryDownloadString(
+                    serviceIndexUrl,
+                    serviceIndexUrl,
+                    out string content,
+                    out _,
+                    out HttpStatusCode statusCode
+                )
+            )
             {
-                Logger.Warn($"Could not load the NuGet V3 service index at Url={serviceIndexUrl}");
+                if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                {
+                    AuthBlockedIndexes[NormalizeCacheKey(serviceIndexUrl)] = true;
+                    Logger.Warn(
+                        $"The NuGet V3 service index at Url={serviceIndexUrl} requires "
+                            + $"authentication that cannot be supplied (HTTP "
+                            + $"{(int)statusCode}), so this source is skipped instead of "
+                            + "failing the whole listing"
+                    );
+                }
+                else
+                {
+                    Logger.Warn(
+                        $"Could not load the NuGet V3 service index at Url={serviceIndexUrl}"
+                    );
+                }
+
                 return null;
             }
 

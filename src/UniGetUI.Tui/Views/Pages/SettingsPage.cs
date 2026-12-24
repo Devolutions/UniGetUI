@@ -658,8 +658,10 @@ internal sealed class SettingsPage : UserControl, ITuiPage
     {
         _form.AddHeader(CoreTools.Translate("Internet connection settings"));
         Check("Connect the internet using a custom proxy", Settings.K.EnableProxy);
+        Check("Use the system proxy settings", Settings.K.UseSystemProxy);
         _form.AddText(CoreTools.Translate("Proxy URL"), () => Settings.GetValue(Settings.K.ProxyURL),
-            v => Settings.SetValue(Settings.K.ProxyURL, v.Trim()), "http://proxy.example:8080", () => Settings.Get(Settings.K.EnableProxy));
+            v => Settings.SetValue(Settings.K.ProxyURL, v.Trim()), "http://proxy.example:8080",
+            () => Settings.Get(Settings.K.EnableProxy) && !Settings.Get(Settings.K.UseSystemProxy));
         Check("Authenticate to the proxy with a user and a password", Settings.K.EnableProxyAuth);
         _form.AddButton(CoreTools.Translate("Set proxy credentials") + "…", async () =>
         {

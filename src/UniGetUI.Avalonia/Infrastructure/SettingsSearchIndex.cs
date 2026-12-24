@@ -113,6 +113,7 @@ public static class SettingsSearchIndex
 
         // ── Internet ─────────────────────────────────────────────────────────
         new("Connect the internet using a custom proxy", ["proxy"], typeof(Internet), "ProxyCard"),
+        new("Use the system proxy settings", ["system proxy", "windows proxy"], typeof(Internet), "SystemProxyCard"),
         new("Proxy URL", ["proxy url"], typeof(Internet), "ProxyURLCard"),
         new("Authenticate to the proxy with a user and a password", ["proxy authentication", "proxy password"], typeof(Internet), "ProxyAuthCard"),
         new("Wait for the device to be connected to the internet before attempting to do tasks that require internet connectivity.", ["wait for internet", "connection"], typeof(Internet), "InternetOtherCard"),

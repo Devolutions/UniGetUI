@@ -391,69 +391,60 @@ namespace UniGetUI.PackageEngine.PackageLoader
 
                 while (tasks.Count > 0)
                 {
-                    foreach (var task in tasks.ToArray())
+                    var task = await Task.WhenAny(tasks).ConfigureAwait(false);
+
+                    // Each call reports its own result: a manager's shared failure flag
+                    // can be reset meanwhile by another listing of the same manager.
+                    bool failed = !task.IsCompletedSuccessfully
+                        || task.Result.Failure is not ListingFailureKind.None;
+                    if (
+                        task.IsFaulted
+                        || task.IsCanceled
+                        || (failed && taskManagers[task].IsReady())
+                    )
+                        LastLoadReportedFailures = true;
+
+                    // A listing that did not run is neither failed nor succeeded: not scanned.
+                    if (!task.IsCompletedSuccessfully)
                     {
-                        if (!task.IsCompleted)
-                        {
-                            await Task.Delay(100).ConfigureAwait(false);
-                        }
-
-                        if (task.IsCompleted)
-                        {
-                            // Each call reports its own result: a manager's shared failure flag
-                            // can be reset meanwhile by another listing of the same manager.
-                            bool failed = !task.IsCompletedSuccessfully
-                                || task.Result.Failure is not ListingFailureKind.None;
-                            if (
-                                task.IsFaulted
-                                || task.IsCanceled
-                                || (failed && taskManagers[task].IsReady())
-                            )
-                                LastLoadReportedFailures = true;
-
-                            // A listing that did not run is neither failed nor succeeded: not scanned.
-                            if (!task.IsCompletedSuccessfully)
-                            {
-                                bool timedOut = task.Exception?.Flatten().InnerExceptions
-                                    .Any(e => e is TimeoutException) == true;
-                                failedManagers[taskManagers[task]] =
-                                    timedOut ? ManagerScanFailure.TimedOut : ManagerScanFailure.Failed;
-                            }
-                            else if (task.Result.Failure is ListingFailureKind.TimedOut)
-                            {
-                                failedManagers[taskManagers[task]] = ManagerScanFailure.TimedOut;
-                            }
-                            else if (task.Result.Failure is ListingFailureKind.Failed)
-                            {
-                                failedManagers[taskManagers[task]] = ManagerScanFailure.Failed;
-                            }
-
-                            if (
-                                LoadOperationIdentifier == current_identifier
-                                && task.IsCompletedSuccessfully
-                            )
-                            {
-                                var toAdd = new List<IPackage>();
-                                foreach (IPackage package in task.Result.Packages)
-                                {
-                                    if (Contains(package) || !await IsPackageValid(package))
-                                    {
-                                        continue;
-                                    }
-
-                                    toAdd.Add(package);
-                                    await AddPackage(package, restoreSelection: true);
-                                }
-
-                                InvokePackagesChangedEvent(true, toAdd, []);
-                                if (task.Result.Failure is ListingFailureKind.None)
-                                    succeededManagers.Add(taskManagers[task]);
-                            }
-
-                            managerLoads[taskManagers[task]].TrySetResult();
-                            tasks.Remove(task);
-                        }
+                        bool timedOut = task.Exception?.Flatten().InnerExceptions
+                            .Any(e => e is TimeoutException) == true;
+                        failedManagers[taskManagers[task]] =
+                            timedOut ? ManagerScanFailure.TimedOut : ManagerScanFailure.Failed;
                     }
+                    else if (task.Result.Failure is ListingFailureKind.TimedOut)
+                    {
+                        failedManagers[taskManagers[task]] = ManagerScanFailure.TimedOut;
+                    }
+                    else if (task.Result.Failure is ListingFailureKind.Failed)
+                    {
+                        failedManagers[taskManagers[task]] = ManagerScanFailure.Failed;
+                    }
+
+                    if (
+                        LoadOperationIdentifier == current_identifier
+                        && task.IsCompletedSuccessfully
+                    )
+                    {
+                        var toAdd = new List<IPackage>();
+                        foreach (IPackage package in task.Result.Packages)
+                        {
+                            if (Contains(package) || !await IsPackageValid(package))
+                            {
+                                continue;
+                            }
+
+                            toAdd.Add(package);
+                            await AddPackage(package, restoreSelection: true);
+                        }
+
+                        InvokePackagesChangedEvent(true, toAdd, []);
+                        if (task.Result.Failure is ListingFailureKind.None)
+                            succeededManagers.Add(taskManagers[task]);
+                    }
+
+                    managerLoads[taskManagers[task]].TrySetResult();
+                    tasks.Remove(task);
                 }
 
                 bool finishedCurrentLoad;

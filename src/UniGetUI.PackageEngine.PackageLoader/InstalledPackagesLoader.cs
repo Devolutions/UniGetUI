@@ -91,38 +91,28 @@ namespace UniGetUI.PackageEngine.PackageLoader
 
                 while (tasks.Count > 0)
                 {
-                    foreach (Task<IReadOnlyList<IPackage>> task in tasks.ToArray())
+                    Task<IReadOnlyList<IPackage>> task = await Task.WhenAny(tasks);
+                    if (task.IsCompletedSuccessfully)
                     {
-                        if (!task.IsCompleted)
+                        var toAdd = new List<IPackage>();
+                        foreach (IPackage package in task.Result)
                         {
-                            await Task.Delay(100);
-                        }
-
-                        if (task.IsCompleted)
-                        {
-                            if (task.IsCompletedSuccessfully)
+                            if (Contains(package) || !await IsPackageValid(package))
                             {
-                                var toAdd = new List<IPackage>();
-                                foreach (IPackage package in task.Result)
-                                {
-                                    if (Contains(package) || !await IsPackageValid(package))
-                                    {
-                                        continue;
-                                    }
-
-                                    Logger.ImportantInfo(
-                                        $"Adding missing package {package.Id} to installed packages list"
-                                    );
-                                    toAdd.Add(package);
-                                    await AddPackage(package);
-                                }
-
-                                InvokePackagesChangedEvent(true, toAdd, []);
+                                continue;
                             }
 
-                            tasks.Remove(task);
+                            Logger.ImportantInfo(
+                                $"Adding missing package {package.Id} to installed packages list"
+                            );
+                            toAdd.Add(package);
+                            await AddPackage(package);
                         }
+
+                        InvokePackagesChangedEvent(true, toAdd, []);
                     }
+
+                    tasks.Remove(task);
                 }
 
                 EndExternalLoad(completion);

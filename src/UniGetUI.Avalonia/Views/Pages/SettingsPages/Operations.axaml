@@ -25,6 +25,13 @@
                                    ValueChangedCommand="{Binding UpdateMaxOperationsCommand}"
                                    CornerRadius="8,8,0,0"/>
 
+            <settings:CheckboxCard x:Name="OperationsBoardCard"
+                                   SettingName="UseOperationsBoardView"
+                                   Text="{t:Translate Show running operations as a board}"
+                                   WarningText="{t:Translate Text='Each package moves between Waiting, Downloading, Verifying, and Installing. The ring fills as that step finishes.'}"
+                                   BorderThickness="1,0,1,0"
+                                   CornerRadius="0"/>
+
             <settings:CheckboxCard x:Name="ClearSuccessfulOpsCard"
                                    SettingName="MaintainSuccessfulInstalls"
                                    ForceInversion="True"

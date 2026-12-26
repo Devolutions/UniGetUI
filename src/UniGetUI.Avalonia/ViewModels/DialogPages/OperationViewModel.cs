@@ -17,6 +17,7 @@ using UniGetUI.Core.Tools;
 using UniGetUI.Interface.Telemetry;
 using UniGetUI.PackageEngine.Classes.Packages.Classes;
 using UniGetUI.PackageEngine.Enums;
+using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Operations;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
@@ -55,6 +56,17 @@ public sealed partial class OperationViewModel : ViewModelBase
     [ObservableProperty] private bool _progressIndeterminate;
     [ObservableProperty] private double _progressValue;
     [ObservableProperty] private IImage? _packageIcon;
+    [ObservableProperty] private double _stepPercent;
+    [ObservableProperty] private string _stepLabel = "";
+    [ObservableProperty] private OperationBoardColumn _boardColumn = OperationBoardColumn.Waiting;
+
+    public event EventHandler? BoardStepChanged;
+
+    private readonly OperationStepTracker _stepTracker = new();
+    private readonly CancellationTokenSource _downloadWatch = new();
+    private long? _downloadTotal;
+    private string? _downloadTotalUrl;
+    private long _downloadedBytes;
 
     private OperationStatus _visualStatus;
     public bool IsInQueue => _visualStatus is OperationStatus.InQueue;
@@ -85,6 +97,23 @@ public sealed partial class OperationViewModel : ViewModelBase
             : CoreTools.Translate("Please wait...");
         _buttonText = CoreTools.Translate("Cancel");
         _visualStatus = operation.Status;
+        _stepLabel = CoreTools.Translate("Waiting");
+        if (operation is PackageOperation packageOperation)
+        {
+            string version = string.IsNullOrWhiteSpace(packageOperation.Package.NewVersionString)
+                ? packageOperation.Package.VersionString
+                : packageOperation.Package.NewVersionString;
+            _stepTracker.Identify(packageOperation.Package.Id, version);
+        }
+        else if (operation is DownloadOperation downloadOperation)
+        {
+            string version = string.IsNullOrWhiteSpace(downloadOperation.Package.NewVersionString)
+                ? downloadOperation.Package.VersionString
+                : downloadOperation.Package.NewVersionString;
+            _stepTracker.Identify(downloadOperation.Package.Id, version);
+        }
+
+        ApplyStep(_stepTracker.ObserveStatus(operation.Status));
 
         _ = LoadIconAsync();
 
@@ -99,6 +128,8 @@ public sealed partial class OperationViewModel : ViewModelBase
                 {
                     LiveLine = liveLine;
                 }
+
+                ApplyStep(_stepTracker.ObserveLine(ev.Item1));
             });
 
         operation.ProgressChanged += (_, progress) =>
@@ -111,10 +142,19 @@ public sealed partial class OperationViewModel : ViewModelBase
                 ProgressIndeterminate = isIndeterminate;
                 ProgressValue = value;
                 LiveLine = liveLine;
+                ApplyStep(_stepTracker.ObserveStructured(progress));
             });
 
         operation.StatusChanged += (_, status) =>
-            Dispatcher.UIThread.Post(() => ApplyStatus(status));
+            Dispatcher.UIThread.Post(() =>
+            {
+                ApplyStatus(status);
+                ApplyStep(_stepTracker.ObserveStatus(status));
+                if (status is OperationStatus.Succeeded or OperationStatus.Failed or OperationStatus.Canceled)
+                    _downloadWatch.Cancel();
+            });
+
+        _ = WatchDownloadAsync(_downloadWatch.Token);
 
         OpMenu.Opening += (_, _) =>
         {
@@ -160,6 +200,157 @@ public sealed partial class OperationViewModel : ViewModelBase
         ProgressValue = _controller.Card.Value;
         LiveLine = _controller.Card.LiveLine;
         ApplyStatusVisuals(operation.Status);
+        foreach (var (text, _) in operation.GetOutput())
+            ApplyStep(_stepTracker.ObserveLine(text));
+        ApplyStep(_stepTracker.ObserveStructured(operation.CurrentProgress));
+        ApplyStep(_stepTracker.ObserveStatus(operation.Status));
+    }
+
+    private void ApplyStep(OperationStepSnapshot snapshot)
+    {
+        BoardColumn = snapshot.Column;
+        StepPercent = snapshot.StepPercent;
+        // The ring is small, so the step name carries the same 0..100 value.
+        StepLabel = CoreTools.Translate(snapshot.StepKey)
+            + " "
+            + Math.Round(snapshot.StepPercent).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + "%";
+        // Some download hosts send neither Content-Length nor a package size.
+        // The growing file is still a real measurement, so the card shows those bytes
+        // and the arc stays put until the total is known or the step ends.
+        if (snapshot.Column is OperationBoardColumn.Downloading
+            && snapshot.StepPercent <= 0
+            && _downloadedBytes > 0
+            && _downloadTotal is null or <= 0)
+        {
+            StepLabel = CoreTools.Translate(snapshot.StepKey) + " " + CoreTools.FormatAsSize(_downloadedBytes);
+        }
+        BoardStepChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private async Task WatchDownloadAsync(CancellationToken cancellationToken)
+    {
+        Task<long?>? totalTask = null;
+        try
+        {
+            bool firstSample = true;
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                // The first sample starts immediately. Waiting for the size lookup
+                // before measuring let a short download finish with the arc still at 0.
+                if (!firstSample)
+                    await Task.Delay(300, cancellationToken).ConfigureAwait(false);
+                firstSample = false;
+
+                OperationStepSnapshot snapshot = await Dispatcher.UIThread.InvokeAsync(() => _stepTracker.Snapshot);
+                if (snapshot.Column is not OperationBoardColumn.Downloading)
+                    continue;
+                if (string.IsNullOrWhiteSpace(snapshot.PackageId))
+                    continue;
+
+                if (_downloadTotalUrl != snapshot.DownloadUrl && snapshot.DownloadUrl is not null)
+                {
+                    _downloadTotalUrl = snapshot.DownloadUrl;
+                    _downloadTotal = null;
+                    totalTask = ResolveDownloadTotalAsync(snapshot.DownloadUrl, cancellationToken);
+                }
+
+                if (totalTask is { IsCompleted: true })
+                {
+                    _downloadTotal = await totalTask.ConfigureAwait(false);
+                    totalTask = null;
+                }
+
+                long downloaded = await Task.Run(
+                        () => WinGetDownloadMeter.MeasureDownloadedBytes(
+                            snapshot.PackageId,
+                            snapshot.PackageVersion,
+                            WinGetDownloadMeter.DefaultRoots()
+                        ),
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+
+                if (downloaded <= 0)
+                    continue;
+
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    _downloadedBytes = downloaded;
+                    ApplyStep(_stepTracker.ObserveDownloadBytes(downloaded, _downloadTotal));
+                });
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task<long?> ResolveDownloadTotalAsync(string url, CancellationToken cancellationToken)
+    {
+        long? length = await ReadContentLengthAsync(url, cancellationToken).ConfigureAwait(false);
+        if (length is > 0)
+            return length;
+        return await ReadPackageInstallerSizeAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<long?> ReadPackageInstallerSizeAsync(CancellationToken cancellationToken)
+    {
+        IPackage? package = Operation switch
+        {
+            PackageOperation packageOperation => packageOperation.Package,
+            DownloadOperation downloadOperation => downloadOperation.Package,
+            _ => null,
+        };
+        if (package is null)
+            return null;
+
+        try
+        {
+            if (!package.Details.IsPopulated)
+                await package.Details.Load().ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            return package.Details.InstallerSize > 0 ? package.Details.InstallerSize : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<long?> ReadContentLengthAsync(string url, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var client = new HttpClient(CoreTools.GenericHttpClientParameters)
+            {
+                Timeout = TimeSpan.FromSeconds(8),
+            };
+            using (var request = new HttpRequestMessage(HttpMethod.Head, url))
+            using (HttpResponseMessage response = await client
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false))
+            {
+                long? length = response.Content.Headers.ContentLength;
+                if (length is > 0)
+                    return length;
+            }
+
+            // Some download hosts omit Content-Length on HEAD. A one-byte range
+            // still reports the full size in Content-Range, without fetching the file.
+            using var rangeRequest = new HttpRequestMessage(HttpMethod.Get, url);
+            rangeRequest.Headers.TryAddWithoutValidation("Range", "bytes=0-0");
+            using HttpResponseMessage rangeResponse = await client
+                .SendAsync(rangeRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+            return rangeResponse.Content.Headers.ContentRange?.Length is > 0
+                ? rangeResponse.Content.Headers.ContentRange.Length
+                : null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     // ── Icon loading ──────────────────────────────────────────────────────────

@@ -48,6 +48,13 @@ public sealed partial class Operations : UserControl, ISettingsPage
         );
         InstallerNameSchemeCard.ShowAddedItems();
 
+        OperationsBoardCard.StateChanged += (_, _) =>
+        {
+            if (Application.Current?.ApplicationLifetime
+                    is IClassicDesktopStyleApplicationLifetime { MainWindow: MainWindow win })
+                win.RefreshOperationsBoard();
+        };
+
         AskToDeleteNewDesktopShortcuts.Click += async (_, _) =>
         {
             if (Application.Current?.ApplicationLifetime

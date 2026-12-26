@@ -214,6 +214,8 @@ public partial class MainWindow : Window
     public static bool IsWindowOnScreen => _isOnScreen;
 
     private MainWindowViewModel ViewModel => (MainWindowViewModel)DataContext!;
+
+    internal void RefreshOperationsBoard() => ViewModel.RefreshOperationsBoardMode();
     public PageType CurrentPage => ViewModel.CurrentPage_t;
     public bool SoftwareCatalogEnabled => ViewModel.Sidebar.SoftwareCatalogEnabled;
     public bool CatalogEditorEnabled => ViewModel.Sidebar.CatalogEditorEnabled;
@@ -267,7 +269,11 @@ public partial class MainWindow : Window
         ModalLayer.SizeChanged += (_, _) => UpdateModalSurfaceSize();
         PositionChanged += (_, _) => _ = SaveGeometryAsync();
         IdleMemoryTrimmer.IsAppInBackground = static () => !_isOnScreen;
-        Activated += (_, _) => SetFocusedCaretVisible(true);
+        Activated += (_, _) =>
+        {
+            SetFocusedCaretVisible(true);
+            ViewModel.RefreshOperationsBoardMode();
+        };
         Deactivated += (_, _) => SetFocusedCaretVisible(false);
         this.GetObservable(WindowStateProperty).SubscribeValue(state => { SyncShowWindowState(state); UpdateOnScreenState(); _ = SaveGeometryAsync(); });
         this.GetObservable(IsVisibleProperty).SubscribeValue(_ => UpdateOnScreenState());
@@ -553,7 +559,8 @@ public partial class MainWindow : Window
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(MainWindowViewModel.OperationsPanelExpanded)
-                           or nameof(MainWindowViewModel.OperationsPanelVisible))
+                           or nameof(MainWindowViewModel.OperationsPanelVisible)
+                           or nameof(MainWindowViewModel.OperationsBoardVisible))
         {
             UpdateOperationsPanelRow();
             ScheduleOperationsAutoSize();
@@ -611,6 +618,9 @@ public partial class MainWindow : Window
         int count = ViewModel.Operations.Count;
         if (count == 0)
             return 0;
+
+        if (ViewModel.OperationsBoardVisible)
+            return 300;
 
         const double chrome = 42;
         const double fallbackRow = 56;

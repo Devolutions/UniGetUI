@@ -340,7 +340,7 @@
                 <Grid RowDefinitions="Auto,*">
 
                     <!-- Toolbar: expand/collapse + bulk-ops menu -->
-                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto"
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto"
                           Height="28" Margin="4,2,4,2">
 
                         <!-- Expand/collapse chevron -->
@@ -380,6 +380,16 @@
                                 Classes="secondary-action"
                                 Height="24" Padding="10,0" Margin="0,0,4,0"
                                 VerticalAlignment="Center"
+                                Command="{Binding ToggleOperationsBoardCommand}"
+                                automation:AutomationProperties.Name="{Binding OperationsBoardToggleText}">
+                            <TextBlock Text="{Binding OperationsBoardToggleText}" FontSize="12"
+                                       VerticalAlignment="Center"/>
+                        </Button>
+
+                        <Button Grid.Column="3"
+                                Classes="secondary-action"
+                                Height="24" Padding="10,0" Margin="0,0,4,0"
+                                VerticalAlignment="Center"
                                 IsVisible="{Binding CanCancelAllOperations}"
                                 Command="{Binding CancelAllOperationsCommand}">
                             <TextBlock Text="{t:Translate Cancel all}" FontSize="12"
@@ -387,7 +397,7 @@
                         </Button>
 
                         <!-- Bulk-ops menu -->
-                        <Button Grid.Column="3"
+                        <Button Grid.Column="4"
                                 Width="28" Height="24" Padding="0" Margin="0,0,4,0"
                                 Background="Transparent" BorderThickness="0" CornerRadius="4"
                                 HorizontalContentAlignment="Center"
@@ -419,7 +429,7 @@
 
                     <!-- Operations list (hidden when panel is collapsed) -->
                     <ScrollViewer Grid.Row="1"
-                                  IsVisible="{Binding OperationsPanelExpanded}"
+                                  IsVisible="{Binding OperationsListVisible}"
                                   HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto">
                     <ItemsControl x:Name="OperationsList"
@@ -608,6 +618,84 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </ScrollViewer>
+
+                    <ScrollViewer Grid.Row="1"
+                                  IsVisible="{Binding OperationsBoardVisible}"
+                                  HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding BoardColumns}" Margin="8,4,8,8">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="8"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:OperationBoardColumnViewModel">
+                                    <Border Width="248"
+                                            MinHeight="180"
+                                            Padding="8"
+                                            CornerRadius="8"
+                                            Background="{DynamicResource AppOperationsPanelBackground}"
+                                            BorderBrush="{DynamicResource OperationCardBorderBrush}"
+                                            BorderThickness="1">
+                                        <DockPanel>
+                                            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="2,0,2,8">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding CountText}" Opacity="0.6" VerticalAlignment="Center"/>
+                                            </Grid>
+                                            <ItemsControl ItemsSource="{Binding Operations}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:OperationViewModel">
+                                                        <Border Classes="operation-card"
+                                                                Margin="0,0,0,6"
+                                                                Padding="8"
+                                                                CornerRadius="8"
+                                                                BorderBrush="{DynamicResource OperationCardBorderBrush}"
+                                                                BorderThickness="1"
+                                                                Cursor="Hand"
+                                                                Tapped="OperationCard_Tapped">
+                                                            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="28,*,Auto" ColumnSpacing="8" RowSpacing="4">
+                                                                <controls:ProgressArc Grid.Row="0"
+                                                                                      Grid.Column="0"
+                                                                                      Width="26" Height="26"
+                                                                                      Value="{Binding StepPercent}"
+                                                                                      Stroke="{DynamicResource AccentFillColorDefaultBrush}"
+                                                                                      Track="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                                                      VerticalAlignment="Center"/>
+                                                                <StackPanel Grid.Row="0" Grid.Column="1" VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding Title}"
+                                                                               TextTrimming="CharacterEllipsis"
+                                                                               FontSize="12"/>
+                                                                    <TextBlock Text="{Binding StepLabel}"
+                                                                               Opacity="0.7"
+                                                                               FontSize="11"/>
+                                                                </StackPanel>
+                                                                <Button Grid.Row="0"
+                                                                        Grid.Column="2"
+                                                                        Height="24"
+                                                                        Padding="8,0"
+                                                                        VerticalAlignment="Center"
+                                                                        Command="{Binding ButtonCommand}"
+                                                                        Content="{Binding ButtonText}"
+                                                                        automation:AutomationProperties.Name="{Binding ButtonText}"/>
+                                                                <TextBlock Grid.Row="1"
+                                                                           Grid.Column="0"
+                                                                           Grid.ColumnSpan="3"
+                                                                           Text="{Binding LiveLine}"
+                                                                           Opacity="0.55"
+                                                                           FontSize="11"
+                                                                           TextTrimming="CharacterEllipsis"/>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </Grid>
             </Border>
 

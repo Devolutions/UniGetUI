@@ -652,7 +652,7 @@
   "PowerShell script": "سكربت PowerShell",
   "The installation script saved to {0}": "تم حفظ برنامج التثبيت النصي في {0}",
   "An error occurred": "حدث خطأ",
-  "An error occurred while attempting to create an installation script:": "حدث خطأ عند محاولة إنشاء نص تثبيت",
+  "An error occurred while attempting to create an installation script:": "حدث خطأ عند محاولة إنشاء نص تثبيت:",
   "Hooray! No updates were found.": "يا للسعادة! لم يتم العثور على أية تحديثات!",
   "Uninstall selected packages": "إلغاء تثبيت الحزم المحددة",
   "Update selection": "تحديث المحدد",

@@ -103,6 +103,7 @@ public static class SettingsSearchIndex
 
         // ── Operations ───────────────────────────────────────────────────────
         new("Choose how many operations should be performed in parallel", ["parallel", "concurrency"], typeof(Operations), "ParallelOperationCount"),
+        new("Show running operations as a board", ["board", "kanban", "operations board"], typeof(Operations), "OperationsBoardCard"),
         new("Clear successful operations from the operation list after a 5 second delay", ["clear successful", "maintain installs"], typeof(Operations), "ClearSuccessfulOpsCard"),
         new("Try to kill the processes that refuse to close when requested to", ["kill processes"], typeof(Operations), "KillProcessesCard"),
         new("Default location for downloaded installers", ["download location", "download folder", "download directory", "save installers", "installer folder"], typeof(Operations), "DownloadLocationCard"),

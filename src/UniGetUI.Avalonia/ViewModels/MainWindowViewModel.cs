@@ -90,9 +90,33 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFailedOperationBadge))]
     [NotifyPropertyChangedFor(nameof(OperationsSplitterVisible))]
+    [NotifyPropertyChangedFor(nameof(OperationsBoardVisible))]
+    [NotifyPropertyChangedFor(nameof(OperationsListVisible))]
     private bool _operationsPanelExpanded = true;
 
     public bool OperationsSplitterVisible => OperationsPanelVisible && OperationsPanelExpanded;
+
+    public ObservableCollection<OperationBoardColumnViewModel> BoardColumns { get; } =
+    [
+        new(OperationBoardColumn.Waiting, CoreTools.Translate("Waiting")),
+        new(OperationBoardColumn.Downloading, CoreTools.Translate("Downloading")),
+        new(OperationBoardColumn.Verifying, CoreTools.Translate("Verifying")),
+        new(OperationBoardColumn.Installing, CoreTools.Translate("Installing")),
+        new(OperationBoardColumn.Finished, CoreTools.Translate("Done")),
+    ];
+
+    private bool _operationsBoardMode = Settings.Get(Settings.K.UseOperationsBoardView);
+
+    public bool OperationsBoardMode => _operationsBoardMode;
+
+    public bool OperationsBoardVisible => OperationsPanelExpanded && _operationsBoardMode;
+
+    public bool OperationsListVisible => OperationsPanelExpanded && !_operationsBoardMode;
+
+    public string OperationsBoardToggleText =>
+        CoreTools.Translate(_operationsBoardMode ? "List" : "Board");
+
+    private readonly HashSet<OperationViewModel> _boardWatched = [];
 
     private readonly List<AbstractOperation> _operationBatch = new();
     private bool _batchSummaryShown;
@@ -255,6 +279,92 @@ public partial class MainWindowViewModel : ViewModelBase
 
     [RelayCommand]
     private void ToggleOperationsPanel() => OperationsPanelExpanded = !OperationsPanelExpanded;
+
+    [RelayCommand]
+    private void ToggleOperationsBoard()
+    {
+        SetOperationsBoardMode(!_operationsBoardMode);
+        Settings.Set(Settings.K.UseOperationsBoardView, _operationsBoardMode);
+    }
+
+    public void RefreshOperationsBoardMode() => SyncOperationsBoardMode();
+
+    private void SyncOperationsBoardMode()
+    {
+        bool mode = Settings.Get(Settings.K.UseOperationsBoardView);
+        if (mode != _operationsBoardMode)
+            SetOperationsBoardMode(mode);
+        else
+            RebuildBoard();
+    }
+
+    private void SetOperationsBoardMode(bool mode)
+    {
+        _operationsBoardMode = mode;
+        OnPropertyChanged(nameof(OperationsBoardMode));
+        OnPropertyChanged(nameof(OperationsBoardVisible));
+        OnPropertyChanged(nameof(OperationsListVisible));
+        OnPropertyChanged(nameof(OperationsBoardToggleText));
+        RebuildBoard();
+    }
+
+    private void RebuildBoard()
+    {
+        foreach (OperationBoardColumnViewModel column in BoardColumns)
+            column.Operations.Clear();
+
+        foreach (OperationViewModel operation in Operations)
+        {
+            if (_boardWatched.Add(operation))
+                operation.BoardStepChanged += OnBoardStepChanged;
+
+            OperationBoardColumnViewModel column =
+                BoardColumns.First(item => item.Column == operation.BoardColumn);
+            column.Operations.Add(operation);
+        }
+
+        foreach (OperationViewModel stale in _boardWatched.Where(vm => !Operations.Contains(vm)).ToList())
+        {
+            stale.BoardStepChanged -= OnBoardStepChanged;
+            _boardWatched.Remove(stale);
+        }
+
+        foreach (OperationBoardColumnViewModel column in BoardColumns)
+            column.NotifyCount();
+    }
+
+    private void OnBoardStepChanged(object? sender, EventArgs e)
+    {
+        if (sender is not OperationViewModel operation)
+            return;
+
+        OperationBoardColumnViewModel column =
+            BoardColumns.First(item => item.Column == operation.BoardColumn);
+        if (column.Operations.Contains(operation))
+            return;
+
+        // Move only this card. Clearing every column would recreate the cards and
+        // cut off the slide from the column they just left.
+        Dispatcher.UIThread.Post(() => MoveBoardCard(operation));
+    }
+
+    private void MoveBoardCard(OperationViewModel operation)
+    {
+        if (!Operations.Contains(operation))
+            return;
+
+        OperationBoardColumnViewModel target =
+            BoardColumns.First(item => item.Column == operation.BoardColumn);
+        foreach (OperationBoardColumnViewModel column in BoardColumns)
+        {
+            if (column != target && column.Operations.Remove(operation))
+                column.NotifyCount();
+        }
+
+        if (!target.Operations.Contains(operation))
+            target.Operations.Add(operation);
+        target.NotifyCount();
+    }
 
     [RelayCommand]
     private void RetryFailedOperations() => AvaloniaOperationRegistry.RetryFailed();
@@ -648,6 +758,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 foreach (OperationViewModel vm in e.NewItems)
                     AddToBatch(vm.Operation);
             WatchOperations();
+            SyncOperationsBoardMode();
             OperationsPanelVisible = Operations.Count > 0;
             OnPropertyChanged(nameof(OperationsHeaderText));
             OnPropertyChanged(nameof(HasFailedOperations));

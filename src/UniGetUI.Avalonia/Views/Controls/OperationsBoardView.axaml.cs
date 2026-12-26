@@ -25,7 +25,9 @@ public partial class OperationsBoardView : UserControl
     private const double CardGap = 6;
     private const double CardWidth = ColumnWidth - ColumnPadding * 2;
     private const double FallbackCardHeight = 64;
-    private const double HeaderGap = 8;
+    private const double ColumnBorder = 1;
+    private const double TitleRuleGap = 6;
+    private const double RuleCardGap = 10;
 
     public static readonly StyledProperty<IReadOnlyList<OperationBoardColumnViewModel>?> ColumnsProperty =
         AvaloniaProperty.Register<OperationsBoardView, IReadOnlyList<OperationBoardColumnViewModel>?>(
@@ -229,7 +231,7 @@ public partial class OperationsBoardView : UserControl
             var header = new Grid
             {
                 ColumnDefinitions = new ColumnDefinitions("*,Auto"),
-                Margin = new Thickness(2, 0, 2, HeaderGap),
+                Margin = new Thickness(2, 0, 2, TitleRuleGap),
             };
             header.Children.Add(title);
             Grid.SetColumn(count, 1);
@@ -238,14 +240,17 @@ public partial class OperationsBoardView : UserControl
             var rule = new Border
             {
                 Height = 1,
-                Margin = new Thickness(0, 0, 0, HeaderGap),
-                Opacity = 0.7,
+                Margin = new Thickness(0, 0, 0, RuleCardGap),
+                Opacity = 0.8,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Top,
+                IsHitTestVisible = false,
             };
-            rule.Bind(Border.BackgroundProperty, this.GetResourceObservable("ControlStrokeColorSecondaryBrush"));
+            rule.Bind(Border.BackgroundProperty, this.GetResourceObservable("OperationBoardColumnBorderBrush"));
 
-            var body = new DockPanel();
-            DockPanel.SetDock(header, Dock.Top);
-            DockPanel.SetDock(rule, Dock.Top);
+            // Stack the rule under the title. A DockPanel would give the last child the
+            // rest of the column, and that leftover slot is what put a line across the cards.
+            var body = new StackPanel();
             body.Children.Add(header);
             body.Children.Add(rule);
 
@@ -261,7 +266,7 @@ public partial class OperationsBoardView : UserControl
                 Child = body,
             };
             border.Bind(Border.BackgroundProperty, this.GetResourceObservable("SubtleFillColorTertiaryBrush"));
-            border.Bind(Border.BorderBrushProperty, this.GetResourceObservable("ControlStrokeColorSecondaryBrush"));
+            border.Bind(Border.BorderBrushProperty, this.GetResourceObservable("OperationBoardColumnBorderBrush"));
 
             ColumnRow.Children.Add(border);
             _columns[column.Column] = new ColumnChrome(border, header, count);
@@ -335,7 +340,9 @@ public partial class OperationsBoardView : UserControl
             DataContext = operation,
         };
         border.Classes.Add("operation-card");
+        border.Classes.Add("operation-board-card");
         border.Bind(Border.BorderBrushProperty, this.GetResourceObservable("OperationCardBorderBrush"));
+        ApplyCardBackground(border, operation);
         border.Tapped += (_, e) =>
         {
             if (e.Source is Visual source && source.FindAncestorOfType<Button>(includeSelf: true) is not null)
@@ -381,15 +388,26 @@ public partial class OperationsBoardView : UserControl
         card.View.ZIndex = card.Motion.Phase is BoardSlidePhase.Resting ? 0 : 1;
     }
 
+    private static void ApplyCardBackground(Border border, OperationViewModel operation)
+    {
+        // List cards can stay translucent. A board card has to hide the column rule
+        // underneath it, including while the card slides across a column.
+        string key = operation.IsFailed
+            ? "StatusErrorBackground"
+            : "OperationBoardCardBackgroundBrush";
+        border.Bind(Border.BackgroundProperty, border.GetResourceObservable(key));
+    }
+
     private static double CardX(int columnIndex) => columnIndex * (ColumnWidth + ColumnGap) + ColumnPadding;
 
     private double HeaderBottom(OperationBoardColumn column)
     {
         if (!_columns.TryGetValue(column, out ColumnChrome? chrome))
-            return ColumnPadding + 28 + HeaderGap;
+            return ColumnBorder + ColumnPadding + 28 + TitleRuleGap + 1 + RuleCardGap;
 
         double header = chrome.Header.Bounds.Height > 0 ? chrome.Header.Bounds.Height : 28;
-        return ColumnPadding + header + 1 + HeaderGap;
+        // Bounds omit the header margin. Cards start below the underline, with RuleCardGap between them.
+        return ColumnBorder + ColumnPadding + header + TitleRuleGap + 1 + RuleCardGap;
     }
 
     private static double CardHeight(BoardCard card)
@@ -474,6 +492,7 @@ public partial class OperationsBoardView : UserControl
             button.Content = operation.ButtonText;
             AutomationProperties.SetName(button, operation.ButtonText);
             live.Text = operation.LiveLine;
+            ApplyCardBackground(View, operation);
         }
     }
 

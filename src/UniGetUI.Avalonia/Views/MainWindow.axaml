@@ -144,6 +144,9 @@
         <Style Selector="Border.operation-card">
             <Setter Property="Background" Value="{DynamicResource OperationNeutralBackgroundBrush}"/>
         </Style>
+        <Style Selector="Border.operation-board-card">
+            <Setter Property="Background" Value="{DynamicResource OperationBoardCardBackgroundBrush}"/>
+        </Style>
         <Style Selector="Border.operation-card.running">
             <Setter Property="Background" Value="{DynamicResource OperationAttentionBackgroundBrush}"/>
         </Style>

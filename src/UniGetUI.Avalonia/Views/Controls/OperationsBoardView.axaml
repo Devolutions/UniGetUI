@@ -9,10 +9,12 @@
                     Spacing="8"
                     Margin="8,4,8,8"
                     HorizontalAlignment="Left"
-                    VerticalAlignment="Top"/>
+                    VerticalAlignment="Top"
+                    ZIndex="0"/>
         <Canvas x:Name="CardCanvas"
                 Margin="8,4,8,8"
                 HorizontalAlignment="Left"
-                VerticalAlignment="Top"/>
+                VerticalAlignment="Top"
+                ZIndex="1"/>
     </Panel>
 </UserControl>

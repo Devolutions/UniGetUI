@@ -822,7 +822,7 @@
   "UniGetUI Version {0}": "إصدار UniGetUI {0}",
   "Performing backup, please wait...": "يتم النسخ الاحتياطي الآن، يرجى الانتظار...",
   "An error occurred while logging in: ": "حدث خطأ عند تسجيل الدخول",
-  "Fetching available backups...": "إسترداد النسخ الاحتياطية المتوفرة...",
+  "Fetching available backups...": "استرداد النسخ الاحتياطية المتوفرة...",
   "Done!": "تم!",
   "The cloud backup has been loaded successfully.": "تم تحميل النسخة الاحتياطية السحابية بنجاح.",
   "An error occurred while loading a backup: ": "حدث خطأ أثناء تحميل النسخة الاحتياطية: ",

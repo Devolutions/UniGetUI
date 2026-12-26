@@ -237,6 +237,7 @@ public partial class MainWindow : Window
         Instance = this;
         DataContext = new MainWindowViewModel();
         InitializeComponent();
+        OperationsBoard.CardTapped += (_, operation) => operation.ShowDetailsCommand.Execute(null);
         if (OperatingSystem.IsWindows())
         {
             // WinUI's caption button uses ChromeRestore (U+E923). Windows 11 supplies it

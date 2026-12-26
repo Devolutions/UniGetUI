@@ -1,0 +1,18 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="UniGetUI.Avalonia.Views.Controls.OperationsBoardView"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch">
+    <Panel>
+        <StackPanel x:Name="ColumnRow"
+                    Orientation="Horizontal"
+                    Spacing="8"
+                    Margin="8,4,8,8"
+                    HorizontalAlignment="Left"
+                    VerticalAlignment="Top"/>
+        <Canvas x:Name="CardCanvas"
+                Margin="8,4,8,8"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Top"/>
+    </Panel>
+</UserControl>

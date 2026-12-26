@@ -340,8 +340,30 @@ public partial class MainWindowViewModel : ViewModelBase
 
         OperationBoardColumnViewModel column =
             BoardColumns.First(item => item.Column == operation.BoardColumn);
-        if (!column.Operations.Contains(operation))
-            Dispatcher.UIThread.Post(RebuildBoard);
+        if (column.Operations.Contains(operation))
+            return;
+
+        // Move only this card. Clearing every column would recreate the cards and
+        // cut off the slide from the column they just left.
+        Dispatcher.UIThread.Post(() => MoveBoardCard(operation));
+    }
+
+    private void MoveBoardCard(OperationViewModel operation)
+    {
+        if (!Operations.Contains(operation))
+            return;
+
+        OperationBoardColumnViewModel target =
+            BoardColumns.First(item => item.Column == operation.BoardColumn);
+        foreach (OperationBoardColumnViewModel column in BoardColumns)
+        {
+            if (column != target && column.Operations.Remove(operation))
+                column.NotifyCount();
+        }
+
+        if (!target.Operations.Contains(operation))
+            target.Operations.Add(operation);
+        target.NotifyCount();
     }
 
     [RelayCommand]

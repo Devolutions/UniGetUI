@@ -36,9 +36,9 @@ public partial class OperationsBoardView : UserControl
 
     private readonly Dictionary<OperationViewModel, BoardCard> _cards = [];
     private readonly Dictionary<OperationBoardColumn, ColumnChrome> _columns = [];
-    private readonly DispatcherTimer _timer;
     private readonly HashSet<OperationViewModel> _known = [];
-    private DateTime _lastTick = DateTime.UtcNow;
+    private TimeSpan? _lastFrameTime;
+    private bool _framePosted;
     private bool _snapNextLayout = true;
     private bool _syncQueued;
     private double _measuredCardHeights;
@@ -47,10 +47,12 @@ public partial class OperationsBoardView : UserControl
     public OperationsBoardView()
     {
         InitializeComponent();
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-        _timer.Tick += (_, _) => Tick();
         AttachedToVisualTree += (_, _) => SyncFromColumns(snap: true);
-        DetachedFromVisualTree += (_, _) => _timer.Stop();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            _framePosted = false;
+            _lastFrameTime = null;
+        };
         LayoutUpdated += (_, _) =>
         {
             ReseatAfterMeasure();
@@ -150,7 +152,7 @@ public partial class OperationsBoardView : UserControl
 
         UpdateCanvasSize();
         if (_cards.Values.Any(card => card.Motion.Phase is not BoardSlidePhase.Resting))
-            StartTimer();
+            StartAnimation();
     }
 
     private void Subscribe(IReadOnlyList<OperationBoardColumnViewModel> columns)
@@ -338,6 +340,7 @@ public partial class OperationsBoardView : UserControl
             Cursor = new Cursor(StandardCursorType.Hand),
             Child = grid,
             DataContext = operation,
+            RenderTransform = new TranslateTransform(),
         };
         border.Classes.Add("operation-card");
         border.Classes.Add("operation-board-card");
@@ -356,11 +359,14 @@ public partial class OperationsBoardView : UserControl
         return card;
     }
 
-    private void Tick()
+    private void OnAnimationFrame(TimeSpan timestamp)
     {
-        DateTime now = DateTime.UtcNow;
-        double seconds = Math.Clamp((now - _lastTick).TotalSeconds, 0, 0.05);
-        _lastTick = now;
+        _framePosted = false;
+        double seconds = _lastFrameTime is { } last
+            ? Math.Clamp((timestamp - last).TotalSeconds, 0, 0.25)
+            : 1.0 / 60.0;
+        _lastFrameTime = timestamp;
+
         bool moving = false;
         foreach (BoardCard card in _cards.Values)
         {
@@ -370,21 +376,36 @@ public partial class OperationsBoardView : UserControl
                 moving = true;
         }
 
-        if (!moving)
-            _timer.Stop();
+        if (moving)
+            StartAnimation();
+        else
+            _lastFrameTime = null;
     }
 
-    private void StartTimer()
+    private void StartAnimation()
     {
-        _lastTick = DateTime.UtcNow;
-        if (!_timer.IsEnabled)
-            _timer.Start();
+        if (_framePosted)
+            return;
+
+        TopLevel? top = TopLevel.GetTopLevel(this);
+        if (top is null)
+            return;
+
+        _framePosted = true;
+        top.RequestAnimationFrame(OnAnimationFrame);
     }
 
     private static void Apply(BoardCard card)
     {
-        Canvas.SetLeft(card.View, card.Motion.X);
-        Canvas.SetTop(card.View, card.Motion.Y);
+        // Transforms move the card without laying the canvas out again on every frame.
+        if (card.View.RenderTransform is not TranslateTransform transform)
+        {
+            transform = new TranslateTransform();
+            card.View.RenderTransform = transform;
+        }
+
+        transform.X = card.Motion.X;
+        transform.Y = card.Motion.Y;
         card.View.ZIndex = card.Motion.Phase is BoardSlidePhase.Resting ? 0 : 1;
     }
 

@@ -131,15 +131,19 @@ public sealed class CargoDetailsProvenanceTests : IDisposable
         Assert.Equal([IndexPath], _registry.RequestPaths);
     }
 
-    [Fact]
-    public void DetailsOfAVersionTheApiDoesNotKnowKeepTheCrateInformation()
+    [Theory]
+    [InlineData(404)]
+    [InlineData(429)]
+    [InlineData(503)]
+    public void DetailsKeepTheCrateInformationWhenTheVersionRequestFails(int versionStatus)
     {
-        _registry.Respond(VersionPath, 404, "{}");
+        _registry.Respond(VersionPath, versionStatus, "{}");
         var details = new PackageDetails(Package());
         _manager.DetailsHelper.GetDetails(details);
 
         Assert.Equal("https://publisher.test/collision-tool", details.HomepageUrl?.AbsoluteUri);
         Assert.Equal(["cli", "rust", "Command-line utilities"], details.Tags);
+        Assert.Equal("Public crates.io package, unrelated to the same-id foreign package.", details.Description);
         Assert.Null(details.InstallerHash);
     }
 

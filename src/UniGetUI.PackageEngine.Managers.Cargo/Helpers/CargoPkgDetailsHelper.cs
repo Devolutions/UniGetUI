@@ -1,4 +1,3 @@
-using System.Net;
 using UniGetUI.Core.IconEngine;
 using UniGetUI.Core.Tools;
 using UniGetUI.PackageEngine.Classes.Manager.BaseProviders;
@@ -26,7 +25,7 @@ internal sealed class CargoPkgDetailsHelper(Cargo manager) : BasePkgDetailsHelpe
             (manifestUrl, manifest) = CratesIOClient.GetManifest(details.Package.Id);
             versionData = GetVersionData(details.Package.Id, details.Package.HasConcreteVersion
                 ? details.Package.VersionString
-                : manifest.crate.max_stable_version ?? manifest.crate.newest_version);
+                : manifest.crate.max_stable_version ?? manifest.crate.newest_version, logger);
         }
         catch (Exception ex)
         {
@@ -75,15 +74,16 @@ internal sealed class CargoPkgDetailsHelper(Cargo manager) : BasePkgDetailsHelpe
         return;
     }
 
-    private static CargoManifestVersion? GetVersionData(string packageId, string version)
+    private static CargoManifestVersion? GetVersionData(string packageId, string version, INativeTaskLogger logger)
     {
         try
         {
             return CratesIOClient.GetManifestVersion(packageId, version);
         }
-        catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
+        catch (Exception ex)
         {
-            return null; // The crate's own details are still worth showing.
+            logger.Error(ex); // The crate's own details are still worth showing.
+            return null;
         }
     }
 

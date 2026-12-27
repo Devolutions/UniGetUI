@@ -248,6 +248,34 @@ public sealed class NpmManagerTests
         Assert.Null(manager.OperationHelper.GetFailureExplanation(package, OperationType.Install, unrelatedWarnings, 0, GlobalOptions));
     }
 
+    [Theory]
+    [InlineData(OperationType.Install)]
+    [InlineData(OperationType.Update)]
+    public void OperationHelperSucceedsWhenInstallScriptsWereOnlyReportedAsUnreviewed(OperationType operation)
+    {
+        var manager = new Npm();
+        var package = new PackageBuilder().WithManager(manager).WithId("@bitwarden/cli").Build();
+        // npm 11.21.3, which runs the scripts it lists here
+        string[] output =
+        [
+            "added 217 packages in 34s",
+            "npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:",
+            "npm warn install-scripts   core-js@3.51.0 (postinstall: node -e \"try{require('./postinstall')}catch(e){}\")",
+            "npm warn install-scripts",
+            "npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.",
+        ];
+
+        var result = manager.OperationHelper.GetResult(package, operation, output, 0, GlobalOptions);
+
+        Assert.Equal(OperationVeredict.Success, result);
+        Assert.False(manager.OperationHelper.FailedOperationChangedPackage(package, operation, output, 0, GlobalOptions));
+        Assert.Null(manager.OperationHelper.GetFailureExplanation(package, operation, output, 0, GlobalOptions));
+        Assert.Equal(
+            OperationVeredict.Failure,
+            manager.OperationHelper.GetResult(package, operation, output, 1, GlobalOptions)
+        );
+    }
+
     [Fact]
     public void OperationHelperFailsWhenOnlyTheHeaderCanBeRead()
     {

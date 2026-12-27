@@ -11,6 +11,8 @@ internal static partial class NpmBlockedInstallScripts
 {
     private const string LogTitle = "npm warn install-scripts";
     private const string Header = "install scripts blocked because they are not covered by allowScripts";
+    // npm 11 prints the same list, but only as advice: it has run the scripts.
+    private const string AdvisoryHeader = "install scripts not yet covered by allowScripts";
     private const string JsonKey = "\"unreviewedScripts\"";
     private const long MaxLockfileBytes = 64L * 1024 * 1024;
 
@@ -31,6 +33,12 @@ internal static partial class NpmBlockedInstallScripts
 
         foreach (string line in output)
         {
+            if (
+                line.StartsWith(LogTitle, StringComparison.OrdinalIgnoreCase)
+                && line.Contains(AdvisoryHeader, StringComparison.OrdinalIgnoreCase)
+            )
+                return null;
+
             if (line.Contains(Header, StringComparison.OrdinalIgnoreCase))
                 headerSeen = true;
 

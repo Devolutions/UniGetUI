@@ -3093,6 +3093,12 @@
       "icon": "",
       "images": []
     },
+    "arostad.IPbind": {
+      "icon": "https://raw.githubusercontent.com/arostad/IPbind/main/icons/png/IPbind-1024.png",
+      "images": [
+        "https://ipbind.com/assets/ipbind-main.png"
+      ]
+    },
     "arq": {
       "icon": "https://i.postimg.cc/fTvDvfwm/arq.png",
       "images": [

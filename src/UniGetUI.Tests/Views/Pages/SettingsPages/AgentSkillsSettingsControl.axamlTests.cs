@@ -85,7 +85,7 @@ public sealed class AgentSkillsSettingsControlTests
             foreach (string help in new[]
             {
                 "Include the public skills.sh catalog in Discover. Search text is sent to skills.sh; no sign-in is required. Off by default.",
-                "Installing a result saves its source so updates keep working when skills.sh discovery is off. Review skills before installing them.",
+                "Installing a result saves its source, so updates keep working when skills.sh discovery is off. Review skills before installing them.",
             })
             {
                 var text = Assert.Single(control.GetVisualDescendants().OfType<TextBlock>(), block => block.Text == help);

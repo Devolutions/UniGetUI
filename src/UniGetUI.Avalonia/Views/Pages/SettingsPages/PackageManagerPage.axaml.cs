@@ -271,7 +271,7 @@ public sealed partial class PackageManagerPage : UserControl, ISettingsPage
             CornerRadius = new CornerRadius(4),
             Padding = new Thickness(10, 4, 8, 5),
         };
-        AutomationProperties.SetName(execCombo, CoreTools.Translate("Select the executable to be used. The following list shows the executables found by UniGetUI"));
+        AutomationProperties.SetName(execCombo, CoreTools.Translate("Select the executable to be used. The following list shows the executables found by UniGetUI."));
         foreach (var path in ViewModel.CandidateExecutables)
             AddExecutablePathItem(execCombo, path);
 
@@ -334,7 +334,7 @@ public sealed partial class PackageManagerPage : UserControl, ISettingsPage
         {
             BorderThickness = new Thickness(1, 0, 1, 0),
             CornerRadius = new CornerRadius(0),
-            Header = CoreTools.Translate("Select the executable to be used. The following list shows the executables found by UniGetUI"),
+            Header = CoreTools.Translate("Select the executable to be used. The following list shows the executables found by UniGetUI."),
             Description = execGrid,
             Margin = new Thickness(0, 2, 0, 2),
         };

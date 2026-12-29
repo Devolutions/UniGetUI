@@ -577,7 +577,7 @@ public partial class DriversViewModel : ViewModelBase
     internal static string Describe(DriversException ex) => ex.Kind switch
     {
         DriversErrorKind.Offline => CoreTools.Translate("Windows Update could not be reached. Check your internet connection and try again."),
-        DriversErrorKind.DisabledByPolicy => CoreTools.Translate("Windows Update is managed by your organization, and does not let this computer look for drivers."),
+        DriversErrorKind.DisabledByPolicy => CoreTools.Translate("Windows Update is managed by your organization and does not let this computer look for drivers."),
         DriversErrorKind.ServiceUnavailable => CoreTools.Translate("The Windows Update service is not running."),
         DriversErrorKind.AccessDenied => CoreTools.Translate("Windows Update refused the request because administrator rights are missing."),
         DriversErrorKind.ElevationProhibited => CoreTools.Translate("Installing drivers requires administrator rights, which are prohibited in UniGetUI's settings."),

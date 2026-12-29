@@ -225,7 +225,7 @@ public partial class ScheduledTaskViewModel : ViewModelBase
     {
         int count = AutoUpdatesDatabase.Count;
         return count is 0
-            ? CoreTools.Translate("No packages are marked yet, so nothing will be installed")
+            ? CoreTools.Translate("No packages are marked yet, so nothing will be installed.")
             : CoreTools.Translate("{0} package(s) are marked", count);
     }
 
@@ -287,7 +287,7 @@ public partial class ScheduledTaskViewModel : ViewModelBase
         FailureText = failure is null
             ? ""
             : CoreTools.Translate(
-                "The last attempt failed on {0}, see the log for details",
+                "The last attempt failed on {0}; see the log for details.",
                 failure.Value.ToLocalTime().ToString("g", CultureInfo.CurrentCulture));
     }
 

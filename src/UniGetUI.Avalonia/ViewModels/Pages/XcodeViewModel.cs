@@ -1674,7 +1674,7 @@ public partial class XcodeViewModel : ViewModelBase
                 "Xcode {0} is kept, so nothing is lost if the new version does not suit you. You can uninstall it afterwards.",
                 replacing.Version)));
         if (options.Select)
-            body.Children.Add(Paragraph(CoreTools.Translate("It will become the Xcode that command line tools use.")));
+            body.Children.Add(Paragraph(CoreTools.Translate("It will become the Xcode that command-line tools use.")));
 
         return new ImmersiveConfirmationDialog(
             replacing is null
@@ -1762,7 +1762,7 @@ public partial class XcodeViewModel : ViewModelBase
                             ? CoreTools.Translate("Xcode {0} is now the selected Xcode", item.Version)
                             : CoreTools.Translate("Finished selecting Xcode {0}", item.Version),
                         confirmed
-                            ? CoreTools.Translate("Command line tools such as xcodebuild use it.")
+                            ? CoreTools.Translate("Command-line tools such as xcodebuild use it.")
                             : CoreTools.Translate("Selecting finished, but the selected Xcode path could not be confirmed. Refresh the list before trying again."),
                         confirmed ? InfoBarSeverity.Success : InfoBarSeverity.Warning);
                 }
@@ -2231,7 +2231,7 @@ public partial class XcodeViewModel : ViewModelBase
         };
         if (item.IsSelected)
             body.Children.Add(Warning(CoreTools.Translate(
-               "It is the Xcode that command line tools use. Select another one afterwards, or they will stop working.")));
+               "It is the Xcode that command-line tools use. Select another one afterwards, or they will stop working.")));
 
         return new ImmersiveConfirmationDialog(
             CoreTools.Translate("Uninstall Xcode {0}?", item.Version), XcodeDialogContent.Scroll(body),

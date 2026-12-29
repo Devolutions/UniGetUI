@@ -67,7 +67,7 @@ public class PackageBundlesPage : AbstractPackagesPage
         NoPackages_BackgroundText = CoreTools.Translate("Add packages or open an existing package bundle"),
         NoPackages_ImagePath = "avares://UniGetUI/Assets/Images/Empty_inbox.png",
         NoPackages_SourcesText = CoreTools.Translate("Add packages to start"),
-        NoPackages_SubtitleText_Base = CoreTools.Translate("The current bundle has no packages. Add some packages to get started"),
+        NoPackages_SubtitleText_Base = CoreTools.Translate("The current bundle has no packages. Add some packages to get started."),
         MainSubtitle_StillLoading = CoreTools.Translate("Loading packages"),
         NoMatches_BackgroundText = CoreTools.Translate("No results were found matching the input criteria"),
     })

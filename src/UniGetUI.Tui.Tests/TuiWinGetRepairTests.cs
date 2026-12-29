@@ -29,7 +29,7 @@ public sealed class TuiWinGetRepairTests
             NAssert.That(notifications[0].Severity, Is.EqualTo(TuiNotificationSeverity.Error));
             NAssert.That(notifications[0].Title, Is.EqualTo("WinGet could not be repaired"));
             NAssert.That(notifications[0].Message, Is.EqualTo(
-                "An unexpected issue occurred while attempting to repair WinGet. Please try again later — runner failed-5447"));
+                "An unexpected issue occurred while attempting to repair WinGet. Please try again later. runner failed-5447"));
         }
         finally
         {

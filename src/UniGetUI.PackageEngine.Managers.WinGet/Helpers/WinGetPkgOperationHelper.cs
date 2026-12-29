@@ -1114,7 +1114,7 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
 
         return operation is OperationType.Update && ReportedUpdateNotSupported(returnCode)
             ? CoreTools.Translate(
-                "WinGet cannot update {package}. Its publisher requires updating it another way, for example from within the app itself",
+                "WinGet cannot update {package}. Its publisher requires updating it another way, for example, from within the app itself",
                 new Dictionary<string, object?> { { "package", package.Name } }
             )
             : null;

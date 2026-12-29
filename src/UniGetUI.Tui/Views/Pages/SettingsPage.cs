@@ -329,7 +329,7 @@ internal sealed class SettingsPage : UserControl, ITuiPage
             () => !Settings.Get(Settings.K.HideSystemTrayIcon),
             v => Settings.Set(Settings.K.HideSystemTrayIcon, !v),
             enabled: () => !Settings.Get(Settings.K.DisableSystemTray));
-        Check("Show package icons on package lists" + _desktopOnly, Settings.K.DisableIconsOnPackageLists, inverted: true);
+        Check("Show package icons in package lists" + _desktopOnly, Settings.K.DisableIconsOnPackageLists, inverted: true);
         Check("Show illustrations on empty package lists" + _desktopOnly, Settings.K.DisablePackageIllustrations, inverted: true);
         Check("Use software rendering automatically on hosts without a GPU" + _desktopOnly, Settings.K.DisableAutoSoftwareRenderingOnGpuLessHosts, inverted: true);
         _form.AddButton(CoreTools.Translate("Clear cache"), () =>
@@ -398,7 +398,7 @@ internal sealed class SettingsPage : UserControl, ITuiPage
             {
                 if (int.TryParse(v, out int n)) AbstractOperation.MAX_OPERATIONS = n;
             });
-        _form.AddCheck(CoreTools.Translate("Clear successful operations from the operation list after a 5 second delay"),
+        _form.AddCheck(CoreTools.Translate("Clear successful operations from the operation list after a 5-second delay"),
             () => !Settings.Get(Settings.K.MaintainSuccessfulInstalls), v => Settings.Set(Settings.K.MaintainSuccessfulInstalls, !v));
         Check("Try to kill the processes that refuse to close when requested to", Settings.K.KillProcessesThatRefuseToDie);
         _form.AddText(CoreTools.Translate("Default installer download location"), () => InstallerDownloadLocation.GetCustomDirectory() ?? "",
@@ -632,7 +632,7 @@ internal sealed class SettingsPage : UserControl, ITuiPage
     private void BuildAdministrator()
     {
         _form.AddHeader(CoreTools.Translate("Administrator rights and other dangerous settings"));
-        _form.AddNote(CoreTools.Translate("Warning") + ": " + CoreTools.Translate("The following settings may pose a security risk, hence they are disabled by default."));
+        _form.AddNote(CoreTools.Translate("Warning") + ": " + CoreTools.Translate("The following settings may pose a security risk; hence they are disabled by default."));
         Check("Ask for administrator privileges once for each batch of operations", Settings.K.DoCacheAdminRightsForBatches);
         Check("Ask only once for administrator privileges", Settings.K.DoCacheAdminRights);
         Check("Prohibit any kind of elevation via UniGetUI Elevator or GSudo", Settings.K.ProhibitElevation);
@@ -657,7 +657,7 @@ internal sealed class SettingsPage : UserControl, ITuiPage
     private void BuildInternet()
     {
         _form.AddHeader(CoreTools.Translate("Internet connection settings"));
-        Check("Connect the internet using a custom proxy", Settings.K.EnableProxy);
+        Check("Connect to the internet using a custom proxy", Settings.K.EnableProxy);
         _form.AddText(CoreTools.Translate("Proxy URL"), () => Settings.GetValue(Settings.K.ProxyURL),
             v => Settings.SetValue(Settings.K.ProxyURL, v.Trim()), "http://proxy.example:8080", () => Settings.Get(Settings.K.EnableProxy));
         Check("Authenticate to the proxy with a user and a password", Settings.K.EnableProxyAuth);
@@ -683,7 +683,7 @@ internal sealed class SettingsPage : UserControl, ITuiPage
     private void BuildExperimental()
     {
         _form.AddHeader(CoreTools.Translate("Experimental settings and developer options"));
-        Check("Show UniGetUI's version and build number on the titlebar.", Settings.K.ShowVersionNumberOnTitlebar);
+        Check("Show UniGetUI's version in the titlebar", Settings.K.ShowVersionNumberOnTitlebar);
         Check("Enable background API (Widgets for UniGetUI and Sharing, port 7058)" + _desktopOnly, Settings.K.DisableApi, inverted: true);
         _form.AddCheck(CoreTools.Translate("Disable the 1-minute timeout for package-related operations"),
             () => Settings.Get(Settings.K.DisableTimeoutOnPackageListingTasks), v => Settings.Set(Settings.K.DisableTimeoutOnPackageListingTasks, v));

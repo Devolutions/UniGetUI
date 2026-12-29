@@ -224,7 +224,7 @@ internal static class AvaloniaPackageOperationHelper
             win.ShowBanner(
                 CoreTools.Translate("Some packages cannot be downloaded"),
                 CoreTools.Translate(
-                    "{0} of the {1} selected packages were skipped, because their package "
+                    "{0} of the {1} selected packages were skipped because their package "
                         + "manager cannot download installers or could not be found.",
                     selected.Count - eligible.Count,
                     selected.Count
@@ -325,8 +325,8 @@ internal static class AvaloniaPackageOperationHelper
 
             MainWindow.Instance?.ShowBanner(
                 CoreTools.Translate("WinGet could not be repaired"),
-                CoreTools.Translate("An unexpected issue occurred while attempting to repair WinGet. Please try again later")
-                    + " — " + ex.Message,
+                CoreTools.Translate("An unexpected issue occurred while attempting to repair WinGet. Please try again later.")
+                    + " " + ex.Message,
                 MainWindow.RuntimeNotificationLevel.Error);
         }
     }

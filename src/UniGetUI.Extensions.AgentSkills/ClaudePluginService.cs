@@ -11,7 +11,7 @@ public sealed class ClaudePluginService : IAgentPluginService
 {
     public string Name => "Claude Code";
     public string Guidance => CoreTools.Translate("Native Claude Code plugins for your user account, shared by the Claude Code CLI and the Code tab in Claude Desktop. Uses claude, or the copy bundled with Claude Desktop. Cowork and organization plugins are managed in the Claude app. These are separate from cross-agent skills.");
-    public string RemovalWarning => CoreTools.Translate("Remove this marketplace from your Claude user settings? If this is its last declaration, Claude also uninstalls its plugins and deletes their saved data, options and secrets. Refresh the marketplace instead to keep them.");
+    public string RemovalWarning => CoreTools.Translate("Remove this marketplace from your Claude user settings? If this is its last declaration, Claude also uninstalls its plugins and deletes their saved data, options, and secrets. Refresh the marketplace instead to keep them.");
     public string RestartNotice => CoreTools.Translate("Restart active Claude Code sessions, including the Code tab in Claude Desktop, to apply plugin changes.");
     public bool SupportsUpdate => true;
     public bool SupportsToggle => true;

@@ -135,7 +135,7 @@ namespace UniGetUI.PackageEngine.Managers.ChocolateyManager
                 SetupGuide = "PACKAGE_MANAGERS.md#chocolatey",
                 InstallCommands = new(Windows: "winget install --exact --id Chocolatey.Chocolatey"),
                 Description = CoreTools.Translate(
-                    "The classical package manager for windows. You'll find everything there. <br>Contains: <b>General Software</b>"
+                    "The classic package manager for Windows. You'll find everything there. <br>Contains: <b>General Software</b>"
                 ),
                 IconId = IconType.Chocolatey,
                 ColorIconId = "choco_color",

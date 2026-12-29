@@ -22,7 +22,7 @@ public class UniGetUILogPageViewModel : BaseLogPageViewModel
         LogLevelItems.Add(CoreTools.Translate("2 - Warnings"));
         LogLevelItems.Add(CoreTools.Translate("3 - Information (less)"));
         LogLevelItems.Add(CoreTools.Translate("4 - Information (more)"));
-        LogLevelItems.Add(CoreTools.Translate("5 - information (debug)"));
+        LogLevelItems.Add(CoreTools.Translate("5 - Information (debug)"));
     }
 
     public override void LoadLog(bool isReload = false)

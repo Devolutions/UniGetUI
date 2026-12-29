@@ -44,7 +44,7 @@ public sealed class Uv : PackageManager
                 MacOS: "brew install uv"
             ),
             Description = CoreTools.Translate(
-                "Astral's uv tool runner. Installs Python command-line tools into isolated tool environments<br>Contains: <b>Python CLI tools</b>"
+                "Astral's uv tool runner. Installs Python command-line tools into isolated tool environments.<br>Contains: <b>Python CLI tools</b>"
             ),
             IconId = IconType.Uv,
             ColorIconId = "uv_color",

@@ -1646,7 +1646,7 @@ public sealed class XcodeTests : IDisposable
             var body = ConfirmationDialogBody(dialog);
 
             Assert.Equal(selected, body.Children.OfType<TextBlock>()
-                .Any(text => text.Text == "It will become the Xcode that command line tools use."));
+                .Any(text => text.Text == "It will become the Xcode that command-line tools use."));
         }, CancellationToken.None);
 
     [Theory]
@@ -1805,7 +1805,7 @@ public sealed class XcodeTests : IDisposable
             var body = Assert.IsType<StackPanel>(scroll.Content);
             Assert.Contains(body.Children.OfType<TextBlock>(), text => text.Text?.Contains(path, StringComparison.Ordinal) == true);
             TextBlock warning = Assert.Single(body.Children.OfType<TextBlock>(),
-                text => text.Text?.Contains("command line tools use", StringComparison.Ordinal) == true);
+                text => text.Text?.Contains("command-line tools use", StringComparison.Ordinal) == true);
             Assert.True(scroll.Extent.Height > scroll.Viewport.Height,
                 $"The long confirmation did not overflow: extent {scroll.Extent}, viewport {scroll.Viewport}.");
             Assert.True(scroll.Focus(NavigationMethod.Tab));
@@ -2973,7 +2973,7 @@ public sealed class XcodeTests : IDisposable
             Assert.False(vm.IsOperationRunning);
             AssertNotice(
                 vm, InfoBarSeverity.Success,
-                "Xcode 26.2 is now the selected Xcode", "Command line tools such as xcodebuild use it.");
+                "Xcode 26.2 is now the selected Xcode", "Command-line tools such as xcodebuild use it.");
             Assert.True(Assert.Single(vm.Installed, item => item.IsSelected).Version == "26.2");
         });
     }

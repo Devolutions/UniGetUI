@@ -125,7 +125,7 @@ public partial class SourceManagerCardViewModel : ViewModelBase
 
             if (!Uri.TryCreate(NewSourceUrl.Trim(), UriKind.Absolute, out var uri))
             {
-                AddError = CoreTools.Translate("Enter a complete source URL, including the protocol (for example https://)");
+                AddError = CoreTools.Translate("Enter a complete source URL, including the protocol (for example, https://)");
                 return;
             }
 

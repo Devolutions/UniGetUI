@@ -272,7 +272,7 @@ internal sealed class InstallOptionsDialog : FormDialog
 
             Form.AddHeader(CoreTools.Translate("Pre-install") + " / " + CoreTools.Translate("Post-install"));
             Form.AddNote(prePostAllowed
-                ? CoreTools.Translate("You can define the commands that will be run before or after this package is installed, updated or uninstalled. They will be run on a command prompt, so CMD scripts will work here.")
+                ? CoreTools.Translate("You can define the commands that will be run before or after this package is installed, updated, or uninstalled. They will be run from a command prompt, so CMD scripts will work here.")
                 : CoreTools.Translate("For security reasons, pre-operation and post-operation scripts are disabled by default. Go to UniGetUI security settings to change this."));
             Func<bool> prePost = () => Unlocked() && prePostAllowed;
             Form.AddText(CoreTools.Translate("Pre-install command:"), () => _o.PreInstallCommand, v => _o.PreInstallCommand = v, null, prePost);

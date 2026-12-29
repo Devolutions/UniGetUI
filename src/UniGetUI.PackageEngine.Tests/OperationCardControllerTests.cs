@@ -140,7 +140,7 @@ public sealed class OperationCardControllerTests
 
         Assert.True(
             controller.TryApplyLogLine(
-                "Operation on queue (position 1)...",
+                "Operation in queue (position 1)...",
                 AbstractOperation.LineType.ProgressIndicator,
                 out string liveLine
             )

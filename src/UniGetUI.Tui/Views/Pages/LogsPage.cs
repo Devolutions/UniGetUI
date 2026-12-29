@@ -187,7 +187,7 @@ internal sealed class LogsPage : UserControl, ITuiPage
         string[] levels =
         [
             CoreTools.Translate("1 - Errors"), CoreTools.Translate("2 - Warnings"), CoreTools.Translate("3 - Information (less)"),
-            CoreTools.Translate("4 - Information (more)"), CoreTools.Translate("5 - information (debug)"),
+            CoreTools.Translate("4 - Information (more)"), CoreTools.Translate("5 - Information (debug)"),
         ];
         int? picked = await TuiPrompts.ChooseAsync(CoreTools.Translate("Log level"), levels.Select(l => new TuiChoice(l)).ToList(), _level - 1);
         if (picked is int i)

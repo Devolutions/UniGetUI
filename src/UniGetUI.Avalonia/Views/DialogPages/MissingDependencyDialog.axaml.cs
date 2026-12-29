@@ -329,7 +329,7 @@ public partial class MissingDependencyDialog : UniGetUI.Avalonia.Views.DialogPag
         else
         {
             InfoBlock.Text = CoreTools.Translate(
-                "{0} has been installed successfully. It is recommended to restart UniGetUI to finish the installation",
+                "{0} has been installed successfully. It is recommended to restart UniGetUI to finish the installation.",
                 _dep.Name);
             SetButtonLabel(InstallButton, CoreTools.Translate("Restart UniGetUI"));
             SetButtonLabel(SkipButton, CoreTools.Translate("Restart later"));

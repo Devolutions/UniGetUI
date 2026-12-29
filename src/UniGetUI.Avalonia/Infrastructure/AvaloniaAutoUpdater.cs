@@ -1192,7 +1192,7 @@ internal static partial class AvaloniaAutoUpdater
 
             RaiseStatus(
                 CoreTools.Translate("Update installed."),
-                CoreTools.Translate("UniGetUI was updated successfully, but this running copy was not replaced. This usually means you are running a development build. Close this copy and start the newly-installed version to finish."),
+                CoreTools.Translate("UniGetUI was updated successfully, but this running copy was not replaced. This usually means you are running a development build. Close this copy and start the newly installed version to finish."),
                 InfoBarSeverity.Warning,
                 isClosable: true,
                 actionButtonText: CoreTools.Translate("View log"),
@@ -1650,7 +1650,7 @@ internal static partial class AvaloniaAutoUpdater
     {
         RaiseStatus(
             CoreTools.Translate("Update installed."),
-            CoreTools.Translate("UniGetUI was updated successfully, but this running copy was not replaced. This usually means you are running a development build. Close this copy and start the newly-installed version to finish."),
+            CoreTools.Translate("UniGetUI was updated successfully, but this running copy was not replaced. This usually means you are running a development build. Close this copy and start the newly installed version to finish."),
             InfoBarSeverity.Warning,
             isClosable: true,
             actionButtonText: CoreTools.Translate("View log"),
@@ -1839,7 +1839,7 @@ internal static partial class AvaloniaAutoUpdater
                     $"UniGetUI is running from {target.BundlePath}, which is on a read-only volume; the update will not be downloaded.");
                 RaiseStatus(
                     CoreTools.Translate("UniGetUI cannot update itself from a read-only location."),
-                    CoreTools.Translate("UniGetUI is running from {0}, which cannot be modified, for example a mounted disk image. Move UniGetUI to the Applications folder, open it from there, and try again.", target.BundlePath),
+                    CoreTools.Translate("UniGetUI is running from {0}, which cannot be modified, for example, a mounted disk image. Move UniGetUI to the Applications folder, open it from there, and try again.", target.BundlePath),
                     InfoBarSeverity.Warning,
                     isClosable: true,
                     actionButtonText: CoreTools.Translate("View log"),

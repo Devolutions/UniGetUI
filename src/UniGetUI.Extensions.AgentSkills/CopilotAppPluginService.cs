@@ -8,7 +8,7 @@ public sealed class CopilotAppPluginService : IAgentPluginService
 {
     private readonly Action<Uri> _open;
     public string Name => "GitHub Copilot app";
-    public string Guidance => CoreTools.Translate("Open a marketplace or plugin confirmation form in the Copilot app. Manage the local installed inventory in GitHub Copilot.");
+    public string Guidance => CoreTools.Translate("Open a marketplace or plugin confirmation form in the Copilot app. Manage the locally installed inventory in GitHub Copilot.");
     public string RemovalWarning => Guidance;
     public string RestartNotice => Guidance;
     public bool SupportsUpdate => false;

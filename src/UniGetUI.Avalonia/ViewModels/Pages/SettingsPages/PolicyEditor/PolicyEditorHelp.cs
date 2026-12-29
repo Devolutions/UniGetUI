@@ -9,7 +9,7 @@ public static class PolicyEditorHelp
 {
     public static string StructuredMode => T("Use guided fields to edit the policy. Values managed by UniGetUI or Devolutions Agent are shown read-only.");
     public static string RawMode => T("Edit the complete policy as JSON. Use this view for review or fields not shown in the guided editor; invalid JSON must be corrected before returning.");
-    public static string PolicyId => T("Permanent identifier used in policy history and diagnostics, not a display name. Use 1 to 128 characters starting with a letter or number; then use letters, numbers, '.', '_', ':' or '-', for example contoso-policy.");
+    public static string PolicyId => T("Permanent identifier used in policy history and diagnostics, not a display name. Use 1 to 128 characters starting with a letter or number; then use letters, numbers, '.', '_', ':' or '-', for example, contoso-policy.");
     public static string Publisher => T("Organization or administrator responsible for this policy. Use a name that users can recognize when reviewing policy details.");
     public static string PolicyFormatVersion => T("Policy document version supported by UniGetUI and Devolutions Agent. It is read-only and is different from the policy revision.");
     public static string ServerVersion => T("Version of Devolutions Agent that supplied this policy information. Use it when comparing behavior or troubleshooting compatibility.");
@@ -31,9 +31,9 @@ public static class PolicyEditorHelp
     public static string DuplicateRule => T("Copy this rule as a starting point for a similar exception or restriction. Give the copy a unique rule ID.");
     public static string MoveRule => T("Move the rule to change its evaluation order. Moving a rule can change which Allow or Deny decision wins.");
     public static string DeleteRule => T("Remove this rule from the policy. The removal takes effect when the policy is saved.");
-    public static string RuleId => T("Permanent identifier used in decision logs, not a display name. Use 1 to 128 characters starting with a letter or number; then use letters, numbers, '.', '_', ':' or '-', for example allow-winget-updates.");
+    public static string RuleId => T("Permanent identifier used in decision logs, not a display name. Use 1 to 128 characters starting with a letter or number; then use letters, numbers, '.', '_', ':' or '-', for example, allow-winget-updates.");
     public static string Priority => T("Shows this rule's evaluation position. Use Move up or Move down to change it; UniGetUI assigns the underlying priority automatically.");
-    public static string Decision => T("Choose Allow to permit a matching request or Deny to block it. Changing a Deny rule to Allow starts high-impact request characteristics at No, so the rule matches normal verified requests without extra capabilities. Changing those characteristics back to Does not matter broadens what the Allow rule can match. Disabled rules have no effect.");
+    public static string Decision => T("Choose \"Allow\" to permit matching requests, or choose \"Deny\" to block them. When you change a rule from \"Deny\" to \"Allow\", UniGetUI sets its high-impact request characteristics to \"No\", unless you already set them. The rule then matches only normal, verified requests without extra capabilities. If you change one of those characteristics back to \"Does not matter\", the rule can match more requests. A disabled rule has no effect.");
     public static string RuleReason => T("Optional administrator-facing explanation recorded with the rule's decision. Describe why the request is allowed or denied.");
     public static string Operations => T("Limit this rule to package installs, updates, or removals. Leave all choices clear to include every operation.");
     public static string Managers => T("Limit this rule to selected package managers. Leave all choices clear to include requests from every manager.");

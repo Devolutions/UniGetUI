@@ -563,7 +563,7 @@ internal sealed class OtherPagesE2ETests : TuiE2ETestBase
         await WaitForDialogAsync("Search settings");
         await Type("proxy");
         await Key(K.Enter);
-        await ChooseAsync("Connect the internet using a custom proxy");
+        await ChooseAsync("Connect to the internet using a custom proxy");
         await WaitUntilAsync(() => Window.GetPage<SettingsPage>(TuiPageIds.Settings).CurrentSection == SettingsPage.Section.Internet, "the Internet section");
         await WaitUntilAsync(() => Avalonia.Controls.TopLevel.GetTopLevel(Window)?.FocusManager?.GetFocusedElement() is Avalonia.Controls.ContentControl c
                                    && c.Content?.ToString()?.Contains("custom proxy", StringComparison.Ordinal) == true, "focus on the proxy setting");

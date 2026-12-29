@@ -17,9 +17,9 @@ public partial class AdministratorViewModel : ViewModelBase
     public string WarningTitle { get; } = CoreTools.Translate("Warning") + "!";
 
     public string WarningBody1 { get; } =
-        CoreTools.Translate("The following settings may pose a security risk, hence they are disabled by default.")
+        CoreTools.Translate("The following settings may pose a security risk; hence they are disabled by default.")
         + " "
-        + CoreTools.Translate("Enable the settings below if and only if you fully understand what they do, and the implications they may have.");
+        + CoreTools.Translate("Enable the settings below IF AND ONLY IF you fully understand what they do, and the implications and dangers they may involve.");
 
     public string WarningBody2 { get; } =
         CoreTools.Translate("The settings will list, in their descriptions, the potential security issues they may have.");

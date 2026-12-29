@@ -238,7 +238,7 @@ public sealed class ClaudePluginsViewModelTests
         Assert.DoesNotContain("ux-skills@official", prompt);
         Assert.Contains("last declaration", prompt);
         Assert.Contains("uninstalls", prompt);
-        Assert.Contains("deletes their saved data, options and secrets", prompt);
+        Assert.Contains("deletes their saved data, options, and secrets", prompt);
         if (accept)
         {
             Assert.Equal(["plugin", "marketplace", "remove", "devolutions-ux", "--scope", "user"], runner.Calls[0]);

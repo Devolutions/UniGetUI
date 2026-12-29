@@ -661,7 +661,7 @@ public partial class MainWindowViewModel : ViewModelBase
             Settings.Set(Settings.K.AlreadyWarnedAboutAdmin, true);
             WinGetWarningBanner.Title = CoreTools.Translate("Administrator privileges");
             WinGetWarningBanner.Message = CoreTools.Translate(
-                "UniGetUI has been ran as administrator, which is not recommended. When running UniGetUI as administrator, EVERY operation launched from UniGetUI will have administrator privileges. You can still use the program, but we highly recommend not running UniGetUI with administrator privileges."
+                "UniGetUI has been run as administrator, which is not recommended. When running UniGetUI as administrator, EVERY operation launched from UniGetUI will have administrator privileges. You can still use the program, but we highly recommend not running UniGetUI with administrator privileges."
             );
             WinGetWarningBanner.IsClosable = true;
             WinGetWarningBanner.IsOpen = true;

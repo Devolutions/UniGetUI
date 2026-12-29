@@ -27,7 +27,7 @@ public partial class BackupViewModel : ViewModelBase, IDisposable
     public IReadOnlyList<string> InfoLines { get; } =
     [
         " \u25cf " + CoreTools.Translate("The backup will include the complete list of the installed packages and their installation options. Ignored updates and skipped versions will also be saved."),
-        " \u25cf " + CoreTools.Translate("The backup will NOT include any binary file nor any program's saved data."),
+        " \u25cf " + CoreTools.Translate("The backup will NOT include any binary file or any program's saved data."),
         " \u25cf " + CoreTools.Translate("The size of the backup is estimated to be less than 1MB."),
         " \u25cf " + CoreTools.Translate("The backup will be performed after login."),
     ];
@@ -238,7 +238,7 @@ public partial class BackupViewModel : ViewModelBase, IDisposable
         IsLoggedIn = true;
         string displayName = string.IsNullOrWhiteSpace(user.Name) ? user.Login : user.Name;
         GitHubUserTitle = CoreTools.Translate("You are logged in as {0} (@{1})", displayName, user.Login);
-        GitHubUserSubtitle = CoreTools.Translate("Nice! Backups will be uploaded to a private gist on your account");
+        GitHubUserSubtitle = CoreTools.Translate("Nice! Backups will be uploaded to a private gist in your account.");
 
         try
         {

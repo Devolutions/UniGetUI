@@ -45,7 +45,7 @@ public partial class BundleSecurityReportDialog : UniGetUI.Avalonia.Views.Dialog
         FootnoteText.Classes.Add("report-footnote");
         FootnoteText.IsVisible = report.HasSettingControlledStripping;
         FootnoteText.Text = CoreTools.Translate(
-            "Values marked Removed were stripped during import. You can allow them under Settings > {0}",
+            "Values marked Removed were stripped during import. You can allow them under Settings > {0}.",
             CoreTools.Translate("Administrator rights and other dangerous settings"));
 
         PopulateFindings(report);

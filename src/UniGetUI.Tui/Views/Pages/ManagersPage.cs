@@ -286,7 +286,7 @@ internal sealed class ManagerSettingsDialog : FormDialog
         var candidates = await Task.Run(() => _manager.FindCandidateExecutableFiles());
         var choices = candidates.Select(c => new TuiChoice(c)).ToList();
         choices.Add(new TuiChoice(CoreTools.Translate("Browse...")));
-        int? picked = await TuiPrompts.ChooseAsync(CoreTools.Translate("Select the executable to be used. The following list shows the executables found by UniGetUI"), choices);
+        int? picked = await TuiPrompts.ChooseAsync(CoreTools.Translate("Select the executable to be used. The following list shows the executables found by UniGetUI."), choices);
         if (picked is not int i) return;
         string? path = i < candidates.Count ? candidates[i]
             : await TuiPrompts.AskTextAsync(CoreTools.Translate("Select executable"), CoreTools.Translate("Path to the executable:"), "",

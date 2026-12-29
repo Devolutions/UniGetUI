@@ -35,7 +35,7 @@ internal static class TuiWinGetRepair
             Logger.Error("An error occurred while trying to repair WinGet");
             Logger.Error(ex);
             TuiNotifications.Error(CoreTools.Translate("WinGet could not be repaired"),
-                CoreTools.Translate("An unexpected issue occurred while attempting to repair WinGet. Please try again later") + " — " + ex.Message);
+                CoreTools.Translate("An unexpected issue occurred while attempting to repair WinGet. Please try again later.") + " " + ex.Message);
             return false;
         }
     }

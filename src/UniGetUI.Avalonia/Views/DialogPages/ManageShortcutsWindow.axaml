@@ -93,7 +93,7 @@
 
                     <TextBlock Grid.Row="0" TextWrapping="Wrap" Opacity="0.75">
                         <TextBlock.Text>
-                            <t:Translate Text="Checking a shortcut will make UniGetUI delete it if it gets created on a future upgrade. Unchecking it will keep the shortcut intact"/>
+                            <t:Translate Text="Checking a shortcut will make UniGetUI delete it if it gets created in a future upgrade. Unchecking it will keep the shortcut intact."/>
                         </TextBlock.Text>
                     </TextBlock>
 
@@ -302,7 +302,7 @@
 
                                                 </Grid>
 
-                                                <TextBlock Text="{t:Translate Text='Pick a folder from the list above, otherwise nothing will be moved.'}"
+                                                <TextBlock Text="{t:Translate Text='Pick a folder from the list above; otherwise nothing will be moved.'}"
                                                            IsVisible="{Binding NeedsFolder}"
                                                            FontSize="11"
                                                            Opacity="0.9"

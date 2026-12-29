@@ -242,7 +242,7 @@ internal sealed class MainWindow : Window
             {
                 Settings.Set(Settings.K.AlreadyWarnedAboutAdmin, true);
                 await TuiPrompts.InfoAsync(CoreTools.Translate("Administrator privileges"),
-                    CoreTools.Translate("UniGetUI has been ran as administrator, which is not recommended. When running UniGetUI as administrator, EVERY operation launched from UniGetUI will have administrator privileges. You can still use the program, but we highly recommend not running UniGetUI with administrator privileges."));
+                    CoreTools.Translate("UniGetUI has been run as administrator, which is not recommended. When running UniGetUI as administrator, EVERY operation launched from UniGetUI will have administrator privileges. You can still use the program, but we highly recommend not running UniGetUI with administrator privileges."));
             }
 
             var installed = InstalledPackagesLoader.Instance;

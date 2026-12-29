@@ -435,7 +435,7 @@ public abstract partial class AbstractOperation : IDisposable
                     {
                         lastPos = pos;
                         Line(
-                            CoreTools.Translate("Operation on queue (position {0})...", pos),
+                            CoreTools.Translate("Operation in queue (position {0})...", pos),
                             LineType.ProgressIndicator
                         );
                     }
@@ -625,7 +625,7 @@ public abstract partial class AbstractOperation : IDisposable
             {
                 Line(
                     CoreTools.Translate(
-                        "PreOperation {0} out of {1} already succeeded, skipping it",
+                        "PreOperation {0} out of {1} already succeeded; skipping it.",
                         i,
                         count
                     ),

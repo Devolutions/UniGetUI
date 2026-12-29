@@ -20,7 +20,7 @@ public sealed partial class Experimental : UserControl, ISettingsPage
         var vm = (ExperimentalViewModel)DataContext;
         vm.RestartRequired += (s, e) => RestartRequired?.Invoke(s, e);
 
-        ShowVersionNumberOnTitlebar.Text = CoreTools.Translate("Show UniGetUI's version and build number on the titlebar.");
+        ShowVersionNumberOnTitlebar.Text = CoreTools.Translate("Show UniGetUI's version in the titlebar");
         IconDatabaseURLCard.HelpUrl = new Uri("https://github.com/Devolutions/UniGetUI");
     }
 }

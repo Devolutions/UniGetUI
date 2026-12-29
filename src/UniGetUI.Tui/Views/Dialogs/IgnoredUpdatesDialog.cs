@@ -111,7 +111,7 @@ internal static class IgnoredUpdatesDialog
 
             if (index == choices.Count - 1
                 && await TuiPrompts.ConfirmAsync(CoreTools.Translate("Reset list"),
-                    CoreTools.Translate("Do you really want to reset the ignored updates list? This action cannot be reverted")))
+                    CoreTools.Translate("Do you really want to reset the ignored updates list? This action cannot be reverted.")))
             {
                 foreach (var entry in entries) await RemoveAsync(entry);
             }

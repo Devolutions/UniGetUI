@@ -23,7 +23,7 @@
                        Opacity="0.75"
                        Margin="0,-4,0,4"/>
 
-            <TextBlock Text="{t:Translate Text='UniGetUI is an application that makes managing your software easier, by providing an all-in-one graphical interface for your command-line package managers.'}"
+            <TextBlock Text="{t:Translate Text='UniGetUI is an application that makes managing your software easier by providing an all-in-one graphical interface for your command-line package managers.'}"
                        FontSize="14"
                        TextWrapping="Wrap"/>
 

@@ -189,7 +189,7 @@ namespace UniGetUI.PackageEngine.PackageLoader
                 return (
                     null,
                     CoreTools.Translate(
-                        "The package \"{0}\" was not found on the package manager \"{1}\"",
+                        "The package \"{0}\" was not found in the package manager \"{1}\"",
                         id,
                         manager.DisplayName
                     )

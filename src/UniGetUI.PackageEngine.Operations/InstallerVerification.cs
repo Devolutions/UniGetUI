@@ -32,7 +32,7 @@ public sealed record InstallerVerification(
         string hash = HashStatus switch
         {
             InstallerHashStatus.Verified => CoreTools.Translate("Hash verified ({0})", HashAlgorithm ?? ""),
-            InstallerHashStatus.Mismatch => CoreTools.Translate("Hash mismatch, the download was rejected"),
+            InstallerHashStatus.Mismatch => CoreTools.Translate("Hash mismatch; the download was rejected"),
             InstallerHashStatus.MismatchKept => CoreTools.Translate("Hash mismatch, kept because the hash check was skipped"),
             InstallerHashStatus.NotPublished => CoreTools.Translate("No hash published, not verified"),
             _ => CoreTools.Translate("Unrecognized hash format, not verified"),

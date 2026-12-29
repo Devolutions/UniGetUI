@@ -63,8 +63,8 @@ public static class SettingsSearchIndex
         new("Show the UniGetUI icon in the system tray", ["system tray", "tray icon", "hide icon", "notification area"], typeof(Interface_P), "SystemTrayIconCard"),
         new("Manage UniGetUI autostart behaviour", ["autostart", "run at login", "startup"], typeof(Interface_P), "EditAutostartSettings"),
         new("Show UniGetUI in the applications menu", ["applications menu", "app menu", "desktop entry", "launcher", "shortcut"], typeof(Interface_P), "LinuxDesktopEntryCard", LinuxOnly: true),
-        new("Show package icons on package lists", ["package icons"], typeof(Interface_P), "InterfacePackageListsCard"),
-        new("Show illustrations on package lists", ["illustrations", "package illustrations"], typeof(Interface_P), "PackageIllustrationsCard"),
+        new("Show package icons in package lists", ["package icons"], typeof(Interface_P), "InterfacePackageListsCard"),
+        new("Show illustrations in package lists", ["illustrations", "package illustrations"], typeof(Interface_P), "PackageIllustrationsCard"),
         new("Clear the icon cache", ["icon cache", "clear cache", "cache size"], typeof(Interface_P), "ResetIconCache"),
         new("Select upgradable packages by default", ["select updates", "select upgradable"], typeof(Interface_P), "SelectUpgradableCard"),
         new("User interface preferences", ["interface", "ui"], typeof(Interface_P), null),
@@ -103,7 +103,7 @@ public static class SettingsSearchIndex
 
         // ── Operations ───────────────────────────────────────────────────────
         new("Choose how many operations should be performed in parallel", ["parallel", "concurrency"], typeof(Operations), "ParallelOperationCount"),
-        new("Clear successful operations from the operation list after a 5 second delay", ["clear successful", "maintain installs"], typeof(Operations), "ClearSuccessfulOpsCard"),
+        new("Clear successful operations from the operation list after a 5-second delay", ["clear successful", "maintain installs"], typeof(Operations), "ClearSuccessfulOpsCard"),
         new("Try to kill the processes that refuse to close when requested to", ["kill processes"], typeof(Operations), "KillProcessesCard"),
         new("Default location for downloaded installers", ["download location", "download folder", "download directory", "save installers", "installer folder"], typeof(Operations), "DownloadLocationCard"),
         new("Name of the downloaded installer files", ["installer name", "download name", "file name", "version in file name", "rename installers"], typeof(Operations), "InstallerNameSchemeCard"),
@@ -112,7 +112,7 @@ public static class SettingsSearchIndex
         new("Package operation preferences", ["operations"], typeof(Operations), null),
 
         // ── Internet ─────────────────────────────────────────────────────────
-        new("Connect the internet using a custom proxy", ["proxy"], typeof(Internet), "ProxyCard"),
+        new("Connect to the internet using a custom proxy", ["proxy"], typeof(Internet), "ProxyCard"),
         new("Proxy URL", ["proxy url"], typeof(Internet), "ProxyURLCard"),
         new("Authenticate to the proxy with a user and a password", ["proxy authentication", "proxy password"], typeof(Internet), "ProxyAuthCard"),
         new("Wait for the device to be connected to the internet before attempting to do tasks that require internet connectivity.", ["wait for internet", "connection"], typeof(Internet), "InternetOtherCard"),
@@ -173,12 +173,12 @@ public static class SettingsSearchIndex
 
         // ── Experimental ─────────────────────────────────────────────────────
         new("Enable Software Catalog", ["catalog", "software catalog"], typeof(Experimental), "SoftwareCatalogCard"),
-        new("Show UniGetUI's version and build number on the titlebar.", ["version number", "titlebar", "build number"], typeof(Experimental), "ShowVersionNumberOnTitlebar"),
-        new("Enable background api (UniGetUI Widgets and Sharing, port 7058)", ["api", "widgets", "sharing", "port"], typeof(Experimental), "BackgroundApiCard"),
+        new("Show UniGetUI's version in the titlebar", ["version number", "titlebar", "build number"], typeof(Experimental), "ShowVersionNumberOnTitlebar"),
+        new("Enable background API (Widgets for UniGetUI and Sharing, port 7058)", ["api", "widgets", "sharing", "port"], typeof(Experimental), "BackgroundApiCard"),
         new("Disable the 1-minute timeout for package-related operations", ["timeout"], typeof(Experimental), "DisableTimeoutCard"),
         new("Use installed GSudo instead of UniGetUI Elevator", ["gsudo", "elevator"], typeof(Experimental), "ForceGSudoCard"),
         new("Use a custom icon and screenshot database URL", ["icon database", "screenshot database"], typeof(Experimental), "IconDatabaseURLCard"),
-        new("Enable background CPU Usage optimizations (see Pull Request #3278)", ["cpu", "optimizations"], typeof(Experimental), "CpuOptimizationsCard"),
+        new("Enable background CPU usage optimizations (see Pull Request #3278)", ["cpu", "optimizations"], typeof(Experimental), "CpuOptimizationsCard"),
         new("Perform integrity checks at startup", ["integrity checks"], typeof(Experimental), "IntegrityChecksCard"),
         new("When batch installing packages from a bundle, install also packages that are already installed", ["bundle install installed"], typeof(Experimental), "InstallInstalledBundleCard"),
         new("Experimental settings and developer options", ["experimental", "developer"], typeof(Experimental), null),

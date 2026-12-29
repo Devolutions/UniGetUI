@@ -21,7 +21,7 @@
 
             <settings:CheckboxCard x:Name="BackgroundApiCard"
                                    SettingName="DisableApi"
-                                   Text="{t:Translate Text='Enable background api (UniGetUI Widgets and Sharing, port 7058)'}"
+                                   Text="{t:Translate Text='Enable background API (Widgets for UniGetUI and Sharing, port 7058)'}"
                                    StateChangedCommand="{Binding ShowRestartRequiredCommand}"
                                    BorderThickness="1,1,1,0"
                                    CornerRadius="8,8,0,0"/>
@@ -62,7 +62,7 @@
 
             <settings:CheckboxCard x:Name="CpuOptimizationsCard"
                                    SettingName="DisableDMWThreadOptimizations"
-                                   Text="{t:Translate Enable background CPU Usage optimizations (see Pull Request #3278)}"
+                                   Text="{t:Translate Enable background CPU usage optimizations (see Pull Request #3278)}"
                                    CornerRadius="8"/>
 
             <UserControl Height="16"/>

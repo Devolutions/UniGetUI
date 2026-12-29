@@ -116,7 +116,7 @@ internal sealed class PackageRowModel : INotifyPropertyChanged, IDisposable
     {
         return Package.Tag switch
         {
-            PackageTag.OnQueue => CoreTools.Translate("This package is on the queue"),
+            PackageTag.OnQueue => CoreTools.Translate("This package is in the queue"),
             PackageTag.BeingProcessed => _pageMode switch
             {
                 PackagePageMode.Discover => CoreTools.Translate("installing"),

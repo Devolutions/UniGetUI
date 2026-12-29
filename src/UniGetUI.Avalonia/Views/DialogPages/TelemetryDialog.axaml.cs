@@ -21,7 +21,7 @@ public sealed class TelemetryDialog : ImmersiveConfirmationDialog
         body.Children.Add(BodyText(CoreTools.Translate(
             "UniGetUI collects anonymous usage data with the sole purpose of understanding and improving the user experience.")));
         body.Children.Add(BodyText(CoreTools.Translate(
-            "No personal information is collected nor sent, and the collected data is anonimized, so it can't be back-tracked to you.")));
+            "No personal information is collected or sent, and the collected data is anonymized, so it can't be back-tracked to you.")));
         body.Children.Add(detailsLink);
         body.Children.Add(BodyText(CoreTools.Translate(
             "Do you accept that UniGetUI collects and sends anonymous usage statistics, with the sole purpose of understanding and improving the user experience?")));

@@ -306,7 +306,7 @@ public abstract class AbstractProcessOperation : AbstractOperation
         {
             ElevatorTokenSwitchFallback.RecordDenial();
             Line(
-                CoreTools.Translate("The elevator could not switch the process token, retrying in piped mode"),
+                CoreTools.Translate("The elevator could not switch the process token; retrying in piped mode."),
                 LineType.Information
             );
             return OperationVeredict.AutoRetry;

@@ -55,7 +55,7 @@ namespace UniGetUI.PackageEngine.Managers.NpmManager
                 SetupGuide = "PACKAGE_MANAGERS.md#npm",
                 InstallCommands = new(Windows: "winget install --exact --id OpenJS.NodeJS.LTS", MacOS: "brew install node"),
                 Description = CoreTools.Translate(
-                    "Node JS's package manager. Full of libraries and other utilities that orbit the javascript world<br>Contains: <b>Node javascript libraries and other related utilities</b>"
+                    "Node JS's package manager. Full of libraries and other utilities that orbit the JavaScript world. <br>Contains: <b>Node JavaScript libraries and other related utilities</b>"
                 ),
                 IconId = IconType.Node,
                 ColorIconId = "node_color",

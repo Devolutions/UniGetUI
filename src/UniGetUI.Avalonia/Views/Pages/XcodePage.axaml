@@ -20,7 +20,7 @@
                             <TextBlock Text="{t:Translate Installed}"/>
                         </Border>
                         <Border Classes="tag good" IsVisible="{Binding IsActive}"
-                                ToolTip.Tip="{t:Translate Text='Command line tools such as xcodebuild use this Xcode.'}">
+                                ToolTip.Tip="{t:Translate Text='Command-line tools such as xcodebuild use this Xcode.'}">
                             <TextBlock Text="{t:Translate Active}"/>
                         </Border>
                         <Border Classes="tag caution" IsVisible="{Binding IsPrerelease}">
@@ -471,7 +471,7 @@
                                         <TextBlock Text="{Binding DetailText}" FontSize="13" Opacity="0.72" TextWrapping="Wrap"/>
                                         <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
                                             <Border Classes="tag good" Padding="8,3" IsVisible="{Binding IsActive}">
-                                                <TextBlock Text="{t:Translate Active command line Xcode}"/>
+                                                <TextBlock Text="{t:Translate Active command-line Xcode}"/>
                                             </Border>
                                             <Border Classes="tag installed" Padding="8,3" IsVisible="{Binding IsInstalled}">
                                                 <TextBlock Text="{t:Translate Installed}"/>

@@ -12080,6 +12080,15 @@
       "icon": "https://community.chocolatey.org/content/packageimages/doubledriver.4.1.png",
       "images": []
     },
+    "downtrail": {
+      "icon": "https://raw.githubusercontent.com/smirsyad/downtrail/main/assets/icon-256.png",
+      "images": [
+        "https://smirsyad.github.io/downtrail/screenshots/main-dark.png",
+        "https://smirsyad.github.io/downtrail/screenshots/main-light.png",
+        "https://smirsyad.github.io/downtrail/screenshots/new-download.png",
+        "https://smirsyad.github.io/downtrail/screenshots/settings.png"
+      ]
+    },
     "doublemousedownloader": {
       "icon": "",
       "images": []

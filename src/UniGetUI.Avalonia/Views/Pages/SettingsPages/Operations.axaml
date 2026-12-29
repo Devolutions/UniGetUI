@@ -28,7 +28,7 @@
             <settings:CheckboxCard x:Name="ClearSuccessfulOpsCard"
                                    SettingName="MaintainSuccessfulInstalls"
                                    ForceInversion="True"
-                                   Text="{t:Translate Clear successful operations from the operation list after a 5 second delay}"
+                                   Text="{t:Translate Clear successful operations from the operation list after a 5-second delay}"
                                    WarningText="{t:Translate Download operations are not affected by this setting}"
                                    BorderThickness="1,0,1,1"
                                    CornerRadius="0,0,8,8"/>
@@ -91,7 +91,7 @@
             <settings:CheckboxCard x:Name="PercentEnvVarSyntaxCard"
                                    SettingName="ExpandEnvVarsWithPercentSyntax"
                                    Text="{t:Translate Use %VARIABLE% syntax for environment variables in custom install arguments and locations}"
-                                   WarningText="{t:Translate Text='By default UniGetUI expands &lt;VARIABLE&gt; tokens, which cannot appear in a real path. Enabling this uses the Windows %VARIABLE% syntax instead, which may unexpectedly expand folder names that contain a variable name such as %TEMP%.'}"
+                                   WarningText="{t:Translate Text='By default, UniGetUI expands &lt;VARIABLE&gt; tokens, which cannot appear in a real path. Enabling this uses the Windows %VARIABLE% syntax instead, which may unexpectedly expand folder names that contain a variable name such as %TEMP%.'}"
                                    CornerRadius="8"/>
 
             <settings:TranslatedTextBlock Text="Shortcut management"

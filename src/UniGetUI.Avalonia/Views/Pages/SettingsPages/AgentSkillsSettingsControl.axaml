@@ -56,7 +56,7 @@
                         <TextBlock Classes="help"
                                    Text="{t:Translate 'Include the public skills.sh catalog in Discover. Search text is sent to skills.sh; no sign-in is required. Off by default.'}"/>
                         <TextBlock Classes="help"
-                                   Text="{t:Translate 'Installing a result saves its source so updates keep working when skills.sh discovery is off. Review skills before installing them.'}"/>
+                                   Text="{t:Translate 'Installing a result saves its source, so updates keep working when skills.sh discovery is off. Review skills before installing them.'}"/>
                         <TextBlock x:Name="SkillsShDiscoveryErrorText" Classes="validation-error"
                                    Text="{Binding SkillsShDiscoveryError}" IsVisible="{Binding HasSkillsShDiscoveryError}"
                                    automation:AutomationProperties.LiveSetting="Assertive"/>

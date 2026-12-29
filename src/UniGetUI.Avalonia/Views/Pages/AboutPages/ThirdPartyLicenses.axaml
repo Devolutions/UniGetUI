@@ -17,7 +17,7 @@
                        FontSize="24"
                        FontWeight="Bold"/>
 
-            <TextBlock Text="{t:Translate Text='Using UniGetUI implies the acceptation of the MIT License'}"
+            <TextBlock Text="{t:Translate Text='Using UniGetUI implies the acceptance of the MIT License'}"
                        FontSize="14"
                        TextWrapping="Wrap"/>
 

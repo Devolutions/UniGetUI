@@ -60,7 +60,7 @@
                                    TextWrapping="Wrap"
                                    FontSize="12"
                                    FontWeight="SemiBold"/>
-                        <TextBlock Text="{t:Translate Text='If you have cloud backup enabled, it will be saved as a GitHub Gist on this account'}"
+                        <TextBlock Text="{t:Translate Text='If you have cloud backup enabled, it will be saved as a GitHub Gist in this account'}"
                                    TextWrapping="Wrap"
                                    FontSize="11"
                                    Opacity="0.7"/>

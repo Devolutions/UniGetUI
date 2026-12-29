@@ -20,7 +20,7 @@
 
             <settings:CheckboxCard x:Name="ProxyCard"
                                    SettingName="EnableProxy"
-                                   Text="{t:Translate Connect the internet using a custom proxy}"
+                                   Text="{t:Translate Connect to the internet using a custom proxy}"
                                    Description="{t:Translate Text='Please note that not all package managers may fully support this feature'}"
                                    StateChangedCommand="{Binding RefreshProxyEnabledCommand}"
                                    CornerRadius="8,8,0,0"/>

@@ -31,7 +31,7 @@
                 CornerRadius="0,0,8,8"
                 Icon="Megaphone"
                 Text="{t:Translate Notification preferences}"
-                UnderText="{t:Translate Show notifications on different events}"
+                UnderText="{t:Translate Show notifications for different events}"
                 Command="{Binding NavigateToNotificationsCommand}"/>
 
             <Border Height="16"/>

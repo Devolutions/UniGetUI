@@ -1369,7 +1369,7 @@ namespace UniGetUI.PackageEngine.Operations
                 }
                 ExplainInstallerHashMismatch(ReturnCode);
                 ExplainApplicationCurrentlyRunning(Output, ReturnCode);
-                ExplainFileInUse(Output);
+                ExplainFileInUse(Output, ReturnCode);
                 ExplainLockingProcesses();
                 if (!FailureChangedPackage)
                     ExplainUninstalledByTheReinstall();
@@ -1561,17 +1561,18 @@ namespace UniGetUI.PackageEngine.Operations
                     : $"{uninstalled} {Metadata.FailureMessage}";
         }
 
-        private void ExplainFileInUse(List<string> output)
+        private void ExplainFileInUse(List<string> output, int returnCode)
         {
-            if (
-                !output.Any(line =>
-                    line.Contains("[WinError 32]", StringComparison.Ordinal)
-                    || line.Contains("0x80073D02", StringComparison.OrdinalIgnoreCase)
-                )
-            )
-            {
+            bool fileInUse = output.Any(line =>
+                line.Contains("[WinError 32]", StringComparison.Ordinal)
+                || line.Contains("0x80073D02", StringComparison.OrdinalIgnoreCase)
+            );
+#if WINDOWS
+            fileInUse |= Package.Manager is WinGet winget
+                && winget.ReportedPackageInUseByAnotherApplication(returnCode);
+#endif
+            if (!fileInUse)
                 return;
-            }
 
             _failedBecauseFileInUse = true;
             Metadata.FailureMessage = CoreTools.Translate(

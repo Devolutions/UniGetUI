@@ -1124,7 +1124,10 @@ internal sealed class WinGetPkgOperationHelper : BasePkgOperationHelper
         (uint)returnCode is 0x800401F5;
 
     internal static bool ReportedApplicationCurrentlyRunning(int returnCode) =>
-        (uint)returnCode is 0x8A150101 or 0x8A150103 or 0x8A150111;
+        (uint)returnCode is 0x8A150101 or 0x8A150103;
+
+    internal static bool ReportedPackageInUseByAnotherApplication(int returnCode) =>
+        (uint)returnCode is 0x8A150111;
 
     private const int ErrorInstallAlreadyRunning = 1618;
 

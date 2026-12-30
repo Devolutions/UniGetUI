@@ -345,6 +345,9 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
         public bool ReportedApplicationCurrentlyRunning(int returnCode) =>
             WinGetPkgOperationHelper.ReportedApplicationCurrentlyRunning(returnCode);
 
+        public bool ReportedPackageInUseByAnotherApplication(int returnCode) =>
+            WinGetPkgOperationHelper.ReportedPackageInUseByAnotherApplication(returnCode);
+
         public bool ReportedWindowsInstallerBusy(IReadOnlyList<string> processOutput, int returnCode) =>
             WinGetPkgOperationHelper.ReportedWindowsInstallerBusy(processOutput, returnCode);
 

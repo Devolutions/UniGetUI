@@ -13,6 +13,7 @@ using UniGetUI.PackageEngine.Interfaces;
 using UniGetUI.PackageEngine.Managers.WingetManager;
 using UniGetUI.PackageEngine.ManagerClasses.Classes;
 using UniGetUI.PackageEngine.Operations;
+using UniGetUI.PackageEngine.Operations.LockedFiles;
 using UniGetUI.PackageEngine.PackageClasses;
 using UniGetUI.PackageEngine.PackageLoader;
 using UniGetUI.PackageEngine.Serializable;
@@ -57,6 +58,7 @@ public sealed class WinGetManagerTests : IDisposable
         NativePackageHandler.Clear();
         WinGetHelper.Instance = null!;
         WinGetPkgOperationHelper.ElevatedPerUserPortablesRefused = false;
+        LockingProcessFinder.FindOverride = null;
         CoreData.TEST_DataDirectoryOverride = null;
         if (Directory.Exists(_testRoot))
         {
@@ -4978,7 +4980,7 @@ public sealed class WinGetManagerTests : IDisposable
                 unchecked((int)0x8A150103)
             )
         );
-        Assert.True(
+        Assert.False(
             WinGetPkgOperationHelper.ReportedApplicationCurrentlyRunning(
                 unchecked((int)0x8A150111)
             )
@@ -5833,8 +5835,10 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Empty(PackageOperation.GetRunningCloseProcessNames(package));
     }
 
-    [Fact]
-    public async Task WinGetApplicationCurrentlyRunningExplainsTheFailureToTheUser()
+    [Theory]
+    [InlineData(0x8A150101)]
+    [InlineData(0x8A150103)]
+    public async Task WinGetApplicationCurrentlyRunningExplainsTheFailureToTheUser(uint returnCode)
     {
         var manager = new WinGet();
         var package = new PackageBuilder()
@@ -5848,7 +5852,7 @@ public sealed class WinGetManagerTests : IDisposable
         string defaultMessage = operation.Metadata.FailureMessage;
 
         var veredict = await operation.ProbeProcessVeredict(
-            unchecked((int)0x8A150101),
+            unchecked((int)returnCode),
             [
                 "Found Spotify [Spotify.Spotify] Version 1.2.75.458",
                 "This application is currently running.",
@@ -5860,6 +5864,49 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Contains("currently running", operation.Metadata.FailureMessage);
         Assert.False(operation.Metadata.FailureMessage.EndsWith('.'));
         Assert.True(operation.FailedBecauseApplicationRunning);
+    }
+
+    [Fact]
+    public async Task WinGetPackageInUseByAnotherApplicationDoesNotBlameThePackageItself()
+    {
+        LockingProcessFinder.FindOverride = _ => [];
+        using var operation = CreateObsStudioUpdate();
+
+        var veredict = await operation.ProbeProcessVeredict(
+            unchecked((int)0x8A150111),
+            ["Files modified by the installer are currently in use by a different application."]
+        );
+
+        OperationAssert.HasVeredict(veredict, OperationVeredict.Failure);
+        Assert.Equal(
+            "A file of OBS Studio is in use by another program. Close any program that may be using it, then try again",
+            operation.Metadata.FailureMessage
+        );
+        Assert.False(operation.FailedBecauseApplicationRunning);
+        Assert.False(PackageOperation.CanRetryClosingRunningApp(operation));
+    }
+
+    [Fact]
+    public async Task WinGetPackageInUseByAnotherApplicationNamesTheProgramsUsingTheInstallFolder()
+    {
+        LockingProcessFinder.FindOverride = folder =>
+            folder == _testRoot
+                ? [new LockingProcess(101, 0, "Visual Studio Code", "Code.exe", LockingProcessKind.Window)]
+                : [];
+        using var operation = CreateObsStudioUpdate();
+
+        await operation.ProbeProcessVeredict(unchecked((int)0x8A150111), []);
+
+        Assert.Equal(
+            [
+                "OBS Studio is in use by these programs:",
+                "• Visual Studio Code (Code.exe)",
+                "Close them, then try again",
+            ],
+            operation.Metadata.FailureMessage.Split('\n')
+        );
+        Assert.True(PackageOperation.CanRetryClosingLockingApps(operation));
+        Assert.False(operation.FailedBecauseApplicationRunning);
     }
 
     [Fact]
@@ -6197,6 +6244,27 @@ public sealed class WinGetManagerTests : IDisposable
                 willRunElevated: false
             )
         );
+    }
+
+    private VeredictProbingUpdateOperation CreateObsStudioUpdate() =>
+        new(
+            new PackageBuilder()
+                .WithManager(new InstalledInFolderWinGet(_testRoot))
+                .WithId("OBSProject.OBSStudio")
+                .WithName("OBS Studio")
+                .WithVersion("33.0.3")
+                .WithNewVersion("33.1.0")
+                .Build(),
+            new InstallOptions()
+        );
+
+    private sealed class InstalledInFolderWinGet : WinGet
+    {
+        public InstalledInFolderWinGet(string folder) =>
+            DetailsHelper = new PackageManagerBuilder()
+                .ConfigureDetails(helper => helper.InstallLocationFactory = _ => folder)
+                .Build()
+                .DetailsHelper;
     }
 
     private sealed class VeredictProbingUpdateOperation : UpdatePackageOperation

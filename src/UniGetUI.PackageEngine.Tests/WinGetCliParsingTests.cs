@@ -269,6 +269,15 @@ public sealed class WinGetCliParsingTests : IDisposable
         Assert.Null(NativeWinGetHelper.FindInstallAtOrAbove(new WinGet(), stale, "29.3.0.0", [stale, other]));
     }
 
+    // Issue #6093: the outdated install is one of the entries, so a wrong order hid its own update.
+    [Fact]
+    public void FindInstallAtOrAboveIgnoresTheOutdatedInstallItself()
+    {
+        var bionic = new NativeWinGetHelper.InstalledEntry("Bionic 1.2.7+12", "Element Labs", "1.2.7+12");
+
+        Assert.Null(NativeWinGetHelper.FindInstallAtOrAbove(new WinGet(), bionic, "1.2.9+2", [bionic]));
+    }
+
     [Fact]
     public void ParseInstalledPackagesReadsJapaneseLocalizedTable()
     {

@@ -370,6 +370,11 @@ namespace UniGetUI.PackageEngine.Managers.WingetManager
         // then "< X" < "X" < "> X".
         public override int? CompareVersions(string versionA, string versionB)
         {
+            // Another order than WinGet's own hides updates it offers: the default reads 1.2.7+12 as
+            // 1.2.712, newer than 1.2.9+2 (#6093). Bundled Pinget has different rules.
+            if (SelectedCliToolKind is WinGetCliToolKind.SystemWinGet)
+                return WinGetVersion.Compare(versionA, versionB);
+
             var (baseA, boundA) = SplitApproximateVersion(versionA);
             var (baseB, boundB) = SplitApproximateVersion(versionB);
             return base.CompareVersions(baseA, baseB) switch

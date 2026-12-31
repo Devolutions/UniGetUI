@@ -82,34 +82,38 @@ internal static class CargoManagedInstaller
             return null;
         }
         options.Version = version;
-        CargoManifestVersion selected = await CratesIOClient.GetManifestVersionAsync(
-            package.Id, version, cancellationToken);
-        if (operation == OperationType.Update)
-        {
-            var preserved = await CargoInstallTracker.GetBuildArgumentsAsync(root, package.Id,
-                cancellationToken, target, selected.bin_names);
-            if (preserved.Count > 0)
-            {
-                options.CustomParameters_Update.AddRange(preserved);
-                log("Preserving the installed package's Cargo build settings through source compilation.");
-                return null;
-            }
-        }
         using CargoHttp http = new();
         CargoBinaryPlan? plan;
+        CargoManifestVersion? selected = null;
         try
         {
+            selected = await CratesIOClient.GetManifestVersionAsync(
+                package.Id, version, cancellationToken);
+            if (operation == OperationType.Update)
+            {
+                var preserved = await CargoInstallTracker.GetBuildArgumentsAsync(root, package.Id,
+                    cancellationToken, target, selected.bin_names);
+                if (preserved.Count > 0)
+                {
+                    options.CustomParameters_Update.AddRange(preserved);
+                    log("Preserving the installed package's Cargo build settings through source compilation.");
+                    return null;
+                }
+            }
             plan = await new CargoBinaryResolver(http).ResolveAsync(
                 package.Id, selected, target, log, cancellationToken);
         }
-        catch (HttpRequestException ex) when (ex.StatusCode is null or HttpStatusCode.NotFound
-            or HttpStatusCode.Gone or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests
-            or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
+        // Updates need version metadata to preserve an explicitly installed subset of binaries.
+        catch (HttpRequestException ex) when ((selected is not null || operation == OperationType.Install)
+            && ex.StatusCode is null or HttpStatusCode.NotFound or HttpStatusCode.Gone
+                or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests
+                or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout)
         {
             log($"Publisher binaries are unavailable ({ex.Message}); building {package.Id} {version} with Cargo.");
             return null;
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested
+            && (selected is not null || operation == OperationType.Install))
         {
             log($"Publisher resolution timed out; building {package.Id} {version} with Cargo.");
             return null;

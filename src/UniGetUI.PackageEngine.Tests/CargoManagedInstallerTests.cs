@@ -322,6 +322,36 @@ public sealed class CargoManagedInstallerTests
         Assert.Empty(fixture.Requests);
     }
 
+    [Theory]
+    [InlineData(404)]
+    [InlineData(429)]
+    [InlineData(503)]
+    public async Task UnavailableVersionMetadataFallsBackToCargoWithTheSelectedVersion(int status)
+    {
+        using var sandbox = new CargoTestSandbox();
+        using var environment = sandbox.IsolateEnvironment();
+        using var fixture = new CargoTestHttpFixture();
+        using var registry = new CargoTestRegistry();
+        var manager = new Cargo
+        {
+            Status = new ManagerStatus { Found = true, ExecutablePath = "cargo", ExecutableCallArgs = "" },
+        };
+        var options = new InstallOptions { CustomInstallLocation = sandbox.PathFor("root") };
+        var package = new UnversionedPackage(manager);
+        string versionPath = CargoTestRegistry.VersionPath(CargoTestData.Id, CargoTestData.Version);
+        registry.Index(CargoTestData.Id, CargoTestRegistry.IndexLine(CargoTestData.Version));
+        registry.Respond(versionPath, status, "{}");
+        List<string> log = [];
+
+        Assert.Null(await CargoManagedInstaller.TryPerformAsync(manager, package, options, OperationType.Install,
+            log.Add, _ => { }, processIsElevated: false, default));
+
+        Assert.Equal(CargoTestData.Version, options.Version);
+        Assert.Contains("building", Assert.Single(log));
+        Assert.Equal([CargoTestRegistry.IndexPath(CargoTestData.Id), versionPath], registry.RequestPaths);
+        Assert.Empty(fixture.Requests);
+    }
+
     private sealed class UnversionedPackage(Cargo manager)
         : Package(CargoTestData.Id, CargoTestData.Id, "Latest", manager.DefaultSource, manager)
     {

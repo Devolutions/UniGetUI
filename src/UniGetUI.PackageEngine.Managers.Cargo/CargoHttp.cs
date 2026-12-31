@@ -8,6 +8,7 @@ namespace UniGetUI.PackageEngine.Managers.CargoManager;
 internal sealed class CargoHttp : IDisposable
 {
     internal const int ManifestLimit = 4 * 1024 * 1024;
+    internal const int IndexLimit = 64 * 1024 * 1024;
     internal const long ArchiveLimit = 256L * 1024 * 1024;
     private static readonly SemaphoreSlim ApiGate = new(1);
     private static long _lastApiRequest;

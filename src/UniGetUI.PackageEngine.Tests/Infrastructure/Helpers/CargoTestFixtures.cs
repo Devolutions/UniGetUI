@@ -6,6 +6,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using UniGetUI.PackageEngine.Managers.CargoManager;
+using UniGetUI.PackageEngine.Tests.Infrastructure.Helpers;
 
 namespace UniGetUI.PackageEngine.Tests;
 
@@ -94,6 +95,77 @@ internal sealed class CargoTestHttpFixture : IDisposable
     }
 }
 
+/// <summary>
+/// A local crates.io that answers as the real one does from 2027-02-01: the crate endpoint never
+/// lists versions, and returns keywords and categories only when 'include' asks for them.
+/// </summary>
+internal sealed class CargoTestRegistry : IDisposable
+{
+    private readonly TestHttpServer _server;
+    // Unique per registry: cached index entries outlive a test, and a port can be reused.
+    private readonly string _etag = $"\"{Guid.NewGuid():N}\"";
+    private readonly Dictionary<string, (int Status, string Body)> _routes = new(StringComparer.Ordinal);
+
+    internal CargoTestRegistry()
+    {
+        _server = new(request =>
+        {
+            RevalidationTags.Add(request.Headers["If-None-Match"]);
+            if (request.Headers["If-None-Match"] == _etag)
+                return (304, "", "text/plain");
+            var (status, body) = _routes.GetValueOrDefault(request.RawUrl!, (404, "{}"));
+            return (status, body, "application/json");
+        }, responseHeaders: new Dictionary<string, string> { ["ETag"] = _etag });
+        CratesIOClient.InvalidateCache();
+        CratesIOClient.TEST_ApiUrlOverride = BaseUrl + "/api/v1";
+        CratesIOClient.TEST_IndexUrlOverride = BaseUrl + "/index";
+    }
+
+    internal string BaseUrl => _server.BaseUri.AbsoluteUri.TrimEnd('/');
+    internal string ETag => _etag;
+    internal IReadOnlyList<string> RequestPaths => _server.RequestPaths;
+    internal List<string?> RevalidationTags { get; } = [];
+
+    internal static string CratePath(string id) => $"/api/v1/crates/{id}?include=keywords,categories";
+    internal static string VersionPath(string id, string version) => $"/api/v1/crates/{id}/{version}";
+    internal static string IndexPath(string id) => $"/index/{id[..2]}/{id[2..4]}/{id}";
+
+    internal static string IndexLine(string version, bool yanked = false, string pubtime = "2026-09-01T12:00:00Z") =>
+        $$"""{"name":"fixture","vers":"{{version}}","deps":[],"cksum":"00","features":{},"yanked":{{(yanked ? "true" : "false")}},"pubtime":"{{pubtime}}"}""";
+
+    internal void Respond(string path, int status, string body) => _routes[path] = (status, body);
+
+    internal void Index(string id, params string[] lines) =>
+        Respond(IndexPath(id), 200, string.Concat(lines.Select(line => line + "\n")));
+
+    internal void Crate(string id, string? maxStable, string newest, string details = "",
+        string keywords = "[]", string categories = "[]")
+    {
+        string Body(string keywordsJson, string categoriesJson) => $$"""
+            {"crate":{"name":"{{id}}",{{details}}"max_stable_version":{{(maxStable is null ? "null" : $"\"{maxStable}\"")}},
+              "max_version":"{{newest}}","newest_version":"{{newest}}","versions":null,"keywords":{{keywordsJson}},"categories":null},
+             "versions":null,"keywords":null,"categories":{{categoriesJson}}}
+            """;
+        Respond($"/api/v1/crates/{id}", 200, Body("null", "null"));
+        Respond(CratePath(id), 200, Body(keywords, categories));
+    }
+
+    internal void Version(string id, string version, string checksum = "abc", string details = "") =>
+        Respond(VersionPath(id, version), 200, $$"""
+            {"version":{"num":"{{version}}","checksum":"{{checksum}}",{{details}}
+              "dl_path":"/api/v1/crates/{{id}}/{{version}}/download","yanked":false}
+            }
+            """);
+
+    public void Dispose()
+    {
+        CratesIOClient.TEST_ApiUrlOverride = null;
+        CratesIOClient.TEST_IndexUrlOverride = null;
+        CratesIOClient.InvalidateCache();
+        _server.Dispose();
+    }
+}
+
 internal static class CargoTestData
 {
     internal const string Id = "fixture-tool";
@@ -150,25 +222,15 @@ internal static class CargoTestData
         string[]? binaries = null, string format = "zip", string? binaryPath = null) =>
         new(Id, version, target, binaries ?? ["tool"], new Uri(BinaryUrl), format, Hash([]), binaryPath);
 
-    internal static CargoManifest Manifest(params CargoManifestVersion[] versions) => new()
-    {
-        crate = new()
-        {
-            name = Id,
-            max_stable_version = Version,
-            max_version = Version,
-            newest_version = Version,
-        },
-        versions = versions,
-    };
+    internal static CargoIndexVersion IndexVersion(string version, bool yanked = false) =>
+        new() { vers = version, yanked = yanked };
 
     internal static CargoManifestVersion VersionInfo(string version = Version, string checksum = "",
-        bool yanked = false, string[]? binaries = null) => new()
+        string[]? binaries = null) => new()
         {
             num = version,
             checksum = checksum,
             dl_path = "/source-download",
-            yanked = yanked,
             bin_names = binaries ?? ["tool"],
         };
 

@@ -221,7 +221,7 @@ public partial class Cargo : PackageManager
     }
 
     protected override bool? IsEligibleUpdateTarget(IPackage update, string version) =>
-        CratesIOClient.GetManifest(update.Id).Item2.versions.Any(release => release.num == version && !release.yanked);
+        CratesIOClient.GetIndexVersions(update.Id).Any(release => release.vers == version && !release.yanked);
 
     public override int? CompareVersions(string versionA, string versionB)
     {
@@ -287,23 +287,23 @@ public partial class Cargo : PackageManager
                     Logger.Debug($"Skipping crates.io update detection for {entry.Id} from {entry.SourceDescription}.");
                     continue;
                 }
-                CargoManifest manifest;
+                IReadOnlyList<CargoIndexVersion> versions;
                 try
                 {
-                    manifest = CratesIOClient.GetManifest(entry.Id).Item2;
+                    versions = CratesIOClient.GetIndexVersions(entry.Id);
                 }
                 catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.NotFound)
                 {
                     Logger.Warn($"Skipping update detection for {entry.Id}: crates.io no longer has this crate.");
                     continue;
                 }
-                if (CratesIOClient.SelectUpdate(manifest, entry.InstalledVersion) is { } update)
+                if (CratesIOClient.SelectUpdate(versions, entry.InstalledVersion) is { } update)
                     Packages.Add(
                         new Package(
                             name,
                             entry.Id,
                             entry.InstalledVersion,
-                            update.num,
+                            update.vers,
                             DefaultSource,
                             this
                         )

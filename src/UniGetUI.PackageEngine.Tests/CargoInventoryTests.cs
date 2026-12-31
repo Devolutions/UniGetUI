@@ -10,7 +10,7 @@ public sealed class CargoInventoryTests : IDisposable
 {
     public void Dispose()
     {
-        CratesIOClient.TEST_ApiUrlOverride = null;
+        CratesIOClient.TEST_IndexUrlOverride = null;
         CratesIOClient.InvalidateCache();
     }
 
@@ -52,24 +52,8 @@ public sealed class CargoInventoryTests : IDisposable
     [Fact]
     public void UpdateDiscoverySkipsDisplayOnlySourcesAndStillReturnsCratesIoUpdates()
     {
-        using var server = new TestHttpServer(request =>
-            request.Url?.AbsolutePath == "/api/v1/crates/public-tool"
-                ? (200, """
-                    {
-                      "crate": {
-                        "name": "public-tool",
-                        "max_stable_version": "1.1.0",
-                        "max_version": "1.1.0",
-                        "newest_version": "1.1.0"
-                      },
-                      "versions": [
-                        {"num":"1.1.0","checksum":"fixture","dl_path":"/source","yanked":false}
-                      ]
-                    }
-                    """, "application/json")
-                : (500, "A non-crates.io package must not query this server.", "text/plain"));
-        CratesIOClient.InvalidateCache();
-        CratesIOClient.TEST_ApiUrlOverride = server.BaseUri.AbsoluteUri.TrimEnd('/') + "/api/v1";
+        using var registry = new CargoTestRegistry();
+        registry.Index("public-tool", CargoTestRegistry.IndexLine("1.0.0"), CargoTestRegistry.IndexLine("1.1.0"));
         var entries = Cargo.ParseInstallList(
         [
             "foreign-tool v9.0.0 (registry `company`):",
@@ -83,37 +67,21 @@ public sealed class CargoInventoryTests : IDisposable
         var manager = new Cargo();
         var installed = manager.GetPackages(entries, LoggableTaskType.ListInstalledPackages);
         Assert.Equal(["foreign-tool", "public-tool", "vendor-tool"], installed.Select(package => package.Id));
-        Assert.Empty(server.RequestPaths);
+        Assert.Empty(registry.RequestPaths);
 
         var update = Assert.Single(manager.GetPackages(entries, LoggableTaskType.ListUpdates));
         Assert.Equal("public-tool", update.Id);
         Assert.Equal("1.0.0", update.VersionString);
         Assert.Equal("1.1.0", update.NewVersionString);
         Assert.Same(manager.DefaultSource, update.Source);
-        Assert.Equal(["/api/v1/crates/public-tool"], server.RequestPaths);
+        Assert.Equal([CargoTestRegistry.IndexPath("public-tool")], registry.RequestPaths);
     }
 
     [Fact]
     public void UpdateDiscoverySkipsCratesDeletedFromCratesIoAndStillReturnsOtherUpdates()
     {
-        using var server = new TestHttpServer(request =>
-            request.Url?.AbsolutePath == "/api/v1/crates/public-tool"
-                ? (200, """
-                    {
-                      "crate": {
-                        "name": "public-tool",
-                        "max_stable_version": "1.1.0",
-                        "max_version": "1.1.0",
-                        "newest_version": "1.1.0"
-                      },
-                      "versions": [
-                        {"num":"1.1.0","checksum":"fixture","dl_path":"/source","yanked":false}
-                      ]
-                    }
-                    """, "application/json")
-                : (404, """{"errors":[{"detail":"crate `deleted-tool` does not exist"}]}""", "application/json"));
-        CratesIOClient.InvalidateCache();
-        CratesIOClient.TEST_ApiUrlOverride = server.BaseUri.AbsoluteUri.TrimEnd('/') + "/api/v1";
+        using var registry = new CargoTestRegistry();
+        registry.Index("public-tool", CargoTestRegistry.IndexLine("1.0.0"), CargoTestRegistry.IndexLine("1.1.0"));
         var entries = Cargo.ParseInstallList(
         [
             "deleted-tool v0.6.1:",
@@ -126,7 +94,8 @@ public sealed class CargoInventoryTests : IDisposable
 
         Assert.Equal("public-tool", update.Id);
         Assert.Equal("1.1.0", update.NewVersionString);
-        Assert.Equal(["/api/v1/crates/deleted-tool", "/api/v1/crates/public-tool"], server.RequestPaths);
+        Assert.Equal([CargoTestRegistry.IndexPath("deleted-tool"), CargoTestRegistry.IndexPath("public-tool")],
+            registry.RequestPaths);
     }
 
     [Fact]
@@ -134,7 +103,7 @@ public sealed class CargoInventoryTests : IDisposable
     {
         using var server = new TestHttpServer(_ => (503, "Service Unavailable", "text/plain"));
         CratesIOClient.InvalidateCache();
-        CratesIOClient.TEST_ApiUrlOverride = server.BaseUri.AbsoluteUri.TrimEnd('/') + "/api/v1";
+        CratesIOClient.TEST_IndexUrlOverride = server.BaseUri.AbsoluteUri.TrimEnd('/');
         var entries = Cargo.ParseInstallList(["public-tool v1.0.0:", "    public-tool"]);
 
         var error = Assert.Throws<HttpRequestException>(() =>

@@ -39,12 +39,12 @@ internal sealed partial class CargoBinaryResolver(CargoHttp http)
             || target.EndsWith("-unknown-linux-musl", StringComparison.Ordinal)
             || target.EndsWith("-apple-darwin", StringComparison.Ordinal));
 
-    internal async Task<CargoBinaryPlan?> ResolveAsync(string id, string version, string target,
-        CargoManifest manifest, Action<string> log, CancellationToken cancellationToken)
+    internal async Task<CargoBinaryPlan?> ResolveAsync(string id, CargoManifestVersion selected, string target,
+        Action<string> log, CancellationToken cancellationToken)
     {
         if (!IsSupportedTarget(target))
             return Fallback("The Cargo host target is not supported by the binary installer.", log);
-        CargoManifestVersion selected = manifest.versions.Single(v => v.num == version);
+        string version = selected.num;
         if (selected.bin_names is not { Length: > 0 } binaries)
             return Fallback("The published crate has no known executable names.", log);
         foreach (string binary in binaries)

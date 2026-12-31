@@ -2,7 +2,7 @@
   "package_count": {
     "total": 12412,
     "done": 5933,
-    "packages_with_icon": 5935,
+    "packages_with_icon": 5952,
     "packages_with_screenshot": 1369,
     "total_screenshots": 4141
   },
@@ -7571,6 +7571,10 @@
       "icon": "",
       "images": []
     },
+    "ClarivateAnalytics.EndNote": {
+      "icon": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/1d/b9/ce/1db9ce1a-5e88-1299-dcd5-375f61d5e1bd/AppIcon-0-0-1x_U007emarketing-0-7-0-85-220.png/256x256bb.png",
+      "images": []
+    },
     "clash": {
       "icon": "",
       "images": []
@@ -7601,6 +7605,10 @@
     },
     "clashverge": {
       "icon": "",
+      "images": []
+    },
+    "ClashVergeRev.ClashVergeRev": {
+      "icon": "https://raw.githubusercontent.com/clash-verge-rev/clash-verge-rev/dev/src-tauri/icons/128x128@2x.png",
       "images": []
     },
     "clashy": {
@@ -8271,6 +8279,10 @@
     },
     "comfortclipboardpro": {
       "icon": "https://community.chocolatey.org/content/packageimages/comfortclipboardpro.9.5.0.png",
+      "images": []
+    },
+    "Comfy.ComfyUI-Desktop": {
+      "icon": "https://raw.githubusercontent.com/Comfy-Org/Comfy-Desktop/main/assets/Comfy_Logo_x256.png",
       "images": []
     },
     "comic-collector": {
@@ -13565,6 +13577,10 @@
       "icon": "https://community.chocolatey.org/content/packageimages/epanet.2.2.png",
       "images": []
     },
+    "EpicGames.EpicOnlineServices": {
+      "icon": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/Epic_Games_logo.svg/250px-Epic_Games_logo.svg.png",
+      "images": []
+    },
     "epicgameslauncher": {
       "icon": "https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/Epic_Games_logo.svg/207px-Epic_Games_logo.svg.png",
       "images": [
@@ -14276,6 +14292,10 @@
       "icon": "",
       "images": []
     },
+    "farion1231.CC-Switch": {
+      "icon": "https://raw.githubusercontent.com/farion1231/cc-switch/main/src-tauri/icons/128x128@2x.png",
+      "images": []
+    },
     "farmanager": {
       "icon": "https://avatars.githubusercontent.com/u/3636093?s=200&v=4",
       "images": [
@@ -14785,6 +14805,10 @@
     },
     "findutils": {
       "icon": "",
+      "images": []
+    },
+    "Finesssee.Win-CodexBar": {
+      "icon": "https://raw.githubusercontent.com/nesszer/Win-CodexBar/main/apps/desktop-gpui/assets/icons/app.png",
       "images": []
     },
     "fing": {
@@ -16861,6 +16885,10 @@
       "icon": "https://community.chocolatey.org/content/packageimages/github-hovercard-chrome.1.4.4.png",
       "images": []
     },
+    "GitHub.cli": {
+      "icon": "https://community.chocolatey.org/content/packageimages/gh.2.23.0.png",
+      "images": []
+    },
     "githubdesktop": {
       "icon": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ae/Github-desktop-logo-symbol.svg/128px-Github-desktop-logo-symbol.svg.png",
       "images": [
@@ -17519,6 +17547,10 @@
     },
     "google-workspace-sync": {
       "icon": "https://community.chocolatey.org/content/packageimages/google-workspace-sync.4.3.53.0.png",
+      "images": []
+    },
+    "Google.AntigravityCLI": {
+      "icon": "https://unigeticons.meowcat285.com/Antigravity.png",
       "images": []
     },
     "google2srt": {
@@ -25687,6 +25719,18 @@
       "icon": "https://community.chocolatey.org/content/packageimages/microsoft-vsteam-psmodule.7.9.0.png",
       "images": []
     },
+    "Microsoft.365Copilot": {
+      "icon": "https://store-images.s-microsoft.com/image/apps.21661.9007199267161390.afb6b8cd-d194-4a99-b633-03cd80118a21.e9a094be-ee73-4e19-8cdf-49a27b0974ed",
+      "images": []
+    },
+    "Microsoft.Outlook": {
+      "icon": "https://store-images.s-microsoft.com/image/apps.48677.14374512070697751.25968c71-506c-4ac6-a02b-fe78a2531693.f9d2f800-68e5-43b1-b22c-d1d094d5ce47",
+      "images": []
+    },
+    "Microsoft.WinDbg": {
+      "icon": "https://store-images.s-microsoft.com/image/apps.39430.14179965677555945.4511bc55-f511-4c63-a99c-6ff01f7fb0af.3a6d737d-da45-47ff-b99c-6a9438490a7e",
+      "images": []
+    },
     "microsoftazurestorageexplorer": {
       "icon": "",
       "images": []
@@ -27436,6 +27480,10 @@
     },
     "nali": {
       "icon": "",
+      "images": []
+    },
+    "namazso.PawnIO": {
+      "icon": "https://pawnio.eu/favicon.ico",
       "images": []
     },
     "namebench": {
@@ -38622,6 +38670,10 @@
       "icon": "",
       "images": []
     },
+    "SimplyCA.Typeless": {
+      "icon": "https://community.chocolatey.org/content/packageimages/typeless.2.18.0.png",
+      "images": []
+    },
     "simplyfortran": {
       "icon": "",
       "images": []
@@ -39903,6 +39955,10 @@
     },
     "sprintplusviewer": {
       "icon": "",
+      "images": []
+    },
+    "SpriteOvO.AirPodsDesktop": {
+      "icon": "https://raw.githubusercontent.com/SpriteOvO/AirPodsDesktop/main/Source/Resource/Image/Icon.ico",
       "images": []
     },
     "sprut-sms-client": {
@@ -41507,6 +41563,10 @@
     },
     "synology-surveillance-station": {
       "icon": "",
+      "images": []
+    },
+    "Synology.DriveClient": {
+      "icon": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/e5/e4/f7/e5e4f72c-5d17-7906-25a6-30c3755b025c/AppIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/256x256bb.png",
       "images": []
     },
     "synologychat": {
@@ -49567,6 +49627,10 @@
       "icon": "",
       "images": []
     },
+    "wm94i.WorkReview": {
+      "icon": "https://raw.githubusercontent.com/wm94i/Work-Review/main/public/icons/256x256.png",
+      "images": []
+    },
     "wmiexplorer": {
       "icon": "",
       "images": []
@@ -50034,6 +50098,10 @@
     },
     "wxrecovery": {
       "icon": "",
+      "images": []
+    },
+    "WXRIW.Lyricify": {
+      "icon": "https://raw.githubusercontent.com/WXRIW/Lyricify-App/main/resources/icon/Lyricify%20Icon.ico",
       "images": []
     },
     "wxtcmd": {

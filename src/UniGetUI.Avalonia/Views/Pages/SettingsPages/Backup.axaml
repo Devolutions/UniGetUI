@@ -55,7 +55,8 @@
                         <Panel>
                             <Border Background="{DynamicResource SystemControlBackgroundBaseLowBrush}"/>
                             <Image Source="{Binding GitHubAvatarBitmap}"
-                                   Stretch="UniformToFill"/>
+                                   Stretch="UniformToFill"
+                                   RenderOptions.BitmapInterpolationMode="HighQuality"/>
                         </Panel>
                     </Border>
 

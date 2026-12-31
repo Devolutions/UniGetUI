@@ -109,7 +109,8 @@
                     ClipToBounds="True">
                 <Image Source="{Binding AvatarBitmap}"
                        Width="32" Height="32"
-                       Stretch="UniformToFill"/>
+                       Stretch="UniformToFill"
+                       RenderOptions.BitmapInterpolationMode="HighQuality"/>
             </Border>
         </Panel>
 

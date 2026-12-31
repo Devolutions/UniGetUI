@@ -169,8 +169,52 @@ public sealed class WinGetManagerTests : IDisposable
         Assert.Equal(expected, Math.Sign(comparison.Value));
     }
 
-    [Fact]
-    public async Task UpdateFromAnApproximateInstalledVersionToItsBaseVersionIsListed()
+    // The first rows are from WinGet's own version tests (AppInstallerCLITests/Versions.cpp).
+    [Theory]
+    [InlineData("0.0.1-beta", "0.0.2-alpha", -1)]
+    [InlineData("1.0-rc", "1.0", -1)]
+    [InlineData("22.0.0-rc.1", "22.0.0.1-rc", -1)]
+    [InlineData("22.0.0-rc.1.1", "22.0.0-rc.1.2", -1)]
+    [InlineData("1.0", "1.0.0", 0)]
+    [InlineData("01.02.03.04", "1.2.3.4", 0)]
+    [InlineData("1.0", "1. 0", 0)]
+    [InlineData("1.0", "Version 1.0", 0)]
+    [InlineData("v0.0.1", "0.0.2", -1)]
+    [InlineData("1.a2", "1.b1", -1)]
+    [InlineData("alpha", "beta", -1)]
+    [InlineData("943849587389754876.1", "latest", -1)]
+    [InlineData("unknown", "1.fork", -1)]
+    [InlineData("unknown", "UNKNOWN", 0)]
+    [InlineData("1.2.7+12", "1.2.9+2", -1)]
+    [InlineData("1.2.7+12", "1.2.8+1", -1)]
+    [InlineData("1.2.7+12", "1.2.7+2", -1)]
+    [InlineData("1.2.7+12", "1.2.7+12", 0)]
+    [InlineData("99999999999999999999.1", "1.0", -1)]
+    public void CompareVersionsFollowsWinGetsOwnOrder(string a, string b, int expected)
+    {
+        var manager = new WinGet();
+
+        Assert.Equal<int?>(expected, manager.CompareVersions(a, b));
+        Assert.Equal<int?>(-expected, manager.CompareVersions(b, a));
+    }
+
+    // Bundled Pinget offers 1.2.7+2 -> 1.2.7+12, which WinGet orders the other way round.
+    [Theory]
+    [InlineData("1.2.7+2", "1.2.7+12", -1)]
+    [InlineData("< 3.15.2", "3.15.2", -1)]
+    [InlineData("> 3.15.2", "3.15.2", 1)]
+    public void CompareVersionsKeepsTheDefaultOrderForBundledPinget(string a, string b, int expected)
+    {
+        var manager = new WinGet();
+        SetCliToolKind(manager, WinGetCliToolKind.BundledPinget);
+
+        Assert.Equal(expected, Math.Sign(manager.CompareVersions(a, b)!.Value));
+    }
+
+    [Theory]
+    [InlineData("< 3.15.2", "3.15.2")]
+    [InlineData("1.2.7+12", "1.2.9+2")]
+    public async Task UpdatesThatWinGetOrdersAsNewerAreListed(string installedVersion, string newVersion)
     {
         var manager = new WinGet();
         var installed = new InstalledPackagesLoader([manager]);
@@ -179,15 +223,15 @@ public sealed class WinGetManagerTests : IDisposable
         await installed.AddForeign(
             new PackageBuilder()
                 .WithManager(manager)
-                .WithId("Python.Launcher")
-                .WithVersion("< 3.15.2")
+                .WithId("Contoso.Tool")
+                .WithVersion(installedVersion)
                 .Build()
         );
         var update = new PackageBuilder()
             .WithManager(manager)
-            .WithId("Python.Launcher")
-            .WithVersion("< 3.15.2")
-            .WithNewVersion("3.15.2")
+            .WithId("Contoso.Tool")
+            .WithVersion(installedVersion)
+            .WithNewVersion(newVersion)
             .Build();
 
         Assert.True(await loader.EvaluatePackageAsync(update));

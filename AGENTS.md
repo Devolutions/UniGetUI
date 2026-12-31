@@ -307,10 +307,15 @@ the opposite way depending on the feed it came from:
 So the comparison is per-manager, not global. `IPackageManager.CompareVersions(a, b)` returns the
 usual negative/zero/positive, or `null` when two versions cannot be meaningfully compared:
 
-- **Default** (`PackageManager.CompareVersions`) - the numeric comparison above. Used by WinGet,
-  Apt, Dnf, Homebrew, vcpkg, Snap and Flatpak. WinGet adds its approximate installed versions on
-  top: `< X` and `> X` (an installed version outside every range its manifests map) order by `X`,
-  then `< X` < `X` < `> X`, as WinGet's own `Version` does.
+- **Default** (`PackageManager.CompareVersions`) - the numeric comparison above. Used by Apt, Dnf,
+  Homebrew, vcpkg, Snap and Flatpak, and by WinGet while bundled Pinget lists its updates, with
+  approximate installed versions on top: `< X` and `> X` (an installed version outside every range
+  its manifests map) order by `X`, then `< X` < `X` < `> X`.
+- **`WinGetVersion`** in the WinGet manager project - a port of WinGet's own `Version`
+  (`AppInstallerSharedLib/Versions.cpp`), which decides what `winget upgrade` offers. Only a dot
+  separates parts, and text after a part's number makes it older than the bare number:
+  `1.2.7+12` < `1.2.7` < `1.2.9+2`. That text compares as text, so `1.0-rc10` < `1.0-rc9`. It
+  accepts every string, so it never falls back to the default.
 - **`ScoopVersion`** in the Scoop manager project - a port of Scoop's own `Compare-Version`
   (`lib/versions.ps1`), which is what `scoop status` uses to call an app outdated. A dash
   revision stays newer (`7.1.2-35` > `7.1.2`), while a part matching `alpha|beta|rc|pre` ranks

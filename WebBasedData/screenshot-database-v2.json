@@ -1,12 +1,21 @@
 {
   "package_count": {
-    "total": 12412,
-    "done": 5933,
-    "packages_with_icon": 5935,
-    "packages_with_screenshot": 1369,
-    "total_screenshots": 4141
+    "total": 12440,
+    "done": 5966,
+    "packages_with_icon": 5966,
+    "packages_with_screenshot": 1381,
+    "total_screenshots": 4205
   },
   "icons_and_screenshots": {
+    "ADADP.FreehandDG": {
+      "icon": "https://raw.githubusercontent.com/adadp/freehand-dg/v0.2.2-win.4/docs/assets/freehand-dg.svg",
+      "images": [
+        "https://raw.githubusercontent.com/adadp/freehand-dg/v0.2.2-win.4/docs/assets/freehand-dark.png",
+        "https://raw.githubusercontent.com/adadp/freehand-dg/v0.2.2-win.4/docs/assets/freehand-light.png",
+        "https://raw.githubusercontent.com/adadp/freehand-dg/v0.2.2-win.4/docs/assets/freehand-cab-parchment.png",
+        "https://raw.githubusercontent.com/adadp/freehand-dg/v0.2.2-win.4/docs/assets/freehand-omarchy.png"
+      ]
+    },
     "Beso1227.Deltempo": {
       "icon": "https://raw.githubusercontent.com/Beso1227/Deltempo/main/docs/app_icon-192.png",
       "images": []

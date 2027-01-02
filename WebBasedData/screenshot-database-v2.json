@@ -18367,6 +18367,10 @@
       "icon": "",
       "images": []
     },
+    "HarAig.Spellcast": {
+      "icon": "https://raw.githubusercontent.com/haraig/spellcast/main/build/appicon.png",
+      "images": []
+    },
     "hardcopy": {
       "icon": "",
       "images": []
